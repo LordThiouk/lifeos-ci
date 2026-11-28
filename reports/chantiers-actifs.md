@@ -1,22 +1,20 @@
-# Papa 22:04 Africa/Dakar — Carry15 PASS · F4-33 en vol
+# Papa 22:10 Africa/Dakar — L5 PRs corrigées (revue) · F4-33 en vol
 
-Règles : 1 job/branche ; max 3 // ; Artemis5 = L5 secrets + OK Papa ; L5 draft sans merge.
+Règles : pas d’URL/jeton dans rapports ; L5 draft sans merge ; Artemis5 = Nix deploy + OK Papa ; Rider 1 job.
 
 ## En vol
-| Chantier | Run | État | Tip | Action |
-|---|---|---|---|---|
-| Rider MS **F4-33** | [46194738465](https://github.com/LordThiouk/lifeos-ci/actions/runs/46194738465) | `in_progress` | carry `20fd1df` | Forge `myLocationEnabled` / ISC-F4-33 |
+| Chantier | Run | État | Note |
+|---|---|---|---|
+| Rider MS **F4-33** | [46194738465](https://github.com/LordThiouk/lifeos-ci/actions/runs/46194738465) | `in_progress` | tip carry `20fd1df` ; 1 job |
 
-## Fait
-| Item | Preuve |
-|---|---|
-| F4-32 CLOSED | tip `1307e71` / run 46186104194 |
-| Carry15 SUCCESS | [46193875125](https://github.com/LordThiouk/lifeos-ci/actions/runs/46193875125) → tip `20fd1df` (66 crit., PF build) |
-| F4-33 dispatch | immédiat post-carry, 0 commit intercalé |
+## L5 — prêt revue (draft)
+| PR | Tip | Note |
+|---|---|---|
+| [backend#19](https://github.com/LordThiouk/Galass_backend/pull/19) | `bb6e1401` | config/e2e.php + host ; **pas** APP_ENV ; PHPUnit 6/6 |
+| [emu#19](https://github.com/LordThiouk/galass-emu-actions-pub/pull/19) | `5911f08` | `::add-mask::` avant usage ; journal grep host=0 |
 
-## Autres
-| Chantier | Action |
-|---|---|
-| Rider/Driver lot | Artemis only |
-| L5 [backend#19](https://github.com/LordThiouk/Galass_backend/pull/19) · [emu#19](https://github.com/LordThiouk/galass-emu-actions-pub/pull/19) | Papa jeton/secrets ; **pas merge** |
-| Artemis5 | **NON** sans L5+OK |
+## Ordre (Papa)
+corrigé → **revue** → OK → Nix deploy branche seule + `E2E_ROUTES` → 401 sans jeton → essai 5 OK explicite
+
+## Aikido
+Scan MCP : auth token invalide (non bloquant pour draft revue).
