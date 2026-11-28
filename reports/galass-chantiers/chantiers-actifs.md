@@ -1,22 +1,26 @@
-# Papa 23:45 Africa/Dakar — poll
+# Papa 23:56 Africa/Dakar — poll
 
 ## Décisions qui t’attendent
-1. **Staging** — propose **A** (MS+L5) · **B)** forcer intégration · **C)** autre
-2. **Nix deploy** — **A)** après verts+OK · **B)** pas encore · **C)** autre
-3. **SOS v1** — **A)** après lecture serveur · **B)** plus tard · **C)** autre
+1. **Goldens frise** (`ff674bd`) — planches neuves · **A)** accepter refs plus tard · **B)** laisser rouges · **C)** autre
+2. **SOS v1 PLAN** — **A)** OK · **B)** amender · **C)** autre
+3. **Suite post-F4-28** — **A)** F4-30 · **B)** pin GPS continu · **C)** autre
 
-## Fin
+## Figé Papa 23:49
+Staging **A** (pas mslot) · Nix **A** (CI #19 + OK) · SOS **A** 2 temps (expliqué + PLAN ; ISA après F4-28)
+
+## Fin / en vol
 | Job | Run | Verdict |
 |---|---|---|
-| F4-21 finish | 46201436315 | **PASS** tip `34e5137` ISC-F4-21 `[x]` |
-| ISC-21.4 | 46199370326 | **PASS** tip `990e0d29` HOLD |
-| Revue #19 | 46200103143 | **PASS** KYC 6/6 |
+| F4-21 finish | 46201436315 | **PASS** `34e5137` |
+| Revue #19 | 46200103143 | **PASS** |
+| F4-28 | [46202802638](https://github.com/LordThiouk/lifeos-ci/actions/runs/46202802638) | **in_progress** |
+| CI #19 | [46199355822](https://github.com/LordThiouk/Galass_backend/actions/runs/46199355822) | **queued** |
 
-## En vol
-| Job | Run | Live | Action |
-|---|---|---|---|
-| F4-28 | [46202802638](https://github.com/LordThiouk/lifeos-ci/actions/runs/46202802638) | livelog **147 kB** @ 23:44 ; `sosSubTitle`→« Décris ton urgence » ; restaure SOS `RIDE_ACTIVE` ; widget/golden en cours | attendre |
-| CI #19 | [46199355822](https://github.com/LordThiouk/Galass_backend/actions/runs/46199355822) | `queued` tip `4984e027` | attendre |
+## Faits livrés ce tour
+- SOS serveur : admin only ; message facultatif
+- Goldens : premier rouge = `ff674bd` (frise E2) ; planches `goldens-compare/frise-break-2026-11-28/`
+- JPG lot : **fixtures de test** (pas docs réels)
+- Artemis : checklist L1–L6 préparée ; **pas lancé**
 
 ## Hors
-Artemis · merge · deploy · SOS v1 · staging/mslot (attente A/B)
+Artemis · merge · deploy · code SOS v1 · mslot · regen goldens
