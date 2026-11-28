@@ -1,16 +1,12 @@
-# Papa 22:24 Africa/Dakar — F4-33 CLOSED · Carry16 · revue emu
+# Papa 22:28 Africa/Dakar — analyse carte temps réel (lecture seule tip 28a48f9)
 
-## Fin de job
-| Job | Run | Verdict |
+## Verdict analyse (aucun code)
+| # | Constat | Statut |
 |---|---|---|
-| **F4-33** | [46194738465](https://github.com/LordThiouk/lifeos-ci/actions/runs/46194738465) SUCCESS | tip `28a48f9` (code `7be07a8` + tick) ; ISC-F4-33 [x] ; carry périmé (67 crit.) |
-| **Revue emu L5** | [46196189580](https://github.com/LordThiouk/lifeos-ci/actions/runs/46196189580) SUCCESS | **VERDICT PASS** — mask test RC=0 ; `::add-mask::` avant usage ; journaux sans URL/jeton ; OC_STATUS=ok |
+| 1 | Pin client Rider = one-shot `initState` ; pas de GPS continu | **à corriger** → ISC dédié (ne pas décocher F4-33) |
+| 2 | `removeListener(() {})` = no-op ; listeners anim peuvent s’accumuler | **confirmé** |
+| 3 | Driver se voit bouger (stream GPS `distanceFilter: 5` → marker) | **OK déjà** |
 
-## En vol
-| Job | Run | État |
-|---|---|---|
-| Carry16 | [46196409310](https://github.com/LordThiouk/lifeos-ci/actions/runs/46196409310) | `in_progress` → puis Forge **F4-21** |
-| Revue backend L5 | [46196189496](https://github.com/LordThiouk/lifeos-ci/actions/runs/46196189496) | `in_progress` |
-
-## L5
-Draft [backend#19](https://github.com/LordThiouk/Galass_backend/pull/19) · [emu#19](https://github.com/LordThiouk/galass-emu-actions-pub/pull/19) — **pas merge** ; Nix après revue verte + OK Papa.
+## Suite (attente OK Papa)
+Carry frais → Forge ISC nouveau (GPS client) ± fix anim ; 1 job ; pas merge.
+Artemis : voiture approche + pin client + self Driver.
