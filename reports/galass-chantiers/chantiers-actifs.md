@@ -1,21 +1,22 @@
-# Papa 23:42 Africa/Dakar — SSoT
+# Papa 23:45 Africa/Dakar — poll
 
 ## Décisions qui t’attendent
-1. **Staging** — analyse : aucun lot `core/` indispensable L1–L6 → **propose A** (MS+L5). Si B forcé : 1 conflit ISA parent seulement (non résolu). · **A)** MS+L5 · **B)** forcer intégration · **C)** autre
-2. **Nix deploy** — **A)** après verts + OK · **B)** pas encore · **C)** autre
+1. **Staging** — propose **A** (MS+L5) · **B)** forcer intégration · **C)** autre
+2. **Nix deploy** — **A)** après verts+OK · **B)** pas encore · **C)** autre
 3. **SOS v1** — **A)** après lecture serveur · **B)** plus tard · **C)** autre
 
-## Figé
-F4-21 PASS `34e5137` · F4-28 lancé · #19 revue PASS / CI queued · ISC-21.4 PASS HOLD · Artemis ATTENDRE
+## Fin
+| Job | Run | Verdict |
+|---|---|---|
+| F4-21 finish | 46201436315 | **PASS** tip `34e5137` ISC-F4-21 `[x]` |
+| ISC-21.4 | 46199370326 | **PASS** tip `990e0d29` HOLD |
+| Revue #19 | 46200103143 | **PASS** KYC 6/6 |
 
 ## En vol
-| Job | Run | Note |
-|---|---|---|
-| F4-28 | [46202802638](https://github.com/LordThiouk/lifeos-ci/actions/runs/46202802638) | sosSubTitle + golden panneau |
-| CI #19 | 46199355822 | queued |
+| Job | Run | Live | Action |
+|---|---|---|---|
+| F4-28 | [46202802638](https://github.com/LordThiouk/lifeos-ci/actions/runs/46202802638) | livelog **147 kB** @ 23:44 ; `sosSubTitle`→« Décris ton urgence » ; restaure SOS `RIDE_ACTIVE` ; widget/golden en cours | attendre |
+| CI #19 | [46199355822](https://github.com/LordThiouk/Galass_backend/actions/runs/46199355822) | `queued` tip `4984e027` | attendre |
 
-## Goldens
-4 écarts = mêmes sur `20fd1df` et `f75ee2a` → pas F4-33 · pas planche · pas regen
-
-## Rapport détaillé
-`reports/galass-chantiers/rapport-2026-11-28_2339.md`
+## Hors
+Artemis · merge · deploy · SOS v1 · staging/mslot (attente A/B)
