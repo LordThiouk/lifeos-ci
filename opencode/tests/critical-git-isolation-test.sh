@@ -12,7 +12,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 wf="$here/../.github/workflows/_agent-run.yml"
 [ -f "$wf" ] || ko "workflow introuvable : $wf"
 
-python3 - "$wf" <<'PY' || exit 1
+python3 - "$wf" "$here/push-resync.sh" <<'PY' || exit 1
 import sys
 import yaml
 
@@ -28,6 +28,7 @@ def step(needle):
 
 push = step("Porte gitleaks")
 txt = push.get("run", "")
+txt += "\n" + open(sys.argv[2]).read()
 for needle in (
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
