@@ -1,6 +1,6 @@
 # Compatibilité des anciennes apps prod avec le nouveau backend (multistop + lot)
 
-Travail **lecture seule**. Aucun correctif. Aucun commit dans Galass_backend, Galass_Rider ou Galass_Driver. Le seul livrable est un rapport markdown, commité uniquement sur cette branche `fullrun-prompts` (jamais `main` / `master`).
+Travail **lecture seule**. Aucun correctif. La branche cible de ce job est `Galass_backend@integration/ms-lot-20261129` uniquement pour **lire** le code. Aucun commit, aucun fichier modifié, aucun `git add` / `git commit` / `git push` dans Galass_backend, Galass_Rider ou Galass_Driver. Jamais `main` / `master`.
 
 ## Objectif
 
@@ -35,7 +35,7 @@ Croise avec les branches `main` des apps : quels champs elles **envoient** et **
 
 ## Livrable
 
-Écris `galass/rapport-compat-old-apps-ms-lot-20261129.md` sur **cette** branche `fullrun-prompts`, puis un commit `wip: rapport compat anciennes apps / backend MS+lot`.
+Écris le rapport **uniquement** dans `/tmp/rapport-compat-old-apps-ms-lot-20261129.md` et recopie le même texte dans `/tmp/task_done.md`. Ne crée ni ne modifie aucun fichier dans les dépôts clonés.
 
 Le rapport (en français, court, verdict d'abord) doit contenir :
 
@@ -51,10 +51,9 @@ N'affiche aucun secret, aucun mot de passe, aucune URL d'hôte de staging, aucun
 - Compare par `git diff b2ad3eb..integration/ms-lot-20261129` (ou les SHA réels) en te limitant à routes, contrôleurs API, FormRequest / validation, resources / transformers, modèles Service / Ride / stops, evénements push/Pusher, migrations pertinentes.
 - Exclure `node_modules`, `.git`, `dist`, `build`, `vendor`, `.venv` de tout `rg` / `grep` / `find` / glob (`rg --glob '!vendor' --glob '!node_modules'`). Arrête-toi après deux passes vides.
 - Ne lis pas de logs entiers. Ne te perds pas dans les vues admin.
-- Interdit : modifier le code applicatif ; `git push` depuis le dépôt backend ou les apps (le workflow pousse seulement `fullrun-prompts` après gitleaks) ; merge ; force-push ; poussée vers `main` ou `master` ; écrire un secret ou une fausse clé en dur ; te connecter à un serveur.
-- Commits `wip:` uniquement sur `fullrun-prompts`, après le rapport (et un checkpoint si tu dépasses ~20 minutes).
-- Si tu atteins une limite d'usage modèle ou si le temps manque : arrête-toi, commite le rapport partiel, et écris ce qui manque dans `/tmp/task_done.md`.
+- Interdit : modifier le code applicatif ; tout commit ou push (le workflow ne doit rien pousser) ; merge ; force-push ; poussée vers `main` ou `master` ; écrire un secret ou une fausse clé en dur ; te connecter à un serveur.
+- Si tu atteins une limite d'usage modèle ou si le temps manque : arrête-toi et écris le rapport partiel dans les deux fichiers `/tmp` ci-dessus, en disant ce qui manque.
 
 ## Fin
 
-`/tmp/task_done.md` : chemin du rapport, SHA du commit, verdict en une phrase, nombre d'items cassants / risqués / sans risque. Pas de PHPUnit, pas de correctif.
+`/tmp/task_done.md` contient le rapport complet (ou le début + ce qui manque). En tête : verdict en une phrase, nombre d'items cassants / risqués / sans risque. Pas de PHPUnit, pas de correctif, pas de commit.
