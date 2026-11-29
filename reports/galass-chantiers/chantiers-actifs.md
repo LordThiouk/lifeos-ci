@@ -1,25 +1,24 @@
-# Papa 00:00 Africa/Dakar — poll
+# Papa 00:15 Africa/Dakar — poll
 
 ## Décisions qui t’attendent
-1. **Goldens frise** (`ff674bd`) — **A)** accepter refs plus tard · **B)** laisser rouges · **C)** autre
-2. **SOS v1 PLAN** — **A)** OK · **B)** amender · **C)** autre
-3. **Suite post-F4-28** — **A)** F4-30 · **B)** pin GPS continu · **C)** autre
+1. **Formulations SOS** — **A)** F1 · **B)** F2 · **C)** autre
+2. **CI #19 / runner `galass-box`** — **A)** tu remets online · **B)** attendre · **C)** autre
+3. **Goldens 4 fichiers post-F4-28** — **A)** lancer dès SUCCESS · **B)** attendre OK explicite · **C)** autre
 
-## Figé Papa 23:49
-Staging **A** (pas mslot) · Nix **A** (CI #19 + OK) · SOS **A** 2 temps (expliqué ; ISA après F4-28)
+## Figé Papa 00:10
+Goldens **A** (4 PNG après F4-28) · SOS PLAN **A+mod** · suite **a→b→c** · staging **A** · Nix **A**
 
 ## Fin
 | Job | Run | Verdict |
 |---|---|---|
-| F4-21 finish | 46201436315 | **PASS** `34e5137` |
-| ISC-21.4 | 46199370326 | **PASS** HOLD |
-| Revue #19 | 46200103143 | **PASS** KYC 6/6 |
+| F4-21 finish | 46201436315 | **PASS** |
+| Revue #19 | 46200103143 | **PASS** |
 
 ## En vol
 | Job | Run | Live | Action |
 |---|---|---|---|
-| F4-28 | [46202802638](https://github.com/LordThiouk/lifeos-ci/actions/runs/46202802638) | livelog **179 kB** @ 00:00 ; golden `rider_sos_panneau` OK ; planche main\|branche\|diff **0,175 %** en peaufinage zoom | attendre |
-| CI #19 | [46199355822](https://github.com/LordThiouk/Galass_backend/actions/runs/46199355822) | `queued` tip `4984e027` · pas de livelog (CI PHPUnit) | attendre |
+| F4-28 | [46202802638](https://github.com/LordThiouk/lifeos-ci/actions/runs/46202802638) | livelog 179 kB figé ; planche SOS en cours | attendre |
+| CI #19 | [46199355822](https://github.com/LordThiouk/Galass_backend/actions/runs/46199355822) | **queued** — runner `galass-box` absent (29 PHPUnit en file) | attendre runner |
 
 ## Hors
-Artemis · merge · deploy · code SOS v1 · mslot · regen goldens
+Artemis · merge · deploy · code SOS · mslot
