@@ -1,27 +1,30 @@
-# Papa 06:00 Africa/Dakar — poll-all · Forge F4-30 finish en vol
+# Papa 06:01 Africa/Dakar — inventaire publié · finish F4-30 en vol · Artemis PREP
 
 ## Décisions qui t’attendent
-1. **GO essai 5 Artemis** — après Nix staging + OK
-2. **GO merge** (interdit tant que FullRun-complets ; #19 incluse)
-3. **Golden carte F4-30** — seulement si Forge le demande
+1. **GO essai 5 Artemis** — après Nix staging `ms-lot-plus-19` + OK
+2. **GO merge** (interdit FullRun incomplets ; #19 incluse)
+3. **Golden carte F4-30** — si Forge demande
+4. **Proposition livelog** — lire, ne pas appliquer sans OK
+
+## Plafond F4-30 #1 (46227125599)
+`timeout_minutes=60` → plafond **05:54:45** Africa/Dakar · restant **0** (terminé timeout, WIP `927e9c4`)
 
 ## Figé / CLOSED
 | Job | Tip | État |
 |---|---|---|
 | SOS | — | PAUSE |
-| 4 goldens | `0c7a0cf` | Option A OK |
-| Carte GPS | `83587a2` | CLOSED |
 | Serena F4-30 | `8888a83` | SUCCESS |
-| Emu virtualscene | `0d3c0cb` / `2d0c2f3` | CLOSED · pas merge #19 |
-| Forge F4-30 #1 | WIP `927e9c4` | FAIL timeout 46227125599 |
+| Emu virtualscene | `0d3c0cb` | CLOSED · pas merge #19 |
+| Forge F4-30 #1 | WIP `927e9c4` | FAIL timeout — **pas cancel** |
 
 ## En vol
 | Job | Run | Tip | live |
 |---|---|---|---|
-| Forge F4-30 finish | [46231331487](https://github.com/LordThiouk/lifeos-ci/actions/runs/46231331487) | `927e9c4` | livelog 22KB @ 05:58Z — install Flutter en cours |
+| Forge F4-30 finish | [46231331487](https://github.com/LordThiouk/lifeos-ci/actions/runs/46231331487) | `927e9c4` | continue code+ticks |
 
-## Hors
-Artemis · merge · deploy · SOS · backend Nix · PASS-actions gelées
+## PREP (pas lancé)
+Artemis essai5 — `galass/e3-artemis-lot-essai5-PREP.md`
 
-## Rapport
-`reports/galass-chantiers/20261129-0600-poll-all.md`
+## Rapports
+- `20261129-0601-papa-0600.md`
+- `20261129-0601-inventaire-isc-ouverts.md`
