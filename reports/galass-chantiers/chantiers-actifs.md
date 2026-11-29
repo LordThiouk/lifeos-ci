@@ -1,17 +1,14 @@
-# Papa 10:26 Africa/Dakar
+# Papa 10:28 Africa/Dakar
 
-**Verdict :** 3 cas verts — **SHA adopté `12bc454`** sur `fix/extra-repos-full` (cherry-pick de `66c3093`).
+**Verdict :** Rider tip **`078bd92`** — merge fait (`f1e265f` 2 parents) + doc ; relecture **WARN** (tip ≠ merge) ; Driver **`3f24e4e`** OK ; rescue déjà `12bc454` sur `fix/extra-repos-full` (avant frein Papa).
 
-## En vol (1)
-| Job | Run | Live |
-|---|---|---|
-| Rider | [46245554981](https://github.com/LordThiouk/lifeos-ci/actions/runs/46245554981) | tip `cc65dbc` · non cancel |
-
-## Clos
-| Job | Note |
-|---|---|
-| rescue-push 46248882878 | SUCCESS · adopté `12bc454` |
+## En vol (0)
+Aucun job utile en vol. Run Rider 46245554981 **SUCCESS** — **sans objet** (ne pas relancer / ne pas pousser depuis lui).
 
 ## Tips
-- Driver **`3f24e4e`** ✓ · Rider `cc65dbc` · lifeos-ci `fix/extra-repos-full` = **`12bc454`**
-- SOS pause · aucun ISC
+- Rider **`078bd92`** · merge réel **`f1e265f`** (`cc65dbc`+`303f027`) · docs tip
+- Driver **`3f24e4e`** (`161e49e`+`a8264c9`) ✓
+- `fix/extra-repos-full` = **`12bc454`** — adoption déjà faite avant « pas sans OK » → à confirmer/revenir si Papa refuse
+
+## Notes
+- SOS pause · aucun ISC · aucun re-merge Rider
