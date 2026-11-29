@@ -1,6 +1,6 @@
-# Artemis essai 5 LOT — PREP (Papa GO 07:01)
+# Artemis essai 5 LOT — PREP (Papa GO 07:11)
 
-**État 07:07 :** GO Papa reçu, mais **étape A (smoke) STOP** — billing GH. **Ne pas dispatcher** tant que A n’est pas vert + re-GO si besoin.
+**État 07:13 :** GO Artemis **maintenant** (dépôt public). Smoke privé **en attente billing**. Run : `46236969860`.
 
 ## Inputs (prêts à coller)
 
@@ -21,14 +21,14 @@
 - **Géofence** staging : ≤500 m OK ; >500 m → `stop_too_far` ; ping Driver >15 min → `driver_location_unknown` (seuils inchangés)
 - Un seul run ; pas de cancel ; pas de deploy/smoke pendant l’essai
 
-## APK exact à installer (téléphone Papa, pas main)
+## APK exact (téléphone Papa)
 
-| App | Tip git | Télécharger depuis |
+| App | Tip git | Télécharger |
 |---|---|---|
-| Rider | `feat/lot-w2-rider` **`cc65dbc`** | Artifacts run Artemis essai 5 → `apk/rider/app-debug.apk` |
-| Driver | `feat/lot-w2-driver` **`42a298f`** | Idem → `apk/driver/app-debug.apk` |
+| Rider | `feat/lot-w2-rider` **`cc65dbc`** | **Pas via Artemis** — step « Build APK … pas d'upload » ; artifacts = diag/evidence gpg/smoke seulement |
+| Driver | `feat/lot-w2-driver` **`42a298f`** | Idem |
 
-Interdit : APK `main` / store / tip MS. Attendre fin step Build APK du **même** run.
+Interdit : APK `main` / store. Source téléphone = builder dédié ou upload futur (hors essai 5).
 
 ## Pendant l’essai — checklist téléphone Papa (ordre court)
 
