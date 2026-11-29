@@ -1,12 +1,12 @@
-# Papa 07:55 Africa/Dakar — goldens lot≠MS rapporté
-
-## Verdict
-Lot `cc65dbc` **≠** code MS `303f027` pour les 4 goldens validés. Rapport publié.
+# Papa 08:00 Africa/Dakar — Artemis essai6 Build APK
 
 ## En vol
-| Job | Run |
-|---|---|
-| Artemis essai6 | [46239566363](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46239566363) — ne pas toucher lot |
+| Job | Run | live |
+|---|---|---|
+| Artemis essai6 | [46239566363](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46239566363) | Build APK · tip `bc563a0` · pas de livelog |
+
+## Figé
+Smoke billing · lot SHA gelé jusqu’à fin essai6 · merge/main/SOS
 
 ## Rapport
-`reports/galass-chantiers/20261129-0755-goldens-lot-vs-ms.md`
+`reports/galass-chantiers/20261129-0800-poll-all.md`
