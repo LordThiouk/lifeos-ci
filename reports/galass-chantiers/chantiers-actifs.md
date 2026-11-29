@@ -1,8 +1,8 @@
-# Papa 17:06 Africa/Dakar — essai 9 en vol
+# Papa 17:09 Africa/Dakar — essai 9 en vol
 
 **Verdict :** **1** en vol — Artemis **essai 9**. Pas de relance.
 
 ## En vol
 | Chantier | Run | État | Live |
 |---|---|---|---|
-| Artemis essai9 | [46287194819](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46287194819) | **in_progress** | tip `ac3dbf5` · Flutter **OK** · Build APK depuis 17:05 · gpu=swiftshader |
+| Artemis essai9 | [46287194819](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46287194819) | **in_progress** | tip `ac3dbf5` · Flutter OK · Build APK depuis 17:05 (~4 min) · 0 fail |
