@@ -1,7 +1,8 @@
-# Papa 01:04 Africa/Dakar — poll
+# Papa 01:09 Africa/Dakar — poll
 
 ## Décisions qui t’attendent
-1. **Planche SOS** — **A)** OK · **B)** corriger · **C)** autre
+1. **Planche SOS** — **A)** OK · **B)** corriger · **C)** autre  
+   → [dossier planche](https://github.com/LordThiouk/lifeos-ci/tree/cursor/reports-galass-chantiers-e410/reports/galass-chantiers/goldens-compare/f4-28-sos-panneau)
 2. **Timeout finish** — **A)** DONE→4 goldens · **B)** attendre close-out vert · **C)** autre
 3. **Qui surveille la cloche SOS ?** — question ouverte
 4. **PR #19** — PHPUnit vert ; merge **interdit** sans OK
@@ -12,7 +13,7 @@ Texte SOS v1 PLAN only · F4-30 HOLD · pas Artemis/deploy
 ## En vol
 | Job | Run | Live | Action |
 |---|---|---|---|
-| F4-28 close-out | (dispatch) | tip `d8bc976` déjà `[x]` | attendre OC vert |
+| F4-28 close-out | [46209779673](https://github.com/LordThiouk/lifeos-ci/actions/runs/46209779673) | tip `d8bc976` déjà `[x]` · timeout 20 min | attendre OC vert |
 
 ## Fin
 | Job | Verdict |
