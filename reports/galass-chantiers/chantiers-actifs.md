@@ -1,4 +1,4 @@
-# Papa 22:15 Africa/Dakar — poll-chantiers-all
+# Papa 22:30 Africa/Dakar — poll-chantiers-all
 
 **Verdict :** **0** en vol. Essai 13 **FAIL** clos. Pas de relance Artemis.
 
