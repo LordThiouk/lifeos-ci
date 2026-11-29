@@ -1,14 +1,13 @@
-# Papa 18:49 Africa/Dakar — essai 10 FAIL
+# Papa 19:00 Africa/Dakar — poll-chantiers-all
 
-**Verdict :** **0** en vol. Essai 10 **FAIL** clos. Pas de relance.
+**Verdict :** **1** en vol — Artemis essai 11.
 
-## Clos récent
-| Chantier | Run | Conclusion | Live |
+| Chantier | Run | État | Live |
 |---|---|---|---|
-| Artemis essai10 | [46295605323](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46295605323) | **FAIL** | tip `ac3dbf5` · 18 min · harnais `test_secrets_are_masked` · lot **skipped** · evidence 477 o |
+| Artemis essai11 | [46297772238](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46297772238) | in_progress | tip `7b17999` · step13 **Build APK** depuis 18:57Z · unitaires OK · pas de livelog |
 
 ## Autres
-| Backend PHPUnit | ×4 | queued | runner |
+| Backend PHPUnit | ×4 | queued | pas de livelog · runner |
 
-## Attente Papa
-- Nouveau GO seulement
+## Attente
+- Fin essai 11 — **pas** de relance
