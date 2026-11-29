@@ -2735,3 +2735,65 @@ Date:   Sun Nov 29 09:54:47 2026 +0000
  opencode/tests/run-all.sh                     |   1 +
  5 files changed, 287 insertions(+), 52 deletions(-)
 
+$ timeout 900 bash opencode/tests/run-all.sh > /tmp/runall2.log 2>&1; echo "EXIT=$?"; grep -n "test échoué\|non listé" /tmp/runall2.log; grep -c "<== ok" /tmp/runall2.log; git worktree remove /tmp/base-check --force && echo worktree-clean
+EXIT=1
+53:::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/critical-state-isolation-test.sh
+70:::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/lifeos-chain-test.sh
+283:::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+286:::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/done-check-test.sh
+517:::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/preflight-test.sh
+667:::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/unit-contract-test.sh
+41
+worktree-clean
+
+$ sed -n '63,72p' /tmp/runall2.log; echo ====; bash opencode/tests/lifeos-chain-test.sh > /tmp/lc.log 2>&1; echo "exit=$?"; tail -15 /tmp/lc.log
+[memcap] mécanisme=cgroupv2 limite=10G
+ok 1 journaux internes collectés (ajoutés, canaris présents avant masquage)
+ok 2 canaris masqués par redact-log.sh
+ok 3 dossier de journaux internes absent -> run normal
+<== ok internals-test.sh
+==> lifeos-chain-test.sh
+FAIL le push LifeOS vise la branche dédiée (attendu « HEAD:refs/heads/$lifeos_branch » dans _agent-run.yml)
+::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/lifeos-chain-test.sh
+==> lifeos-guard-test.sh
+PASS lifeos-guard-test : 23 cas
+====
+exit=1
+FAIL le push LifeOS vise la branche dédiée (attendu « HEAD:refs/heads/$lifeos_branch » dans _agent-run.yml)
+
+$ grep -n "HEAD:refs/heads" -r opencode/tests/ | head
+opencode/tests/watchdog-test.sh:19:git -C "$work" push -q "$remote" "HEAD:refs/heads/feat/w"
+opencode/tests/critical-git-isolation-test.sh:103:git_iso push --no-verify origin HEAD:refs/heads/feat/x >/dev/null 2>&1 \
+opencode/tests/critical-git-isolation-test.sh:117:     push origin HEAD:refs/heads/feat/x >/dev/null 2>&1; then
+opencode/tests/autosave-test.sh:123:git -C "$R" push -q "$remote" HEAD:refs/heads/feat/test; git -C "$remote" symbolic-ref HEAD refs/heads/feat/test
+opencode/tests/upstream-fullrun/extra-repos-test.sh:32:  git -C "$seed" push -q "$bare" "HEAD:refs/heads/$branch"
+opencode/tests/upstream-fullrun/extra-repos-test.sh:82:git -C "$dseed" push -q "$src/Galass_Driver.git" "HEAD:refs/heads/feat/ms"
+opencode/tests/upstream-fullrun/extra-repos-test.sh:170:git -C "$other" push -q "file://$src/Galass_Driver.git" "HEAD:refs/heads/feat/ms"
+opencode/tests/upstream-fullrun/extra-repos-test.sh:278:git -C "$bseed" push -q "$src/Galass_backend.git" "HEAD:refs/heads/feat/ms"
+opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:83:git -C "$seed" push -q "$bare" "HEAD:refs/heads/feat/ms"
+opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:85:git -C "$seed" push -q "$bare" "HEAD:refs/heads/main"
+
+$ grep -n "lifeos_branch" opencode/tests/lifeos-chain-test.sh | head
+68:need_line "$run" 'lifeos_branch="lifeos-ci/' "_agent-run crée une branche LifeOS dédiée"
+69:need_line "$run" 'HEAD:refs/heads/$lifeos_branch' "le push LifeOS vise la branche dédiée"
+70:need_line "$run" 'lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"' \
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1203,9 +1203,10 @@
+     echo "lifeos : aucun nouveau commit"
+   else
+     # shellcheck disable=SC2086
+     bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+-    push_branch "lifeos" "lifeos" "$base" "$lifeos_branch"
++    push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
++      "HEAD:refs/heads/$lifeos_branch"
+     pr_for "lifeos" "$lifeos_branch"
+   fi
+ fi
+ 
+
+
