@@ -1,5 +1,17 @@
 # Papa 00:24 Africa/Dakar — poll
 
+<!-- AUTO:status-2026-11-29 -->
+## Statut live (00:25 Africa/Dakar)
+
+| Item | État |
+|------|------|
+| F4-28 finish `46206118786` | in_progress |
+| galass-ci PHPUnit #19 `46206118625` | **SUCCESS** 274 passed |
+| 4 goldens frise | en attente SUCCESS finish |
+| Carte GPS / F4-30 | après goldens / HOLD |
+| Merge #19 | **interdit** sans OK Papa |
+
+
 ## Décisions qui t’attendent
 1. **Planche SOS** — **A)** OK · **B)** corriger · **C)** attendre planche finish
 2. **4 goldens post-finish** — **A)** auto · **B)** attendre OK · **C)** autre
