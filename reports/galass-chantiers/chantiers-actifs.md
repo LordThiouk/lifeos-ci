@@ -1,17 +1,16 @@
-# Papa 16:45 Africa/Dakar — poll-chantiers-all
+# Papa 16:56 Africa/Dakar — gate essai 9
 
-**Verdict :** **0** chantier agent en vol. Artemis **emu-diag PASS** clos (1 seul run). Pas de relance.
+**Verdict :** **1** en vol (doublon) — essai 9 **PAS encore lancé** (attente fin 46286004410). Pas d’annulation.
 
-## Clos récent
-| Chantier | Run | Conclusion | Live |
+## En vol
+| Chantier | Run | État | Live |
 |---|---|---|---|
-| Artemis emu-diag | [46282514161](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46282514161) | **PASS** `EMU_SURVIVED` | tip `ac3dbf5` · gpu=swiftshader · `20261129-1636-emu-diag-verdict.md` |
-| Artemis essai8 | [46254584743](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46254584743) | **FAIL** | gel L1 — `20261129-1203-essai8-verdict.md` |
+| Artemis ?doublon-diag | [46286004410](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46286004410) | **in_progress** | tip `ac3dbf5` · Flutter skippé (diag?) · Build APK · **gate essai9** |
 
-## Autres
-| Backend PHPUnit | ×4 | queued | runner |
-| lifeos-ci CI | 46285200894 | in_progress | docs push |
+## Attente
+- Fin de 46286004410 → puis **1** essai9 : diag=false · gpu=swiftshader_indirect · lane=b · lot
+- Tip vérifié `ac3dbf5`
 
-## Attente Papa
-- GO suite (essai 9 lot + swiftshader ? / fix smoke leak diag ?)
-- OK suppression artefacts essais 5–7
+## Clos
+| emu-diag | 46282514161 | PASS EMU_SURVIVED | `20261129-1636-emu-diag-verdict.md` |
+| essai8 | 46254584743 | FAIL | gel L1 swangle |
