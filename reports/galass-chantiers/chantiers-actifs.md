@@ -1,25 +1,26 @@
-# Papa 01:15 Africa/Dakar — poll
+# Papa 01:18 Africa/Dakar — poll
 
 ## Décisions qui t’attendent
 1. **Planche SOS** — **A)** OK · **B)** corriger · **C)** autre
-2. **Qui surveille la cloche SOS ?** — question ouverte
-3. **PR #19** — PHPUnit vert ; merge **interdit** sans OK
+2. **4 goldens** — **A)** OK · **B)** retoucher · **C)** autre
+3. **Qui surveille la cloche SOS ?** — question ouverte
+4. **PR #19** — merge **interdit** sans OK
 
 ## Figé
-F4-28 CLOSED · F4-30 HOLD · pas Artemis/deploy
+F4-28 CLOSED · 4 goldens CLOSED · F4-30 HOLD · pas Artemis/deploy
 
 ## En vol
 | Job | Run | Live | Action |
 |---|---|---|---|
-| 4 goldens frise | [46210047576](https://github.com/LordThiouk/lifeos-ci/actions/runs/46210047576) | ~3 min · livelog 34 KB · commit local `0c7a0cf` **4 PNG only** (SOS/recherche intacts) · tip distant encore `1123caf` (push en cours) | attendre OC + push |
+| Carte Serena plan | (dispatch) | pin GPS live + removeListener | 1 job |
 
 ## Fin
 | Job | Verdict |
 |---|---|
+| 4 goldens [46210047576](https://github.com/LordThiouk/lifeos-ci/actions/runs/46210047576) | **SUCCESS** tip `0c7a0cf` · SOS intact |
 | F4-28 close-out [46209779673](https://github.com/LordThiouk/lifeos-ci/actions/runs/46209779673) | **SUCCESS** tip `1123caf` · ISC `[x]` |
-| F4-28 finish [46206118786](https://github.com/LordThiouk/lifeos-ci/actions/runs/46206118786) | FAIL timeout · substance OK |
 | PHPUnit #19 [46206118625](https://github.com/LordThiouk/galass-ci/actions/runs/46206118625) | **SUCCESS** 274 passed |
-| 29× PHPUnit galass-box | **cancelled** |
+| galass-ci ms-lot [46210409505](https://github.com/LordThiouk/galass-ci/actions/runs/46210409505) | FAIL hors périmètre (pas nous) |
 
 ## Hors
 Artemis · deploy · SOS v1 code · F4-30 · mslot · merge #19
