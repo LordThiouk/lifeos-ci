@@ -1,4 +1,4 @@
-# Papa 00:45 Africa/Dakar — poll
+# Papa 01:00 Africa/Dakar — poll
 
 ## Décisions qui t’attendent
 1. **Planche SOS** — **A)** OK · **B)** corriger · **C)** attendre planche finish
@@ -11,7 +11,7 @@
 ## En vol
 | Job | Run | Live | Action |
 |---|---|---|---|
-| F4-28 finish | [46206118786](https://github.com/LordThiouk/lifeos-ci/actions/runs/46206118786) | ~22 min · livelog 38 B figé (« Forge · deepseek… ») · tip `8506ad63` · branche log tip `6a1ee735` @ 00:44 | attendre plafond (pas cancel) |
+| F4-28 finish | [46206118786](https://github.com/LordThiouk/lifeos-ci/actions/runs/46206118786) | ~37 min · livelog **26 KB** · tip OK `8506ad63` · inspect WIP + **télécharge Flutter 3.44.8** | attendre plafond |
 
 ## Fin
 | Job | Verdict |
