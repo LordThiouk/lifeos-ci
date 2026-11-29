@@ -18,7 +18,7 @@
 ## En vol
 | Job | Run | Tip | live |
 |---|---|---|---|
-| Forge F4-30 | [46227125599](https://github.com/LordThiouk/lifeos-ci/actions/runs/46227125599) | `8888a83` | pas de livelog encore (start 04:59Z) |
+| Forge F4-30 | [46227125599](https://github.com/LordThiouk/lifeos-ci/actions/runs/46227125599) | `8888a83` | livelog **20KB** @ 05:00Z — explore controllers, tip `8888a83` |
 
 ## Hors
 Artemis essai 5 · merge · deploy · SOS · backend Nix
