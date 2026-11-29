@@ -23,6 +23,7 @@ TESTS=(
   memcap-livelog-test.sh
   memcap-test.sh
   notify-test.sh
+  push-resync-test.sh
   quota-test.sh
   redact-test.sh
   split-diff-test.sh
