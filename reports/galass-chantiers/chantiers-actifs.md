@@ -1,9 +1,10 @@
-# Papa 05:40 Africa/Dakar — Forge F4-30 stall suspect (pas cancel)
+# Papa 05:45 Africa/Dakar — poll-all · Forge F4-30 stall (~46 min)
 
 ## Décisions qui t’attendent
 1. **GO essai 5 Artemis** — après Nix staging + OK
 2. **GO merge** (interdit tant que FullRun-complets ; #19 incluse)
 3. **Golden carte F4-30** — seulement si Forge le demande
+4. **Forge F4-30** — livelog figé ~30 min ; attendre timeout naturel ou GO cancel?
 
 ## Figé / CLOSED
 | Job | Tip | État |
@@ -17,10 +18,10 @@
 ## En vol
 | Job | Run | Tip | live |
 |---|---|---|---|
-| Forge F4-30 | [46227125599](https://github.com/LordThiouk/lifeos-ci/actions/runs/46227125599) | `8888a83` | livelog **234KB figé** depuis ~05:14 · stall suspect · pas cancel |
+| Forge F4-30 | [46227125599](https://github.com/LordThiouk/lifeos-ci/actions/runs/46227125599) | `8888a83` | livelog **234KB figé** · opencode depuis 04:59Z (~46 min) · pas cancel |
 
 ## Hors
-Artemis · merge · deploy · SOS · backend Nix
+Artemis · merge · deploy · SOS · backend Nix · PASS-actions gelées
 
 ## Rapport
-`reports/galass-chantiers/20261129-0540-poll-f430.md`
+`reports/galass-chantiers/20261129-0545-poll-all.md`
