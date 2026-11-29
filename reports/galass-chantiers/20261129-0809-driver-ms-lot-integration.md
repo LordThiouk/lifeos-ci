@@ -19,7 +19,7 @@
 | | |
 |---|---|
 | Workflow | `task.yml` (pas FullRun) |
-| Run | _(à compléter)_ |
+| Run | [46241284748](https://github.com/LordThiouk/lifeos-ci/actions/runs/46241284748) |
 | Prompt | `galass/e3-task-driver-ms-lot-integration.md` @ `fullrun-prompts` `d51a163` |
 | Model | `opencode/deepseek-v4.1-flash-free` |
 | Billing | lifeos-ci public → démarrage attendu OK |
