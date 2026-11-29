@@ -1,20 +1,15 @@
-# Papa 07:39 Africa/Dakar — Artemis essai5 STOP (virtualscene)
+# Papa 07:48 Africa/Dakar — Artemis essai6 EN VOL
 
 ## Verdict
-**FAIL** [46236969860](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46236969860) — `lot-camera-backend` fail-fast. **Pas de relance.**
-
-Cause : patch boot-diag OK + CLI virtualscene ; preuve runtime FAIL. Suspicion path `lot_flow` double `/avd/avd/` + dumpsys=0.
+Harnais `bc563a0` + essai 6 [46239566363](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46239566363) in_progress.
 
 ## En vol
-_(aucun)_
+| Job | Run | Tip |
+|---|---|---|
+| Artemis essai6 lot | [46239566363](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46239566363) | emu `bc563a0` |
 
-## Décisions Papa
-1. Correctif emu virtualscene + GO rejeu
-2. « billing corrigé » → smoke `9a6f2e78`
-3. Source APK téléphone
-
-## CLOSED / figé
-F4-30 `303f027` · smoke billing · merge/main/SOS
+## Figé
+Smoke billing · merge/main/SOS · pas d’APK artifacts
 
 ## Rapport
-`reports/galass-chantiers/20261129-0739-artemis-essai5-STOP.md`
+`reports/galass-chantiers/20261129-0748-artemis-essai6-GO.md`
