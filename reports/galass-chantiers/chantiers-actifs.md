@@ -1,4 +1,4 @@
-# Papa 05:30 Africa/Dakar — poll-all · 1 en vol
+# Papa 05:40 Africa/Dakar — Forge F4-30 stall suspect (pas cancel)
 
 ## Décisions qui t’attendent
 1. **GO essai 5 Artemis** — après Nix staging + OK
@@ -17,10 +17,10 @@
 ## En vol
 | Job | Run | Tip | live |
 |---|---|---|---|
-| Forge F4-30 | [46227125599](https://github.com/LordThiouk/lifeos-ci/actions/runs/46227125599) | branche `8888a83` | livelog 235KB @ 05:28Z — patch `navigateCurrentLegOnly` bounds ; tip code pas poussé |
+| Forge F4-30 | [46227125599](https://github.com/LordThiouk/lifeos-ci/actions/runs/46227125599) | `8888a83` | livelog **234KB figé** depuis ~05:14 · stall suspect · pas cancel |
 
 ## Hors
-Artemis · merge · deploy · SOS · backend Nix · PASS-actions gelées
+Artemis · merge · deploy · SOS · backend Nix
 
 ## Rapport
-`reports/galass-chantiers/20261129-0530-poll-all.md`
+`reports/galass-chantiers/20261129-0540-poll-f430.md`
