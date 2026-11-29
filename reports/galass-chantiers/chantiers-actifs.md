@@ -1,11 +1,11 @@
-# Papa 11:45 Africa/Dakar — poll-chantiers-all
+# Papa 11:48 Africa/Dakar — poll-chantiers-all
 
-**Verdict :** Artemis **essai 8** en **E2E lot** (~51 min). Pas de relance.
+**Verdict :** Artemis **essai 8** en **E2E lot** (~54 min). Pas de relance.
 
 ## En vol
 | Chantier | Run | État | Live | Action |
 |---|---|---|---|---|
-| Artemis essai8 b/lot | [46254584743](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46254584743) | `in_progress` @ `277060b` | step **E2E lot** @ 11:45 ; livelog **absent** | attendre · **ne pas relancer** |
+| Artemis essai8 b/lot | [46254584743](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46254584743) | `in_progress` @ `277060b` | step **E2E lot** @ 11:48 ; livelog **absent** | attendre · **ne pas relancer** |
 | lifeos-ci CI (reports) | [46258555072](https://github.com/LordThiouk/lifeos-ci/actions/runs/46258555072) | `in_progress` | docs | ignorer |
 
 ## Clos
