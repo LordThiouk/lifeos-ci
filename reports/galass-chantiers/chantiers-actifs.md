@@ -1,17 +1,17 @@
-# Papa 11:57 Africa/Dakar — poll-chantiers-all
+# Papa 12:00 Africa/Dakar — poll-chantiers-all
 
-**Verdict :** Artemis **essai 8** en **E2E lot** (~63 min). Pas de relance.
+**Verdict :** Artemis **essai 8** en **E2E lot** (~66 min). Pas de relance.
 
 ## En vol
 | Chantier | Run | État | Live | Action |
 |---|---|---|---|---|
-| Artemis essai8 b/lot | [46254584743](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46254584743) | `in_progress` @ `277060b` | step **E2E lot** @ 11:57 ; livelog **absent** | attendre · **ne pas relancer** |
-| lifeos-ci CI (reports) | [46258555072](https://github.com/LordThiouk/lifeos-ci/actions/runs/46258555072) | `in_progress` | docs | ignorer |
+| Artemis essai8 b/lot | [46254584743](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46254584743) | `in_progress` @ `277060b` | step **E2E lot** @ 12:00 ; livelog **absent** | attendre · **ne pas relancer** |
+| lifeos-ci CI (reports) | [46259771912](https://github.com/LordThiouk/lifeos-ci/actions/runs/46259771912) | `in_progress` | docs | ignorer |
 
 ## Clos
 | Run | Conclusion |
 |---|---|
-| 46257549557 (CI reports) | `cancelled` |
+| 46258555072 (CI reports) | `cancelled` |
 
 ## Queue backend PHPUnit
 4 runs `queued` (runner).
