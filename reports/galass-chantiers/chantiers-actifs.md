@@ -1,4 +1,4 @@
-# Papa 03:15 Africa/Dakar — pipeline carte CLOSED
+# Papa 03:31 Africa/Dakar — pipeline carte CLOSED
 
 ## Décisions qui t’attendent
 1. **Planche SOS** — **A)** OK · **B)** corriger · **C)** autre
