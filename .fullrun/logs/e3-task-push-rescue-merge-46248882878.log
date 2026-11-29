@@ -2513,3 +2513,225 @@ ko bun introuvable (requis par done_check.sh)
 OK   cas propre : wip poussé fb7955d sur feat/test
 OK   rien de neuf : silence, aucun push
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && git worktree add /tmp/base-check 6bbcba4 2>&1 | tail -2 && for t in critical-state-isolation-test.sh upstream-fullrun/preflight-test.sh upstream-fullrun/done-check-test.sh; do echo "== $t"; bash /tmp/base-check/opencode/tests/$t >/tmp/base-$t.log 2>&1; echo "exit=$?"; tail -3 /tmp/base-$t.log; done
+fatal: not a git repository (or any of the parent directories): .git
+== critical-state-isolation-test.sh
+exit=127
+bash: /tmp/base-check/opencode/tests/critical-state-isolation-test.sh: No such file or directory
+== upstream-fullrun/preflight-test.sh
+exit=1
+/usr/bin/bash: line 1: /tmp/base-upstream-fullrun/preflight-test.sh.log: No such file or directory
+tail: cannot open '/tmp/base-upstream-fullrun/preflight-test.sh.log' for reading: No such file or directory
+/usr/bin/bash: line 1: /tmp/base-upstream-fullrun/done-check-test.sh.log: No such file or directory
+== upstream-fullrun/done-check-test.sh
+exit=1
+tail: cannot open '/tmp/base-upstream-fullrun/done-check-test.sh.log' for reading: No such file or directory
+
+$ git rev-parse --show-toplevel; ls /home/runner/work/lifeos-ci/lifeos-ci
+/home/runner/work/lifeos-ci/lifeos-ci/target
+ci
+lifeos
+target
+
+$ git worktree add /tmp/base-check 6bbcba4 2>&1 | tail -2; ls /tmp/base-check | head
+Preparing worktree (detached HEAD 6bbcba4)
+HEAD is now at 6bbcba4 feat(fullrun): idle-watchdog + wip OFF carry + plan-map (Papa 15:25)
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+
+$ for t in critical-state-isolation-test.sh upstream-fullrun/preflight-test.sh upstream-fullrun/done-check-test.sh upstream-fullrun/checkpoint-watchdog-verdict-test.sh upstream-fullrun/unit-contract-test.sh; do printf '== %s : ' "$t"; bash "/tmp/base-check/opencode/tests/$t" >/tmp/base-out.log 2>&1; echo "exit=$?"; tail -2 /tmp/base-out.log; done
+== critical-state-isolation-test.sh : exit=1
+  File "<stdin>", line 29, in <module>
+AssertionError: isolation d'opencode incomplète : 'TMPDIR="$agent_tmp"' absent
+== upstream-fullrun/preflight-test.sh : exit=1
+SKIP vrai CLI lifeos absent (lifeos_ref sans FullRunPreflight.ts) : couvert par les tests de lifeos
+résumé : 5 ok, 20 ko
+== upstream-fullrun/done-check-test.sh : exit=1
+ko bun introuvable (requis par done_check.sh)
+== upstream-fullrun/checkpoint-watchdog-verdict-test.sh : exit=1
+ko bun introuvable (requis par done_check.sh)
+== upstream-fullrun/unit-contract-test.sh : exit=1
+ko bun introuvable (requis par done_check.sh)
+
+$ grep -n "push_branch\|<== ok critical-git-isolation" /tmp/runall.log | head; grep -rn "push_branch " .github/workflows/*.yml | head -20
+61:<== ok critical-git-isolation-test.sh
+.github/workflows/_agent-run.yml:1189:            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+.github/workflows/_agent-run.yml:1207:              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+
+→ Read .github/workflows/_agent-run.yml [offset=1125, limit=95]
+
+$ git show 66c3093 -- opencode/tests/critical-git-isolation-test.sh opencode/tests/run-all.sh
+commit 66c30939cf8799bb90a59022acb1b1d145062c56
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Sun Nov 29 09:54:47 2026 +0000
+
+    fix(agent-run): rescue branch on rebase conflict + --rebase-merges
+
+diff --git a/opencode/tests/critical-git-isolation-test.sh b/opencode/tests/critical-git-isolation-test.sh
+index 01e9281..9215ada 100644
+--- a/opencode/tests/critical-git-isolation-test.sh
++++ b/opencode/tests/critical-git-isolation-test.sh
+@@ -12,7 +12,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ wf="$here/../.github/workflows/_agent-run.yml"
+ [ -f "$wf" ] || ko "workflow introuvable : $wf"
+ 
+-python3 - "$wf" <<'PY' || exit 1
++python3 - "$wf" "$here/push-resync.sh" <<'PY' || exit 1
+ import sys
+ import yaml
+ 
+@@ -28,6 +28,7 @@ def step(needle):
+ 
+ push = step("Porte gitleaks")
+ txt = push.get("run", "")
++txt += "\n" + open(sys.argv[2]).read()
+ for needle in (
+     "core.hooksPath=/dev/null",
+     "core.fsmonitor=false",
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index 8044bd3..f744789 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -23,6 +23,7 @@ TESTS=(
+   memcap-livelog-test.sh
+   memcap-test.sh
+   notify-test.sh
++  push-resync-test.sh
+   quota-test.sh
+   redact-test.sh
+   split-diff-test.sh
+
+$ grep -n "shellcheck\|yamllint\|actionlint" -r opencode/tests/*.sh .github/workflows/*.yml | head -20; command -v shellcheck yamllint actionlint; echo "---"; grep -n "fail()" -A6 .github/workflows/_agent-run.yml | head -20
+opencode/tests/agent-run-livelog-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-preflight-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-wippush-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agents-load-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-lifeos-test.sh:12:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-lifeos-test.sh:14:# shellcheck source=targets/allowed-repos.sh
+opencode/tests/allowed-repos-test.sh:17:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-test.sh:19:# shellcheck source=targets/allowed-repos.sh
+opencode/tests/autosave-test.sh:13:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/critical-frozen-tools-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/critical-git-isolation-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/critical-state-isolation-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/lib.sh:1:# shellcheck shell=bash
+opencode/tests/lifeos-chain-test.sh:4:# shellcheck disable=SC2016
+opencode/tests/memcap-livelog-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/memcap-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/push-resync-test.sh:4:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/watchdog-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+.github/workflows/_agent-run.yml:677:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:728:          # shellcheck disable=SC2024
+/usr/bin/shellcheck
+---
+192:          fail() { echo "::error::$1"; exit 1; }
+193-          [ -n "${CI_TOKEN:-}" ] || fail "secret CI_TOKEN absent"
+194-          [[ "$IN_AGENT" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || fail "agent invalide"
+195-          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "branche invalide"
+196-          case "${IN_BRANCH,,}" in
+197-            main|master|head|refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*)
+198-              fail "branche interdite : seule une branche de fonctionnalité est acceptée" ;;
+--
+1088:          fail() { echo "::error::$1"; exit 1; }
+1089-          gclean() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+1090-
+1091-          # Conserve le travail partiel de l'agent avant toute rebase : sans commit,
+1092-          # `git rebase` refuse un arbre non propre (« cannot rebase: You have unstaged
+1093-          # changes ») et le runner effacé perd tout. `git add -A` respecte .gitignore ;
+1094-          # .fullrun (checkpoints, journaux, secrets) n'est jamais ajouté.
+
+$ shellcheck opencode/push-resync.sh opencode/tests/push-resync-test.sh; echo "shellcheck exit=$?"
+In opencode/tests/push-resync-test.sh line 5:
+. "$here/tests/lib.sh"
+  ^------------------^ SC1091 (info): Not following: opencode/tests/lib.sh was not specified as input (see shellcheck -x).
+
+For more information:
+  https://www.shellcheck.net/wiki/SC1091 -- Not following: opencode/tests/lib...
+shellcheck exit=1
+
+$ python3 -c "import yaml,sys; yaml.safe_load(open('.github/workflows/_agent-run.yml')); print('yaml ok')"
+yaml ok
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1203,10 +1203,9 @@
+     echo "lifeos : aucun nouveau commit"
+   else
+     # shellcheck disable=SC2086
+     bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+-    push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+-      "HEAD:refs/heads/$lifeos_branch"
++    push_branch "lifeos" "lifeos" "$base" "$lifeos_branch"
+     pr_for "lifeos" "$lifeos_branch"
+   fi
+ fi
+ 
+
+
+$ python3 -c "import yaml; yaml.safe_load(open('.github/workflows/_agent-run.yml')); print('yaml ok')" && bash opencode/tests/critical-git-isolation-test.sh >/tmp/gi.log 2>&1; echo "git-isolation exit=$?"; tail -3 /tmp/gi.log; bash opencode/tests/push-resync-test.sh >/tmp/pr.log 2>&1; echo "push-resync exit=$?"; tail -2 /tmp/pr.log; bash opencode/tests/lifeos-guard-test.sh >/tmp/lg.log 2>&1; echo "guard exit=$?"; tail -2 /tmp/lg.log
+yaml ok
+git-isolation exit=0
+OK   workflow : push isolé depuis une copie nue, hooks/config neutralisés
+OK   isolation : hook pre-push et include.path locaux neutralisés
+OK   contrôle négatif : le hook bloque bien sans hooksPath=/dev/null
+push-resync exit=0
+OK   cas c : rescue/cursor/sandbox-029256b (029256b) poussée avec merge intact, push principal annulé
+PASS push-resync : 3/3 cas verts (a linéaire, b merge, c rescue)
+guard exit=0
+PASS lifeos-guard-test : 23 cas
+
+$ bash opencode/tests/push-resync-test.sh > /tmp/push-resync-out.txt 2>&1; echo "exit=$?"; cat /tmp/push-resync-out.txt
+exit=0
+== cas a : linéaire, remote inchangée
+  10:09AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  10:09AM INF 1 commits scanned.
+  10:09AM INF scanned ~8 bytes (8 bytes) in 157ms
+  10:09AM INF no leaks found
+  Push OK : sandbox-toy@cursor/sandbox (2376730)
+OK   cas a : push linéaire OK, tip = HEAD agent (2376730dcaf25fe09e554f20f03cb98bdf0c0e21)
+== cas b : merge agent, remote inchangée
+  10:09AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  10:09AM INF 1 commits scanned.
+  10:09AM INF scanned ~8 bytes (8 bytes) in 156ms
+  10:09AM INF no leaks found
+  Push OK : sandbox-toy@cursor/sandbox (bd28604)
+OK   cas b : merge conservé (2 parents) après resync/push
+== cas c : merge agent, remote avancée sur le même fichier
+  From file:///home/runner/work/_temp/oc-agent/push-resync.tNy7HB/c/remote
+     8566ec7..84ebfd4  cursor/sandbox -> origin/cursor/sandbox
+  10:09AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  10:09AM INF 1 commits scanned.
+  10:09AM INF scanned ~12 bytes (12 bytes) in 156ms
+  10:09AM INF no leaks found
+  ::error::sandbox-toy : rescue/cursor/sandbox-63e5051 (63e5051) poussée ; rebase en conflit, push principal annulé
+OK   cas c : rescue/cursor/sandbox-63e5051 (63e5051) poussée avec merge intact, push principal annulé
+PASS push-resync : 3/3 cas verts (a linéaire, b merge, c rescue)
+
+$ git add .github/workflows/_agent-run.yml && git status --porcelain && git commit --amend --no-edit --quiet && git log --oneline -2 && git show --stat HEAD | cat
+M  .github/workflows/_agent-run.yml
+3956212 fix(agent-run): rescue branch on rebase conflict + --rebase-merges
+6bbcba4 feat(fullrun): idle-watchdog + wip OFF carry + plan-map (Papa 15:25)
+commit 3956212205edcd561668046241be5a0079dcada1
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Sun Nov 29 09:54:47 2026 +0000
+
+    fix(agent-run): rescue branch on rebase conflict + --rebase-merges
+
+ .github/workflows/_agent-run.yml              |  60 ++---------
+ opencode/push-resync.sh                       | 138 ++++++++++++++++++++++++++
+ opencode/tests/critical-git-isolation-test.sh |   3 +-
+ opencode/tests/push-resync-test.sh            | 137 +++++++++++++++++++++++++
+ opencode/tests/run-all.sh                     |   1 +
+ 5 files changed, 287 insertions(+), 52 deletions(-)
+
