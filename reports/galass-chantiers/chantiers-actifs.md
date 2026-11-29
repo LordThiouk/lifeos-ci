@@ -1,15 +1,16 @@
-# Papa 08:25 Africa/Dakar — poll-3-tasks
+# Papa 08:30 Africa/Dakar — Artemis essai7 EN VOL
 
 ## En vol
-| Job | Run | live |
-|---|---|---|
-| Rider MS+lot | [46240818500](https://github.com/LordThiouk/lifeos-ci/actions/runs/46240818500) | merge local ; tip remote encore cc65dbc |
-| Emu lot_flow | [46242258236](https://github.com/LordThiouk/lifeos-ci/actions/runs/46242258236) | bash -n OK ; 36 tests PASS ; tip bc563a0 |
+| Job | Run |
+|---|---|
+| Artemis essai7 | [46242935419](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46242935419) @ `ea74885` |
+| Rider MS+lot | [46240818500](https://github.com/LordThiouk/lifeos-ci/actions/runs/46240818500) |
 
-## SUCCESS avec alerte
-| Job | Run | Note |
-|---|---|---|
-| Driver MS+lot | [46241284748](https://github.com/LordThiouk/lifeos-ci/actions/runs/46241284748) | 646 tests PASS mais merge `1a1c74e` **non poussé** (tip remote `161e49e`) |
+## SUCCESS
+| Job | Note |
+|---|---|
+| Emu lot_flow `46242258236` | tip `ea74885` — 6 corrections |
+| Driver `46241284748` | tests OK mais merge **non poussé** |
 
-## Attente
-Artemis essai7 après PASS+push emu. Timer poll-3-tasks 5min actif.
+## Règle
+1 Artemis · pas de relance · rapport L1–L6 à la fin
