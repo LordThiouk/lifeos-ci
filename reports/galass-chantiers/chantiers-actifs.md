@@ -1,8 +1,8 @@
-# Papa 16:18 Africa/Dakar — emu-diag en vol
+# Papa 16:21 Africa/Dakar — emu-diag en vol
 
 **Verdict :** **1** en vol — Artemis **emu-diag**. Pas de relance.
 
 ## En vol
 | Chantier | Run | État | Live |
 |---|---|---|---|
-| Artemis emu-diag | [46282514161](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46282514161) | **in_progress** | tip `ac3dbf5` · Build APK depuis 16:13 (~5 min) · 0 fail |
+| Artemis emu-diag | [46282514161](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46282514161) | **in_progress** | tip `ac3dbf5` · Build APK depuis 16:13 (~8 min) · 0 fail |
