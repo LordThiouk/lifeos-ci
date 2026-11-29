@@ -1,10 +1,10 @@
-# Papa 08:35 Africa/Dakar
+# Papa 08:40 Africa/Dakar
 
 ## En vol
 | Job | Run | live |
 |---|---|---|
-| Artemis essai7 | [46242935419](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46242935419) | Flutter unit tests @ ea74885 |
-| Rider MS+lot | [46240818500](https://github.com/LordThiouk/lifeos-ci/actions/runs/46240818500) | livelog 659KB · tip remote cc65dbc |
+| Artemis essai7 | [46242935419](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46242935419) | Build APK |
+| Rider MS+lot | [46240818500](https://github.com/LordThiouk/lifeos-ci/actions/runs/46240818500) | tests verts locaux · ahead 150 non poussé |
 
-## Done / alerte
-Emu SUCCESS ea74885 · Driver SUCCESS sans push merge
+## Alerte push
+Rider + Driver : merges locaux non sur remote
