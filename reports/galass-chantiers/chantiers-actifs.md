@@ -17,8 +17,8 @@ Goldens **A** (4 PNG après F4-28) · SOS PLAN **A+mod** · suite **a→b→c** 
 ## En vol
 | Job | Run | Live | Action |
 |---|---|---|---|
-| F4-28 | [46202802638](https://github.com/LordThiouk/lifeos-ci/actions/runs/46202802638) | livelog 179 kB figé ; planche SOS en cours | attendre |
-| CI #19 | [46199355822](https://github.com/LordThiouk/Galass_backend/actions/runs/46199355822) | **queued** — runner `galass-box` absent (29 PHPUnit en file) | attendre runner |
+| F4-28 | [46202802638](https://github.com/LordThiouk/lifeos-ci/actions/runs/46202802638) | livelog **179 kB** figé @ 00:00 ; step opencode ; planche SOS 0,175 % | attendre |
+| CI #19 | [46199355822](https://github.com/LordThiouk/Galass_backend/actions/runs/46199355822) | `queued` · pas de livelog · runner `galass-box` absent | attendre runner |
 
 ## Hors
 Artemis · merge · deploy · code SOS · mslot
