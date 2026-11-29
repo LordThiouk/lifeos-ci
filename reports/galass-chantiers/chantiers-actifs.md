@@ -1,4 +1,4 @@
-# Papa 04:51 Africa/Dakar — poll · emu PF2 → relance
+# Papa 04:52 Africa/Dakar — encore en vol
 
 ## Décisions qui t’attendent
 1. **GO essai 5 Artemis** — après Nix staging `intégration+#19` + OK Papa
@@ -17,8 +17,8 @@
 ## En vol
 | Job | Run | Tip | live |
 |---|---|---|---|
-| Serena F4-30 | [46226382006](https://github.com/LordThiouk/lifeos-ci/actions/runs/46226382006) | `83587a2` | livelog 44KB @ `6f8b2bd` — lit tip/ISA, Architect deepseek |
-| Forge emu virtualscene | [46226600080](https://github.com/LordThiouk/lifeos-ci/actions/runs/46226600080) | `581574c` | **relance** sans isa_path + deepseek (après PF2) |
+| Serena F4-30 | [46226382006](https://github.com/LordThiouk/lifeos-ci/actions/runs/46226382006) | `83587a2` | livelog **137KB** @ `c17dc0d` 04:51Z — explore LIFEOS/ISATool |
+| Forge emu virtualscene | [46226600080](https://github.com/LordThiouk/lifeos-ci/actions/runs/46226600080) | `581574c` | relance sans isa_path — job started 04:51Z, pas encore de livelog |
 
 ## Fails traités
 | Job | Run | Cause | Action |
