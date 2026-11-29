@@ -392,3 +392,354 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 fi
 
 → Read .github/workflows/_agent-run.yml [offset=1060, limit=220]
+
+$ command -v gitleaks || true; ls -l opencode/gitleaks 2>/dev/null || true; git --version; bash --version | head -1
+/usr/local/bin/gitleaks
+git version 2.56.1
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)
+
+$ sed -n '1,120p' opencode/tests/agent-run-wippush-test.sh; echo ---; sed -n '1,80p' opencode/tests/lib.sh; echo ---; sed -n '1,120p' opencode/tests/run-all.sh
+#!/usr/bin/env bash
+# Vérifie wippush + OOM + progress branchés dans _agent-run.yml (mini FullRun).
+#   opencode/tests/agent-run-wippush-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+
+python3 - "$wf" <<'PY' || exit 1
+import sys
+import yaml
+
+y = yaml.safe_load(open(sys.argv[1]))
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_live = idx("Journal en direct")
+i_wip = idx("Push périodique des wip")
+i_oom = idx("Protection mémoire")
+i_oc = idx("Exécuter opencode")
+assert i_live < i_wip < i_oom < i_oc, "wippush/OOM doivent être entre livelog et opencode"
+
+wip = steps[i_wip]
+assert wip.get("id") == "wip", "l'étape wippush doit exposer id=wip"
+assert wip.get("continue-on-error") is True, "l'échec wippush ne doit jamais arrêter le run"
+env = wip.get("env", {})
+assert "CI_TOKEN" in str(env.get("PUSH_TOKEN")), "wippush doit utiliser CI_TOKEN"
+
+run = wip.get("run", "")
+for needle in (
+    'setsid -f nice -n 0 "$T/wippush.sh" daemon',
+    "WIP_TOKEN_STDIN=1",
+    'WIP_REPO="$GITHUB_WORKSPACE/target"',
+    'TARGET_REPO="$TARGET_REPO"',
+    "WIP_AUTOSAVE_DENY=",
+    "IN_WIP_PUSH_MIN=15",
+    "STATE_DIR/bases",
+    "sudo -n env -i",
+):
+    assert needle in run, "démon wippush incomplet : %r absent" % needle
+
+oom = steps[i_oom].get("run", "")
+assert "oom_score_adj" in oom, "protection OOM absente"
+assert "/opt/fullrun-wip/pid" in oom, "OOM ne protège pas wippush"
+assert "/opt/fullrun-live/pid" in oom, "OOM ne protège pas livelog"
+
+oc = steps[i_oc].get("run", "")
+for needle in (
+    "/opt/fullrun-tools/progress.sh start",
+    "/opt/fullrun-tools/progress.sh loop",
+    "progress.sh once fin",
+    "OC_PROGRESS_INTERVAL=120",
+):
+    assert needle in oc, "progress.sh non branché pendant opencode : %r" % needle
+
+print("OK   wippush + OOM + progress branchés avant/pendant opencode")
+PY
+
+echo "PASS agent-run-wippush : démons wip/OOM/progress branchés dans _agent-run.yml"
+---
+# shellcheck shell=bash
+# Outils communs aux tests locaux (sourcé). gitleaks : binaire du PATH, sinon version épinglée
+# téléchargée et vérifiée (sha256), comme dans le workflow.
+ok() { printf 'OK   %s\n' "$*"; }
+ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+# Faux jetons générés à l'exécution : jamais de valeur fixe dans le dépôt. Les clés AWS
+# « EXAMPLE » de la doc sont sur la liste blanche de gitleaks : inutilisables ici.
+rand_alnum() { head -c 256 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+fake_ghp() { printf 'ghp_%s' "$(rand_alnum 36)"; }
+fake_glpat() { printf 'glpat-%s' "$(rand_alnum 20)"; }
+find_gitleaks() {
+  local v="${GITLEAKS_VERSION:-8.30.1}" sum="${GITLEAKS_SHA256:-[REDACTED:hex64]}" d="$1"
+  if command -v gitleaks >/dev/null 2>&1; then command -v gitleaks; return; fi
+  curl -sSfL -o "$d/gitleaks.tgz" \
+    "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz" || return 1
+  echo "${sum}  $d/gitleaks.tgz" | sha256sum -c --quiet >/dev/null || return 1
+  tar -xzf "$d/gitleaks.tgz" -C "$d" gitleaks && printf '%s\n' "$d/gitleaks"
+}
+---
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-wippush-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  split-diff-test.sh
+  subagent-fail-test.sh
+  watchdog-test.sh
+  upstream-fullrun/agent-idle-test.sh
+  upstream-fullrun/allowed-repos-cwd-test.sh
+  upstream-fullrun/chain-step-test.sh
+  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+  upstream-fullrun/done-check-test.sh
+  upstream-fullrun/extra-repos-test.sh
+  upstream-fullrun/ffmpeg-install-test.sh
+  upstream-fullrun/first-link-prompt-test.sh
+  upstream-fullrun/hmac-state-test.sh
+  upstream-fullrun/hook-profile-install-test.sh
+  upstream-fullrun/leaklog-test.sh
+  upstream-fullrun/livelog-test.sh
+  upstream-fullrun/merge-signed-carry-test.sh
+  upstream-fullrun/oc-deadline-test.sh
+  upstream-fullrun/preannot-test.sh
+  upstream-fullrun/preflight-test.sh
+  upstream-fullrun/prompt-contract-test.sh
+  upstream-fullrun/stall-resume-test.sh
+  upstream-fullrun/start-step-test.sh
+  upstream-fullrun/stop-after-step-test.sh
+  upstream-fullrun/stop-step-target-agent-test.sh
+  upstream-fullrun/turn-end-test.sh
+  upstream-fullrun/unit-contract-test.sh
+  upstream-fullrun/wippush-test.sh
+  upstream-fullrun/with-emulators-test.sh
+)
+
+failed=0
+ran=0
+for name in "${TESTS[@]}"; do
+  t="$here/$name"
+  if [ ! -f "$t" ]; then
+    echo "::error::test listé mais absent : $t"
+    failed=1
+    continue
+  fi
+  ran=$((ran + 1))
+  echo "==> $name"
+  if bash "$t"; then
+    echo "<== ok $name"
+  else
+    echo "::error::test échoué : $t"
+    failed=1
+  fi
+done
+
+# Complétude : tout fichier *-test.sh présent doit figurer dans TESTS.
+for t in "$here"/*-test.sh; do
+  [ -f "$t" ] || continue
+  base=$(basename "$t")
+  found=0
+  for name in "${TESTS[@]}"; do
+    [ "$name" = "$base" ] && { found=1; break; }
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "::error::test non listé dans run-all.sh : $base"
+    failed=1
+  fi
+done
+
+if [ "$ran" -eq 0 ]; then
+  echo "::error::aucun test trouvé dans $here"
+  exit 1
+fi
+if [ "$failed" -ne 0 ]; then
+  echo "ECHEC : au moins un test a échoué"
+  exit 1
+fi
+echo "PASS : $ran suite(s) de tests"
+
+← Write opencode/push-resync.sh
+Wrote file successfully.
+
+← Write opencode/tests/push-resync-test.sh
+Wrote file successfully.
+
+$ chmod +x opencode/push-resync.sh opencode/tests/push-resync-test.sh && bash opencode/tests/push-resync-test.sh
+== cas a : linéaire, remote inchangée
+opencode/tests/push-resync-test.sh: line 24: name: unbound variable
+
+$ nl -ba opencode/tests/push-resync-test.sh | sed -n '18,32p'
+18	git_id() {
+    19	  gt -C "$1" config user.name "Sandbox"
+    20	  gt -C "$1" config user.email "sandbox@example.invalid"
+    21	}
+    22	
+    23	new_sandbox() {
+    24	  local name="$1" root="$tmp/$name"
+    25	  mkdir -p "$root"
+    26	  gt init -q --bare "$root/remote.git"
+    27	  gt init -q "$root/seed"
+    28	  git_id "$root/seed"
+    29	  printf 'line1\nline2\nline3\n' > "$root/seed/app.txt"
+    30	  gt -C "$root/seed" add app.txt
+    31	  gt -C "$root/seed" commit -q -m base
+    32	  gt -C "$root/seed" branch -M cursor/sandbox
+
+← Edit opencode/tests/push-resync-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/push-resync-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/push-resync-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/push-resync-test.sh
+@@ -20,9 +20,10 @@
+   gt -C "$1" config user.email "sandbox@example.invalid"
+ }
+ 
+ new_sandbox() {
+-  local name="$1" root="$tmp/$name"
++  local name="$1"
++  local root="$tmp/$name"
+   mkdir -p "$root"
+   gt init -q --bare "$root/remote.git"
+   gt init -q "$root/seed"
+   git_id "$root/seed"
+
+
+$ bash opencode/tests/push-resync-test.sh
+== cas a : linéaire, remote inchangée
+  9:47AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  9:47AM INF 1 commits scanned.
+  9:47AM INF scanned ~8 bytes (8 bytes) in 158ms
+  9:47AM INF no leaks found
+  Push OK : sandbox-toy@cursor/sandbox (689ff54)
+OK   cas a : push linéaire OK, tip = HEAD agent (689ff54dd50698502466291de78b427220e6096c)
+== cas b : merge agent, remote inchangée
+  9:47AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  9:47AM INF 1 commits scanned.
+  9:47AM INF scanned ~8 bytes (8 bytes) in 155ms
+  9:47AM INF no leaks found
+  Push OK : sandbox-toy@cursor/sandbox (707eb43)
+OK   cas b : merge conservé (2 parents) après resync/push
+== cas c : merge agent, remote avancée sur le même fichier
+From file:///home/runner/work/_temp/oc-agent/push-resync.F81Ca1/c/remote
+   af94728..09c4587  cursor/sandbox -> origin/cursor/sandbox
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/push-resync.sh: line 75: sha7: unbound variable
+FAIL cas c : code 1, attendu 3 (rescue)
+
+$ nl -ba opencode/push-resync.sh | sed -n '60,100p'
+60	    git -C "$b" fetch -q --no-tags \
+    61	    "file://$(cd "$dir" && pwd)" "+refs/heads/$branch:refs/heads/$dest" >/dev/null
+    62	  [ "$(git -C "$b" rev-parse "refs/heads/$dest")" = "$h" ] \
+    63	    || die "$repo : copie locale incohérente"
+    64	  git -C "$b" symbolic-ref HEAD "refs/heads/$dest"
+    65	  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${HOME:-/tmp}" \
+    66	    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+    67	    GIT_CONFIG_COUNT=1 \
+    68	    GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+    69	    GIT_CONFIG_VALUE_0="${PUSH_HTTP_AUTH:-}" \
+    70	    git -C "$b" push --no-verify --porcelain "$remote" \
+    71	    "HEAD:refs/heads/$dest" >/dev/null
+    72	}
+    73	
+    74	rescue_push() {
+    75	  local h="$1" sha7="${1:0:7}" rescue="rescue/$branch-$sha7"
+    76	  gclean -C "$dir" merge-base --is-ancestor "$base" "$h" \
+    77	    || die "$repo : historique réécrit depuis le SHA de départ"
+    78	  bash "$guard" destination "$write" "LordThiouk/$repo" "$rescue" \
+    79	    || die "$repo : destination rescue refusée ($rescue)"
+    80	  "$gitleaks" detect --source "$dir" \
+    81	    --log-opts="$base..$h" --no-banner --redact >/dev/null \
+    82	    || die "$repo : gitleaks a détecté un secret dans $base..$h"
+    83	  publish "$h" "$rescue" "$rescue"
+    84	  printf '::error::%s : %s (%s) poussée ; rebase en conflit, push principal annulé\n' \
+    85	    "$repo" "$rescue" "$sha7" >&2
+    86	  exit 3
+    87	}
+    88	
+    89	normal_push() {
+    90	  local h="$1"
+    91	  gclean -C "$dir" merge-base --is-ancestor "$base" "$h" \
+    92	    || die "$repo : historique réécrit depuis le SHA de départ"
+    93	  bash "$guard" destination "$write" "LordThiouk/$repo" "$branch" \
+    94	    || die "$repo : destination refusée ($branch)"
+    95	  "$gitleaks" detect --source "$dir" \
+    96	    --log-opts="$base..$h" --no-banner --redact >/dev/null \
+    97	    || die "$repo : gitleaks a détecté un secret dans $base..$h"
+    98	  publish "$h" "$branch" "$branch"
+    99	  echo "Push OK : $repo@$branch (${h:0:7})"
+   100	}
+
+← Edit opencode/push-resync.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/push-resync.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/push-resync.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/push-resync.sh
+@@ -71,9 +71,11 @@
+     "HEAD:refs/heads/$dest" >/dev/null
+ }
+ 
+ rescue_push() {
+-  local h="$1" sha7="${1:0:7}" rescue="rescue/$branch-$sha7"
++  local h="$1"
++  local sha7="${h:0:7}"
++  local rescue="rescue/$branch-$sha7"
+   gclean -C "$dir" merge-base --is-ancestor "$base" "$h" \
+     || die "$repo : historique réécrit depuis le SHA de départ"
+   bash "$guard" destination "$write" "LordThiouk/$repo" "$rescue" \
+     || die "$repo : destination rescue refusée ($rescue)"
+
+
+$ bash opencode/tests/push-resync-test.sh
+== cas a : linéaire, remote inchangée
+  9:47AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  9:47AM INF 1 commits scanned.
+  9:47AM INF scanned ~8 bytes (8 bytes) in 155ms
+  9:47AM INF no leaks found
+  Push OK : sandbox-toy@cursor/sandbox (5df5b12)
+OK   cas a : push linéaire OK, tip = HEAD agent (5df5b12f5c81b9c5b33d4eb8bf397dbf0603f7fa)
+== cas b : merge agent, remote inchangée
+  9:47AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  9:47AM INF 1 commits scanned.
+  9:47AM INF scanned ~8 bytes (8 bytes) in 158ms
+  9:47AM INF no leaks found
+  Push OK : sandbox-toy@cursor/sandbox (c106bde)
+OK   cas b : merge conservé (2 parents) après resync/push
+== cas c : merge agent, remote avancée sur le même fichier
+  From file:///home/runner/work/_temp/oc-agent/push-resync.kkma5o/c/remote
+     d96b025..abfb764  cursor/sandbox -> origin/cursor/sandbox
+  9:47AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  9:47AM INF 1 commits scanned.
+  9:47AM INF scanned ~12 bytes (12 bytes) in 156ms
+  9:47AM INF no leaks found
+  ::error::sandbox-toy : rescue/cursor/sandbox-ac83ab9 (ac83ab9) poussée ; rebase en conflit, push principal annulé
+OK   cas c : rescue/cursor/sandbox-ac83ab9 (ac83ab9) poussée avec merge intact, push principal annulé
+PASS push-resync : 3/3 cas verts (a linéaire, b merge, c rescue)
+
