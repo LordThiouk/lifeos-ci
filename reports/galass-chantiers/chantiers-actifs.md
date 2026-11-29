@@ -1,11 +1,11 @@
-# Papa 10:12 Africa/Dakar
+# Papa 10:15 Africa/Dakar
 
-**Verdict :** 3 cas verts — local amend `3956212` — **SHA adopté : non** (tip origin `6bbcba4`) ; Rider tip `cc65dbc`.
+**Verdict :** 3 cas verts — local `3956212` — **SHA adopté : non** (tip origin `6bbcba4`, opencode idle post-amend) ; Rider tip `cc65dbc`.
 
 ## En vol (2)
 | Job | Run | Live |
 |---|---|---|
-| rescue-push | [46248882878](https://github.com/LordThiouk/lifeos-ci/actions/runs/46248882878) | 141k · amend `3956212` · 3/3 re-PASS · await push |
+| rescue-push | [46248882878](https://github.com/LordThiouk/lifeos-ci/actions/runs/46248882878) | 141k stagnant post-amend · await exit/push |
 | Rider | [46245554981](https://github.com/LordThiouk/lifeos-ci/actions/runs/46245554981) | tip `cc65dbc` · non cancel |
 
 ## Tips
