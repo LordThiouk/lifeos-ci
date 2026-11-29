@@ -12,7 +12,7 @@ F4-28 CLOSED · 4 goldens CLOSED · F4-30 HOLD · pas Artemis/deploy
 ## En vol
 | Job | Run | Live | Action |
 |---|---|---|---|
-| Carte Serena plan | (dispatch) | pin GPS live + removeListener | 1 job |
+| Carte Serena plan | [46210617756](https://github.com/LordThiouk/lifeos-ci/actions/runs/46210617756) | pin GPS live + removeListener · F4-30 HOLD | attendre |
 
 ## Fin
 | Job | Verdict |
