@@ -1,21 +1,21 @@
-# Papa 12:03 Africa/Dakar — poll-chantiers-all
+# Papa 12:03 Africa/Dakar
 
-**Verdict :** Artemis **essai 8** en **E2E lot** (~69 min). Pas de relance.
-
-## En vol
-| Chantier | Run | État | Live | Action |
-|---|---|---|---|---|
-| Artemis essai8 b/lot | [46254584743](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46254584743) | `in_progress` @ `277060b` | step **E2E lot** @ 12:03 ; livelog **absent** | attendre · **ne pas relancer** |
-| lifeos-ci CI (reports) | [46259771912](https://github.com/LordThiouk/lifeos-ci/actions/runs/46259771912) | `in_progress` | docs | ignorer |
+**Verdict :** Artemis **essai 8 FAIL** — harnais `277060b` OK (apk unzip PASS, L5 HTTP 200, evidence 25 Mo) ; émulateur gelé à L1 caméra (cause **non prouvée**). Pas de relance.
 
 ## Clos
-| Run | Conclusion |
-|---|---|
-| 46258555072 (CI reports) | `cancelled` |
+| Chantier | Run | Conclusion |
+|---|---|---|
+| Artemis essai8 b/lot | [46254584743](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46254584743) | **FAIL** — rapport `20261129-1203-essai8-verdict.md` |
 
-## Queue backend PHPUnit
-4 runs `queued` (runner).
+## Faits clés
+- apk-base-url rider/driver **PASS** ; L5 pending/approve **HTTP 200** (plus de 404)
+- Evidence **25.7 Mo** (vs 569 o essai7) ; OUT=`e2e-out-b-lot`
+- Gel @ **11:19:28Z** L1 ; MemAvailable ~15 Go ; pas de SIGSEGV/OOM dans logs
+- Timer `poll-essai8-artemis` **désinscrit**
+
+## Attente Papa
+- GO suite (variante / camera-diag / essai 9) — un seul à la fois
+- OK suppression artefacts essais 5–7 (ids rapport 10:50)
 
 ## Tips
-- Rider `078bd92` · Driver `3f24e4e` · rescue `12bc454` · Rider/Driver **0** vol
-- Attente Papa : OK suppression artefacts 5–7
+- Rider `078bd92` · Driver `3f24e4e` · rescue `12bc454`
