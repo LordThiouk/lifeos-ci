@@ -1,20 +1,15 @@
-# Papa 07:13 Africa/Dakar — Artemis essai 5 EN VOL
-
-## Verdict
-Artemis lot [46236969860](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46236969860) **in_progress** tip `0d3c0cb`. Privé gelé (billing).
-
-## Décisions Papa
-1. « billing corrigé » → smoke `9a6f2e78` **seulement si Artemis terminé**
-2. Jamais staging depuis `main`
-3. APK téléphone : workflow Artemis **n’upload pas** les APK — besoin autre source
+# Papa 07:30 Africa/Dakar — Artemis Build APK
 
 ## En vol
-| Job | Run | Tip |
+| Job | Run | live |
 |---|---|---|
-| Artemis essai 5 lot lane=b | [46236969860](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46236969860) | emu `0d3c0cb` · rider `cc65dbc` · driver `42a298f` |
+| Artemis essai5 lot | [46236969860](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46236969860) | Build APK · pas de livelog |
 
-## Figé / CLOSED
-F4-30 CLOSED `303f027` · finish 46231331487 terminé FAIL timeout (WIP puis close) · smoke attente billing
+## Figé
+Smoke (billing) · merge/main/SOS
+
+## CLOSED
+F4-30 `303f027`
 
 ## Rapport
-`reports/galass-chantiers/20261129-0713-artemis-essai5-GO.md`
+`reports/galass-chantiers/20261129-0730-poll-all.md`
