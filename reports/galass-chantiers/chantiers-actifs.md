@@ -19,7 +19,7 @@
 ## Essai 8 (détail)
 - Ref : `claude/harness-fixes-20261129` @ `277060b`
 - Inputs : lane=**b** · lot · rider=`feat/lot-w2-rider` · driver=`feat/lot-w2-driver`
-- Poll dédié : `poll-essai8-artemis` 180s · dernier check **11:09** Dakar · step **Tests harnais** @ 11:09 **pas fait**
+- Poll dédié : `poll-essai8-artemis` 180s · dernier check **11:09** Dakar · step **Tests harnais** · `in_progress`
 - Pas de GO essai supplémentaire
 
 ## Tips
