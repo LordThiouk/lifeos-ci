@@ -11,7 +11,7 @@ F4-28 CLOSED · 4 goldens A en cours · F4-30 HOLD · pas Artemis/deploy
 ## En vol
 | Job | Run | Live | Action |
 |---|---|---|---|
-| 4 goldens frise | (dispatch) | Flutter 3.44.8 · 4 PNG only · SOS frozen | attendre |
+| 4 goldens frise | [46210047576](https://github.com/LordThiouk/lifeos-ci/actions/runs/46210047576) | Flutter 3.44.8 · 4 PNG only · SOS frozen | attendre |
 
 ## Fin
 | Job | Verdict |
