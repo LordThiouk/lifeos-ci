@@ -1,10 +1,11 @@
-# Papa 08:55 Africa/Dakar
+# Papa 08:58 Africa/Dakar
 
-## En vol
-| Job | Run | live |
-|---|---|---|
-| Artemis essai7 | [46242935419](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46242935419) | **E2E lot** |
-| Rider MS+lot | [46240818500](https://github.com/LordThiouk/lifeos-ci/actions/runs/46240818500) | merge local e51ae986 · tip remote cc65dbc |
+## En vol (3/3)
+| Job | Run |
+|---|---|
+| Artemis essai7 | [46242935419](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46242935419) |
+| Rider MS+lot | [46240818500](https://github.com/LordThiouk/lifeos-ci/actions/runs/46240818500) |
+| Driver merge **repush** | [46245098696](https://github.com/LordThiouk/lifeos-ci/actions/runs/46245098696) |
 
-## Alerte
-Rider+Driver : push manquant
+## Diagnostic
+Merge Driver perdu au `rebase` workflow (Push OK 161e49e). Prompt anti-drop. APK unzip : prompt prêt, dispatch après essai7.
