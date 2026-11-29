@@ -1,4 +1,4 @@
-# Artemis essai 5 LOT — PREP UNIQUEMENT (Papa 06:00)
+# Artemis essai 5 LOT — PREP UNIQUEMENT (Papa 06:00 / 06:13)
 
 **NE PAS DISPATCHER** tant que :
 1. Nix a redéployé staging sur `staging/ms-lot-plus-19-20261129`
@@ -16,35 +16,36 @@
 | `model` | `opencode/deepseek-v4.1-flash-free` |
 | `harness_only` | `false` |
 | repo | `LordThiouk/galass-emu-actions-pub` |
-| ref workflow | `cursor/e2e-lot-l5-admin-wire-e410` (tip `0d3c0cb` : `swangle_indirect` + `boot-diag-pre.sh` + `-camera-back virtualscene`) |
 
-## Scénario à couvrir
+## Scénario harnais
+- Lot L1→L6 (P0_LOT caméra/KYC)
+- **Géofence** staging : ≤500 m OK ; >500 m → `stop_too_far` ; ping Driver >15 min → `driver_location_unknown` (seuils inchangés)
 
-### A) Lot L1→L6 (existant P0_LOT)
-Caméra / KYC / parcours lot standard du harnais.
+## APK exact à installer (téléphone Papa, pas main)
 
-### B) Géofence arrêts (ajout Papa 06:00) — staging
-Seuil **500 m** et ping **15 min** (ne pas changer) :
-1. Driver envoie un ping position via l’app (dernier ping = source de vérité).
-2. Arrêt à **≤ 500 m** du ping → confirmation OK (pas `stop_too_far`).
-3. Arrêt à **> 500 m** → `stop_too_far` (refus / message attendu).
-4. Ping Driver **> 15 min** → `driver_location_unknown` (pas de confirmation arrêt).
-5. Consigne : preuves = log API + captures UI Rider/Driver + horodatage ping.
-
-## ISC attendus fermables par essai 5 (lot)
-
-| ISC | Fermable ? | Note |
+| App | Tip git | Télécharger depuis |
 |---|---|---|
-| **ISC-21** | oui (preuve capture caméra) | unit déjà ; Artemis = capture appareil |
-| **ISC-21.1** | oui | docs véhicule caméra |
-| **ISC-21.2** | oui | permis caméra |
-| **ISC-21.3** | oui (partiel) | anti permission — logcat sans FATAL |
-| **ISC-21.4** | **en partie** | format/taille ; PHPUnit upload reste backend/Nix |
-| **ISC-85** | oui (capture Rider) | unit `[x]` ; preuve appareil ouverte |
-| **ISC-22** | **seulement si L5 tourne vraiment** | repro écran inscription |
-| **ISC-22.1** | **seulement après 22 + correctif** | pas fermable au seul essai 5 |
-| ISC-50 / 80–84 | **non** (téléphone Papa / checklists séparées) | hors essai 5 caméra |
-| Bridge-1/2/4 | **non** | admin/backend Nix |
+| Rider | `feat/lot-w2-rider` **`cc65dbc`** | Artifacts du run Artemis essai 5 → `apk/rider/app-debug.apk` (onglet Artifacts GH `galass-emu-actions-pub`, après step Build APK) |
+| Driver | `feat/lot-w2-driver` **`42a298f`** | Idem → `apk/driver/app-debug.apk` |
 
-## Anti
-Merge · main · deploy · SOS · cancel run WIP · lancer sans GO Papa + Nix staging.
+Interdit : APK `main` / store / tip MS. Si le build Artemis n’a pas encore produit l’artifact : attendre la fin du step Build APK du **même** run (ne pas installer un autre SHA).
+
+## Pendant l’essai — checklist téléphone Papa (ordre court)
+
+Faire **en parallèle** de l’émulateur Artemis, sur les APK tip ci-dessus :
+
+1. **ISC-50** — login + OTP Rider puis Driver → 4 captures.  
+2. **ISC-22** — repro écran inscription/KYC qui ne rafraîchit pas → capture avant + log (app+écran).  
+3. **ISC-80** — Driver hors ligne → reboot → install -r → toujours hors ligne.  
+4. **ISC-81** — offre : compte à rebours t0 vs `offer_timeout` → capture + logcat.  
+5. **ISC-82** (+82.1) — 1 dispatch → 1 seule surface acceptation.  
+6. **ISC-83** — Rider carte 20 A/R → logcat sans FATAL.  
+7. **ISC-83.2** — `noDriver` → écran FR.  
+8. **ISC-84** — cash → UI paiement ≤ 5 s sans rouvrir.  
+9. **F10 / Bridge-B7** (si staging MS dispo dans la fenêtre) — course multi-arrêts ; captures carte+sheet ; dumpsys si push 61.x.
+
+Preuve à rapporter : captures + tip APK + horodatage Africa/Dakar.
+
+## ISC Artemis ferme / ne ferme pas
+Ferme : 21…21.3, 85 capture, 21.4 partiel ; 22/22.1 ssi L5 réel.  
+Ne ferme pas : 50, 80–84 (téléphone), Bridge-1/2/4, merges.
