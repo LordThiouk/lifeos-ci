@@ -743,3 +743,264 @@ OK   cas b : merge conservé (2 parents) après resync/push
 OK   cas c : rescue/cursor/sandbox-ac83ab9 (ac83ab9) poussée avec merge intact, push principal annulé
 PASS push-resync : 3/3 cas verts (a linéaire, b merge, c rescue)
 
+$ grep -n "TOOLS_DIR\|opencode/tests\|rsync\|cp -a\|cp -r" .github/workflows/_agent-run.yml | head -60
+94:  TOOLS_DIR: /opt/lifeos-ci-tools
+143:          T="$TOOLS_DIR"
+151:          sudo cp -a ci/opencode "$T/opencode"
+152:          sudo cp -a ci/targets "$T/targets"
+225:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+229:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+234:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+237:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+239:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+319:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+434:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+479:          cp -a lifeos/LIFEOS "$agent_home/.claude/LIFEOS"
+480:          cp -a lifeos/hooks "$agent_home/.claude/hooks"
+487:            cp -a lifeos/agents/*.md "$agent_home/.claude/agents/"
+493:              [ -e "$dest" ] || cp -a "$f" "$dest"
+499:          cp -a lifeos/opencode/nix-lifeos.prompt.md \
+519:            bash "$TOOLS_DIR/opencode/install-hook-profile.sh" "$GITHUB_WORKSPACE/lifeos" "$oc_cfg" \
+566:            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+567:              "$TOOLS_DIR/opencode/config/opencode.json" \
+783:            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+792:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+952:                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+959:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1067:      # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
+1163:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
+1165:            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+1247:              bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+1297:          if [ -x "$TOOLS_DIR/opencode/notify.sh" ]; then
+1298:            bash "$TOOLS_DIR/opencode/notify.sh"
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1129,63 +1129,22 @@
+     | awk 'NR==1{print $1}'
+ }
+ 
+ push_branch() {
+-  local r="$1" dir="$2" base="$3" branch="$4" refspec="${5:-HEAD:refs/heads/$4}"
+-  local h b
++  local r="$1" dir="$2" base="$3" branch="$4"
+   [ -d "$dir/.git" ] || fail "$r : dépôt absent"
+   [ "$(gclean -C "$dir" rev-parse --abbrev-ref HEAD)" = "$branch" ] \
+     || fail "$r : branche $branch modifiée par l'agent"
+   wip_commit "$r" "$dir" "$branch"
+-  h=$(gclean -C "$dir" rev-parse HEAD)
+-  # Resynchronisation juste avant le push : si la branche distante existe,
+-  # on rebase les commits de l'agent dessus pour rester en fast-forward.
+-  if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-       GIT_CONFIG_COUNT=1 \
+-       GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+-       GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+-       git -C "$dir" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+-    env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-      GIT_CONFIG_COUNT=1 \
+-      GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+-      GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+-      git -C "$dir" fetch --no-tags origin "$branch" >/dev/null \
+-      || fail "$r : fetch origin $branch impossible"
+-    if ! gclean -C "$dir" rebase "origin/$branch" >/dev/null; then
+-      gclean -C "$dir" rebase --abort >/dev/null 2>&1 || true
+-      fail "$r : rebase sur origin/$branch impossible (conflit), push annulé"
+-    fi
+-    h=$(gclean -C "$dir" rev-parse HEAD)
+-  fi
+-  gclean -C "$dir" merge-base --is-ancestor "$base" "$h" \
+-    || fail "$r : historique réécrit depuis le SHA de départ"
+-  bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
+-    "$LIFEOS_WRITE" "LordThiouk/$r" "$branch"
+-  "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+-    --log-opts="$base..$h" --no-banner --redact >/dev/null
+-  b="$work/$(printf '%s' "$r" | tr -c 'A-Za-z0-9._-' '_').git"
+-  git init -q --bare "$b"
+   env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-    GIT_CONFIG_COUNT=1 \
+-    GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+-    git -C "$b" fetch -q --no-tags \
+-    "file://$(cd "$dir" && pwd)" "+refs/heads/$branch:refs/heads/$branch" >/dev/null
+-  [ "$(git -C "$b" rev-parse "refs/heads/$branch")" = "$h" ] \
+-    || fail "$r : copie locale incohérente"
+-  git -C "$b" symbolic-ref HEAD "refs/heads/$branch"
+-  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-    GIT_CONFIG_COUNT=2 \
+-    GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+-    GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
+-    GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+-    git -C "$b" push --no-verify --porcelain \
+-    "https://github.com/LordThiouk/$r.git" \
+-    "$refspec" >/dev/null
+-  echo "Push OK : $r@$branch (${h:0:7})"
++    PUSH_HTTP_AUTH="AUTHORIZATION: basic $auth" \
++    bash "$TOOLS_DIR/opencode/push-resync.sh" \
++    --dir "$dir" --branch "$branch" --base "$base" \
++    --remote "https://github.com/LordThiouk/$r.git" \
++    --repo "$r" --guard "$TOOLS_DIR/opencode/lifeos-guard.sh" \
++    --gitleaks "$TOOLS_DIR/opencode/gitleaks" \
++    --work "$work" --write "$LIFEOS_WRITE"
+ }
+ 
+ pr_for() {
+   local r="$1" branch="$2" existing base_branch
+
+
+← Edit opencode/tests/run-all.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+@@ -22,8 +22,9 @@
+ lifeos-guard-test.sh
+ memcap-livelog-test.sh
+ memcap-test.sh
+ notify-test.sh
++push-resync-test.sh
+ quota-test.sh
+ redact-test.sh
+ split-diff-test.sh
+ subagent-fail-test.sh
+
+
+$ git diff --stat && git diff -- .github/workflows/_agent-run.yml opencode/tests/run-all.sh | sed -n '1,200p'
+.github/workflows/_agent-run.yml | 57 ++++++----------------------------------
+ opencode/tests/run-all.sh        |  1 +
+ 2 files changed, 9 insertions(+), 49 deletions(-)
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index dfb9864..bd2bb03 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -1130,61 +1130,20 @@ jobs:
+           }
+ 
+           push_branch() {
+-            local r="$1" dir="$2" base="$3" branch="$4" refspec="${5:-HEAD:refs/heads/$4}"
+-            local h b
++            local r="$1" dir="$2" base="$3" branch="$4"
+             [ -d "$dir/.git" ] || fail "$r : dépôt absent"
+             [ "$(gclean -C "$dir" rev-parse --abbrev-ref HEAD)" = "$branch" ] \
+               || fail "$r : branche $branch modifiée par l'agent"
+             wip_commit "$r" "$dir" "$branch"
+-            h=$(gclean -C "$dir" rev-parse HEAD)
+-            # Resynchronisation juste avant le push : si la branche distante existe,
+-            # on rebase les commits de l'agent dessus pour rester en fast-forward.
+-            if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-                 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-                 GIT_CONFIG_COUNT=1 \
+-                 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+-                 GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+-                 git -C "$dir" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+-              env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-                GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-                GIT_CONFIG_COUNT=1 \
+-                GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+-                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+-                git -C "$dir" fetch --no-tags origin "$branch" >/dev/null \
+-                || fail "$r : fetch origin $branch impossible"
+-              if ! gclean -C "$dir" rebase "origin/$branch" >/dev/null; then
+-                gclean -C "$dir" rebase --abort >/dev/null 2>&1 || true
+-                fail "$r : rebase sur origin/$branch impossible (conflit), push annulé"
+-              fi
+-              h=$(gclean -C "$dir" rev-parse HEAD)
+-            fi
+-            gclean -C "$dir" merge-base --is-ancestor "$base" "$h" \
+-              || fail "$r : historique réécrit depuis le SHA de départ"
+-            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
+-              "$LIFEOS_WRITE" "LordThiouk/$r" "$branch"
+-            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+-              --log-opts="$base..$h" --no-banner --redact >/dev/null
+-            b="$work/$(printf '%s' "$r" | tr -c 'A-Za-z0-9._-' '_').git"
+-            git init -q --bare "$b"
+-            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-              GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-              GIT_CONFIG_COUNT=1 \
+-              GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+-              git -C "$b" fetch -q --no-tags \
+-              "file://$(cd "$dir" && pwd)" "+refs/heads/$branch:refs/heads/$branch" >/dev/null
+-            [ "$(git -C "$b" rev-parse "refs/heads/$branch")" = "$h" ] \
+-              || fail "$r : copie locale incohérente"
+-            git -C "$b" symbolic-ref HEAD "refs/heads/$branch"
+             env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+               GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-              GIT_CONFIG_COUNT=2 \
+-              GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+-              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
+-              GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+-              git -C "$b" push --no-verify --porcelain \
+-              "https://github.com/LordThiouk/$r.git" \
+-              "$refspec" >/dev/null
+-            echo "Push OK : $r@$branch (${h:0:7})"
++              PUSH_HTTP_AUTH="AUTHORIZATION: basic $auth" \
++              bash "$TOOLS_DIR/opencode/push-resync.sh" \
++              --dir "$dir" --branch "$branch" --base "$base" \
++              --remote "https://github.com/LordThiouk/$r.git" \
++              --repo "$r" --guard "$TOOLS_DIR/opencode/lifeos-guard.sh" \
++              --gitleaks "$TOOLS_DIR/opencode/gitleaks" \
++              --work "$work" --write "$LIFEOS_WRITE"
+           }
+ 
+           pr_for() {
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index 8044bd3..f744789 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -23,6 +23,7 @@ TESTS=(
+   memcap-livelog-test.sh
+   memcap-test.sh
+   notify-test.sh
++  push-resync-test.sh
+   quota-test.sh
+   redact-test.sh
+   split-diff-test.sh
+
+$ python3 - <<'PY'
+import yaml
+y=yaml.safe_load(open('.github/workflows/_agent-run.yml'))
+print('yaml ok', len(y['jobs']['run']['steps']))
+PY
+bash opencode/tests/push-resync-test.sh
+yaml ok 23
+== cas a : linéaire, remote inchangée
+  9:47AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  9:47AM INF 1 commits scanned.
+  9:47AM INF scanned ~8 bytes (8 bytes) in 156ms
+  9:47AM INF no leaks found
+  Push OK : sandbox-toy@cursor/sandbox (557ece6)
+OK   cas a : push linéaire OK, tip = HEAD agent (557ece65c603177fa4f65c192c33365f492d3a76)
+== cas b : merge agent, remote inchangée
+  9:47AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  9:47AM INF 1 commits scanned.
+  9:47AM INF scanned ~8 bytes (8 bytes) in 170ms
+  9:47AM INF no leaks found
+  Push OK : sandbox-toy@cursor/sandbox (9051a00)
+OK   cas b : merge conservé (2 parents) après resync/push
+== cas c : merge agent, remote avancée sur le même fichier
+  From file:///home/runner/work/_temp/oc-agent/push-resync.KguWMw/c/remote
+     f2b77e9..6f8fab1  cursor/sandbox -> origin/cursor/sandbox
+  9:47AM INF Unknown SCM platform. Use --platform to include links in findings. host=
+  9:47AM INF 1 commits scanned.
+  9:47AM INF scanned ~12 bytes (12 bytes) in 157ms
+  9:47AM INF no leaks found
+  ::error::sandbox-toy : rescue/cursor/sandbox-1c2fd6c (1c2fd6c) poussée ; rebase en conflit, push principal annulé
+OK   cas c : rescue/cursor/sandbox-1c2fd6c (1c2fd6c) poussée avec merge intact, push principal annulé
+PASS push-resync : 3/3 cas verts (a linéaire, b merge, c rescue)
+
+$ bash -n opencode/push-resync.sh && bash -n opencode/tests/push-resync-test.sh && git status --short
+M .github/workflows/_agent-run.yml
+ M opencode/tests/run-all.sh
+?? opencode/push-resync.sh
+?? opencode/tests/push-resync-test.sh
+
+$ bash opencode/tests/agent-run-wippush-test.sh && bash opencode/tests/lifeos-guard-test.sh
+OK   wippush + OOM + progress branchés avant/pendant opencode
+PASS agent-run-wippush : démons wip/OOM/progress branchés dans _agent-run.yml
+PASS lifeos-guard-test : 23 cas
+
