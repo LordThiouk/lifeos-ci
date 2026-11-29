@@ -1,12 +1,12 @@
-# Papa 09:54 Africa/Dakar
+# Papa 09:57 Africa/Dakar
 
-**Verdict :** 3 cas verts + yml câblé — **SHA adopté : non** (fichiers locaux M/??, tip encore `6bbcba4`) ; Rider tip `cc65dbc`.
+**Verdict :** 3 cas verts — commit local `66c3093` prêt — **SHA adopté : non** (pas encore sur origin ; await push workflow) ; Rider tip `cc65dbc`.
 
 ## En vol (2)
 | Job | Run | Live |
 |---|---|---|
-| rescue-push | [46248882878](https://github.com/LordThiouk/lifeos-ci/actions/runs/46248882878) | 3/3 PASS · `_agent-run.yml` → `push-resync.sh` · pré-commit |
+| rescue-push | [46248882878](https://github.com/LordThiouk/lifeos-ci/actions/runs/46248882878) | local `66c3093` ahead+1 · tip origin `6bbcba4` · task_done_ok |
 | Rider | [46245554981](https://github.com/LordThiouk/lifeos-ci/actions/runs/46245554981) | tip `cc65dbc` · non cancel |
 
-## Tips
-- Driver **`3f24e4e`** ✓ · Rider `cc65dbc` · rescue `6bbcba4`
+## Commit local (pre-push)
+`fix(agent-run): rescue branch on rebase conflict + --rebase-merges` — 5 files (+286/−50) : `push-resync.sh`, test, `_agent-run.yml`
