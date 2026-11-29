@@ -1,14 +1,15 @@
-# Papa 08:22 Africa/Dakar — Task lot_flow essai7 + 2 intégrations
+# Papa 08:25 Africa/Dakar — poll-3-tasks
 
-## En vol (3/3)
-| Job | Run |
-|---|---|
-| Task emu lot_flow | [46242258236](https://github.com/LordThiouk/lifeos-ci/actions/runs/46242258236) |
-| Task Rider MS+lot | [46240818500](https://github.com/LordThiouk/lifeos-ci/actions/runs/46240818500) |
-| Task Driver MS+lot | [46241284748](https://github.com/LordThiouk/lifeos-ci/actions/runs/46241284748) |
+## En vol
+| Job | Run | live |
+|---|---|---|
+| Rider MS+lot | [46240818500](https://github.com/LordThiouk/lifeos-ci/actions/runs/46240818500) | merge local ; tip remote encore cc65dbc |
+| Emu lot_flow | [46242258236](https://github.com/LordThiouk/lifeos-ci/actions/runs/46242258236) | bash -n OK ; 36 tests PASS ; tip bc563a0 |
+
+## SUCCESS avec alerte
+| Job | Run | Note |
+|---|---|---|
+| Driver MS+lot | [46241284748](https://github.com/LordThiouk/lifeos-ci/actions/runs/46241284748) | 646 tests PASS mais merge `1a1c74e` **non poussé** (tip remote `161e49e`) |
 
 ## Attente
-Artemis essai7 : après PASS Task emu (+ secrets OK déjà). 1 run, no retry.
-
-## STOP / figé
-Essai6 STOP · smoke billing · freeze merge/prod/SOS
+Artemis essai7 après PASS+push emu. Timer poll-3-tasks 5min actif.
