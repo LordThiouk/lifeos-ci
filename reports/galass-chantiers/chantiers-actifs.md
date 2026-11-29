@@ -1,4 +1,4 @@
-# Papa 02:05 Africa/Dakar — poll
+# Papa 02:18 Africa/Dakar
 
 ## Décisions qui t’attendent
 1. **Planche SOS** — **A)** OK · **B)** corriger · **C)** autre
@@ -7,19 +7,20 @@
 4. **PR #19** — merge **interdit** sans OK
 
 ## Figé
-F4-28 · 4 goldens · Serena carte · F4-30 HOLD
+F4-28 · 4 goldens · Serena · F4-30 HOLD
 
 ## En vol
 | Job | Run | Live | Action |
 |---|---|---|---|
-| Forge carte GPS | [46211556549](https://github.com/LordThiouk/lifeos-ci/actions/runs/46211556549) | ~34 min · **gel** après `decision-gps.md` (~15 min sans tool) · ISC cochés local · code local `af4f9b2` **non poussé** · tip remote `9f7484f` | attendre plafond ; finish prêt si coupure |
+| Forge carte **close-out** | (dispatché) | tip `973d895` · code `af4f9b2` · ISC [x] · OC timeout 45 min | attendre SUCCESS |
 
 ## Fin
 | Job | Verdict |
 |---|---|
-| Serena carte | **SUCCESS** tip `9f7484f` |
-| 4 goldens | **SUCCESS** tip `0c7a0cf` |
-| F4-28 close-out | **SUCCESS** tip `1123caf` |
+| Forge carte [46211556549](https://github.com/LordThiouk/lifeos-ci/actions/runs/46211556549) | **timeout** mais substance **DONE** tip `973d895` |
+| Serena carte | **SUCCESS** `9f7484f` |
+| 4 goldens | **SUCCESS** `0c7a0cf` |
+| F4-28 close-out | **SUCCESS** `1123caf` |
 | PHPUnit #19 | **SUCCESS** 274 |
 
 ## Hors
