@@ -1,7 +1,7 @@
 # FullRun Build — Rider lot bugs → tests (Papa 30/11)
 
 Dépôt `Galass_Rider`, branche **`fix/lot-bugs-tests-20261130`** (déjà poussée depuis `integration/rider-ms-lot-20261129`).
-ISA (lecture seule) : `MEMORY/WORK/2026-11-15-galass-rider-multistop-e2e/ISA.md`.
+ISA (lecture seule) : `MEMORY/WORK/2026-11-22-galass-rider-lot-client/ISA.md`.
 Liste bugs SSoT : `Galass_backend/docs/BUGS.md` (extra_repos).
 
 Flutter **3.44.8**. Pas de `flutter build` / `flutter run` / `./gradlew`. Pas `.fullrun` dans les commits.
@@ -25,7 +25,7 @@ Ne plus reproduire à la main sur téléphone. Pour chaque bug : un test automat
 1. Pour chaque ISC : écrire/étendre le test → `flutter test <fichier>` → noter ROUGE/VERT (sortie brute). Si ROUGE : fix minimal → rejouer → VERT.
 2. `flutter analyze` puis `flutter test` **suite complète** : rien d'autre ne doit casser.
 3. Mettre à jour les lignes R-14 / R-5 / R-13 dans `docs/BUGS.md` du dépôt cible **ou** (si absent) créer `docs/BUGS.md` avec ces lignes + statut CORRIGÉ/OBSOLÈTE + nom du test + SHA. Si `Galass_backend/docs/BUGS.md` est accessible en écriture via extra, y reporter les mêmes statuts.
-4. Preuves : `MEMORY/WORK/2026-11-15-galass-rider-multistop-e2e/_ephemeral/EV-lotbugs-20261130/` — un fichier par ISC (commande, sortie, verdict).
+4. Preuves : `MEMORY/WORK/2026-11-22-galass-rider-lot-client/_ephemeral/EV-lotbugs-20261130/` — un fichier par ISC (commande, sortie, verdict).
 5. `gitleaks` local → push branche → ouvrir PR vers `integration/rider-ms-lot-20261129` (ne pas merger).
 
 ## Interdits
