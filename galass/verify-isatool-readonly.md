@@ -11,7 +11,7 @@ But : contrôler que la signature (empreinte) de chaque ISA Galass de ce dépôt
    - `MEMORY/WORK/2026-11-22-galass-rider-lot-client/ISA.md`
    - `MEMORY/WORK/20261006-galass-driver-multistop/ISA.md`
    - `MEMORY/WORK/2026-11-22-galass-driver-lot-client/ISA.md`
-   lance `bun <ISATool.ts> verify <chemin>` et affiche la sortie exacte et le code retour.
+   lance `npx -y bun <ISATool.ts> verify <chemin>` (bun n'est pas installé sur le runner : utilise `npx -y bun`, sinon `npm i -g bun` dans un dossier temporaire ; ne touche à aucun fichier du dépôt). Si la sortie dit « stamp key absent », note-le tel quel et affiche la sortie exacte et le code retour.
 3. Affiche aussi `git rev-parse HEAD`, et pour chaque ISA le nombre de lignes `- [x]` et `- [ ]`.
 4. Termine par une ligne `VERIFY-RESULT: <chemin>=OK|KO` par ISA.
 
