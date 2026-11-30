@@ -1,6 +1,6 @@
-# Papa 07:57 Africa/Dakar — post-essai19
+# Papa 08:00 Africa/Dakar — poll
 
-**Verdict :** **0** en vol. Essai 19 **FAIL** (Build APK OOM heap). Pas de relance.
+**Verdict :** **0** en vol. Essai 19 **FAIL** déjà rapporté (Build APK heap). Pas de relance (GO Papa).
 
 ## Clos récent
 | Chantier | Run | Conclusion | Live |
