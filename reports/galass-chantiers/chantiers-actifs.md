@@ -1,12 +1,13 @@
-# Papa 08:00 Africa/Dakar — poll
+# Papa 08:08 Africa/Dakar — smoke staging en vol
 
-**Verdict :** **0** en vol. Essai 19 **FAIL** déjà rapporté (Build APK heap). Pas de relance (GO Papa).
+**Verdict :** **1** en vol (smoke staging).
+
+## En vol
+| Chantier | Run | État | Live |
+|---|---|---|---|
+| Smoke staging | [46379140016](https://github.com/LordThiouk/galass-ci/actions/runs/46379140016) | in_progress | SHA `b09a09d3` · promote_markers=true · skip-cron |
 
 ## Clos récent
 | Chantier | Run | Conclusion | Live |
 |---|---|---|---|
-| Artemis essai19 | [46375491893](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46375491893) | **FAIL** P0 0/12 | tip `59c72ae9` · heap OOM · `20261130-0757-essai19-verdict.md` |
-| Artemis essai18 | [46373627982](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46373627982) | **FAIL** P0 0/12 | Build APK Maven 429 |
-
-## Attente Papa
-- Nouveau GO seulement
+| Artemis essai19 | [46375491893](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46375491893) | **FAIL** P0 0/12 | heap OOM |
