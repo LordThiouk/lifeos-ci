@@ -1,4 +1,4 @@
-# Papa 04:14 Africa/Dakar — poll catch-up 03:45/04:00 (30/11)
+# Papa 04:15 Africa/Dakar — poll-chantiers-all (30/11)
 
 **Verdict :** **0** en vol. Essai 15 **FAIL** clos. Pas de relance Artemis.
 
