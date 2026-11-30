@@ -1,6 +1,6 @@
-# Papa 05:50 Africa/Dakar — post-essai16
+# Papa 06:00 Africa/Dakar — poll
 
-**Verdict :** **0** en vol. Essai 16 **FAIL** clos. Pas de relance.
+**Verdict :** **0** en vol. Essai 16 **FAIL** déjà rapporté. Pas de relance (GO Papa).
 
 ## Clos récent
 | Chantier | Run | Conclusion | Live |
