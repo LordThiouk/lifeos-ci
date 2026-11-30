@@ -1,14 +1,11 @@
-# Papa 03:30 Africa/Dakar — poll-chantiers-all (30/11)
+# Papa 04:13 Africa/Dakar — post-essai15
 
-**Verdict :** **0** en vol. Essai 14 **FAIL** clos. Pas de relance Artemis.
+**Verdict :** **0** en vol. Essai 15 **FAIL** clos. Pas de relance.
 
 ## Clos récent
 | Chantier | Run | Conclusion | Live |
 |---|---|---|---|
-| Artemis essai14 | [46343087130](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46343087130) | **FAIL** | tip `365d9ba` · P0 6/13 · 7 FAIL · `20261130-0320-essai14-verdict.md` |
-
-## Autres
-| Backend PHPUnit | ×3 | queued | pas de livelog · runner |
+| Artemis essai15 | [46348696803](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46348696803) | **FAIL** | tip `1731b30` · P0 8/13 · `20261130-0412-essai15-verdict.md` |
 
 ## Attente Papa
 - Nouveau GO seulement
