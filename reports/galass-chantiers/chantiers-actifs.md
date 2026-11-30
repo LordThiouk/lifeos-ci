@@ -1,11 +1,11 @@
-# Papa 07:42 Africa/Dakar — essai19 en vol
+# Papa 07:45 Africa/Dakar — poll
 
-**Verdict :** **1** en vol (suivi run Papa). Doublon Cursor annulé.
+**Verdict :** **1** en vol. Pas de second run (doublon cancelled).
 
 ## En vol
 | Chantier | Run | État | Live |
 |---|---|---|---|
-| Artemis essai19 | [46375491893](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46375491893) | in_progress | tip `59c72ae9` · lane=b · lot · P0 /12 |
+| Artemis essai19 | [46375491893](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46375491893) | in_progress | tip `59c72ae9` · step « Build APK (staging, debug, même job, pas d'upload) » · pas de livelog |
 
 ## Clos récent
 | Chantier | Run | Conclusion | Live |
