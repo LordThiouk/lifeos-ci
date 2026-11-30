@@ -1,14 +1,11 @@
-# Papa 05:45 Africa/Dakar — poll-chantiers-all (30/11)
+# Papa 05:50 Africa/Dakar — post-essai16
 
-**Verdict :** **1** en vol. Essai 16 Artemis tip `9866ed4`. Pas de relance auto.
-
-## En vol
-| Chantier | Run | État | Live |
-|---|---|---|---|
-| Artemis essai16 | [46358211129](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46358211129) | in_progress | tip `9866ed4` · ~31 min · étape 20 E2E lot · pas de livelog |
+**Verdict :** **0** en vol. Essai 16 **FAIL** clos. Pas de relance.
 
 ## Clos récent
-| Artemis essai15 | 46348696803 | FAIL | tip `1731b30` · P0 8/13 |
+| Chantier | Run | Conclusion | Live |
+|---|---|---|---|
+| Artemis essai16 | [46358211129](https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/46358211129) | **FAIL** | tip `9866ed4` · `20261130-0550-essai16-verdict.md` |
 
-## Autres
-| Backend PHPUnit | ×2 | queued | pas de livelog · runner |
+## Attente Papa
+- Nouveau GO seulement
