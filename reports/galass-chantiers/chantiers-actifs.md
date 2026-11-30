@@ -1,4 +1,4 @@
-# Papa 06:00 Africa/Dakar — poll
+# Papa 06:15 Africa/Dakar — poll
 
 **Verdict :** **0** en vol. Essai 16 **FAIL** déjà rapporté. Pas de relance (GO Papa).
 
