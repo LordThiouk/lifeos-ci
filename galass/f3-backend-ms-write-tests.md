@@ -1,6 +1,6 @@
 # F3 (backend MS) — écrire les tests manquants (branche de travail, aucun tick)
 
-Dépôt `Galass_backend`. Partir de **`integration/ms-lot-20261129`** (pointe ≥ `2b3b45fa1`) et créer la branche **`feat/f3-backend-ms-tests-20261130`**. Tout le travail se fait sur cette branche. Ne rien pousser sur l'intégration.
+Dépôt `Galass_backend`. La branche de travail **`feat/f3-backend-ms-tests-20261130`** existe déjà (créée à partir de `integration/ms-lot-20261129`, pointe `ca73679c1`) : c'est la branche checkoutée dans ce job. Travailler et committer **directement sur la branche courante**, ne pas créer ni changer de branche (le workflow refuse toute autre branche modifiée). Ne rien pousser sur l'intégration.
 ISA (lecture seule) : `MEMORY/WORK/20261006-galass-regression-multistop/ISA.md`.
 Go Papa 30/11 22:14 : écrire les tests qui prouvent les critères encore ouverts (règle assouplie : preuve = test automatique vert au SHA d'intégration).
 
@@ -9,7 +9,7 @@ Go Papa 30/11 22:14 : écrire les tests qui prouvent les critères encore ouvert
 - Bridge-F17-3 : cohérence côté Rider des arrêts et statuts multistop (réponse API attendue par le Rider pour les claims ISC-F4-18/19/20).
 - ISC-F17-4 : la preuve demandée par la ligne (test automatique au SHA d'intégration).
 - ISC-F18-2 : passage à « course démarrée » côté Driver (statut RIDE_RUNNING renvoyé et diffusé).
-Hors scope : ISC-F4-6 (dépend du Rider), Bridge-F4-3 (déjà coché).
+Hors scope : ISC-F4-6 (déjà coché), Bridge-F4-3 (déjà coché).
 
 ## Méthode
 1. `git rev-parse HEAD`. Lire les tests existants (`tests/Feature`, `MultiStopFareTest` etc.) et les routes/contrôleurs concernés.
