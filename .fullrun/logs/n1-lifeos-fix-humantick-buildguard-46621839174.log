@@ -1686,3 +1686,244 @@ Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGua
    return { rc: r.status ?? 1, out: r.stdout ?? "" }; // sortie brute : pas de trim (porcelain commence par un espace)
 
 
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -52,8 +52,26 @@
+   const m = last ? [...last.matchAll(SHA_RE)].pop() : undefined;
+   return m ? m[1]! : null;
+ }
+ 
++/**
++ * Une claim `[scope:human — raison]` cochée par `ISATool human-tick` porte une ligne HUMAIN signée, jamais de
++ * `[@sha]`. Elle est exemptée de l'exigence d'ancrage — mais SEULEMENT avec le tag explicite : une ligne qui
++ * ressemble au format HUMAIN par coïncidence n'exempte rien.
++ *  - clé ISA_STAMP_KEY absente de l'environnement : confiance au format (il ne peut être produit que par l'outil) ;
++ *  - clé présente : la signature doit être valide (fail-closed sur clé mal formée ou signature fausse).
++ */
++function humanClaimExempt(isaText: string, isc: string): boolean {
++  const lines = isaText.split("\n");
++  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
++  if (idx < 0 || !isHumanScoped(lines, idx)) return false;
++  if (!HUMAN_LINE_RE(isc).test(isaText)) return false;
++  const k = humanKeyFromEnv();
++  if (k === null) return true; // lecture seule / contexte sans secret : le format signé fait foi
++  if (k === "invalid") return false; // clé disponible mais mal formée : jamais d'exemption
++  return verifyHumanTick(isaText, isc, k).ok;
++}
++
+ /** Vrai si l'ISA ancre au moins une de ses preuves à un commit (format actuel de `ISATool tick`). */
+ function anchored(isaText: string): boolean {
+   return /^\s*-\s*(?:\*\*)?ISC-[A-Za-z0-9_-]+(?:\*\*)?\s*:.*\[@[0-9a-f]{7,40}\]/m.test(isaText);
+ }
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -152,9 +152,11 @@
+ const stale: string[] = [];
+ for (const id of checkedIds) {
+   const sha = proofSha(isaText, id);
+   if (sha === null) {
+-    if (strict) unanchored.push(id);
++    // Coche humaine signée : hors du format ancré par nature, exemptée seulement avec `[scope:human]` et
++    // une ligne HUMAIN au format exact. Une signature invalide (clé disponible) reste dans `unanchored`.
++    if (strict && !humanClaimExempt(isaText, id)) unanchored.push(id);
+     continue;
+   }
+   const c = codeChangedSince(root, sha, exclude);
+   if (c === "error") return { ok: false, reason: "error", detail: "git log a échoué : péremption indéterminée, build non validé" };
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -169,8 +169,9 @@
+     return {
+       ok: false,
+       reason: "stale",
+       detail: `${parts.join(" ; ")} : rejoue la vérification et re-coche via ISATool tick --evidence`,
++      counts: { unanchored: unanchored.length, stale: stale.length },
+     };
+   }
+   return { ok: true };
+ } catch {
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+@@ -281,8 +281,16 @@
+       ...(r.criteriaIds !== undefined ? { criteriaIds: r.criteriaIds } : {}),
+     };
+   }
+ }
++// Une étape 4 (build) ne se signe jamais si buildGuard la refuserait aussitôt : sans ce contrôle, le carry
++// portait un verdict build valable pour `init` mais que `verify` (proveStart) rejouait et refusait, faisant
++// redescendre le run au build sans fin. Même message que le refus de proveStart (garde du build).
++if (out["4"]) {
++  const isaText = existsSync(isaPath) ? readFileSync(isaPath, "utf8") : "";
++  const g = buildGuard(isaPath, isaText, checkedIscIds(isaText));
++  if (!g.ok) throw new Error(`garde du build : ${g.detail}`);
++}
+ const path = carryPathForIsa(isaPath);
+ if (!Object.keys(out).length) return false;
+ const head = repoHead(isaPath);
+ if (head === null) return false; // git en erreur : pas de report plutôt qu'un report non lié
+
+
+✗ Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts failed
+Error: Found multiple matches for oldString. Provide more surrounding context to make the match unique.
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "Trace du contrôle rejoué" LIFEOS/TOOLS/FullRunCarry.ts
+345:  /** Trace du contrôle rejoué (id → texte), ex. « completeness_pre revérifiée : pass ». */
+452:  /** Trace du contrôle rejoué (id → texte), ex. « completeness_pre revérifiée : pass ». */
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts [offset=444, limit=12]
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+@@ -450,8 +450,10 @@
+   /** Pourquoi le run a redescendu (vide si la porte demandée est ouverte). */
+   reasons: string[];
+   /** Trace du contrôle rejoué (id → texte), ex. « completeness_pre revérifiée : pass ». */
+   trace: Record<string, string>;
++  /** Compteurs du refus de la garde du build, quand c'est elle qui a fait redescendre (jamais d'identifiant). */
++  build_guard?: { unanchored: number; stale: number };
+ }
+ 
+ /**
+  * Clé de porte : démarre à `target` seulement si chaque étape avant elle a un verdict signé valable.
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+@@ -540,8 +540,9 @@
+ if (t > 4) {
+   const text = readFileSync(isaPath, "utf8");
+   const g = buildGuard(isaPath, text, checkedIscIds(text));
+   if (!g.ok) {
++    if (g.reason === "stale") out.build_guard = { unanchored: g.counts.unanchored, stale: g.counts.stale };
+     delete out.steps["4"];
+     for (let j = 5; j < t; j++) delete out.steps[String(j)];
+     return down(4, `garde du build : ${g.detail}`);
+   }
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+@@ -92,8 +92,10 @@
+     ignored_tags: string[];
+   };
+   /** Paramètres exacts du prochain lancement quand la porte ne s'ouvre pas où start_step le demande ; sinon null. */
+   relaunch: { start_step: string; chain_phase: ChainPhase; next: string } | null;
++  /** Compteurs du refus de la garde du build quand elle est la cause de la redescente (jamais d'identifiant). */
++  build_guard?: { unanchored: number; stale: number };
+ }
+ 
+ /** Claims ouvertes `- [ ] ID` du corps de critères (ou du bloc de la feature), sans les claims fencées. */
+ function openClaimIds(text: string, featureId?: string): string[] {
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+@@ -175,8 +175,9 @@
+   });
+   gotId = proof.start;
+   out.got = stepDef(gotId)?.key ?? String(gotId);
+   out.reasons = proof.reasons;
++  if (proof.build_guard) out.build_guard = proof.build_guard;
+ }
+ 
+ // 2 — la porte ne s'ouvre pas où start_step le demande : échoue seule, sans chaînage ni chain_phase requis.
+ if (gotId !== asked.id) {
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+@@ -260,8 +260,14 @@
+     `claims hors périmètre gelé : ${s.frozen_out.length} ; claims ouvertes à cocher : ${s.open_in_scope.length} ; marqueurs inopérants : ${s.ignored_tags.length} ; ` +
+     `codes : ${result.codes.join(",") || "aucun"}`,
+ );
+ for (const c of result.codes) console.error(`[preflight] code=${c} ${CODE_TEXT[c] ?? ""}`);
++// Cause précise du code 2 quand c'est la garde du build : compteurs seulement, jamais d'ID ni de chemin.
++if (result.exit === EXIT.START_GATE && result.build_guard) {
++  console.error(
++    `[preflight] garde du build : ${result.build_guard.unanchored} sans [@sha], ${result.build_guard.stale} périmées`,
++  );
++}
+ if (result.relaunch) {
+   const r = result.relaunch;
+   console.error(`[preflight] relance conseillée : start_step=${r.start_step} chain_phase=${r.chain_phase} next=(vide)`);
+ }
+
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 300 bun test LIFEOS/TOOLS/ISAToolHumanTick.test.ts LIFEOS/TOOLS/FullRunBuildGuard.test.ts 2>&1 | tail -20
+bun test v1.4.4 (38afee6c8)
+
+ 34 pass
+ 0 fail
+ 68 expect() calls
+Ran 34 tests across 2 files. [1.53s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 400 bun test LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/FullRunPreflight.test.ts LIFEOS/TOOLS/FullRunStartStep.test.ts 2>&1 | tail -15
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial) : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial)
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : signature invalide (fichier modifié ou autre clé)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : fichier de report illisible
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+
+ 72 pass
+ 0 fail
+ 275 expect() calls
+Ran 72 tests across 3 files. [4.92s]
+
+← Write /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/HumanTick.test.ts
+Wrote file successfully.
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+@@ -7,8 +7,9 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { spawnSync } from "node:child_process";
+ import { buildGuard, proofSha, headShort } from "./FullRunBuildGuard";
++import { humanSig, type HumanTickPayload } from "./HumanTick";
+ 
+ let repo: string;
+ let isa: string;
+ 
+
+
