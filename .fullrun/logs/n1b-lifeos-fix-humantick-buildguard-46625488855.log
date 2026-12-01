@@ -331,3 +331,357 @@ bun test v1.4.4 (38afee6c8)
  103 expect() calls
 Ran 47 tests across 3 files. [1.67s]
 
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildScope.test.ts
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -rn "advanceStep(\|verifyCurrentStep(\|exportCarry(" --include=*.ts LIFEOS/TOOLS | grep -v test | head -40
+LIFEOS/TOOLS/FullRunPipeline.ts:566:    if (CARRY_ALL_IDS.some((id) => state.steps[String(id)]?.fp)) exportCarry(state.isa_path, state.steps);
+LIFEOS/TOOLS/FullRunPipeline.ts:1472:    const evalResult = verifyCurrentStep(state, "");
+LIFEOS/TOOLS/FullRunPipeline.ts:1476:    state = advanceStep(state, step.id, "pass", `auto-reconcile: ${evalResult.source}`);
+LIFEOS/TOOLS/FullRunPipeline.ts:2220:    evalResult = verifyCurrentStep(state, opts.agentSummary ?? "");
+LIFEOS/TOOLS/FullRunPipeline.ts:2246:  const next = advanceStep(
+LIFEOS/TOOLS/FullRunPipeline.ts:2288:export function advanceStep(
+LIFEOS/TOOLS/FullRunPipeline.ts:2390:export function verifyCurrentStep(
+LIFEOS/TOOLS/FullRunPipeline.ts:2723:      const evalResult = verifyCurrentStep(active, "");
+LIFEOS/TOOLS/FullRunPipeline.ts:2725:        return advanceStep(
+LIFEOS/TOOLS/FullRunPipeline.ts:2760:  const evalResult = verifyCurrentStep(state);
+LIFEOS/TOOLS/FullRunPipeline.ts:2766:  const next = advanceStep(
+LIFEOS/TOOLS/FullRunPipeline.ts:2812:  const evalResult = verifyCurrentStep(state, summary);
+LIFEOS/TOOLS/FullRunPipeline.ts:2821:  const next = advanceStep(
+LIFEOS/TOOLS/FullRunPipeline.ts:2979:      console.log(JSON.stringify(advanceStep(st, step, result, String(args.note ?? "")), null, 2));
+LIFEOS/TOOLS/FullRunPipeline.ts:3039:      console.log(JSON.stringify(verifyCurrentStep(state, summary), null, 2));
+LIFEOS/TOOLS/FullRunCarry.ts:252:export function exportCarry(
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '2700,2840p' LIFEOS/TOOLS/FullRunPipeline.ts
+const st = loadState(resolved);
+      return st?.status === "active" && st.session_id === sessionId ? st : null;
+    })();
+  if (active && resolve(active.isa_path) === resolve(resolved)) {
+    const step = resolveActiveStep(active);
+    // Un critère décoché pendant la revue (verify/max/close) renvoie au build :
+    // le refus d'un relecteur se matérialise par `ISATool untick --reason`.
+    const checked = countCheckedCriteria(resolved);
+    if (
+      step &&
+      ["verify", "max", "close"].includes(step.key) &&
+      active.criteria_checked !== undefined &&
+      checked < active.criteria_checked
+    ) {
+      const note = `critères décochés ${active.criteria_checked}→${checked} à l'étape ${step.key} : retour au build`;
+      const back = retreatStep(active, stepsBackToBuild(active, step.key), note);
+      back.criteria_checked = checked;
+      saveState(back);
+      return back;
+    }
+    active.criteria_checked = checked;
+    const autoAdvanceKeys = new Set<StepKey>(["serena", "vera", "completeness_pre", "close"]);
+    if (active.status === "active" && step && autoAdvanceKeys.has(step.key)) {
+      const evalResult = verifyCurrentStep(active, "");
+      if (evalResult.pass) {
+        return advanceStep(
+          active,
+          step.id,
+          "pass",
+          `${evalResult.source}: ${evalResult.detail} (isa-edit)`,
+        );
+      }
+    }
+    if (!active.scope) active.scope = "isa";
+    saveState(active);
+    return active;
+  }
+
+  return lane ?? initPipeline(resolved, sessionId, false);
+}
+
+export function onSkillComplete(
+  sessionId: string,
+  skillName: string,
+  argsText: string,
+  _output: string,
+): { advanced: boolean; state: FullRunState | null; followup?: string } {
+  const state = findActiveBySession(sessionId);
+  if (!state || state.status !== "active") return { advanced: false, state };
+
+  const step = resolveActiveStep(state);
+  if (!step) return { advanced: false, state };
+
+  const researchComplete =
+    step.key === "research" && skillName.trim().toLowerCase() === "research";
+  if (!step.skillOnly && !researchComplete) return { advanced: false, state };
+
+  const gate = skillAllowed(state, skillName, argsText);
+  if (!gate.allow) return { advanced: false, state };
+
+  const evalResult = verifyCurrentStep(state);
+  if (step.key === "completeness_pre" || step.key === "close") {
+    const report = checkCompleteness(state.isa_path, true);
+    writeCompletenessArtifact(state.isa_path, report);
+  }
+
+  const next = advanceStep(
+    state,
+    step.id,
+    evalResult.pass ? "pass" : "fail",
+    `${evalResult.source}: ${evalResult.detail}`,
+  );
+  if (!evalResult.pass) {
+    return {
+      advanced: true,
+      state: next,
+      followup: `FullRun step ${step.key} FAIL (${evalResult.source}) — ${evalResult.detail}`,
+    };
+  }
+  const nextStep = resolveActiveStep(next);
+  return {
+    advanced: true,
+    state: next,
+    followup: `FullRun step ${step.key} PASS [${evalResult.source}] → ${nextStep?.key ?? "?"}: ${nextStep?.label ?? "?"}.`,
+  };
+}
+
+export function onAgentStop(sessionId: string, agentType: string, summary: string): {
+  advanced: boolean;
+  state: FullRunState | null;
+  followup?: string;
+} {
+  const state = findActiveBySession(sessionId);
+  if (!state || !isLiveRunStatus(state.status)) return { advanced: false, state };
+
+  const step = resolveActiveStep(state);
+  if (!step || !step.agents.length) return { advanced: false, state };
+
+  if (!agentMatchesAllowed(agentType, step.agents)) return { advanced: false, state };
+
+  // SubagentStop closes the dispatch record opened at Task start (verdict evidence).
+  const rec = recordAgentVerdictOnState(state, agentType, summary);
+  if (state.status !== "active") {
+    if (rec) saveState(state);
+    return {
+      advanced: false,
+      state,
+      followup: rec
+        ? `FullRun step ${step.key} — verdict ${rec.verdict ?? "recorded"} enregistré sur le run ${state.scope === "feature" ? "feature" : "ISA"} (${state.status}). Reprends avec \`step --direction advance\`.`
+        : `FullRun step ${step.key} — aucun dispatch ouvert pour ${agentType} sur ce run.`,
+    };
+  }
+  const evalResult = verifyCurrentStep(state, summary);
+  if (evalResult.inconclusive) {
+    saveState(state);
+    return {
+      advanced: false,
+      state,
+      followup: `FullRun step ${step.key} inconclusive — ${evalResult.detail}`,
+    };
+  }
+  const next = advanceStep(
+    state,
+    step.id,
+    evalResult.pass ? "pass" : "fail",
+    `${evalResult.source}: ${evalResult.detail}`,
+  );
+  if (!evalResult.pass) {
+    const aKey = attemptKeyFor(state, step);
+    const attempts = next.attempts[aKey] ?? 0;
+    const followup =
+      attempts >= MAX_ATTEMPTS
+        ? `FullRun step ${step.key} FAILED ${MAX_ATTEMPTS} times — escalate to principal.`
+        : `FullRun step ${step.key} FAIL [${evalResult.source}] — ${evalResult.detail}`;
+    return { advanced: true, state: next, followup };
+  }
+
+  const nextStep = resolveActiveStep(next);
+  const followup = next.status === "complete"
+    ? "FullRun pipeline complete. Close/deploy per ISA."
+    : `FullRun step ${step.key} PASS [${evalResult.source}] → ${nextStep?.key ?? "?"}: ${nextStep?.label ?? "?"}.`;
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -rn "exportCarry" --include=*.ts . | grep -v node_modules
+./LIFEOS/TOOLS/FullRunPipeline.ts:41:  exportCarry,
+./LIFEOS/TOOLS/FullRunPipeline.ts:566:    if (CARRY_ALL_IDS.some((id) => state.steps[String(id)]?.fp)) exportCarry(state.isa_path, state.steps);
+./LIFEOS/TOOLS/FullRunStartStep.test.ts:10:import { carryPathForIsa, criteriaFingerprintDetail, diffCriteriaIds, exportCarry } from "./FullRunCarry";
+./LIFEOS/TOOLS/FullRunStartStep.test.ts:348:    exportCarry(isa, steps as unknown as Parameters<typeof exportCarry>[1]);
+./LIFEOS/TOOLS/FullRunCarry.ts:252:export function exportCarry(
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '300,380p' LIFEOS/TOOLS/FullRunStartStep.test.ts
+const s = initPipeline(isa, sid(), false, { startStep: "build" });
+
+    expect(s.current_step).toBe(2); // vera à rejouer ; completeness_pre acquise
+    expect(s.steps["1"]?.note).toContain("prouvée"); // completeness_pre pas rejouée
+    expect(s.steps["2"]?.status).toBe("pending"); // vera à refaire, pas acquise d'avance
+    expect(s.start_gate?.reasons.join(" ")).toContain("ISC-3");
+    expect(s.start_gate?.reasons.join(" ")).not.toContain("les critères de l'ISA ont changé depuis ce verdict");
+  });
+
+  test("un ISC reformulé (texte changé, même id) : vera/serena rejoués, trace nommant l'ISC modifié", () => {
+    runThrough(4);
+    writeFileSync(isa, ISA.replace("le rapport porte le holdout", "le rapport porte le holdout ET la date"));
+    commit("isc reformulé");
+    newRunner();
+
+    const s = initPipeline(isa, sid(), false, { startStep: "build" });
+
+    expect(s.current_step).toBe(2);
+    expect(s.steps["1"]?.note).toContain("prouvée");
+    expect(s.start_gate?.reasons.join(" ")).toContain("ISC-2");
+    expect(s.start_gate?.reasons.join(" ")).toContain("modifié");
+  });
+
+  test("journal de décisions et preuves (## Verification) seuls : le report de 1 à 3 est conservé (pas de régression)", () => {
+    // La section ## Verification existe déjà (comme dans tout ISA scaffoldé) : seul son CONTENU grossit.
+    const isaWithVerification = `${ISA}\n## Verification\n`;
+    writeFileSync(isa, isaWithVerification);
+    commit("isa: section Verification");
+    runThrough(4);
+    const withEvidence = readFileSync(isa, "utf8").replace("## Verification\n", "## Verification\n- ISC-1: pytest banc ok [@deadbeef]\n");
+    writeFileSync(isa, withEvidence);
+    commit("journal + preuve");
+    newRunner();
+
+    const s = initPipeline(isa, sid(), false, { startStep: "build" });
+
+    expect(s.start_gate?.reasons).toEqual([]);
+    expect(s.current_step).toBe(4);
+  });
+
+  test("verdict non signé ou non parsable à l'étape 2 : force toujours la reprise (aucun gate affaibli)", () => {
+    const s = initPipeline(isa, sid());
+    passUpTo(s, 4);
+    commit("wip(carry): reprise du run");
+    // Report re-exporté, correctement signé, mais sans l'étape 2 (verdict absent) — jamais une tolérance.
+    const steps = { ...s.steps };
+    delete steps["2"];
+    exportCarry(isa, steps as unknown as Parameters<typeof exportCarry>[1]);
+    newRunner();
+
+    const s2 = initPipeline(isa, sid(), false, { startStep: "build" });
+
+    expect(s2.current_step).toBe(2);
+    expect(s2.start_gate?.reasons.join(" ")).toContain("pas de verdict signé");
+    expect(s2.steps["1"]?.note).toContain("prouvée");
+  });
+});
+
+// completeness_pre (1) : plus d'empreinte structurelle. À start_step >= 2 comme à la reprise simple, CheckCompleteness
+// (déterministe, sans modèle) est relancé sur l'ISA ACTUELLE : pass → étape 1 acquise ; fail → redescente à 1, gaps au log.
+
+describe("completeness_pre revérifiée par CheckCompleteness, jamais reportée sur une empreinte (revue lifeos#18, B1)", () => {
+  const rerun = (text: string, ask: Parameters<typeof initPipeline>[3] = { startStep: "build" }) => {
+    writeFileSync(isa, text);
+    commit("isa modifiée");
+    newRunner();
+    return initPipeline(isa, sid(), false, ask);
+  };
+  beforeEach(() => {
+    writeFileSync(isa, ISA);
+    commit("isa complète");
+    runThrough(4);
+  });
+
+  test("(a) section requise vidée : redescente à 1, gap « Problem » dans la raison", () => {
+    const s = rerun(ISA.replace("Le banc ne rejoue pas.\n", ""));
+    expect(s.current_step).toBe(1);
+    const why = s.start_gate?.reasons.join(" ") ?? "";
+    expect(why).toContain("completeness_pre revérifiée : fail");
+    expect(why).toContain("Problem");
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '1,100p' LIFEOS/TOOLS/FullRunStartStep.test.ts
+#!/usr/bin/env bun
+// Clé de porte (start_step) : le run ouvre la porte demandée seulement si chaque étape avant a un verdict
+// signé valable pour le commit actuel ; sinon il redescend et dit pourquoi. Vrai dépôt git, vraie clé HMAC.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { advanceStep, initPipeline, loadState, parseStartStep, retreatStep, statePathForRun } from "./FullRunPipeline";
+import { carryPathForIsa, criteriaFingerprintDetail, diffCriteriaIds, exportCarry } from "./FullRunCarry";
+import * as carryModule from "./FullRunCarry";
+import { startStepFromPrompt } from "../../opencode/plugins/lib/fullrun-arm";
+
+// ISA complète au sens de CheckCompleteness (sections requises non vides séparées par une ligne vide, anti-claim,
+// progress M/N) : completeness_pre est revérifiée à la reprise, une ISA incomplète redescendrait toujours à 1.
+const ISA = `---
+task: porte
+phase: climbing
+progress: 2/3
+---
+# ISA
+## Problem
+Le banc ne rejoue pas.
+
+## Vision
+Un banc qui rejoue.
+
+## Out of Scope
+Le déploiement.
+
+## Constraints
+Aucun secret en clair.
+
+## Goal
+Rejouer sans erreur.
+
+## Criteria
+- [x] ISC-1: le banc rejoue sans erreur
+- [x] ISC-2: le rapport porte le holdout
+- [ ] ANTI-1: Anti: ne jamais affaiblir une porte
+
+## Test Strategy
+pytest banc.
+
+## Features
+- F1: rejeu
+
+## Decisions
+- note libre
+`;
+
+let repo: string;
+let home: string;
+let isa: string;
+let oldHome: string | undefined;
+let oldEnv: string | undefined;
+let n = 0;
+const sid = () => `ses_gate_${process.pid}_${++n}`;
+const git = (...a: string[]) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+const commit = (msg: string) => { git("add", "-A"); git("commit", "-q", "-m", msg); };
+const newRunner = () => rmSync(statePathForRun(isa), { force: true });
+const passUpTo = (s: ReturnType<typeof initPipeline>, last: number) => { for (let i = s.current_step; i <= last; i++) advanceStep(s, i, "pass", "ok"); };
+
+beforeEach(() => {
+  oldEnv = process.env.FULLRUN_START_STEP;
+  delete process.env.FULLRUN_START_STEP;
+  repo = mkdtempSync(join(tmpdir(), "gate-"));
+  home = join(repo, "..", `gate-home-${process.pid}-${n}`);
+  mkdirSync(join(home, ".claude/LIFEOS/MEMORY/STATE"), { recursive: true });
+  writeFileSync(join(home, ".claude/LIFEOS/MEMORY/STATE/.isa-stamp-key"), "cd".repeat(32));
+  oldHome = process.env.HOME;
+  process.env.HOME = home;
+  git("init", "-q");
+  mkdirSync(join(repo, "src"));
+  mkdirSync(join(repo, "MEMORY/WORK/porte"), { recursive: true });
+  writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\n");
+  isa = join(repo, "MEMORY/WORK/porte/ISA.md");
+  writeFileSync(isa, ISA);
+  commit("base");
+});
+
+afterEach(() => {
+  process.env.HOME = oldHome;
+  if (oldEnv === undefined) delete process.env.FULLRUN_START_STEP; else process.env.FULLRUN_START_STEP = oldEnv;
+  try { rmSync(statePathForRun(isa), { force: true }); } catch { /* sans effet */ }
+  rmSync(repo, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
+
+/** Un run complet jusqu'à `last` (1 à 7), puis le runner disparaît : l'ISA, le carry et git restent. */
+function runThrough(last: number) {
+  const s = initPipeline(isa, sid());
+  passUpTo(s, last);
+  commit("wip(carry): reprise du run"); // carry + ISA : aucun code
+  newRunner();
+}
+
+describe("clé de porte start_step", () => {
+  test("saut accepté : verify prouvé jusqu'au build, le run démarre à verify sans refaire 1 à 4", () => {
+    runThrough(4);
+
