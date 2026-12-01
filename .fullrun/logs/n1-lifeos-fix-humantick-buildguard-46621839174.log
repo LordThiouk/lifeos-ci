@@ -1927,3 +1927,378 @@ Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGua
  
 
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && cat >> LIFEOS/TOOLS/FullRunBuildGuard.test.ts <<'EOF'
+
+describe("coche humaine signée — exemption [scope:human] sans [@sha] (bug build-sign/verify)", () => {
+  const KEY = "ISA_STAMP_KEY";
+  let oldKey: string | undefined;
+  const at = "2026-12-01T10:00:00.000Z";
+  beforeEach(() => { oldKey = process.env[KEY]; });
+  afterEach(() => { if (oldKey === undefined) delete process.env[KEY]; else process.env[KEY] = oldKey; });
+
+  /** ISA avec une preuve ancrée (ISC-1, `strict` actif) et une claim humaine ISC-50 sans [@sha]. */
+  const text = (opts: { human: boolean; signWith: Buffer }) => {
+    const claim = `- [x] ISC-50 décision client${opts.human ? " [scope:human — ratification papa]" : ""}`;
+    const payload: HumanTickPayload = {
+      v: 1, op: "human-tick", isa: "t", isc: "ISC-50", claim,
+      evidence: "validé en comité produit", by: "Papa", at,
+    };
+    return `---\nphase: climbing\n---\n## Criteria\n- [ ] ISC-1 alpha\n${claim}\n## Verification\n- ISC-1: bun test → 3 pass [@abc1234]\n- ISC-50: HUMAIN — ${payload.evidence} (par ${payload.by}, ${payload.at}) [human-sig:${humanSig(payload, opts.signWith)}]\n`;
+  };
+  const guard = (isaText: string) => {
+    writeFileSync(isa, isaText);
+    commit("isa humaine");
+    return buildGuard(isa, isaText, ["ISC-50"]);
+  };
+
+  test("a. [scope:human] + signature valide, clé disponible : PASS sans [@sha]", () => {
+    const key = Buffer.alloc(32, 7);
+    process.env[KEY] = key.toString("hex");
+    expect(guard(text({ human: true, signWith: key }))).toMatchObject({ ok: true });
+  });
+
+  test("b. [scope:human] + ligne HUMAIN au bon format, clé ABSENTE de l'environnement : PASS (confiance au format)", () => {
+    delete process.env[KEY];
+    expect(guard(text({ human: true, signWith: Buffer.alloc(32, 7) }))).toMatchObject({ ok: true });
+  });
+
+  test("c. sans [scope:human], une ligne qui ressemble au format HUMAIN n'exempte rien : bloquée", () => {
+    const key = Buffer.alloc(32, 7);
+    process.env[KEY] = key.toString("hex");
+    const r = guard(text({ human: false, signWith: key }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.reason).toBe("stale");
+      expect(r.detail).toContain("ISC-50");
+    }
+  });
+
+  test("d. [scope:human] mais signature invalide ET clé disponible : bloquée (fail-closed)", () => {
+    process.env[KEY] = Buffer.alloc(32, 7).toString("hex");
+    const r = guard(text({ human: true, signWith: Buffer.alloc(32, 9) })); // autre clé
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe("stale");
+  });
+
+  test("e. compteurs du refus : une claim humaine exemptée n'est plus comptée dans unanchored", () => {
+    const key = Buffer.alloc(32, 7);
+    process.env[KEY] = key.toString("hex");
+    const human = text({ human: true, signWith: key });
+    const withPlain = human.replace("- [ ] ISC-1 alpha", "- [ ] ISC-1 alpha\n- [x] ISC-51 sans preuve");
+    writeFileSync(isa, withPlain);
+    commit("claim non exemptée");
+    const r = buildGuard(isa, withPlain, ["ISC-50", "ISC-51"]);
+    expect(r.ok).toBe(false);
+    if (!r.ok && r.reason === "stale") {
+      expect(r.counts).toEqual({ unanchored: 1, stale: 0 }); // ISC-50 exemptée, ISC-51 comptée
+      expect(r.detail).not.toContain("ISC-50");
+    }
+  });
+});
+EOF
+echo done
+done
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+@@ -5,9 +5,9 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { spawnSync } from "node:child_process";
+ import { advanceStep, initPipeline, loadState, retreatStep, statePathForRun } from "./FullRunPipeline";
+-import { carryPathForIsa, fingerprintOfIsaFile, planFingerprint } from "./FullRunCarry";
++import { carryPathForIsa, exportCarry, fingerprintOfIsaFile, planFingerprint } from "./FullRunCarry";
+ 
+ // ISA complète au sens de CheckCompleteness : completeness_pre est revérifiée à la reprise (sections requises non
+ // vides séparées par une ligne vide, anti-claim, progress M/N).
+ const ISA = (extra = "", box = " ") => `---
+
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && cat >> LIFEOS/TOOLS/FullRunCarry.test.ts <<'EOF'
+
+// Bug production : `build-sign` signait l'étape 4 alors que `verify` la refusait aussitôt (buildGuard). Le carry
+// ne doit jamais porter un verdict build que la porte rejouerait et refuserait.
+describe("étape 4 : export/carry refuse un build que verify rejetterait", () => {
+  const g = (...a: string[]) => spawnSync("git", ["-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+  // Preuve ancrée (strict actif) + une case cochée sans [@sha] : buildGuard refusera l'étape 4.
+  const failing = `---\nphase: climbing\n---\n## Criteria\n- [x] ISC-1 alpha\n- [x] ISC-2 beta\n## Verification\n- ISC-1: bun test → 3 pass [@deadbee]\n- ISC-2: curl → 200\n`;
+
+  test("exportCarry refuse (erreur claire) et n'écrit aucun carry quand buildGuard échoue", () => {
+    g("init", "-q");
+    writeFileSync(isa, failing);
+    g("add", "-A"); g("commit", "-q", "-m", "base");
+    const fp = planFingerprint(failing);
+    expect(fp).not.toBe("");
+    expect(() => exportCarry(isa, { "4": { status: "pass", fp } })).toThrow(/garde du build/);
+    expect(existsSync(carryPathForIsa(isa))).toBe(false);
+  });
+
+  test("advanceStep(build) ne laisse pas de verdict 4 dans le carry quand buildGuard échoue", () => {
+    g("init", "-q");
+    writeFileSync(isa, failing);
+    g("add", "-A"); g("commit", "-q", "-m", "base");
+    const s = initPipeline(isa, sid());
+    advanceStep(s, 4, "pass", "ok"); // la signature de l'étape 4 est refusée côté carry
+    expect(existsSync(carryPathForIsa(isa))).toBe(false);
+  });
+});
+EOF
+echo done
+done
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && cat >> LIFEOS/TOOLS/FullRunPreflight.test.ts <<'EOF'
+
+// Bug production : `build-sign` passait, puis `verify` redescendait à build (code 2) à cause de buildGuard, sans
+// que le résumé par défaut dise pourquoi. Le préflight doit l'afficher en compteurs, sans identifiant ni chemin.
+describe("code 2 causé par la garde du build : compteurs sur stderr par défaut", () => {
+  const cli = (...a: string[]) =>
+    spawnSync("bun", [IMPL_FILE, ...a], { encoding: "utf8", env: { ...process.env, HOME: home } });
+
+  test("le résumé par défaut nomme les claims sans [@sha] et périmées, jamais les identifiants", () => {
+    writeFileSync(isa, isaText(""));
+    commit("base");
+    const h = git("rev-parse", "--short=7", "HEAD").stdout.trim();
+    const withProofs = isaText("").replace(
+      "## Decisions",
+      `## Verification\n- ISC-1: bun test → ok [@${h}]\n- ISC-2: bun test → ok [@${h}]\n- ANTI-1: revue → ok [@${h}]\n\n## Decisions`,
+    );
+    writeFileSync(isa, withProofs);
+    commit("preuves ancrées");
+    runThrough(4);
+    // Preuve non ancrée en dernière ligne de ISC-2 : buildGuard la refuse, verify redescend à build.
+    writeFileSync(isa, readFileSync(isa, "utf8").replace("## Decisions", "- ISC-2: re-vérifié sans sha\n\n## Decisions"));
+    commit("preuve sans sha");
+    newRunner();
+
+    const r = cli("--isa", isa, "--start-step", "verify", "--chain-phase", "verify");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("garde du build : 1 sans [@sha], 0 périmées");
+    expect(r.stderr).not.toMatch(/ISC-\d|ANTI-\d/);
+    expect(r.stdout).not.toMatch(/ISC-\d|ANTI-\d/);
+    expect(r.stderr).not.toContain(repo);
+  });
+});
+EOF
+echo done
+done
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 300 bun test LIFEOS/TOOLS/HumanTick.test.ts LIFEOS/TOOLS/FullRunBuildGuard.test.ts 2>&1 | tail -40
+-   "ok": true,
++   "counts": {
++     "stale": 0,
++     "unanchored": 1,
++   },
++   "detail": "preuve sans commit pour ISC-50 (écris-la via ISATool tick --evidence) : rejoue la vérification et re-coche via ISATool tick --evidence",
++   "ok": false,
++   "reason": "stale",
+  }
+
+- Expected  - 1
++ Received  + 7
+
+      at <anonymous> (/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts:221:57)
+(fail) coche humaine signée — exemption [scope:human] sans [@sha] (bug build-sign/verify) > a. [scope:human] + signature valide, clé disponible : PASS sans [@sha] [25.86ms]
+252 |     writeFileSync(isa, withPlain);
+253 |     commit("claim non exemptée");
+254 |     const r = buildGuard(isa, withPlain, ["ISC-50", "ISC-51"]);
+255 |     expect(r.ok).toBe(false);
+256 |     if (!r.ok && r.reason === "stale") {
+257 |       expect(r.counts).toEqual({ unanchored: 1, stale: 0 }); // ISC-50 exemptée, ISC-51 comptée
+                             ^
+error: expect(received).toEqual(expected)
+
+@@ -2,3 +2,3 @@
+    "stale": 0,
+-   "unanchored": 1,
++   "unanchored": 2,
+  }
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts:257:24)
+(fail) coche humaine signée — exemption [scope:human] sans [@sha] (bug build-sign/verify) > e. compteurs du refus : une claim humaine exemptée n'est plus comptée dans unanchored [23.42ms]
+
+ 24 pass
+ 2 fail
+ 51 expect() calls
+Ran 26 tests across 2 files. [654.00ms]
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -59,17 +59,17 @@
+  * ressemble au format HUMAIN par coïncidence n'exempte rien.
+  *  - clé ISA_STAMP_KEY absente de l'environnement : confiance au format (il ne peut être produit que par l'outil) ;
+  *  - clé présente : la signature doit être valide (fail-closed sur clé mal formée ou signature fausse).
+  */
+-function humanClaimExempt(isaText: string, isc: string): boolean {
++function humanClaimExempt(isaText: string, isc: string, isaPath: string): boolean {
+   const lines = isaText.split("\n");
+   const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
+   if (idx < 0 || !isHumanScoped(lines, idx)) return false;
+   if (!HUMAN_LINE_RE(isc).test(isaText)) return false;
+   const k = humanKeyFromEnv();
+   if (k === null) return true; // lecture seule / contexte sans secret : le format signé fait foi
+   if (k === "invalid") return false; // clé disponible mais mal formée : jamais d'exemption
+-  return verifyHumanTick(isaText, isc, k).ok;
++  return verifyHumanTick(isaText, isc, k, isaPath).ok;
+ }
+ 
+ /** Vrai si l'ISA ancre au moins une de ses preuves à un commit (format actuel de `ISATool tick`). */
+ function anchored(isaText: string): boolean {
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -154,9 +154,9 @@
+ const sha = proofSha(isaText, id);
+ if (sha === null) {
+   // Coche humaine signée : hors du format ancré par nature, exemptée seulement avec `[scope:human]` et
+   // une ligne HUMAIN au format exact. Une signature invalide (clé disponible) reste dans `unanchored`.
+-  if (strict && !humanClaimExempt(isaText, id)) unanchored.push(id);
++  if (strict && !humanClaimExempt(isaText, id, isaPath)) unanchored.push(id);
+   continue;
+ }
+ const c = codeChangedSince(root, sha, exclude);
+ if (c === "error") return { ok: false, reason: "error", detail: "git log a échoué : péremption indéterminée, build non validé" };
+
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 300 bun test LIFEOS/TOOLS/HumanTick.test.ts LIFEOS/TOOLS/FullRunBuildGuard.test.ts 2>&1 | tail -30
+bun test v1.4.4 (38afee6c8)
+
+ 26 pass
+ 0 fail
+ 52 expect() calls
+Ran 26 tests across 2 files. [646.00ms]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 400 bun test LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/FullRunPreflight.test.ts 2>&1 | tail -40
+bun test v1.4.4 (38afee6c8)
+
+LIFEOS/TOOLS/FullRunCarry.test.ts:
+248 |     g("init", "-q");
+249 |     writeFileSync(isa, failing);
+250 |     g("add", "-A"); g("commit", "-q", "-m", "base");
+251 |     const s = initPipeline(isa, sid());
+252 |     advanceStep(s, 4, "pass", "ok"); // la signature de l'étape 4 est refusée côté carry
+253 |     expect(existsSync(carryPathForIsa(isa))).toBe(false);
+                                                   ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts:253:46)
+(fail) étape 4 : export/carry refuse un build que verify rejetterait > advanceStep(build) ne laisse pas de verdict 4 dans le carry quand buildGuard échoue [21.42ms]
+
+LIFEOS/TOOLS/FullRunPreflight.test.ts:
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : redescente à build — étape 4 (build) : pas de verdict signé
+
+ 46 pass
+ 1 fail
+ 164 expect() calls
+Ran 47 tests across 2 files. [2.94s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && cat > /tmp/dbg.test.ts <<'EOF'
+import { mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { buildGuard, checkedIscIds } from "./LIFEOS/TOOLS/FullRunBuildGuard";
+import { initPipeline, advanceStep, statePathForRun } from "./LIFEOS/TOOLS/FullRunPipeline";
+import { carryPathForIsa } from "./LIFEOS/TOOLS/FullRunCarry";
+
+const tmp = mkdtempSync(join(tmpdir(), "dbg-carry-"));
+const home = join(tmp, "home");
+mkdirSync(join(home, ".claude/LIFEOS/MEMORY/STATE"), { recursive: true });
+writeFileSync(join(home, ".claude/LIFEOS/MEMORY/STATE/.isa-stamp-key"), "ab".repeat(32));
+process.env.HOME = home;
+const dir = join(tmp, "MEMORY", "WORK", "t");
+mkdirSync(dir, { recursive: true });
+const isa = join(dir, "ISA.md");
+const failing = `---\nphase: climbing\n---\n## Criteria\n- [x] ISC-1 alpha\n- [x] ISC-2 beta\n## Verification\n- ISC-1: bun test → 3 pass [@deadbee]\n- ISC-2: curl → 200\n`;
+writeFileSync(isa, failing);
+const g = (...a: string[]) => spawnSync("git", ["-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+console.log("init", g("init","-q").status);
+console.log("add", g("add","-A").status, "commit", g("commit","-q","-m","base").status);
+console.log("status", JSON.stringify(g("status","--porcelain").stdout));
+const txt = readFileSync(isa,"utf8");
+console.log("guard", JSON.stringify(buildGuard(isa, txt, checkedIscIds(txt))));
+const s = initPipeline(isa, "ses_dbg");
+console.log("carry before", existsSync(carryPathForIsa(isa)));
+advanceStep(s, 4, "pass", "ok");
+console.log("carry after", existsSync(carryPathForIsa(isa)));
+if (existsSync(carryPathForIsa(isa))) console.log(readFileSync(carryPathForIsa(isa),"utf8"));
+EOF
+timeout 120 bun /tmp/dbg.test.ts 2>&1 | tail -40
+error: Cannot find module './LIFEOS/TOOLS/FullRunBuildGuard' from '/tmp/dbg.test.ts'
+
+Bun v1.4.4 (Linux x64)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && cat > LIFEOS/TOOLS/__dbg.ts <<'EOF'
+import { mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { buildGuard, checkedIscIds } from "./FullRunBuildGuard";
+import { initPipeline, advanceStep } from "./FullRunPipeline";
+import { carryPathForIsa } from "./FullRunCarry";
+
+const tmp = mkdtempSync(join(tmpdir(), "dbg-carry-"));
+const home = join(tmp, "home");
+mkdirSync(join(home, ".claude/LIFEOS/MEMORY/STATE"), { recursive: true });
+writeFileSync(join(home, ".claude/LIFEOS/MEMORY/STATE/.isa-stamp-key"), "ab".repeat(32));
+process.env.HOME = home;
+const dir = join(tmp, "MEMORY", "WORK", "t");
+mkdirSync(dir, { recursive: true });
+const isa = join(dir, "ISA.md");
+const failing = `---\nphase: climbing\n---\n## Criteria\n- [x] ISC-1 alpha\n- [x] ISC-2 beta\n## Verification\n- ISC-1: bun test → 3 pass [@deadbee]\n- ISC-2: curl → 200\n`;
+writeFileSync(isa, failing);
+const g = (...a: string[]) => spawnSync("git", ["-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+console.log("init", g("init","-q").status);
+console.log("add", g("add","-A").status, "commit", g("commit","-q","-m","base").status);
+console.log("status", JSON.stringify(g("status","--porcelain").stdout));
+const txt = readFileSync(isa,"utf8");
+console.log("guard", JSON.stringify(buildGuard(isa, txt, checkedIscIds(txt))));
+const s = initPipeline(isa, "ses_dbg");
+console.log("carry before", existsSync(carryPathForIsa(isa)));
+advanceStep(s, 4, "pass", "ok");
+console.log("carry after", existsSync(carryPathForIsa(isa)));
+if (existsSync(carryPathForIsa(isa))) console.log(readFileSync(carryPathForIsa(isa),"utf8"));
+EOF
+timeout 120 bun LIFEOS/TOOLS/__dbg.ts 2>&1 | tail -40; rm -f LIFEOS/TOOLS/__dbg.ts
+init 0
+add 0 commit 0
+status ""
+guard {"ok":false,"reason":"stale","detail":"preuve périmée (du code a changé depuis) pour ISC-1 ; preuve sans commit pour ISC-2 (écris-la via ISATool tick --evidence) : rejoue la vérification et re-coche via ISATool tick --evidence","counts":{"unanchored":1,"stale":1}}
+carry before false
+carry after true
+{
+  "payload": {
+    "v": 1,
+    "isa": "t",
+    "head": "f76a63c3bb817cca714c84c38677a5641b197570",
+    "steps": {
+      "1": {
+        "status": "pass",
+        "at": "2026-12-01T10:09:30Z",
+        "fp": "[REDACTED:hex64]",
+        "scope_fp": "[REDACTED:hex64]",
+        "progress_fp": "[REDACTED:hex64]",
+        "sha": "f76a63c3bb817cca714c84c38677a5641b197570"
+      }
+    }
+  },
+  "sig": "[REDACTED:hex64]"
+}
+
