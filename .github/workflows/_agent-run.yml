@@ -513,6 +513,21 @@ jobs:
           fi
           echo "Socle ISA prêt : bun $(/usr/local/bin/bun --version), ~/.claude/LIFEOS/TOOLS"
 
+      - name: Clé d'empreinte ISA (carry/preflight)
+        if: ${{ inputs.agent != 'task' }}
+        env:
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+        run: |
+          set +x
+          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::secret ISA_STAMP_KEY absent (acte Papa requis)"; exit 1; }
+          echo "::add-mask::$ISA_STAMP_KEY"
+          agent_home="$RUNNER_TEMP/oc-agent/home"
+          K="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key"
+          mkdir -p "$(dirname "$K")"
+          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$K" )
+          [ "$(tr -d '\n' < "$K" | wc -c)" -ge 64 ] || { echo "::error::ISA_STAMP_KEY trop courte (64 hex attendus)"; exit 1; }
+          echo "Clé ISA écrite (0600)"
+
       - name: Configurer opencode et git
         env:
           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
