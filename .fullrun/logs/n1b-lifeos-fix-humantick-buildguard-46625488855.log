@@ -1913,3 +1913,588 @@ Received: 0
  99 expect() calls
 Ran 15 tests across 2 files. [51.00ms]
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git worktree remove --force /tmp/lifeos-baseline && git worktree list
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos e0d8c74 [fix/humantick-buildguard]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git status --short && echo "===DIFF===" && git diff --stat && git diff -- LIFEOS/TOOLS/ISATool.ts LIFEOS/TOOLS/FullRunBuildGuard.ts LIFEOS/TOOLS/FullRunCarry.ts LIFEOS/TOOLS/FullRunPreflight.ts
+M LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+ M LIFEOS/TOOLS/FullRunBuildGuard.ts
+ M LIFEOS/TOOLS/FullRunCarry.test.ts
+ M LIFEOS/TOOLS/FullRunCarry.ts
+ M LIFEOS/TOOLS/FullRunPreflight.test.ts
+ M LIFEOS/TOOLS/FullRunPreflight.ts
+ M LIFEOS/TOOLS/ISATool.ts
+ M LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+?? LIFEOS/TOOLS/HumanTick.ts
+===DIFF===
+ LIFEOS/TOOLS/FullRunBuildGuard.test.ts | 77 +++++++++++++++++++++++++++++++++-
+ LIFEOS/TOOLS/FullRunBuildGuard.ts      | 34 ++++++++++++++-
+ LIFEOS/TOOLS/FullRunCarry.test.ts      | 24 ++++++++++-
+ LIFEOS/TOOLS/FullRunCarry.ts           | 11 +++++
+ LIFEOS/TOOLS/FullRunPreflight.test.ts  | 14 +++++++
+ LIFEOS/TOOLS/FullRunPreflight.ts       |  8 ++++
+ LIFEOS/TOOLS/ISATool.ts                | 64 ++++++++--------------------
+ LIFEOS/TOOLS/ISAToolHumanTick.test.ts  | 13 ++++++
+ 8 files changed, 194 insertions(+), 51 deletions(-)
+diff --git a/LIFEOS/TOOLS/FullRunBuildGuard.ts b/LIFEOS/TOOLS/FullRunBuildGuard.ts
+index 4dc6e12..341d075 100644
+--- a/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ b/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -17,12 +17,21 @@
+ // Hors dépôt git : pas de garde. Erreur git dans un dépôt : refus (fail-closed), jamais un passe silencieux.
+ import { spawnSync } from "node:child_process";
+ import { dirname, relative, resolve } from "node:path";
++import { HUMAN_LINE_RE, humanKeyFromEnv, isHumanScoped, verifyHumanTick } from "./HumanTick";
+ 
+ /** Dossiers de suivi (ISA, rapports, points de reprise) : ne comptent pas comme « code ». */
+ const NON_CODE = ["MEMORY", ".fullrun", ".archive", ".claude"];
+ const EXCLUDE = NON_CODE.map((d) => `:(exclude)${d}`);
+ 
+-export type GuardResult = { ok: true } | { ok: false; reason: "stale" | "dirty" | "error"; detail: string };
++export type GuardResult =
++  | { ok: true }
++  | {
++      ok: false;
++      reason: "stale" | "dirty" | "error";
++      detail: string;
++      /** Raison "stale" : compteurs seuls (jamais les IDs), pour un résumé public côté préflight. */
++      counts?: { unanchored: number; stale: number };
++    };
+ 
+ function git(cwd: string, args: string[]): { rc: number; out: string } {
+   const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 });
+@@ -100,6 +109,25 @@ export function codeChangedSince(root: string, sha: string, exclude: string[]):
+   return r.out.trim().length > 0;
+ }
+ 
++/**
++ * Une case cochée `[scope:human — raison]` dont la preuve est une ligne `HUMAIN — … [human-sig:…]` est exemptée
++ * du `[@sha]` : une coche humaine n'ancre aucune preuve de code à un commit. Fail-closed : jamais d'exemption
++ * sans le tag `[scope:human]` (même si la ligne ressemble au format HUMAIN par coïncidence), ni avec une
++ * signature invalide quand la clé est disponible. Clé absente (lecture seule / contexte sans secret) : le format
++ * signé, que seul `ISATool human-tick` sait produire, fait foi.
++ */
++function humanTickExempt(isaText: string, id: string, isaPath: string): boolean {
++  const lines = isaText.split("\n");
++  const esc = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${esc}\\b`).test(l));
++  if (idx < 0 || !isHumanScoped(lines, idx)) return false;
++  if (!HUMAN_LINE_RE(id).test(isaText)) return false;
++  const k = humanKeyFromEnv();
++  if (k === null) return true; // clé absente : confiance au format signé, réservée aux claims [scope:human]
++  if (k === "invalid") return false; // clé présente mais mal formée : jamais un passe silencieux
++  return verifyHumanTick(isaText, id, k, isaPath).ok;
++}
++
+ export function buildGuard(isaPath: string, isaText: string, checkedIds: string[]): GuardResult {
+   try {
+     const scope = codeScope(isaPath);
+@@ -131,7 +159,8 @@ export function buildGuard(isaPath: string, isaText: string, checkedIds: string[
+     for (const id of checkedIds) {
+       const sha = proofSha(isaText, id);
+       if (sha === null) {
+-        if (strict) unanchored.push(id);
++        // Une coche humaine signée (claim `[scope:human — raison]`) remplace l'ancrage `[@sha]` du build.
++        if (strict && !humanTickExempt(isaText, id, isaPath)) unanchored.push(id);
+         continue;
+       }
+       const c = codeChangedSince(root, sha, exclude);
+@@ -146,6 +175,7 @@ export function buildGuard(isaPath: string, isaText: string, checkedIds: string[
+         ok: false,
+         reason: "stale",
+         detail: `${parts.join(" ; ")} : rejoue la vérification et re-coche via ISATool tick --evidence`,
++        counts: { unanchored: unanchored.length, stale: stale.length },
+       };
+     }
+     return { ok: true };
+diff --git a/LIFEOS/TOOLS/FullRunCarry.ts b/LIFEOS/TOOLS/FullRunCarry.ts
+index 47dee68..834bfde 100644
+--- a/LIFEOS/TOOLS/FullRunCarry.ts
++++ b/LIFEOS/TOOLS/FullRunCarry.ts
+@@ -284,6 +284,14 @@ export function exportCarry(
+   }
+   const path = carryPathForIsa(isaPath);
+   if (!Object.keys(out).length) return false;
++  // `build-sign` (étape 4) ne signe JAMAIS un carry que `proveStart` refuserait aussitôt pour la porte verify :
++  // la garde build est rejouée AVANT d'écrire. Un échec refuse la signature (même message que le refus de verify),
++  // plutôt que de produire un carry « build passé » immédiatement invalidé.
++  if (out["4"]) {
++    const isaText = existsSync(isaPath) ? readFileSync(isaPath, "utf8") : "";
++    const g = buildGuard(isaPath, isaText, checkedIscIds(isaText));
++    if (!g.ok) throw new Error(`garde du build : ${g.detail}`);
++  }
+   const head = repoHead(isaPath);
+   if (head === null) return false; // git en erreur : pas de report plutôt qu'un report non lié
+   let prev: CarryPayload | null = null;
+@@ -443,6 +451,8 @@ export interface StartProof {
+   reasons: string[];
+   /** Trace du contrôle rejoué (id → texte), ex. « completeness_pre revérifiée : pass ». */
+   trace: Record<string, string>;
++  /** La redescente au build vient de la garde build : compteurs seuls (jamais d'IDs), pour le préflight. */
++  build_guard?: { unanchored: number; stale: number };
+ }
+ 
+ /**
+@@ -531,6 +541,7 @@ export function proveStart(isaPath: string, target: number, opts: { requiredAgen
+     const text = readFileSync(isaPath, "utf8");
+     const g = buildGuard(isaPath, text, checkedIscIds(text));
+     if (!g.ok) {
++      if (g.counts) out.build_guard = g.counts;
+       delete out.steps["4"];
+       for (let j = 5; j < t; j++) delete out.steps[String(j)];
+       return down(4, `garde du build : ${g.detail}`);
+diff --git a/LIFEOS/TOOLS/FullRunPreflight.ts b/LIFEOS/TOOLS/FullRunPreflight.ts
+index cc6a167..2e861d0 100644
+--- a/LIFEOS/TOOLS/FullRunPreflight.ts
++++ b/LIFEOS/TOOLS/FullRunPreflight.ts
+@@ -93,6 +93,8 @@ export interface PreflightResult {
+   };
+   /** Paramètres exacts du prochain lancement quand la porte ne s'ouvre pas où start_step le demande ; sinon null. */
+   relaunch: { start_step: string; chain_phase: ChainPhase; next: string } | null;
++  /** Redescente au build causée par la garde build : compteurs seuls (jamais d'ID, jamais de chemin). */
++  build_guard?: { unanchored: number; stale: number };
+ }
+ 
+ /** Claims ouvertes `- [ ] ID` du corps de critères (ou du bloc de la feature), sans les claims fencées. */
+@@ -174,6 +176,7 @@ export function preflightStart(input: PreflightInput): PreflightResult {
+     gotId = proof.start;
+     out.got = stepDef(gotId)?.key ?? String(gotId);
+     out.reasons = proof.reasons;
++    if (proof.build_guard) out.build_guard = proof.build_guard;
+   }
+ 
+   // 2 — la porte ne s'ouvre pas où start_step le demande : échoue seule, sans chaînage ni chain_phase requis.
+@@ -258,6 +261,11 @@ function main(): void {
+       `codes : ${result.codes.join(",") || "aucun"}`,
+   );
+   for (const c of result.codes) console.error(`[preflight] code=${c} ${CODE_TEXT[c] ?? ""}`);
++  if (result.build_guard && result.codes.includes(EXIT.START_GATE)) {
++    // Redescente au build causée par la garde : compteurs seulement (jamais d'ID ni de chemin), même sans --details.
++    const g = result.build_guard;
++    console.error(`[preflight] garde du build : ${g.unanchored} sans [@sha], ${g.stale} périmées`);
++  }
+   if (result.relaunch) {
+     const r = result.relaunch;
+     console.error(`[preflight] relance conseillée : start_step=${r.start_step} chain_phase=${r.chain_phase} next=(vide)`);
+diff --git a/LIFEOS/TOOLS/ISATool.ts b/LIFEOS/TOOLS/ISATool.ts
+index 25b64ab..9206eda 100644
+--- a/LIFEOS/TOOLS/ISATool.ts
++++ b/LIFEOS/TOOLS/ISATool.ts
+@@ -7,7 +7,21 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, chm
+ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+ import { dirname, join } from "node:path";
+ import { headShort } from "./FullRunBuildGuard";
+-import { parseScopeTag } from "./IsaFeatures";
++import {
++  HUMAN_LINE_RE,
++  HUMAN_TICK_EXIT,
++  escRe,
++  humanKeyFromEnv,
++  humanSig,
++  isaSlug,
++  isHumanScoped,
++  verifyHumanTick,
++  type HumanTickPayload,
++} from "./HumanTick";
++// Compatibilité : les éléments human-tick vivaient ici avant l'extraction dans HumanTick.ts (module neutre,
++// importé aussi par FullRunBuildGuard). Les ré-exporter garde les appelants et tests existants inchangés.
++export { HUMAN_LINE_RE, HUMAN_TICK_EXIT, humanKeyFromEnv, humanSig, isHumanScoped, verifyHumanTick } from "./HumanTick";
++export type { HumanTickPayload } from "./HumanTick";
+ const HOME = process.env.HOME!;
+ const STATE = join(HOME, ".claude/LIFEOS/MEMORY/STATE");
+ const KEY = join(STATE, ".isa-stamp-key");
+@@ -62,51 +76,9 @@ function save(path: string, text: string, op: string, stampOnly = false) {
+   console.log(`ISATool ${op} ok → ${path} (progress ${progress(t)}, ${s.slice(0, 24)}…)`);
+ }
+ // ── human-tick : coche d'une claim `[scope:human — raison]` par le principal, signée ─────────────────────────
+-// Une claim humaine (ratification, acte de Papa) n'est jamais cochée par un agent : `tick` la laisserait passer
+-// pour une preuve outil. `human-tick` exige la clé ISA_STAMP_KEY dans l'ENVIRONNEMENT (secret du principal ou de
+-// la CI, jamais lu sur disque) et signe { ISA, claim, justification, auteur, horodatage } en HMAC-SHA256. La ligne
+-// de Verification porte la signature : `human-verify` (ou verifyHumanTick) la recontrôle. Codes : 3 clé absente ou
+-// invalide, 4 claim non `[scope:human]`, 1 entrée invalide (claim introuvable, déjà cochée, justification faible).
+-export const HUMAN_TICK_EXIT = { INPUT: 1, NO_KEY: 3, NOT_HUMAN: 4 } as const;
+-const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+-/** Clé de signature humaine : hex, au moins 32 octets. `null` si absente, `"invalid"` si mal formée. */
+-export function humanKeyFromEnv(env: Record<string, string | undefined> = process.env): Buffer | null | "invalid" {
+-  const raw = (env.ISA_STAMP_KEY ?? "").trim();
+-  if (!raw) return null;
+-  if (!/^(?:[0-9a-fA-F]{2}){32,}$/.test(raw)) return "invalid";
+-  return Buffer.from(raw, "hex");
+-}
+-/** La claim (ligne `idx`) est-elle `[scope:human — raison]`, sur sa ligne ou dans le titre `###` de son bloc ? */
+-export function isHumanScoped(lines: string[], idx: number): boolean {
+-  const own = parseScopeTag(lines[idx]!);
+-  if (own) return "kind" in own && own.kind === "human";
+-  for (let i = idx - 1; i >= 0; i--) {
+-    const l = lines[i]!.trim();
+-    if (/^```|^~~~/.test(l)) return false; // prudence : jamais de marqueur hérité à travers un bloc de code
+-    if (/^###\s/.test(l)) { const tag = parseScopeTag(l); return !!tag && "kind" in tag && tag.kind === "human"; }
+-    if (/^#{1,2}\s/.test(l)) return false;
+-  }
+-  return false;
+-}
+-const isaSlug = (t: string, p: string) =>
+-  fmSplit(t)[0].match(/^slug:\s*(\S+)/m)?.[1] ?? fmSplit(t)[0].match(/^task:\s*(.+)$/m)?.[1]?.trim() ?? p.split("/").slice(-2, -1)[0] ?? "";
+-export interface HumanTickPayload { v: 1; op: "human-tick"; isa: string; isc: string; claim: string; evidence: string; by: string; at: string }
+-export const humanSig = (p: HumanTickPayload, k: Buffer) => "hmac-sha256:" + createHmac("sha256", k).update(JSON.stringify(p)).digest("hex");
+-const HUMAN_LINE_RE = (isc: string) =>
+-  new RegExp(`^- ${escRe(isc)}: HUMAIN — (.+) \\(par ([^,()\\[\\]\\n]{1,60}), (\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z)\\) \\[human-sig:(hmac-sha256:[0-9a-f]{64})\\]\\s*$`, "m");
+-/** Recontrôle la coche humaine de `isc` : claim cochée, toujours `[scope:human]`, signature valide pour la clé. */
+-export function verifyHumanTick(text: string, isc: string, k: Buffer, isaPath = ""): { ok: boolean; reason: string } {
+-  const lines = text.split("\n");
+-  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
+-  if (idx < 0) return { ok: false, reason: `${isc} absente ou non cochée` };
+-  if (!isHumanScoped(lines, idx)) return { ok: false, reason: `${isc} n'est pas [scope:human — raison]` };
+-  const m = text.match(HUMAN_LINE_RE(isc));
+-  if (!m) return { ok: false, reason: `${isc} : aucune ligne de Verification HUMAIN signée` };
+-  const payload: HumanTickPayload = { v: 1, op: "human-tick", isa: isaSlug(text, isaPath), isc, claim: lines[idx]!.trim(), evidence: m[1]!, by: m[2]!, at: m[3]! };
+-  const want = Buffer.from(humanSig(payload, k)), got = Buffer.from(m[4]!);
+-  if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, reason: `${isc} : signature humaine invalide (claim, justification ou clé modifiée)` };
+-  return { ok: true, reason: `${isc} : coche humaine signée par ${m[2]} le ${m[3]}` };
+-}
++// Le format de la coche et sa vérification vivent dans HumanTick.ts (module neutre importé aussi par la garde
++// build) ; cette commande ne fait que l'écrire. Codes : 3 clé absente ou invalide, 4 claim non `[scope:human]`,
++// 1 entrée invalide (claim introuvable, déjà cochée, justification faible).
+ const args = process.argv.slice(2); const [cmd, path] = args;
+ const opt = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
+ const need = (v: string | undefined, n: string) => { if (v === undefined) { console.error(`--${n} requis`); process.exit(1); } return v; };
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "HUMAN_LINE_RE\|escRe\|isaSlug\|timingSafeEqual\|createHmac" LIFEOS/TOOLS/ISATool.ts
+7:import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+11:  HUMAN_LINE_RE,
+13:  escRe,
+16:  isaSlug,
+23:export { HUMAN_LINE_RE, HUMAN_TICK_EXIT, humanKeyFromEnv, humanSig, isHumanScoped, verifyHumanTick } from "./HumanTick";
+40:  return k ? "hmac-sha256:" + createHmac("sha256", k).update(unstamped(text)).digest("hex") : null;
+47:  if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, code: "provenance-mismatch", message: "isa_stamp does not match content — the ISA was edited outside ISATool.ts (hand edit). Revert, or re-apply the change via ISATool.ts." };
+134:    const lines = t0.split("\n"); const re = new RegExp(`^(\\s*- )\\[([ xX])\\]( (?:\\*\\*)?${escRe(isc)}\\b.*)$`);
+142:    const payload: HumanTickPayload = { v: 1, op: "human-tick", isa: isaSlug(t, path), isc, claim: lines[idx]!.trim(), evidence, by, at };
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+@@ -7,9 +7,8 @@
+ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+ import { dirname, join } from "node:path";
+ import { headShort } from "./FullRunBuildGuard";
+ import {
+-  HUMAN_LINE_RE,
+   HUMAN_TICK_EXIT,
+   escRe,
+   humanKeyFromEnv,
+   humanSig,
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+@@ -289,9 +289,13 @@
+ // plutôt que de produire un carry « build passé » immédiatement invalidé.
+ if (out["4"]) {
+   const isaText = existsSync(isaPath) ? readFileSync(isaPath, "utf8") : "";
+   const g = buildGuard(isaPath, isaText, checkedIscIds(isaText));
+-  if (!g.ok) throw new Error(`garde du build : ${g.detail}`);
++  if (!g.ok) {
++    const msg = `garde du build : ${g.detail}`;
++    console.error(`[fullrun] build-sign refusé — ${msg}`);
++    throw new Error(msg);
++  }
+ }
+ const head = repoHead(isaPath);
+ if (head === null) return false; // git en erreur : pas de report plutôt qu'un report non lié
+ let prev: CarryPayload | null = null;
+
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && bun test LIFEOS/TOOLS/FullRunBuildGuard.test.ts LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/ISAToolHumanTick.test.ts LIFEOS/TOOLS/FullRunPreflight.test.ts LIFEOS/TOOLS/FullRunStartStep.test.ts LIFEOS/TOOLS/FullRunScopeProgress.test.ts 2>&1 | grep -E "pass|fail|error:" | tail -10
+[fullrun] build-sign refusé — garde du build : code non commité (src/) : le build n'est pas fini — commite le travail (un commit wip suffit) avant de le déclarer passé
+[fullrun] start_step=verify : redescente à build — étape 4 (build) : garde du build : code non commité (src/a.ts) : le build n'est pas fini — commite le travail (un commit wip suffit) avant de le déclarer passé
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial) : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial)
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+ 122 pass
+ 0 fail
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "TOOLS\|glob\|readdir" LIFEOS/TOOLS/DeployComponents.ts | head -30; echo ---; grep -rn "ISATool.ts\|FullRunCarry.ts" --include=*.ts --include=*.json --include=*.md . | grep -v "LIFEOS/TOOLS/ISATool.ts:" | head -20
+328:  const servicesTs = join(ctx.lifeosDir, "TOOLS", "Services.ts");
+331:  const av = availability("TOOLS", ctx);
+333:    r.blockers.push(`TOOLS not in live tree (${join(ctx.lifeosDir, "TOOLS")}) or payload`);
+342:    if (!av.inLive) r.actions.push(`stage TOOLS from payload → ${join(ctx.lifeosDir, "TOOLS")}`);
+348:    ensurePresent("TOOLS", ctx);
+---
+./LIFEOS/TOOLS/FullRunBuildGuard.test.ts:258:    const r = spawnSync("bun", [join(import.meta.dir, "ISATool.ts"), "tick", "MEMORY/WORK/w/ISA.md", "--isc", "ISC-1", "--evidence", "bun test src → 3 pass, exit 0"], { cwd: d, encoding: "utf8", env: { ...process.env, HOME: mkdtempSync(join(tmpdir(), "bg-home-")) } }); // HOME hors dépôt : le cache bun ne salit pas l'arbre
+./LIFEOS/TOOLS/FullRunEval.ts:232:          detail: `${SERENA_AGENT} a rendu ${dispatch.verdict ?? "un verdict"} mais le Plan + dispatch map ui|code ${featureId ? `pour ${featureId} ` : ""}manque dans ## Decisions — écris-le via ISATool.ts puis réessaie`,
+./LIFEOS/TOOLS/FullRunEval.ts:286:            source: "## Verification / ISATool.ts tick --evidence",
+./LIFEOS/TOOLS/HumanTick.ts:3:// Module NEUTRE : `ISATool.ts` (écriture de la coche) et `FullRunBuildGuard.ts` (exemption du `[@sha]` pour une
+./LIFEOS/TOOLS/FullRunPipeline.ts:1021:      `FullRun GATE — étape serena : le Plan/dispatch map ne peut pas être écrit dans ## Decisions avant le dispatch de l'architecte. lance task(subagent_type="${SERENA_AGENT}") avant d'avancer, puis écris le plan via ISATool.ts append.`,
+./LIFEOS/TOOLS/FullRunPipeline.ts:1605: * (dirname(state.isa_path) — voir repoHead dans FullRunCarry.ts), jamais celui d'un autre
+./LIFEOS/TOOLS/FullRunPipeline.ts:2462:        "After the verdict, write Plan + ui|code map via ISATool.ts append (attributed to Serena if written earlier)",
+./LIFEOS/TOOLS/FullRunSerenaGate.test.ts:122:    const cmd = `bun LIFEOS/TOOLS/ISATool.ts append --section Decisions --content "Plan"`;
+./LIFEOS/TOOLS/FullRunSerenaGate.test.ts:125:    expect(gateDecisionsWriteForSession(sid, "bun LIFEOS/TOOLS/ISATool.ts append --section Features --content x").allow).toBe(true);
+./LIFEOS/TOOLS/FullRunCarry.ts:1:// FullRunCarry.ts — l'avancement de planification d'un FullRun voyage AVEC l'ISA.
+./LIFEOS/TOOLS/ISAToolScopeLog.test.ts:11:const TOOL = join(import.meta.dir, "ISATool.ts");
+./LIFEOS/TOOLS/ISAToolHumanTick.test.ts:16:const TOOL = join(import.meta.dir, "ISATool.ts");
+./skills-shared/isa/Workflows/FullRun.md:159:**Cocher un critère (build).** `[x]` exige une preuve outil mesurée, écrite par la même commande : `bun ~/.claude/LIFEOS/TOOLS/ISATool.ts tick <isa> --isc ISC-x --evidence "commande → sortie"`. Une preuve de moins de 20 caractères, un jeton de remplissage (`ok`, `todo`) ou une coche sans `--evidence` sont refusés. **Max n'est pas requis pour cocher** : la revue passe après le build, et son refus dé-coche.
+./skills-shared/isa/Workflows/FullRun.md:186:**Refus d'un relecteur** : le critère fautif est dé-coché avec sa raison — `bun ~/.claude/LIFEOS/TOOLS/ISATool.ts untick <isa> --isc ISC-x --reason "constat de revue"` — et le pipeline revient de lui-même au build (`criteria_checked` baisse à l'étape verify/max/close). Redescendre sans dé-cocher laisse le run tourner en rond : la preuve est le seul chemin.
+./skills-shared/isa/Workflows/FullRun.md:282:- **écriture ISA.md** (directe ou via `ISATool.ts`) → équivalent afterFileEdit : `onIsaEdit` arme le pipeline si rien n'est actif et avance les étapes déterministes déjà satisfaites.
+./opencode/plugins/lifeos-hooks.ts:172:        `LifeOS FullRun: cocher un critère [x] (${t.replace(HOME, "~")}) est refusé : ${ev ? "preuve triviale" : "aucune preuve (--evidence)"}. Fournis la preuve outil mesurée — bun ~/.claude/LIFEOS/TOOLS/ISATool.ts tick … --isc ISC-x --evidence "commande → sortie" (≥ 20 caractères). Max n'est pas requis pour cocher ; son verdict PASS reste exigé pour la clôture.`);
+./opencode/plugins/lifeos-hooks.ts:403:      if (isaW) txToolUse(input.sessionID, `${input.callID}-isa`, "Write", { file_path: isaW, via: "ISATool.ts" });
+./opencode/plugins/lib/isa-guard.ts:2:// Sans skill ISA chargé dans la session : toute écriture refusée. Avec : seul ISATool.ts (outil du skill) passe ;
+./opencode/plugins/lib/isa-guard.ts:10:const TOOL = "bun ~/.claude/LIFEOS/TOOLS/ISATool.ts";
+./opencode/plugins/lib/isa-guard.ts:43:/** L'appel `bun …ISATool.ts <verbe> …` contenu dans une commande, coupé au premier opérateur non quoté, script normalisé en ~/.claude. */
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && ls tsconfig*.json 2>/dev/null; ls LIFEOS/tsconfig*.json 2>/dev/null; git status --short
+M LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+ M LIFEOS/TOOLS/FullRunBuildGuard.ts
+ M LIFEOS/TOOLS/FullRunCarry.test.ts
+ M LIFEOS/TOOLS/FullRunCarry.ts
+ M LIFEOS/TOOLS/FullRunPreflight.test.ts
+ M LIFEOS/TOOLS/FullRunPreflight.ts
+ M LIFEOS/TOOLS/ISATool.ts
+ M LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+?? LIFEOS/TOOLS/HumanTick.ts
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git diff -- LIFEOS/TOOLS/FullRunBuildGuard.test.ts LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/FullRunPreflight.test.ts LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+diff --git a/LIFEOS/TOOLS/FullRunBuildGuard.test.ts b/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+index 203981d..df4d047 100644
+--- a/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
++++ b/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+@@ -3,11 +3,13 @@
+ // et le build ne passe pas avec du code non commité. Tout vit dans l'ISA + git (pas dans la session) :
+ // un autre modèle qui reprend après blocage/quota voit le même état et continue.
+ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
++import { randomBytes } from "node:crypto";
+ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { spawnSync } from "node:child_process";
+-import { buildGuard, proofSha, headShort } from "./FullRunBuildGuard";
++import { buildGuard, checkedIscIds, proofSha, headShort } from "./FullRunBuildGuard";
++import { humanSig, type HumanTickPayload } from "./HumanTick";
+ 
+ let repo: string;
+ let isa: string;
+@@ -170,6 +172,79 @@ describe("revue PR #11 — régressions", () => {
+   });
+ });
+ 
++describe("garde build — claims humaines signées exemptées du [@sha]", () => {
++  // Une coche humaine (`ISATool human-tick`) n'écrit jamais de `[@sha]` : sans exemption, la garde build la
++  // bloquait À VIE dès qu'une preuve ancrée existait (ISA Galass en production). L'exemption exige le tag
++  // `[scope:human — raison]` ET une ligne `HUMAIN — … [human-sig:…]` ; la signature est contrôlée si la clé
++  // est dans l'environnement (fail-closed sinon).
++  let oldKey: string | undefined;
++  beforeEach(() => {
++    oldKey = process.env.ISA_STAMP_KEY;
++    delete process.env.ISA_STAMP_KEY;
++  });
++  afterEach(() => {
++    if (oldKey === undefined) delete process.env.ISA_STAMP_KEY;
++    else process.env.ISA_STAMP_KEY = oldKey;
++  });
++
++  const HUMAN_CLAIM = "- [x] ISC-50: ratification des seuils de sécurité [scope:human — Papa ratifie après revue]";
++  const NO_TAG_CLAIM = "- [x] ISC-50: ratification des seuils de sécurité";
++  const EVIDENCE = "validé par Papa en comité produit le 2026-11-20";
++
++  function humanLine(text: string, isc: string, k: Buffer): string {
++    const lines = text.split("\n");
++    const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${isc}\\b`).test(l));
++    const payload: HumanTickPayload = {
++      v: 1, op: "human-tick", isa: "t", isc, claim: lines[idx]!.trim(),
++      evidence: EVIDENCE, by: "Papa Diop", at: "2026-11-20T10:00:00.000Z",
++    };
++    return `- ${isc}: HUMAIN — ${payload.evidence} (par ${payload.by}, ${payload.at}) [human-sig:${humanSig(payload, k)}]`;
++  }
++
++  /** ISA ancrée (ISC-1/ISC-2 portent un [@sha]) + la claim étudiée + sa ligne de preuve HUMAIN signée. */
++  function cmpText(claim: string, isc: string, signingKey: Buffer): string {
++    const h = headShort(isa)!;
++    const base = `---\nphase: climbing\n---\n## Features\n- [x] ISC-1 alpha\n- [x] ISC-2 beta\n${claim}\n## Verification\n- ISC-1: bun test → 3 pass [@${h}]\n- ISC-2: curl -i → 200 [@${h}]\n`;
++    return `${base}${humanLine(base, isc, signingKey)}\n`;
++  }
++
++  test("(a) claim [scope:human] + ligne HUMAIN signée (clé dispo) : PASS même sans [@sha]", () => {
++    const k = randomBytes(32);
++    process.env.ISA_STAMP_KEY = k.toString("hex");
++    const t = cmpText(HUMAN_CLAIM, "ISC-50", k);
++    expect(buildGuard(isa, t, checkedIscIds(t))).toEqual({ ok: true });
++  });
++
++  test("(b) la même claim sans la clé dans l'environnement : PASS (le format signé fait foi)", () => {
++    delete process.env.ISA_STAMP_KEY;
++    const t = cmpText(HUMAN_CLAIM, "ISC-50", randomBytes(32));
++    expect(buildGuard(isa, t, checkedIscIds(t))).toEqual({ ok: true });
++  });
++
++  test("(c) claim SANS [scope:human] malgré une ligne qui ressemble au format HUMAIN : toujours bloquée", () => {
++    const k = randomBytes(32);
++    process.env.ISA_STAMP_KEY = k.toString("hex");
++    const t = cmpText(NO_TAG_CLAIM, "ISC-50", k);
++    const r = buildGuard(isa, t, checkedIscIds(t));
++    expect(r.ok).toBe(false);
++    if (!r.ok) {
++      expect(r.reason).toBe("stale");
++      expect(r.detail).toContain("ISC-50");
++    }
++  });
++
++  test("(d) claim [scope:human] avec une signature invalide (clé dispo) : toujours bloquée (fail-closed)", () => {
++    process.env.ISA_STAMP_KEY = randomBytes(32).toString("hex"); // clé de contrôle différente de la clé de signature
++    const t = cmpText(HUMAN_CLAIM, "ISC-50", randomBytes(32));
++    const r = buildGuard(isa, t, checkedIscIds(t));
++    expect(r.ok).toBe(false);
++    if (!r.ok) {
++      expect(r.reason).toBe("stale");
++      expect(r.detail).toContain("ISC-50");
++    }
++  });
++});
++
+ describe("câblage (ISATool tick)", () => {
+   test("tick écrit [@sha] ; puis un changement de code rend la preuve périmée", () => {
+     const d = mkdtempSync(join(tmpdir(), "bg-wire-"));
+diff --git a/LIFEOS/TOOLS/FullRunCarry.test.ts b/LIFEOS/TOOLS/FullRunCarry.test.ts
+index 67282c9..e82f702 100644
+--- a/LIFEOS/TOOLS/FullRunCarry.test.ts
++++ b/LIFEOS/TOOLS/FullRunCarry.test.ts
+@@ -3,10 +3,10 @@
+ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+-import { join } from "node:path";
++import { join, dirname } from "node:path";
+ import { spawnSync } from "node:child_process";
+ import { advanceStep, initPipeline, loadState, retreatStep, statePathForRun } from "./FullRunPipeline";
+-import { carryPathForIsa, fingerprintOfIsaFile, planFingerprint } from "./FullRunCarry";
++import { carryPathForIsa, exportCarry, fingerprintOfIsaFile, planFingerprint } from "./FullRunCarry";
+ 
+ // ISA complète au sens de CheckCompleteness : completeness_pre est revérifiée à la reprise (sections requises non
+ // vides séparées par une ligne vide, anti-claim, progress M/N).
+@@ -225,4 +225,24 @@ describe("FullRunCarry", () => {
+     newRunner();
+     expect(initPipeline(isa, sid()).current_step).toBe(7);
+   });
++
++  test("build-sign (étape 4) refusé si buildGuard échouerait juste après : aucune signature écrite", () => {
++    // Dépôt git dans le dossier de l'ISA (home/ est hors dépôt) : arbre sale = build non fini.
++    const work = dirname(isa);
++    const g = (...a: string[]) => spawnSync("git", ["-C", work, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
++    g("init", "-q");
++    g("add", "ISA.md");
++    g("commit", "-q", "-m", "base");
++    const steps = { "4": { status: "pass", fp: fingerprintOfIsaFile(isa), sha: g("rev-parse", "HEAD").stdout.trim() } } as unknown as Parameters<typeof exportCarry>[1];
++    mkdirSync(join(work, "src"));
++    writeFileSync(join(work, "src", "a.ts"), "export const a = 1;\n"); // non commité : arbre sale
++    expect(() => exportCarry(isa, steps)).toThrow(/garde du build/);
++    expect(existsSync(carryPathForIsa(isa))).toBe(false); // rien n'a été signé
++
++    // Contrôle positif : arbre propre, la garde passe et l'étape 4 est bien exportée.
++    g("add", "-A");
++    g("commit", "-q", "-m", "build");
++    expect(exportCarry(isa, steps)).toBe(true);
++    expect(JSON.parse(readFileSync(carryPathForIsa(isa), "utf8")).payload.steps["4"].status).toBe("pass");
++  });
+ });
+diff --git a/LIFEOS/TOOLS/FullRunPreflight.test.ts b/LIFEOS/TOOLS/FullRunPreflight.test.ts
+index 1f668d2..ea54237 100644
+--- a/LIFEOS/TOOLS/FullRunPreflight.test.ts
++++ b/LIFEOS/TOOLS/FullRunPreflight.test.ts
+@@ -414,6 +414,20 @@ describe("CLI FullRunPreflight", () => {
+     expect(r.stderr).not.toContain(repo);
+   });
+ 
++  test("code 2 causé par la garde build : le résumé par défaut porte les compteurs, jamais les IDs", () => {
++    setup("");
++    runThrough(4);
++    const h = git("rev-parse", "--short=7", "HEAD").stdout.trim();
++    // Une preuve ancrée (ISC-1) force le mode strict ; ISC-2, cochée, n'a pas de [@sha] → garde build en échec.
++    writeFileSync(isa, `${readFileSync(isa, "utf8")}\n## Verification\n- ISC-1: bun test → 3 pass [@${h}]\n`);
++    newRunner();
++    const r = cli("--isa", isa, "--start-step", "verify");
++    expect(r.status).toBe(2);
++    expect(r.stderr).toContain("[preflight] garde du build : 1 sans [@sha], 0 périmées");
++    expect(r.stderr).not.toMatch(/ISC-\d|ANTI-\d/); // compteurs seulement
++    expect(r.stderr).not.toContain(repo);
++  });
++
+   test("--details ajoute les identifiants (jamais publié) ; sans, aucun identifiant", () => {
+     setup(MARKED);
+     runThrough(4);
+diff --git a/LIFEOS/TOOLS/ISAToolHumanTick.test.ts b/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+index 210b966..c082ede 100644
+--- a/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
++++ b/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { spawnSync } from "node:child_process";
+ import { humanKeyFromEnv, humanSig, isHumanScoped, verifyHumanTick, HUMAN_TICK_EXIT, type HumanTickPayload } from "./ISATool";
++import * as HumanTick from "./HumanTick";
+ 
+ const TOOL = join(import.meta.dir, "ISATool.ts");
+ const dirs: string[] = [];
+@@ -196,4 +197,16 @@ describe("humanKeyFromEnv / isHumanScoped / verifyHumanTick — unités", () =>
+     expect(r.ok).toBe(false);
+     expect(r.reason).toContain("ISC-5");
+   });
++
++  test("HumanTick.ts est la source unique (extraction d'ISATool) : mêmes fonctions, même vérification", () => {
++    const key = randomBytes(32);
++    const payload: HumanTick.HumanTickPayload = { v: 1, op: "human-tick", isa: "mon-slug", isc: "ISC-5", claim: "- [x] ISC-5 x [scope:human — motif]", evidence: "preuve suffisante ici", by: "Papa", at: new Date().toISOString() };
++    const sig = HumanTick.humanSig(payload, key);
++    const text = `- [x] ISC-5 x [scope:human — motif]\n\n## Verification\n\n- ISC-5: HUMAIN — ${payload.evidence} (par ${payload.by}, ${payload.at}) [human-sig:${sig}]\n`;
++    expect(HumanTick.verifyHumanTick(text, "ISC-5", key, "work/mon-slug/ISA.md").ok).toBe(true);
++    expect(HumanTick.isHumanScoped(["- [ ] ISC-5 x [scope:human — motif]"], 0)).toBe(true);
++    expect(HumanTick.HUMAN_LINE_RE("ISC-5").test(text)).toBe(true);
++    // ISATool ré-exporte exactement le même contrôle (aucune divergence).
++    expect(verifyHumanTick(text, "ISC-5", key, "work/mon-slug/ISA.md").ok).toBe(true);
++  });
+ });
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && bun test > /tmp/lifeos-bun-test.log 2>&1; echo "exit=$?"; tail -8 /tmp/lifeos-bun-test.log; echo "---FAILS---"; grep -E "^\(fail\)" /tmp/lifeos-bun-test.log
+exit=1
+      at <anonymous> (/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/tests/ci-config.test.ts:99:35)
+(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.19ms]
+
+ 550 pass
+ 7 skip
+ 3 fail
+ 1932 expect() calls
+Ran 560 tests across 41 files. [14.02s]
+---FAILS---
+(fail) spawn integrity (balancing loop) > no integrity issues against on-disk catalog [0.55ms]
+(fail) spawn integrity (balancing loop) > ThreatModel is lifeos-domain so Algorithm route sees it [0.10ms]
+(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.19ms]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "^import" hooks/lib/work-events.ts hooks/lib/isa-utils.ts | grep -v "from '[a-z@]" | sed -n '1,30p'
+hooks/lib/work-events.ts:24:import {
+hooks/lib/work-events.ts:34:import { paiPath } from './paths';
+hooks/lib/isa-utils.ts:23:import { paiPath } from './paths';
+hooks/lib/isa-utils.ts:24:import { appendWorkEvents, diffRegistry, foldToSnapshot, readLiveRegistry, workEventsPath } from './work-events';
+hooks/lib/isa-utils.ts:25:import { PHASE_TO_ASCENT, ascentTag, deriveAscent, isRunActive } from '../../LIFEOS/TOOLS/ascent';
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '20,36p' hooks/lib/work-events.ts
+*     because readers replay the suffix themselves.
+ *   - Snapshot replace stays tmp+rename (atomic on same filesystem).
+ */
+
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'fs';
+import { dirname, join } from 'path';
+import { paiPath } from './paths';
+
+export interface WorkEvent {
+
