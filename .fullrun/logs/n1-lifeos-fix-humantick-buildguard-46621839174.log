@@ -350,3 +350,899 @@ opencode
 prompts
 targets
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '1590,1690p' LIFEOS/TOOLS/FullRunPipeline.ts
+state.build_plan = ids;
+  state.build_tasks = state.build_tasks ?? {};
+  saveState(state);
+  return state;
+}
+
+/**
+ * Marque une tâche de build terminée — jamais sur une déclaration, seulement sur un commit
+ * déjà fait (sha = HEAD du dépôt de l'ISA) ET une commande de test exécutée ICI avec un exit
+ * 0 (revue B2 : une note libre « tests verts » ne prouvait rien). `cmd` est la commande de
+ * test du plan, ou une commande passée explicitement par l'orchestrateur ; un exit≠0 refuse
+ * la signature (jamais de tâche marquée faite sur un test qui échoue). Idempotent : une tâche
+ * déjà `done` n'est pas réécrite ni retestée, la relance est tracée dans sa note.
+ *
+ * Piège multi-dépôts (Galass) : `sha` est vérifié contre HEAD du dépôt qui contient l'ISA
+ * (dirname(state.isa_path) — voir repoHead dans FullRunCarry.ts), jamais celui d'un autre
+ * dépôt (Rider/Driver/backend). Si le code de la tâche vit dans un AUTRE dépôt que celui de
+ * l'ISA suivie, ce garde-fou ne le voit pas : l'ISA doit être dans le même dépôt que le code,
+ * ou l'orchestrateur doit committer une trace dans le dépôt de l'ISA avant de signer (M4).
+ */
+export function recordBuildTask(
+  state: FullRunState,
+  taskId: string,
+  sha: string,
+  cmd: string,
+  note: string,
+): FullRunState {
+  if (state.current_step !== 4) {
+    throw new Error(`recordBuildTask: hors étape build (current_step=${state.current_step})`);
+  }
+  const id = taskId.trim();
+  if (!id) throw new Error("recordBuildTask: --task manquant");
+  const head = repoHead(state.isa_path);
+  if (!head || !sha || head !== sha) {
+    throw new Error(
+      `recordBuildTask: sha ${sha || "?"} ne correspond pas à HEAD (${head ?? "?"}) — la tâche doit être commitée avant d'être signée`,
+    );
+  }
+  const existing = state.build_tasks?.[id];
+  if (existing?.status === "done") {
+    existing.note = `${existing.note ?? ""} ; relance ignorée (déjà faite ${existing.at} à ${existing.sha.slice(0, 7)})`.trim();
+    saveState(state);
+    return state;
+  }
+  const command = cmd.trim();
+  if (!command) {
+    throw new Error(
+      "recordBuildTask: --cmd manquant — une tâche ne se signe que sur une commande de test exécutée, jamais sur une note libre",
+    );
+  }
+  const run = spawnSync("sh", ["-c", command], { cwd: dirname(state.isa_path), encoding: "utf8" });
+  const exitCode = run.status ?? (run.error ? 127 : 1);
+  if (exitCode !== 0) {
+    throw new Error(
+      `recordBuildTask: commande de test en échec (exit ${exitCode}) — tâche ${id} non signée : ${command}`,
+    );
+  }
+  state.build_tasks = {
+    ...(state.build_tasks ?? {}),
+    [id]: { status: "done", at: isoNow(), sha, cmd: command, exit_code: exitCode, note },
+  };
+  saveState(state);
+  return state;
+}
+
+/**
+ * Issue d'une unité « stop_after » pour le job courant (une étape, une tâche de build, ou un
+ * agent de verify). Ne rend jamais `suite_a_faire` ni `termine` sans verdict signé ou commit
+ * ancré déjà présent dans l'état — jamais sur une case cochée. La reprise entre deux jobs lit
+ * ce même état (et le carry signé qu'il porte), jamais un fichier annexe.
+ */
+export function computeUnitExit(
+  state: FullRunState,
+  granularity: StopAfterGranularity,
+  opts: { sinceStep?: number; agent?: string; task?: string } = {},
+): UnitGateResult {
+  if (state.status === "complete") {
+    return { exit: "termine", code: 0, reason: "run clos (phase complete)" };
+  }
+  if (state.status === "blocked") {
+    return { exit: "echec", code: 1, reason: "run bloqué — pas d'avance sans déblocage explicite" };
+  }
+
+  if (granularity === "step") {
+    // --since-step mal formé (pas un entier : ex. NaN depuis un Number("abc") côté CLI) doit
+    // échouer clairement plutôt que de chercher l'étape "NaN" en silence (revue M3).
+    if (opts.sinceStep !== undefined && !Number.isInteger(opts.sinceStep)) {
+      return { exit: "echec", code: 1, reason: "--since-step invalide (entier attendu)" };
+    }
+    // Par défaut (orchestrateur CI sans suivi de step entre deux jobs) : `current_step` pointe déjà
+    // sur la PROCHAINE étape à faire (advanceStep avance de 1 dès qu'un pass est enregistré) ; l'étape
+    // qu'on vient de signer est donc `current_step - 1`, jamais `current_step` lui-même.
+    const since = opts.sinceStep ?? Math.max(0, state.current_step - 1);
+    const rec = state.steps[String(since)];
+    if (!rec || rec.status === "pending") {
+      return { exit: "echec", code: 1, reason: `étape ${since} : aucun verdict signé encore` };
+    }
+    if (rec.status === "fail") {
+      return { exit: "echec", code: 1, reason: `étape ${since} : verdict fail` };
+    }
+    if (state.current_step <= since) {
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "advanceStep\|recordStep\|status = \"pass\"\|status: \"pass\"" LIFEOS/TOOLS/FullRunPipeline.ts | head -40
+1476:    state = advanceStep(state, step.id, "pass", `auto-reconcile: ${evalResult.source}`);
+1680:    // sur la PROCHAINE étape à faire (advanceStep avance de 1 dès qu'un pass est enregistré) ; l'étape
+1706:    // Live, jamais depuis un cache : `steps["5"].agents` n'est recalculé par advanceStep qu'à
+2246:  const next = advanceStep(
+2288:export function advanceStep(
+2315:  state.steps[key] = { status: "pass", at: isoNow(), note };
+2725:        return advanceStep(
+2766:  const next = advanceStep(
+2821:  const next = advanceStep(
+2979:      console.log(JSON.stringify(advanceStep(st, step, result, String(args.note ?? "")), null, 2));
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '2288,2400p' LIFEOS/TOOLS/FullRunPipeline.ts
+export function advanceStep(
+  state: FullRunState,
+  stepId: number,
+  result: "pass" | "fail",
+  note?: string,
+): FullRunState {
+  const active = resolveActiveStep(state);
+  const key = active ? attemptKeyFor(state, active) : String(stepId);
+
+  if (result === "fail") {
+    const attempts = (state.attempts[key] ?? 0) + 1;
+    state.attempts[key] = attempts;
+    state.steps[key] = { status: "fail", at: isoNow(), note };
+    if (attempts >= MAX_ATTEMPTS) state.status = "blocked";
+    saveState(state);
+    // Porte ouverte par start_step et son étape échoue : on redescend à l'étape qui produit le code (build),
+    // puis on remonte normalement. Une seule fois ; la même étape, au retour, suit les règles habituelles.
+    const gate = state.start_gate;
+    if (gate?.jumped && state.scope !== "feature" && stepId === gate.got && stepId >= 5 && state.status !== "blocked") {
+      gate.jumped = false;
+      gate.reasons.push(`étape ${stepId} (${stepDef(stepId)?.key}) KO : retour au build`);
+      console.error(`[fullrun] start_step=${gate.asked} : ${stepDef(stepId)?.key} KO — retour au build`);
+      return retreatStep(state, stepId - 4, `start_step=${gate.asked} : ${stepDef(stepId)?.key} KO → retour au build`);
+    }
+    return state;
+  }
+
+  state.steps[key] = { status: "pass", at: isoNow(), note };
+  if (state.scope !== "feature" && stepId <= 3) freezeScopeOnState(state); // planification : dernier moment où le périmètre bouge
+  if (state.scope !== "feature" && (CARRY_ALL_IDS as readonly number[]).includes(stepId)) {
+    // Empreinte des critères pour chaque étape enregistrée. completeness_pre (1) ne la compare jamais : elle est
+    // rejouée par CheckCompleteness à la reprise. vera/serena (2, 3) gardent aussi criteriaIds pour nommer l'ISC
+    // qui a changé si elle se périme.
+    const isaText = existsSync(state.isa_path) ? readFileSync(state.isa_path, "utf8") : "";
+    const fp = fingerprintOfIsaFile(state.isa_path);
+    if (fp) state.steps[key]!.fp = fp;
+    const progressFp = progressFingerprintOfIsaFile(state.isa_path);
+    if (progressFp) state.steps[key]!.progressFp = progressFp;
+    if (stepId === 2 || stepId === 3) {
+      const ids = criteriaFingerprintDetail(isaText).ids;
+      if (ids.length) state.steps[key]!.criteriaIds = ids;
+    }
+    const head = repoHead(state.isa_path);
+    if (head !== null && fp) state.steps[key]!.sha = head;
+    if (stepId === 5) state.steps[key]!.agents = freshVerifyAgents(state).fresh;
+  }
+  if (state.start_gate?.jumped && stepId >= state.start_gate.got) state.start_gate.jumped = false;
+
+  if (state.scope === "feature" && state.feature_plan) {
+    const lane = FEATURE_LANES[state.feature_plan];
+    const idx = state.feature_lane_idx ?? 0;
+    if (idx + 1 >= lane.length) {
+      state.status = "complete";
+      state.current_step = 6;
+      state.active_step_key = "max";
+    } else {
+      const nextIdx = idx + 1;
+      state.feature_lane_idx = nextIdx;
+      const nextKey = lane[nextIdx]!;
+      state.active_step_key = nextKey;
+      const nextDef = getStepDefByKey(nextKey)!;
+      state.current_step = nextDef.id >= 0 ? nextDef.id : state.current_step;
+    }
+    saveState(state);
+    return state;
+  }
+
+  if (stepId >= state.current_step) {
+    const next = stepId + 1;
+    if (next >= FULLRUN_STEPS.length || (next === 8 && !state.deploy)) {
+      state.status = "complete";
+      state.current_step = state.deploy ? 8 : 7;
+    } else {
+      state.current_step = next;
+      state.active_step_key = stepDef(next)?.key;
+    }
+  }
+  saveState(state);
+  return state;
+}
+
+/** @deprecated Use evalFullRunStep — kept for tests importing legacy name */
+export { parseAgentJsonStatus as parseAgentResult } from "./FullRunEval";
+
+/**
+ * Résumé vide (ou absent) à `step --direction advance` : relit le DERNIER verdict enregistré d'un agent du step
+ * (verify, max), à la seule condition qu'il soit ancré sur le HEAD actuel (`sha` du dispatch === HEAD).
+ * Retourne le verdict structuré correspondant (`{"verdict":"pass"|"fail"}`, que le parseur strict lit comme
+ * n'importe quel résumé), ou "" (inconclusive) : aucun dispatch terminé, verdict `unknown`, verdict non ancré,
+ * ancré sur un ancien commit, ou ISA hors dépôt git. Ne fabrique jamais un pass.
+ */
+export function anchoredVerdictSummary(state: FullRunState, step: { key: StepKey; agents: string[] }): string {
+  if (step.key !== "verify" && step.key !== "max") return "";
+  const last = [...(state.dispatches ?? [])]
+    .reverse()
+    .find((d) => d.step === step.key && d.ended_at && agentMatchesAllowed(d.agent, step.agents));
+  if (!last || (last.verdict !== "pass" && last.verdict !== "fail")) return "";
+  const head = repoHead(state.isa_path);
+  if (!head || !last.sha || last.sha !== head) return "";
+  return JSON.stringify({ verdict: last.verdict });
+}
+
+export function verifyCurrentStep(
+  state: FullRunState,
+  agentSummary = "",
+): StepEvalResult {
+  const step = resolveActiveStep(state);
+  if (!step) return { pass: false, source: "none", detail: "unknown step" };
+  const dispatch = step.key === "serena" ? latestArchitectDispatch(state, step) : undefined;
+  const summary = agentSummary.trim() ? agentSummary : anchoredVerdictSummary(state, step);
+  const result = evalFullRunStep(step.key, state.isa_path, summary, state.feature_id, dispatch, state.scope_freeze);
+  if (step.key === "verify" && result.pass && !result.inconclusive) {
+    const gap = verifyDoneAgentsGap(state);
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -rn "FullRunPipeline\|fullrun-carry\|proveStart\|buildGuard" ci target .github lifeos/.github lifeos/Workflows lifeos/hooks 2>/dev/null | grep -v node_modules | head -40
+ci/REPORT.md:500:merge-signed-carry : MEMORY/WORK/s/fullrun-carry.json restauré (2 enregistrement(s) signé(s) repris de la branche)
+ci/opencode/run-fullrun.sh:89:# `FullRunPipeline.ts unit` via --stop-after-step/--agent. Vide = rien n'est exporté (run complet).
+ci/opencode/step-agents.sh:2:# Mapping UNIQUE étape FullRun → agents validateurs autorisés de l'étape (FullRunPipeline.ts).
+ci/opencode/step-agents.sh:12:# Les étapes et leurs agents sont ceux de FullRunPipeline.ts et ne changent pas :
+ci/opencode/tests/autosave-test.sh:39:printf '{"payload":{"v":1,"isa":"s","head":"","steps":{}},"sig":"x"}\n' > "$R/MEMORY/WORK/s/fullrun-carry.json"
+ci/opencode/tests/autosave-test.sh:49:[ "$got" = ".fullrun/j_checkpoint.json MEMORY/WORK/s/fullrun-carry.json " ] || ko "fichiers du commit wip(carry) : $got"
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:2:# M2 — contrat de `FullRunPipeline.ts unit --isa --stop-after` (clés .exit/.reason/.next) vérifié contre le
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:15:TOOLS=$(dirname "$OC_VERDICT_CLI"); PIPE="$TOOLS/FullRunPipeline.ts"
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:16:[ -f "$PIPE" ] || { echo "ko FullRunPipeline.ts introuvable à côté du CLI de verdict ($PIPE)"; exit 1; }
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:2:# fusion des enregistrements signés de fullrun-carry.json déjà présents sur la branche :
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:75:write_carry "$R/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:77:full=$(sha256sum "$R/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:79:write_carry "$R/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:81:[ "$(steps_of "$R/MEMORY/WORK/s/fullrun-carry.json")" = "1" ] || ko "préparation : HEAD devrait n'avoir que l'étape 1"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:85:[ "$(steps_of "$R/MEMORY/WORK/s/fullrun-carry.json")" = "1 2" ] || ko "sans clé : steps 1 et 2 attendus, got $(steps_of "$R/MEMORY/WORK/s/fullrun-carry.json")"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:86:got=$(sha256sum "$R/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:92:cp "$R/MEMORY/WORK/s/fullrun-carry.json" "$tmp/after-restore"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:95:cmp -s "$tmp/after-restore" "$R/MEMORY/WORK/s/fullrun-carry.json" || ko "relance a modifié un carry déjà complet"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:103:write_carry "$R2/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:106:write_carry "$R2/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:109:[ "$(steps_of "$R2/MEMORY/WORK/s/fullrun-carry.json")" = "1 2 3" ] || ko "avec clé : steps 1 2 3 attendus, got $(steps_of "$R2/MEMORY/WORK/s/fullrun-carry.json")"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:110:CARRY_CHECK="$R2/MEMORY/WORK/s/fullrun-carry.json" OC_ISA_KEY_FILE="$KEY" python3 - <<'PY'
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:128:write_carry "$R3/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:130:hist=$(sha256sum "$R3/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:132:write_carry "$R3/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:136:[ "$(steps_of "$R3/MEMORY/WORK/s/fullrun-carry.json")" = "1 2" ] || ko "sans clé / plus riche : steps signés 1 2 conservés, got $(steps_of "$R3/MEMORY/WORK/s/fullrun-carry.json")"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:137:got=$(sha256sum "$R3/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:146:write_carry "$R4/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:148:good=$(sha256sum "$R4/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:149:printf 'pas du json\n' > "$R4/MEMORY/WORK/s/fullrun-carry.json"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:152:got=$(sha256sum "$R4/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:161:write_carry "$R5/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:167:write_carry "$R5/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:169:[ "$(steps_of "$R5/MEMORY/WORK/s/fullrun-carry.json")" = "1 2" ] || ko "pre-commit n'a pas empêché la troncature, got $(steps_of "$R5/MEMORY/WORK/s/fullrun-carry.json")"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:188:write_carry "$R6/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:191:write_carry "$R6/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:193:newer=$(sha256sum "$R6/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:195:write_carry "$R6/MEMORY/WORK/s/fullrun-carry.json" "$KEY"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:198:[ "$(steps_of "$R6/MEMORY/WORK/s/fullrun-carry.json")" = "1 2" ] || ko "régression périmée : état récent 1 2 attendu, got $(steps_of "$R6/MEMORY/WORK/s/fullrun-carry.json")"
+ci/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:199:got=$(sha256sum "$R6/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -rn "carry\|export\|advance\|step " ci/opencode/run-fullrun.sh | head -60; echo "=== ls ci/opencode"; ls ci/opencode
+53:# Signal « vrai FullRun » : le wrapper exporte LIFEOS_FULLRUN=1 dans son propre environnement
+55:# processus opencode démarré ici, pas dans un fichier ni dans un `export` d'outil bash (le plugin
+60:export LIFEOS_FULLRUN=1
+61:export LIFEOS_HOOK_PROFILE="${LIFEOS_HOOK_PROFILE:-fullrun}"
+78:# Clé de porte : start_step demandé (input du workflow), transmis à LifeOS par l'environnement d'opencode,
+80:# prouvées. Valeur inconnue (ou deploy) = refus ici ; vide = rien n'est exporté, comportement habituel.
+85:  export FULLRUN_START_STEP="$OC_START_STEP"
+87:# Même convention que start_step ci-dessus, pour un seul step (et un seul agent sur verify) à la
+89:# `FullRunPipeline.ts unit` via --stop-after-step/--agent. Vide = rien n'est exporté (run complet).
+99:  export FULLRUN_STOP_AFTER_STEP="$STOP_AFTER"
+104:  export FULLRUN_TARGET_AGENT="$OC_TARGET_AGENT"
+=== ls ci/opencode
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+bench-capped
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+install-hook-profile.sh
+leaklog.sh
+lifeos-guard.sh
+livelog.sh
+log-recipient.txt
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+preannot.sh
+progress.sh
+push-resync.sh
+quota.sh
+redact-log.sh
+run-fullrun.sh
+split-diff.sh
+step-agents.sh
+tests
+wippush.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "buildGuard\|build\b\|build:" LIFEOS/TOOLS/FullRunEval.ts | head -40; echo ===; wc -l LIFEOS/TOOLS/FullRunEval.ts
+15:import { buildGuard } from "./FullRunBuildGuard";
+127:  /** Périmètre build figé à l'ouverture du run (FullRunState.scope_freeze) : seul snapshot honoré par la porte build. */
+252:    case "build": {
+273:      // Périmètre build seulement, FIGÉ à l'ouverture du run : seules les exclusions du snapshot (même ID, même
+278:        ? ` — ${criteria.excluded.length} claim(s) hors périmètre build, non cochées par le build : ${describeExclusions(criteria.excluded)}`
+291:        // d'essai : c'est un build encore en cours, qu'un autre modèle peut reprendre tel quel.
+295:        const guard = buildGuard(isaPath, text, checkedIds);
+313:              ? `${featureId}: all ${criteria.total} build-scope claims checked`
+314:              : `all ${criteria.total} build-scope claims checked`
+316:              ? `aucune claim dans le périmètre build${criteria.excluded.length ? " (toutes balisées hors périmètre)" : ""} — rien à prouver, la porte ne s'ouvre pas`
+317:              : `${criteria.checked}/${criteria.total} build-scope claims checked`) +
+324:          (scopeFreeze ? "" : " — périmètre build non figé (aucun snapshot au démarrage) : aucune exclusion honorée") +
+===
+365 LIFEOS/TOOLS/FullRunEval.ts
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '240,340p' LIFEOS/TOOLS/FullRunEval.ts
+source: `ISA ## Decisions plan artifact${featureId ? ` (${featureId})` : ""}`,
+          detail: `plan présent mais écrit avant le dispatch ${SERENA_AGENT} et non attribué à Serena — relance ${SERENA_AGENT} ou attribue la ligne à Serena`,
+        };
+      }
+      return {
+        pass: true,
+        source: "serena dispatch + Decisions plan",
+        detail: featureId
+          ? `${featureId}: dispatch ${SERENA_AGENT} + plan écrit après dispatch`
+          : `dispatch ${SERENA_AGENT} + plan écrit après dispatch`,
+      };
+    }
+    case "build": {
+      const text = readFileSync(isaPath, "utf8");
+      const edgeErrors = validateEdges(parseClaims(text));
+      if (edgeErrors.length) {
+        return {
+          pass: false,
+          source: "IsaFrontier.ts validateEdges",
+          detail: edgeErrors.join("; "),
+        };
+      }
+      const proc = spawnSync("bun", [join(TOOLS, "IsaFrontier.ts"), "validate", isaPath], {
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      if (proc.status !== 0) {
+        return {
+          pass: false,
+          source: "IsaFrontier.ts validate CLI",
+          detail: (proc.stderr || proc.stdout || "validate failed").trim().slice(0, 500),
+        };
+      }
+      // Périmètre build seulement, FIGÉ à l'ouverture du run : seules les exclusions du snapshot (même ID, même
+      // empreinte de ligne) sortent de CE compte, et d'aucun autre (clôture, CheckCompleteness, Max). Un marqueur
+      // apparu ou modifié pendant le run est ignoré : la claim reste comptée.
+      const criteria = buildScopeCriteriaFrozen(text, featureId, scopeFreeze);
+      const excludedNote = criteria.excluded.length
+        ? ` — ${criteria.excluded.length} claim(s) hors périmètre build, non cochées par le build : ${describeExclusions(criteria.excluded)}`
+        : "";
+      const pass = criteria.total > 0 && criteria.checked === criteria.total;
+      if (pass) {
+        const missing = missingProofLines(text, featureId);
+        if (missing.length) {
+          return {
+            pass: false,
+            source: "## Verification / ISATool.ts tick --evidence",
+            detail: `preuve manquante pour ${missing.join(", ")} : coche via ISATool tick --isc … --evidence "commande → sortie"`,
+          };
+        }
+        // Garde-fous code : preuve liée au commit + arbre propre. Ni l'un ni l'autre ne consomme
+        // d'essai : c'est un build encore en cours, qu'un autre modèle peut reprendre tel quel.
+        const checkedIds = [...text.matchAll(/^\s*- \[[xX]\] (?:\*\*)?(ISC-[A-Za-z0-9_-]+)/gm)]
+          .map((m) => m[1]!)
+          .filter((id) => !featureId || id.includes(featureId));
+        const guard = buildGuard(isaPath, text, checkedIds);
+        if (!guard.ok) {
+          return {
+            pass: false,
+            inconclusive: true,
+            source: `FullRunBuildGuard (${guard.reason})`,
+            detail: guard.detail,
+          };
+        }
+      }
+      return {
+        pass,
+        source: featureId
+          ? `IsaFrontier.ts + IsaFeatures.buildScopeCriteria (${featureId})`
+          : "IsaFrontier.ts + IsaFeatures.buildScopeCriteria",
+        detail:
+          (pass
+            ? featureId
+              ? `${featureId}: all ${criteria.total} build-scope claims checked`
+              : `all ${criteria.total} build-scope claims checked`
+            : criteria.total === 0
+              ? `aucune claim dans le périmètre build${criteria.excluded.length ? " (toutes balisées hors périmètre)" : ""} — rien à prouver, la porte ne s'ouvre pas`
+              : `${criteria.checked}/${criteria.total} build-scope claims checked`) +
+          (criteria.ignoredTags.length
+            ? ` — marqueur de périmètre ignoré (raison manquante ou mot inconnu, claim comptée) : ${criteria.ignoredTags.join(", ")}`
+            : "") +
+          (criteria.lateTags.length
+            ? ` — marqueur de périmètre apparu ou modifié après le démarrage du run, ignoré (claim comptée) : ${criteria.lateTags.join(", ")}`
+            : "") +
+          (scopeFreeze ? "" : " — périmètre build non figé (aucun snapshot au démarrage) : aucune exclusion honorée") +
+          excludedNote,
+      };
+    }
+    case "verify":
+    case "max": {
+      const jsonStatus = parseAgentJsonStatus(agentSummary);
+      if (jsonStatus !== "unknown") {
+        return {
+          pass: jsonStatus === "pass",
+          source: "agent JSON contract",
+          detail: `agent status: ${jsonStatus}`,
+        };
+      }
+      const verdict = parseReviewVerdict(agentSummary);
+      if (verdict !== "unknown") {
+        return {
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '2680,2780p' LIFEOS/TOOLS/FullRunPipeline.ts
+} catch {
+    return null;
+  }
+  const phase = isaPhase(resolved);
+  // Un lane de feature est la seule source d'état de cette ISA. Un edit d'ISA
+  // ne doit jamais créer un état parent parallèle (incident F5).
+  const lane = featureLaneForIsa(resolved);
+  if (phase === "complete" && !lane) {
+    const st = loadState(resolved);
+    if (st?.status === "active") {
+      st.status = "complete";
+      saveState(st);
+    }
+    return st;
+  }
+
+  const active =
+    findActiveBySession(sessionId) ??
+    (lane?.status === "active" && lane.session_id === sessionId ? lane : null) ??
+    (() => {
+      const st = loadState(resolved);
+      return st?.status === "active" && st.session_id === sessionId ? st : null;
+    })();
+  if (active && resolve(active.isa_path) === resolve(resolved)) {
+    const step = resolveActiveStep(active);
+    // Un critère décoché pendant la revue (verify/max/close) renvoie au build :
+    // le refus d'un relecteur se matérialise par `ISATool untick --reason`.
+    const checked = countCheckedCriteria(resolved);
+    if (
+      step &&
+      ["verify", "max", "close"].includes(step.key) &&
+      active.criteria_checked !== undefined &&
+      checked < active.criteria_checked
+    ) {
+      const note = `critères décochés ${active.criteria_checked}→${checked} à l'étape ${step.key} : retour au build`;
+      const back = retreatStep(active, stepsBackToBuild(active, step.key), note);
+      back.criteria_checked = checked;
+      saveState(back);
+      return back;
+    }
+    active.criteria_checked = checked;
+    const autoAdvanceKeys = new Set<StepKey>(["serena", "vera", "completeness_pre", "close"]);
+    if (active.status === "active" && step && autoAdvanceKeys.has(step.key)) {
+      const evalResult = verifyCurrentStep(active, "");
+      if (evalResult.pass) {
+        return advanceStep(
+          active,
+          step.id,
+          "pass",
+          `${evalResult.source}: ${evalResult.detail} (isa-edit)`,
+        );
+      }
+    }
+    if (!active.scope) active.scope = "isa";
+    saveState(active);
+    return active;
+  }
+
+  return lane ?? initPipeline(resolved, sessionId, false);
+}
+
+export function onSkillComplete(
+  sessionId: string,
+  skillName: string,
+  argsText: string,
+  _output: string,
+): { advanced: boolean; state: FullRunState | null; followup?: string } {
+  const state = findActiveBySession(sessionId);
+  if (!state || state.status !== "active") return { advanced: false, state };
+
+  const step = resolveActiveStep(state);
+  if (!step) return { advanced: false, state };
+
+  const researchComplete =
+    step.key === "research" && skillName.trim().toLowerCase() === "research";
+  if (!step.skillOnly && !researchComplete) return { advanced: false, state };
+
+  const gate = skillAllowed(state, skillName, argsText);
+  if (!gate.allow) return { advanced: false, state };
+
+  const evalResult = verifyCurrentStep(state);
+  if (step.key === "completeness_pre" || step.key === "close") {
+    const report = checkCompleteness(state.isa_path, true);
+    writeCompletenessArtifact(state.isa_path, report);
+  }
+
+  const next = advanceStep(
+    state,
+    step.id,
+    evalResult.pass ? "pass" : "fail",
+    `${evalResult.source}: ${evalResult.detail}`,
+  );
+  if (!evalResult.pass) {
+    return {
+      advanced: true,
+      state: next,
+      followup: `FullRun step ${step.key} FAIL (${evalResult.source}) — ${evalResult.detail}`,
+    };
+  }
+  const nextStep = resolveActiveStep(next);
+  return {
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '2950,3000p' LIFEOS/TOOLS/FullRunPipeline.ts; echo ===; sed -n '3100,3140p' LIFEOS/TOOLS/FullRunPipeline.ts
+process.exit(gate.allow ? 0 : 2);
+      break;
+    }
+    case "gate-skill": {
+      const session = String(args.session ?? "");
+      const skill = String(args.skill ?? "");
+      const argText = String(args.args ?? "");
+      const gate = gateSkillForSession(session, skill, argText);
+      console.log(JSON.stringify(gate));
+      process.exit(gate.allow ? 0 : 2);
+      break;
+    }
+    case "gate-shell": {
+      const session = String(args.session ?? "");
+      const command = String(args.command ?? "");
+      const gate = gateShellForSession(session, command);
+      console.log(JSON.stringify(gate));
+      process.exit(gate.allow ? 0 : 2);
+      break;
+    }
+    case "advance": {
+      const isa = resolveIsaPath(String(args.isa ?? ""));
+      const step = Number(args.step ?? -1);
+      const result = String(args.result ?? "") as "pass" | "fail";
+      const st = readRunForIsa(isa);
+      if (!st) {
+        console.error("no state");
+        process.exit(1);
+      }
+      console.log(JSON.stringify(advanceStep(st, step, result, String(args.note ?? "")), null, 2));
+      break;
+    }
+    case "init-feature": {
+      const isa = String(args.isa ?? "");
+      const feature = String(args.feature ?? "");
+      const session = String(args.session ?? "cursor");
+      const prompt = String(args.prompt ?? "");
+      const planArg = String(args.plan ?? "") as FeaturePlan;
+      const planOverride = ["direct", "serena", "research_serena"].includes(planArg)
+        ? planArg
+        : undefined;
+      const st = initFeaturePipeline(isa, feature, session, prompt, planOverride);
+      if (!st) {
+        console.error("feature block not found");
+        process.exit(1);
+      }
+      console.log(JSON.stringify(st, null, 2));
+      break;
+    }
+    case "on-feature-start": {
+      const session = String(args.session ?? "");
+===
+      break;
+    }
+    case "build-plan": {
+      const st = resolveRunStateFromArgs(args);
+      if (!st) {
+        console.error("no active fullrun for --session or --isa");
+        process.exit(1);
+      }
+      const tasks = String(args.tasks ?? "").split(",");
+      try {
+        console.log(JSON.stringify(setBuildPlan(st, tasks), null, 2));
+      } catch (e) {
+        console.error(String(e instanceof Error ? e.message : e));
+        process.exit(1);
+      }
+      break;
+    }
+    case "task-done": {
+      const st = resolveRunStateFromArgs(args);
+      if (!st) {
+        console.error("no active fullrun for --session or --isa");
+        process.exit(1);
+      }
+      const task = String(args.task ?? "");
+      const sha = String(args.sha ?? "");
+      const cmd = String(args.cmd ?? "");
+      const note = String(args.note ?? "");
+      try {
+        console.log(JSON.stringify(recordBuildTask(st, task, sha, cmd, note), null, 2));
+      } catch (e) {
+        console.error(String(e instanceof Error ? e.message : e));
+        process.exit(1);
+      }
+      break;
+    }
+    case "unit": {
+      const stepTarget = args["stop-after-step"];
+      if (stepTarget !== undefined) {
+        // Un job = une étape (0 à 7), et sur verify un job = un agent (--agent) : l'orchestrateur
+        // enchaîne les jobs sans jamais deviner où le run en est.
+        const st = resolveRunStateFromArgs(args);
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -rn "advance\|FullRunPipeline" ci/opencode/*.sh ci/opencode/tests/upstream-fullrun/*.sh target/opencode/*.ts target/opencode/**/*.ts 2>/dev/null | grep -v "merge-signed" | head -40
+ci/opencode/run-fullrun.sh:89:# `FullRunPipeline.ts unit` via --stop-after-step/--agent. Vide = rien n'est exporté (run complet).
+ci/opencode/step-agents.sh:2:# Mapping UNIQUE étape FullRun → agents validateurs autorisés de l'étape (FullRunPipeline.ts).
+ci/opencode/step-agents.sh:12:# Les étapes et leurs agents sont ceux de FullRunPipeline.ts et ne changent pas :
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:2:# M2 — contrat de `FullRunPipeline.ts unit --isa --stop-after` (clés .exit/.reason/.next) vérifié contre le
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:15:TOOLS=$(dirname "$OC_VERDICT_CLI"); PIPE="$TOOLS/FullRunPipeline.ts"
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:16:[ -f "$PIPE" ] || { echo "ko FullRunPipeline.ts introuvable à côté du CLI de verdict ($PIPE)"; exit 1; }
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:68:  "$BUN" "$PIPE" advance --isa "$ISA" --step "$s" --result pass >/dev/null 2>&1
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:73:"$BUN" "$PIPE" advance --isa "$ISA" --step 7 --result pass >/dev/null 2>&1
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:107:for s in 1 2; do "$BUN" "$PIPE" advance --isa "$ISA" --step $s --result pass >/dev/null 2>&1; done
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:110:"$BUN" "$PIPE" advance --isa "$ISA" --step 3 --result pass >/dev/null 2>&1
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:121:fresh; for s in 1 2 3; do "$BUN" "$PIPE" advance --isa "$ISA" --step $s --result pass >/dev/null 2>&1; done
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:134:"$BUN" "$PIPE" advance --isa "$ISA" --step 4 --result pass >/dev/null 2>&1
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:138:fresh; for s in 1 2 3 4 5 6; do "$BUN" "$PIPE" advance --isa "$ISA" --step $s --result pass >/dev/null 2>&1; done
+ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:141:"$BUN" "$PIPE" advance --isa "$ISA" --step 7 --result pass >/dev/null 2>&1
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -rn "build (proof)\|step-4\|step 4\|BUILD_SIGN\|build sign\|signe l'étape" --exclude-dir=.git --exclude-dir=node_modules . 2>/dev/null | head -30
+./ci/opencode/tests/upstream-fullrun/unit-contract-test.sh:134:"$BUN" "$PIPE" advance --isa "$ISA" --step 4 --result pass >/dev/null 2>&1
+./ci/opencode/tests/upstream-fullrun/checkpoint-watchdog-verdict-test.sh:33:bash "$CP" write --job J2 --step 4 --label x --summary x --repo "$A" >/dev/null 2>&1; rc=$?
+./ci/opencode/tests/upstream-fullrun/preflight-test.sh:4:# start_step=verify + chain_phase=verify + next=code-reviewer, aucun verdict build signé dans le carry → la porte
+./ci/README.md:79:Paramètres du lien suivant : tant que le carry n'a pas de verdict build signé, `start_step=build`, `chain_phase=build`, `next` vide. Une fois le build passé (carry signé sur le commit courant), `start_step=verify`, `chain_phase=verify`, `next=<agent>` (ex. `code-reviewer`), `done_agents` inchangé. Les liens suivants du chaînage laissent `start_step` vide.
+./ci/.github/workflows/opencode-fullrun.yml:715:      # chaînage y sera accepté. start_step est une DEMANDE : sans verdict build signé dans le carry, la porte
+./target/opencode/tests/upstream-fullrun/unit-contract-test.sh:134:"$BUN" "$PIPE" advance --isa "$ISA" --step 4 --result pass >/dev/null 2>&1
+./target/opencode/tests/upstream-fullrun/checkpoint-watchdog-verdict-test.sh:33:bash "$CP" write --job J2 --step 4 --label x --summary x --repo "$A" >/dev/null 2>&1; rc=$?
+./target/opencode/tests/upstream-fullrun/preflight-test.sh:4:# start_step=verify + chain_phase=verify + next=code-reviewer, aucun verdict build signé dans le carry → la porte
+./target/README.md:79:Paramètres du lien suivant : tant que le carry n'a pas de verdict build signé, `start_step=build`, `chain_phase=build`, `next` vide. Une fois le build passé (carry signé sur le commit courant), `start_step=verify`, `chain_phase=verify`, `next=<agent>` (ex. `code-reviewer`), `done_agents` inchangé. Les liens suivants du chaînage laissent `start_step` vide.
+./target/.github/workflows/opencode-fullrun.yml:715:      # chaînage y sera accepté. start_step est une DEMANDE : sans verdict build signé dans le carry, la porte
+./lifeos/LIFEOS/DOCUMENTATION/Security/NpmRapidResponse.md:46:If either returns hits → record the project path + version, then per-project remediation: bump to a known-clean version, run cache-nuke (step 4), verify.
+./lifeos/LIFEOS/USER/CONFIG/OPERATIONAL_RULES.md:62:**Retry:** any step fail/BLOCK → Decision row → fix → **restart at that step** (not from scaffold). Max **3 attempts per step**, then escalate. UI fail → Aditi + design skills → step 4–5; security BLOCK → fix → step 5–6 as needed.
+./lifeos/LIFEOS/TOOLS/DeployCore.ts:3: * DeployCore — LifeOS Core deploy step (Setup step 4.5). Lays down the two
+./lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:327:  /** Plan de tâches de build (step 4), fixé une fois par le dispatch map de Serena ; immutable. */
+./lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:338:/** Une tâche de build (step 4) terminée : commit + tests verts, vue par `unit --stop-after task`. */
+./lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:1578: * Fixe une fois le plan de tâches de build (step 4), depuis le dispatch map de Serena.
+./lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts:4:// 45040922754) : start_step=verify + chain_phase=verify + next=code-reviewer, mais aucun verdict build signé dans
+./lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts:144:  test("sans verdict build signé : la porte redescend, rejette code-reviewer, et le préflight le dit avant le lancement", () => {
+./lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts:192:  test("sans chaînage du tout : start_step=verify, aucun verdict build signé", () => {
+./lifeos/LIFEOS/TOOLS/InstallSettings.ts:3: * InstallSettings — Setup step 4's settings placement, as a deterministic tool.
+./lifeos/LIFEOS/TOOLS/FullRunPreflight.ts:6: * `start_step=verify`, `chain_phase=verify`, `next=code-reviewer` redescend au build (aucun verdict build signé
+./lifeos/LIFEOS/TOOLS/FullRunStopAfter.test.ts:232:    // Toutes les tâches du plan sont faites, mais tant que l'avance (step 4 → 5) n'est pas
+./lifeos/LIFEOS/TOOLS/FullRunStopAfter.test.ts:260:    expect(r.exit).toBe("echec"); // toutes faites mais step 4 pas encore avancé — pas de case cochée
+./lifeos/LIFEOS/TOOLS/FullRunStopAfter.test.ts:500:    expect(r.exit).toBe("echec"); // step 4 redevenu pending — aucun verdict signé
+./lifeos/LIFEOS/Workflows/Setup.md:16:- **LifeOS Core** (steps 4–6, 8, 8.5) — system prompt + base settings + `CLAUDE.md`/identity, the skills library and the LIFEOS runtime (Algorithm, documentation, tools, statusline, version, user-templates) deployed by `DeployCore` (step 4.5), **and the `lifeos` launch command that actually loads the system prompt** (step 8.5). This IS LifeOS; it installs as one bundle after a single consent ("install LifeOS Core?"). Declining means not installing LifeOS at all.
+./lifeos/LIFEOS/Workflows/Setup.md:56:8.5. **Wire the launch command (Core)** — the constitutional system prompt placed in step 4 (`LIFEOS_SYSTEM_PROMPT.md`) only loads when the harness is launched with it appended; a plain `claude` session never sees it. Wire a `lifeos` launch command per `INSTALL.md` step 7 — **Claude Code:** a permission-gated `lifeos` alias in the user's shell rc (`alias lifeos='bun <configRoot>/LIFEOS/TOOLS/lifeos.ts -s <configRoot>/LIFEOS/LIFEOS_SYSTEM_PROMPT.md'`), shown exactly, rc backed up first, idempotent (never double-add); **other harnesses:** their own system-prompt flag against the same file. **On upgrades from pre-7.x, also migrate stale `pai` launch aliases** (`cd ~/.claude && claude` or `bun ~/.claude/PAI/ACTIONS/pai.ts` — dead `PAI/` path / un-constituted launch): comment them out and repoint the same alias name at the launcher, per `INSTALL.md` step 7. If the user declines the shell edit, hand them the one-line launch command to run by hand. **Without this, LifeOS Core is installed but launches un-constituted** (plain `claude`, no mode banner / verification / security layer).
+./lifeos/LIFEOS/Workflows/Setup.md:57:9. **Verify (three evidence classes)** — (a) the config tree resolves (the identity `@`-imports load) — ALWAYS checked, it's Core; (b) IF the user opted into `hooks`, a probe session shows the mode banner / context injection fire. If hooks were declined, skip (b) and surface the caveat plainly: the constitutional mode banner and the memory/voice loop are hook-enforced, so without hooks LifeOS Core installs but runs un-bannered and un-augmented — recommend hooks unless there's a reason to decline; (c) the **launch command is wired** — grep the shell rc for the `lifeos` alias (or confirm the user was handed the manual one-line launch). Without it, Core installed but launches un-constituted — say so plainly. Report what was checked; never claim a hooks-fire pass when hooks weren't installed. (d) **No identity placeholder survives.** Everything is on disk now, so run the substitution pass the step-4 pass could not reach — `substituteTree(<configRoot>, vars)` over the deployed tree — then `checkSurvivingPlaceholders(<configRoot>)` and require `passed: true`. On a raw 7.15.0 payload that is 303 tokens across 104 files, so a skipped or mis-rooted pass is the difference between a system that knows the user's name and one that addresses them as `{{PRINCIPAL_NAME}}`. Non-zero survivors means substitution didn't take: re-run it against the reported paths, and if they persist, say so plainly rather than proceeding to the Interview. Two scope limits, both deliberate, both stated so the check is not read as broader than it is: it covers the identity/version tokens only — the payload legitimately carries other `{{TOKEN}}` forms (Art's thumbnail templating, Fabric pattern bodies) and flagging those would train the installer to ignore the gate — and it walks the template extensions, skipping `MEMORY/` (user data, never templatized). Substitution and verification share one traversal, so anything the checker cannot see is also something substitution never reached; that is precisely how a rendered Pulse string shipped as `{{PRINCIPAL_NAME}}` before the extension set was widened.
+./lifeos/skills-shared/integration-hermes-skill-installer/SKILL.md:43:  plugin (step 4), not inline.
+./lifeos/skills-shared/art/Workflows/StyleMatchedThumbnail.md:31:If a `REFERENCE` image is given, `Read` it and capture: dominant background grade (dark navy by default), accent/title color, font feel, which third holds the face (text gutter = the other third). The house palette is Tokyo Night — title cyan `#7dcfff`, white kicker/subtitle, accent words in magenta `#ff007c` / purple `#bb9af7` where the reference uses them. **Every thumbnail carries a semantic colored outline** — blue `#316AE9` for core content, green `#306F1D` for sponsored — set via `--variant` in step 4 (NOT optional; it's how his channel signals video type). If no reference, use the house defaults above.
+./lifeos/skills-shared/fabric/Patterns/label_and_rate/system.md:193:$$The 1-10 meaning depth score from step 4$$
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -n "sign\|build" ci/.github/workflows/opencode-fullrun.yml | head -60
+35:        description: "S'arrête après cette étape sans dispatcher la suite (scaffold, completeness_pre, vera, serena, build, verify, max, close ou 0-7) ; vide = enchaînement normal. Passé à FullRunPipeline.ts unit via --stop-after-step."
+51:        description: "Étape de départ demandée (build, verify, max, close ou 0-7) ; vide = comportement habituel. C'est une demande : LifeOS ne l'ouvre que si les étapes avant sont prouvées (report signé), sinon il redescend et le dit"
+88:        description: "Interne au chaînage (chain_enabled=true) : phase de ce lien — plan (étapes 0-3), build (étape 4, une tâche), verify (étape 5, un agent), close (étapes 6-7). Ne pas renseigner à la main sauf pour reprendre une chaîne coupée à une phase précise."
+90:        options: [plan, build, verify, close]
+97:        description: "chain_enabled=true seulement, JSON : {\"build\":\"prompts:<chemin>\",\"verify\":\"prompts:<chemin>\",\"close\":\"prompts:<chemin>\"} — un prompt par phase (build = étape 4, une tâche par job ; verify = étape 5, un agent par job ; close = étapes 6-7), même format que prompt_path. Requis dès le premier dispatch. Regroupe 3 entrées pour tenir sous la limite GitHub de 25 inputs workflow_dispatch."
+101:        description: "Interne au chaînage : run_id du lien précédent, pour restaurer son état (build_plan/build_tasks/dispatches) depuis son artefact signé à usage unique. Ne pas renseigner à la main sauf pour reprendre une chaîne coupée en gardant la progression du lien perdu."
+105:        description: "Interne au chaînage : cible imposée au lien suivant — ID de tâche en phase build, nom d'agent en phase verify (calculé par unit --isa, jamais à la main)."
+176:      IN_PROMPT_BUILD: ${{ (fromJSON(inputs.chain_prompts || '{}').build || '') }}
+232:            [[ "$start" =~ ^(scaffold|completeness_pre|vera|serena|build|verify|max|close|[0-7])$ ]] \
+233:              || fail "start_step invalide (scaffold, completeness_pre, vera, serena, build, verify, max, close ou 0-7 ; jamais deploy)"
+247:          case "$IN_CHAIN_PHASE" in plan|build|verify|close) ;; *) fail "chain_phase invalide (plan, build, verify ou close)" ;; esac
+263:            [[ "$stop_step" =~ ^(scaffold|completeness_pre|vera|serena|build|verify|max|close|[0-7])$ ]] \
+264:              || fail "stop_after_step invalide (scaffold, completeness_pre, vera, serena, build, verify, max, close ou 0-7)"
+282:                || fail "chain_enabled=true exige prompt_path_build/verify/close (même format que prompt_path)"
+286:          # commande (un humain peut relancer la chaîne directement en build/verify/close en laissant
+294:              build)  eff_prompt="$IN_PROMPT_BUILD" ;;
+461:          # manquant n'empêche pas le run mais le signale. Taille avant : 91 222 caractères par
+503:      # B2 : ~/.claude/LIFEOS/MEMORY/STATE/fullrun/ (build_plan, build_tasks, dispatches — l'état
+506:      # cette étape, build/verify perdent toute trace de la tâche ou de l'agent déjà traité par un
+509:      # ISA_STAMP_KEY) puis signé HMAC (clé ISA_STAMP_KEY déjà sur disque, étape précédente) et à
+512:      - name: Restaurer l'état FullRun (chaînage, artefact signé à usage unique)
+524:          # ou refused (artefact présent mais NON fiable : clé absente, signature invalide, archive
+540:            echo "::warning::artefact d'état introuvable pour le run précédent ($PREV_RUN_ID) : reprise sans état (cold start — build_plan/build_tasks/dispatches du lien précédent non transmis)"
+549:          # (clé dérivée de ISA_STAMP_KEY, cf. save_state) : la signature porte sur le chiffré, le
+550:          # clair n'existe qu'après vérification. Clé absente/vide signalée à part (message explicite,
+551:          # jamais la valeur de la clé) — distinct du cas générique « signature invalide » pour que le
+555:            echo "::warning::ISA_STAMP_KEY absente ou vide : vérification HMAC impossible, chaîne arrêtée (jamais une signature acceptée sans clé pour la vérifier)"
+563:            # Déchiffrement SEULEMENT après une signature valide (jamais du ciphertext non
+566:            # re-signé avec la vraie clé, mauvaise clé, troncature) est un refus : jamais d'extraction.
+588:              echo "::warning::artefact d'état manquant, signature invalide ou archive illisible, ou déchiffrement en échec : chaîne arrêtée (jamais accepté sans preuve — fichier modifié ou autre clé)"
+589:              sum "- État FullRun : **non restauré** — artefact présent mais refusé (signature invalide, clé différente, déchiffrement ou archive illisible) : chaîne arrêtée plutôt qu'un cold start silencieux"
+644:          # M3 : « next » (calculé par unit --isa au lien précédent — ID de tâche en build, nom
+649:              build)
+685:          # BEGIN stop-after-prompt (mêmes règles d'extraction). Consigne EXPLICITE donnée à
+708:              echo "Un verdict manquant n'est jamais un PASS. Si l'étape échoue, consigne l'échec dans le rapport puis arrête-toi."
+715:      # chaînage y sera accepté. start_step est une DEMANDE : sans verdict build signé dans le carry, la porte
+716:      # redescend au build et rejette un agent de verify (incident 22 nov. 2026 : deux runs de ~95 min sans revue, un troisième bloqué).
+720:      # 2, 3, 4, 5 et 64 arrêtent le job avant opencode. 70 (crash) et CLI absent sont signalés par une annotation
+902:            "$CI_DIR/opencode/allowed-repos.sh" "$CI_DIR/opencode/merge-signed-carry.sh" \
+915:          bun build "$V" --target bun --outfile "$RUNNER_TEMP/FullRunVerdict.js" >/dev/null \
+916:            || { echo "::error::bun build du CLI de verdict en échec"; exit 1; }
+940:          if git cat-file -e "$BASE_SHA:.gitleaksignore" 2>/dev/null; then
+941:            git show "$BASE_SHA:.gitleaksignore" | sudo tee "$T/gitleaks-ignore/.gitleaksignore" >/dev/null
+942:            sudo chmod 0644 "$T/gitleaks-ignore/.gitleaksignore"
+1163:          # Entrée vide = défaut du wrapper (Forge=40) : une variable vide signifierait « aucune entrée ».
+1206:          # On signale donc aussi ses descendants directs pour atteindre le script.
+1439:          if git cat-file -e "$BASE_SHA:.gitleaksignore" 2>/dev/null; then
+1440:            git show "$BASE_SHA:.gitleaksignore" > "$OC_WORK/gl-ignore/.gitleaksignore"
+1520:          # c:verify4 (incident annotation-build-solo3, run 45089775991, 2026-11-23) : OC_DONE_VERIFY
+1743:      # Un lien ne termine jamais seul : il relit l'état signé qu'il vient d'écrire (unit --isa,
+1746:      # signé : computeUnitExit (lifeos) est la seule source de vérité, jamais une case cochée ici.
+1747:      # B2 : ~/.claude/LIFEOS/MEMORY/STATE/fullrun/ (build_plan, build_tasks, dispatches — l'état
+1750:      # cette étape, build/verify perdent toute trace de la tâche ou de l'agent déjà traité par un
+1753:      # ISA_STAMP_KEY) puis signé HMAC, et à usage unique (supprimé par l'étape de restauration dès
+1763:      - name: Sauvegarder l'état FullRun (chaînage, artefact signé à usage unique)
+1776:          # Clé absente/vide : échec explicite plutôt qu'une signature calculée avec une clé vide
+1781:            echo "::error::ISA_STAMP_KEY absente ou vide : signature HMAC impossible, état non publié (jamais un artefact signé avec une clé vide)" >&2
+1799:          # ligne de commande. Même fonction de signature que la vérification côté restore_state,
+1837:          # refusé (signature invalide, clé absente, archive illisible) ne doit pas se contenter d'un
+1860:          IN_PROMPT_BUILD: ${{ (fromJSON(inputs.chain_prompts || '{}').build || '') }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -n "advance\|build-sign\|task-done\|recordBuildTask\|stop-after-step" ci/.github/workflows/opencode-fullrun.yml | head -40
+35:        description: "S'arrête après cette étape sans dispatcher la suite (scaffold, completeness_pre, vera, serena, build, verify, max, close ou 0-7) ; vide = enchaînement normal. Passé à FullRunPipeline.ts unit via --stop-after-step."
+661:          # BEGIN stop-after-effective (exercé par opencode/tests/stop-after-step-test.sh : ne pas
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '320,370p' LIFEOS/TOOLS/FullRunStartStep.test.ts
+expect(s.start_gate?.reasons.join(" ")).toContain("ISC-2");
+    expect(s.start_gate?.reasons.join(" ")).toContain("modifié");
+  });
+
+  test("journal de décisions et preuves (## Verification) seuls : le report de 1 à 3 est conservé (pas de régression)", () => {
+    // La section ## Verification existe déjà (comme dans tout ISA scaffoldé) : seul son CONTENU grossit.
+    const isaWithVerification = `${ISA}\n## Verification\n`;
+    writeFileSync(isa, isaWithVerification);
+    commit("isa: section Verification");
+    runThrough(4);
+    const withEvidence = readFileSync(isa, "utf8").replace("## Verification\n", "## Verification\n- ISC-1: pytest banc ok [@deadbeef]\n");
+    writeFileSync(isa, withEvidence);
+    commit("journal + preuve");
+    newRunner();
+
+    const s = initPipeline(isa, sid(), false, { startStep: "build" });
+
+    expect(s.start_gate?.reasons).toEqual([]);
+    expect(s.current_step).toBe(4);
+  });
+
+  test("verdict non signé ou non parsable à l'étape 2 : force toujours la reprise (aucun gate affaibli)", () => {
+    const s = initPipeline(isa, sid());
+    passUpTo(s, 4);
+    commit("wip(carry): reprise du run");
+    // Report re-exporté, correctement signé, mais sans l'étape 2 (verdict absent) — jamais une tolérance.
+    const steps = { ...s.steps };
+    delete steps["2"];
+    exportCarry(isa, steps as unknown as Parameters<typeof exportCarry>[1]);
+    newRunner();
+
+    const s2 = initPipeline(isa, sid(), false, { startStep: "build" });
+
+    expect(s2.current_step).toBe(2);
+    expect(s2.start_gate?.reasons.join(" ")).toContain("pas de verdict signé");
+    expect(s2.steps["1"]?.note).toContain("prouvée");
+  });
+});
+
+// completeness_pre (1) : plus d'empreinte structurelle. À start_step >= 2 comme à la reprise simple, CheckCompleteness
+// (déterministe, sans modèle) est relancé sur l'ISA ACTUELLE : pass → étape 1 acquise ; fail → redescente à 1, gaps au log.
+
+describe("completeness_pre revérifiée par CheckCompleteness, jamais reportée sur une empreinte (revue lifeos#18, B1)", () => {
+  const rerun = (text: string, ask: Parameters<typeof initPipeline>[3] = { startStep: "build" }) => {
+    writeFileSync(isa, text);
+    commit("isa modifiée");
+    newRunner();
+    return initPipeline(isa, sid(), false, ask);
+  };
+  beforeEach(() => {
+    writeFileSync(isa, ISA);
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '1,90p' LIFEOS/TOOLS/FullRunStartStep.test.ts
+#!/usr/bin/env bun
+// Clé de porte (start_step) : le run ouvre la porte demandée seulement si chaque étape avant a un verdict
+// signé valable pour le commit actuel ; sinon il redescend et dit pourquoi. Vrai dépôt git, vraie clé HMAC.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { advanceStep, initPipeline, loadState, parseStartStep, retreatStep, statePathForRun } from "./FullRunPipeline";
+import { carryPathForIsa, criteriaFingerprintDetail, diffCriteriaIds, exportCarry } from "./FullRunCarry";
+import * as carryModule from "./FullRunCarry";
+import { startStepFromPrompt } from "../../opencode/plugins/lib/fullrun-arm";
+
+// ISA complète au sens de CheckCompleteness (sections requises non vides séparées par une ligne vide, anti-claim,
+// progress M/N) : completeness_pre est revérifiée à la reprise, une ISA incomplète redescendrait toujours à 1.
+const ISA = `---
+task: porte
+phase: climbing
+progress: 2/3
+---
+# ISA
+## Problem
+Le banc ne rejoue pas.
+
+## Vision
+Un banc qui rejoue.
+
+## Out of Scope
+Le déploiement.
+
+## Constraints
+Aucun secret en clair.
+
+## Goal
+Rejouer sans erreur.
+
+## Criteria
+- [x] ISC-1: le banc rejoue sans erreur
+- [x] ISC-2: le rapport porte le holdout
+- [ ] ANTI-1: Anti: ne jamais affaiblir une porte
+
+## Test Strategy
+pytest banc.
+
+## Features
+- F1: rejeu
+
+## Decisions
+- note libre
+`;
+
+let repo: string;
+let home: string;
+let isa: string;
+let oldHome: string | undefined;
+let oldEnv: string | undefined;
+let n = 0;
+const sid = () => `ses_gate_${process.pid}_${++n}`;
+const git = (...a: string[]) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+const commit = (msg: string) => { git("add", "-A"); git("commit", "-q", "-m", msg); };
+const newRunner = () => rmSync(statePathForRun(isa), { force: true });
+const passUpTo = (s: ReturnType<typeof initPipeline>, last: number) => { for (let i = s.current_step; i <= last; i++) advanceStep(s, i, "pass", "ok"); };
+
+beforeEach(() => {
+  oldEnv = process.env.FULLRUN_START_STEP;
+  delete process.env.FULLRUN_START_STEP;
+  repo = mkdtempSync(join(tmpdir(), "gate-"));
+  home = join(repo, "..", `gate-home-${process.pid}-${n}`);
+  mkdirSync(join(home, ".claude/LIFEOS/MEMORY/STATE"), { recursive: true });
+  writeFileSync(join(home, ".claude/LIFEOS/MEMORY/STATE/.isa-stamp-key"), "cd".repeat(32));
+  oldHome = process.env.HOME;
+  process.env.HOME = home;
+  git("init", "-q");
+  mkdirSync(join(repo, "src"));
+  mkdirSync(join(repo, "MEMORY/WORK/porte"), { recursive: true });
+  writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\n");
+  isa = join(repo, "MEMORY/WORK/porte/ISA.md");
+  writeFileSync(isa, ISA);
+  commit("base");
+});
+
+afterEach(() => {
+  process.env.HOME = oldHome;
+  if (oldEnv === undefined) delete process.env.FULLRUN_START_STEP; else process.env.FULLRUN_START_STEP = oldEnv;
+  try { rmSync(statePathForRun(isa), { force: true }); } catch { /* sans effet */ }
+  rmSync(repo, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
+
+/** Un run complet jusqu'à `last` (1 à 7), puis le runner disparaît : l'ISA, le carry et git restent. */
+
