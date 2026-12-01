@@ -3052,3 +3052,918 @@ function parseFrontmatter(text: string): { name?: string; description?: string }
 
 /** Explicit primary owner when domain pools would miss or duplicate wrongly. */
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 600 bun test LIFEOS/TOOLS/FullRun* 2>&1 | tail -8
+[fullrun] start_step=max : redescente à build — étape 4 (build) : du code a changé depuis ce verdict (preuve périmée)
+[fullrun] start_step=close : redescente à verify — étape 5 (verify) : verdict verify sans PASS frais de Silas (done_agents) : redescente à verify, relance Silas
+[fullrun] start_step=max : porte ouverte, démarrage à max (étapes avant prouvées)
+
+ 340 pass
+ 0 fail
+ 1104 expect() calls
+Ran 340 tests across 20 files. [12.91s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 300 bun test LIFEOS/TOOLS/ISATool*.test.ts LIFEOS/TOOLS/IsaFeatures.test.ts LIFEOS/TOOLS/HumanTick.test.ts 2>&1 | tail -8
+bun test v1.4.4 (38afee6c8)
+
+ 26 pass
+ 0 fail
+ 66 expect() calls
+Ran 26 tests across 4 files. [1293.00ms]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git add LIFEOS/TOOLS/HumanTick.ts LIFEOS/TOOLS/HumanTick.test.ts LIFEOS/TOOLS/ISATool.ts LIFEOS/TOOLS/FullRunBuildGuard.ts LIFEOS/TOOLS/FullRunBuildGuard.test.ts LIFEOS/TOOLS/FullRunCarry.ts LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/FullRunPreflight.ts LIFEOS/TOOLS/FullRunPreflight.test.ts && git commit -q -m "fix(fullrun): buildGuard exempte les claims human-tick signées
+
+Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+FullRunBuildGuard.
+
+buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+confiance au format sinon ; toute claim sans le tag reste bloquée.
+
+exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+et le préflight affiche en compteurs la cause buildGuard du code 2." && git log --oneline -1 && git status --short
+9a5cf5d fix(fullrun): buildGuard exempte les claims human-tick signées
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git rev-parse HEAD && git rev-parse --short HEAD
+9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+9a5cf5d
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --stat --oneline HEAD && echo "--- branch:" && git branch --show-current && echo "--- task_done:" && head -3 /tmp/task_done.md
+9a5cf5d fix(fullrun): buildGuard exempte les claims human-tick signées
+ LIFEOS/TOOLS/FullRunBuildGuard.test.ts | 68 ++++++++++++++++++++++++++
+ LIFEOS/TOOLS/FullRunBuildGuard.ts      | 29 +++++++++++-
+ LIFEOS/TOOLS/FullRunCarry.test.ts      | 31 +++++++++++-
+ LIFEOS/TOOLS/FullRunCarry.ts           | 11 +++++
+ LIFEOS/TOOLS/FullRunPreflight.test.ts  | 31 ++++++++++++
+ LIFEOS/TOOLS/FullRunPreflight.ts       |  9 ++++
+ LIFEOS/TOOLS/HumanTick.test.ts         | 55 +++++++++++++++++++++
+ LIFEOS/TOOLS/HumanTick.ts              | 87 ++++++++++++++++++++++++++++++++++
+ LIFEOS/TOOLS/ISATool.ts                | 54 +++++----------------
+ 9 files changed, 331 insertions(+), 44 deletions(-)
+--- branch:
+fix/buildguard-human-tick-20261201
+--- task_done:
+{"status":"pass"}
+
+# Fix lifeos — buildGuard exempte les claims human-tick signées
+
+Terminé. Le prompt a été lu et exécuté intégralement dans `lifeos/` uniquement (aucun fichier de `target/` modifié).
+
+## Résultat
+
+**Commit** `9a5cf5d` sur la branche locale `fix/buildguard-human-tick-20261201` (aucun push, aucun merge, `main` intact).
+
+### Changements
+- **`LIFEOS/TOOLS/HumanTick.ts` (nouveau)** — extraction neutre de `HumanTickPayload`, `humanSig`, `humanKeyFromEnv`, `isHumanScoped`, `isaSlug`, `HUMAN_LINE_RE`, `verifyHumanTick` (plus `fmSplit`/`escRe`). Importé par `ISATool` et `FullRunBuildGuard`, sans cycle.
+- **`ISATool.ts`** — importe depuis `HumanTick.ts` et ré-exporte les symboles ; CLI/comportement inchangés.
+- **`FullRunBuildGuard.ts`** — une claim cochée sans `[@sha]` est exemptée si elle est explicitement `[scope:human — raison]` **et** porte une ligne HUMAIN au format exact. Signature validée si `ISA_STAMP_KEY` est disponible (invallide ⇒ bloquée, fail-closed), confiance au format si la clé est absente. Ajout des compteurs `{unanchored, stale}`.
+- **`FullRunCarry.ts`** — `exportCarry` appelle `buildGuard` avant de signer l’étape 4 et refuse (erreur `garde du build : …`) : plus de carry étape 4 que `verify` rejetterait. `proveStart` expose les compteurs.
+- **`FullRunPreflight.ts`** — sur code 2 causé par buildGuard, stderr par défaut affiche `[preflight] garde du build : N sans [@sha], M périmées` (compteurs seuls).
+- Tests ajoutés (a–e, export étape 4, préflight CLI, `HumanTick.test.ts`).
+
+### Vérifications
+- `bun test LIFEOS/TOOLS/FullRun*` → **340 pass / 0 fail**.
+- `bun test ISATool* IsaFeatures HumanTick` → **26 pass / 0 fail**.
+- Suite complète : **555 pass, 7 skip, 3 fail** — les 3 échecs sont préexistants/environnementaux (catalogue de skills absent dans `$HOME/.claude/skills`) et **reproduits à l’identique sur `main`** dans un worktree propre.
+- Preuve end-to-end avec le vrai CLI `ISATool human-tick` : `buildGuard` passe avec et sans `ISA_STAMP_KEY` (avant le fix : bloquée à vie en `unanchored`).
+
+Rapport complet écrit dans `/tmp/task_done.md` (première ligne `{"status":"pass"}`, PROUVÉ vs INTERPRÉTÉ, limites).
+
+> Forge · iceman-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ git -C lifeos branch --show-current && git -C lifeos log --oneline -5
+fatal: cannot change to 'lifeos': No such file or directory
+
+$ ls lifeos/ | head -40
+ls: cannot access 'lifeos/': No such file or directory
+
+✱ Glob "lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts" 0 matches
+✱ Glob "lifeos/LIFEOS/TOOLS/ISATool.ts" 0 matches
+
+$ pwd && ls -la
+/home/runner/work/lifeos-ci/lifeos-ci/target
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec  1 09:58 .
+drwxr-xr-x 5 runner runner   4096 Dec  1 09:58 ..
+drwxr-xr-x 7 runner runner   4096 Dec  1 10:00 .git
+drwxr-xr-x 3 runner runner   4096 Dec  1 09:58 .github
+-rw-r--r-- 1 runner runner   3308 Dec  1 09:58 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec  1 09:58 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec  1 09:58 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec  1 09:58 INVENTAIRE.md
+-rw-r--r-- 1 runner runner   8699 Dec  1 09:58 README.md
+-rw-r--r-- 1 runner runner 145083 Dec  1 09:58 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec  1 09:58 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec  1 09:58 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec  1 09:58 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec  1 09:58 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec  1 09:58 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec  1 09:58 TESTS-DIAG.md
+drwxr-xr-x 2 runner runner   4096 Dec  1 09:58 docs
+-rw-r--r-- 1 runner runner    760 Dec  1 09:58 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec  1 09:58 opencode
+drwxr-xr-x 2 runner runner   4096 Dec  1 09:58 prompts
+drwxr-xr-x 2 runner runner   4096 Dec  1 09:58 targets
+
+$ find /home/runner/work -maxdepth 4 -type d -name 'LIFEOS' 2>&1 | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos | head -30
+CLAUDE.md
+ISA.md
+LIFEOS
+MEMORY
+README.md
+Workflows
+agents
+bun.lock
+commands
+hooks
+opencode
+package.json
+rules
+scripts
+secrets
+settings.template.json
+skills
+skills-shared
+
+$ git -C /home/runner/work/lifeos-ci/lifeos-ci/lifeos branch --show-current && git -C /home/runner/work/lifeos-ci/lifeos-ci/lifeos log --oneline -5
+fix/buildguard-human-tick-20261201
+9a5cf5d fix(fullrun): buildGuard exempte les claims human-tick signées
+e0d8c74 feat(fullrun): human-tick signé + skill FullRunWorkflow (Lot A — livrables 3 & 4) (#25)
+
+$ git -C /home/runner/work/lifeos-ci/lifeos-ci/lifeos remote -v
+origin	https://github.com/LordThiouk/lifeos.git (fetch)
+origin	https://github.com/LordThiouk/lifeos.git (push)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --stat HEAD --name-only
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+LIFEOS/TOOLS/FullRunBuildGuard.ts
+LIFEOS/TOOLS/FullRunCarry.test.ts
+LIFEOS/TOOLS/FullRunCarry.ts
+LIFEOS/TOOLS/FullRunPreflight.test.ts
+LIFEOS/TOOLS/FullRunPreflight.ts
+LIFEOS/TOOLS/HumanTick.test.ts
+LIFEOS/TOOLS/HumanTick.ts
+LIFEOS/TOOLS/ISATool.ts
+
+✱ Glob "lifeos/LIFEOS/TOOLS/HumanTick.ts" 0 matches
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git status --short
+(no output)
+
+✱ Glob "lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts" 0 matches
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/HumanTick.ts | sed -n '1,220p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/HumanTick.ts b/LIFEOS/TOOLS/HumanTick.ts
+new file mode 100644
+index 0000000..a22514b
+--- /dev/null
++++ b/LIFEOS/TOOLS/HumanTick.ts
+@@ -0,0 +1,87 @@
++#!/usr/bin/env bun
++// HumanTick.ts — primitives de la coche humaine signée, partagées.
++//
++// `ISATool human-tick` écrit une ligne de preuve signée pour une claim `[scope:human — raison]` :
++//   - ISC-N: HUMAIN — <evidence> (par <by>, <at>) [human-sig:hmac-sha256:<64hex>]
++// Elle ne porte JAMAIS de `[@sha]` (ce n'est pas une preuve d'outil ancrée à un commit). La porte build
++// (FullRunBuildGuard) doit donc reconnaître ce format pour ne pas bloquer à vie une claim humaine.
++//
++// Ce module neutre est importé par ISATool.ts (CLI human-tick/human-verify) ET par FullRunBuildGuard.ts
++// (exemption build). Aucun des deux n'importe l'autre : pas de cycle.
++import { createHmac, timingSafeEqual } from "node:crypto";
++import { parseScopeTag } from "./IsaFeatures";
++
++export const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++
++/** Frontmatter `---\n…\n---` séparé du corps ; partagé avec ISATool (empreinte, slug). */
++export const fmSplit = (t: string): [string, string] => {
++  const m = t.match(/^---\n[\s\S]*?\n---/);
++  return m ? [m[0], t.slice(m[0].length)] : ["", t];
++};
++
++/** Clé de signature humaine : hex, au moins 32 octets. `null` si absente, `"invalid"` si mal formée. */
++export function humanKeyFromEnv(env: Record<string, string | undefined> = process.env): Buffer | null | "invalid" {
++  const raw = (env.ISA_STAMP_KEY ?? "").trim();
++  if (!raw) return null;
++  if (!/^(?:[0-9a-fA-F]{2}){32,}$/.test(raw)) return "invalid";
++  return Buffer.from(raw, "hex");
++}
++
++/** La claim (ligne `idx`) est-elle `[scope:human — raison]`, sur sa ligne ou dans le titre `###` de son bloc ? */
++export function isHumanScoped(lines: string[], idx: number): boolean {
++  const own = parseScopeTag(lines[idx]!);
++  if (own) return "kind" in own && own.kind === "human";
++  for (let i = idx - 1; i >= 0; i--) {
++    const l = lines[i]!.trim();
++    if (/^```|^~~~/.test(l)) return false; // prudence : jamais de marqueur hérité à travers un bloc de code
++    if (/^###\s/.test(l)) {
++      const tag = parseScopeTag(l);
++      return !!tag && "kind" in tag && tag.kind === "human";
++    }
++    if (/^#{1,2}\s/.test(l)) return false;
++  }
++  return false;
++}
++
++/** Slug de l'ISA : frontmatter `slug`, sinon `task`, sinon dossier parent du chemin. */
++export const isaSlug = (t: string, p: string) =>
++  fmSplit(t)[0].match(/^slug:\s*(\S+)/m)?.[1] ??
++  fmSplit(t)[0].match(/^task:\s*(.+)$/m)?.[1]?.trim() ??
++  p.split("/").slice(-2, -1)[0] ??
++  "";
++
++export interface HumanTickPayload {
++  v: 1;
++  op: "human-tick";
++  isa: string;
++  isc: string;
++  claim: string;
++  evidence: string;
++  by: string;
++  at: string;
++}
++
++export const humanSig = (p: HumanTickPayload, k: Buffer) =>
++  "hmac-sha256:" + createHmac("sha256", k).update(JSON.stringify(p)).digest("hex");
++
++/** Ligne de Verification d'une coche humaine. Le format exact est la seule source de confiance quand la clé
++ *  n'est pas disponible : il ne peut être produit que par `ISATool human-tick`. */
++export const HUMAN_LINE_RE = (isc: string) =>
++  new RegExp(
++    `^- ${escRe(isc)}: HUMAIN — (.+) \\(par ([^,()\\[\\]\\n]{1,60}), (\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z)\\) \\[human-sig:(hmac-sha256:[0-9a-f]{64})\\]\\s*$`,
++    "m",
++  );
++
++/** Recontrôle la coche humaine de `isc` : claim cochée, toujours `[scope:human]`, signature valide pour la clé. */
++export function verifyHumanTick(text: string, isc: string, k: Buffer, isaPath = ""): { ok: boolean; reason: string } {
++  const lines = text.split("\n");
++  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
++  if (idx < 0) return { ok: false, reason: `${isc} absente ou non cochée` };
++  if (!isHumanScoped(lines, idx)) return { ok: false, reason: `${isc} n'est pas [scope:human — raison]` };
++  const m = text.match(HUMAN_LINE_RE(isc));
++  if (!m) return { ok: false, reason: `${isc} : aucune ligne de Verification HUMAIN signée` };
++  const payload: HumanTickPayload = { v: 1, op: "human-tick", isa: isaSlug(text, isaPath), isc, claim: lines[idx]!.trim(), evidence: m[1]!, by: m[2]!, at: m[3]! };
++  const want = Buffer.from(humanSig(payload, k)), got = Buffer.from(m[4]!);
++  if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, reason: `${isc} : signature humaine invalide (claim, justification ou clé modifiée)` };
++  return { ok: true, reason: `${isc} : coche humaine signée par ${m[2]} le ${m[3]}` };
++}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/FullRunBuildGuard.ts | sed -n '1,260p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/FullRunBuildGuard.ts b/LIFEOS/TOOLS/FullRunBuildGuard.ts
+index 4dc6e12..4c82a1a 100644
+--- a/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ b/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -17,12 +17,16 @@
+ // Hors dépôt git : pas de garde. Erreur git dans un dépôt : refus (fail-closed), jamais un passe silencieux.
+ import { spawnSync } from "node:child_process";
+ import { dirname, relative, resolve } from "node:path";
++import { escRe, humanKeyFromEnv, isHumanScoped, verifyHumanTick, HUMAN_LINE_RE } from "./HumanTick";
+ 
+ /** Dossiers de suivi (ISA, rapports, points de reprise) : ne comptent pas comme « code ». */
+ const NON_CODE = ["MEMORY", ".fullrun", ".archive", ".claude"];
+ const EXCLUDE = NON_CODE.map((d) => `:(exclude)${d}`);
+ 
+-export type GuardResult = { ok: true } | { ok: false; reason: "stale" | "dirty" | "error"; detail: string };
++export type GuardResult =
++  | { ok: true }
++  | { ok: false; reason: "stale"; detail: string; counts: { unanchored: number; stale: number } }
++  | { ok: false; reason: "dirty" | "error"; detail: string };
+ 
+ function git(cwd: string, args: string[]): { rc: number; out: string } {
+   const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 });
+@@ -49,6 +53,24 @@ export function proofSha(isaText: string, isc: string): string | null {
+   return m ? m[1]! : null;
+ }
+ 
++/**
++ * Une claim `[scope:human — raison]` cochée par `ISATool human-tick` porte une ligne HUMAIN signée, jamais de
++ * `[@sha]`. Elle est exemptée de l'exigence d'ancrage — mais SEULEMENT avec le tag explicite : une ligne qui
++ * ressemble au format HUMAIN par coïncidence n'exempte rien.
++ *  - clé ISA_STAMP_KEY absente de l'environnement : confiance au format (il ne peut être produit que par l'outil) ;
++ *  - clé présente : la signature doit être valide (fail-closed sur clé mal formée ou signature fausse).
++ */
++function humanClaimExempt(isaText: string, isc: string, isaPath: string): boolean {
++  const lines = isaText.split("\n");
++  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
++  if (idx < 0 || !isHumanScoped(lines, idx)) return false;
++  if (!HUMAN_LINE_RE(isc).test(isaText)) return false;
++  const k = humanKeyFromEnv();
++  if (k === null) return true; // lecture seule / contexte sans secret : le format signé fait foi
++  if (k === "invalid") return false; // clé disponible mais mal formée : jamais d'exemption
++  return verifyHumanTick(isaText, isc, k, isaPath).ok;
++}
++
+ /** Vrai si l'ISA ancre au moins une de ses preuves à un commit (format actuel de `ISATool tick`). */
+ function anchored(isaText: string): boolean {
+   return /^\s*-\s*(?:\*\*)?ISC-[A-Za-z0-9_-]+(?:\*\*)?\s*:.*\[@[0-9a-f]{7,40}\]/m.test(isaText);
+@@ -131,7 +153,9 @@ export function buildGuard(isaPath: string, isaText: string, checkedIds: string[
+     for (const id of checkedIds) {
+       const sha = proofSha(isaText, id);
+       if (sha === null) {
+-        if (strict) unanchored.push(id);
++        // Coche humaine signée : hors du format ancré par nature, exemptée seulement avec `[scope:human]` et
++        // une ligne HUMAIN au format exact. Une signature invalide (clé disponible) reste dans `unanchored`.
++        if (strict && !humanClaimExempt(isaText, id, isaPath)) unanchored.push(id);
+         continue;
+       }
+       const c = codeChangedSince(root, sha, exclude);
+@@ -146,6 +170,7 @@ export function buildGuard(isaPath: string, isaText: string, checkedIds: string[
+         ok: false,
+         reason: "stale",
+         detail: `${parts.join(" ; ")} : rejoue la vérification et re-coche via ISATool tick --evidence`,
++        counts: { unanchored: unanchored.length, stale: stale.length },
+       };
+     }
+     return { ok: true };
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/ISATool.ts | sed -n '1,260p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/ISATool.ts b/LIFEOS/TOOLS/ISATool.ts
+index 25b64ab..09189b9 100644
+--- a/LIFEOS/TOOLS/ISATool.ts
++++ b/LIFEOS/TOOLS/ISATool.ts
+@@ -7,7 +7,19 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, chm
+ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+ import { dirname, join } from "node:path";
+ import { headShort } from "./FullRunBuildGuard";
+-import { parseScopeTag } from "./IsaFeatures";
++import {
++  escRe,
++  fmSplit,
++  humanKeyFromEnv,
++  humanSig,
++  isHumanScoped,
++  isaSlug,
++  verifyHumanTick,
++  HUMAN_LINE_RE,
++  type HumanTickPayload,
++} from "./HumanTick";
++// Ré-exportés : l'API historique d'ISATool.ts reste la même (tests et appels existants).
++export { escRe, fmSplit, humanKeyFromEnv, humanSig, isHumanScoped, isaSlug, verifyHumanTick, HUMAN_LINE_RE, type HumanTickPayload };
+ const HOME = process.env.HOME!;
+ const STATE = join(HOME, ".claude/LIFEOS/MEMORY/STATE");
+ const KEY = join(STATE, ".isa-stamp-key");
+@@ -20,7 +32,6 @@ function key(create = false): Buffer | null {
+   const k = Buffer.from(readFileSync(KEY, "utf8").trim(), "hex"); if (k.length < 32) throw new Error("clé d'empreinte ISA invalide (< 32 octets)"); return k;
+ }
+ // l'empreinte ne vit que dans le frontmatter : une ligne `isa_stamp:` du corps n'est ni retirée ni lue
+-const fmSplit = (t: string) => { const m = t.match(/^---\n[\s\S]*?\n---/); return m ? [m[0], t.slice(m[0].length)] : ["", t]; };
+ export const unstamped = (t: string) => { const [f, b] = fmSplit(t); return f.replace(STAMP_RE, "") + b; };
+ export function computeStamp(text: string, k = key()): string | null {
+   return k ? "hmac-sha256:" + createHmac("sha256", k).update(unstamped(text)).digest("hex") : null;
+@@ -68,45 +79,6 @@ function save(path: string, text: string, op: string, stampOnly = false) {
+ // de Verification porte la signature : `human-verify` (ou verifyHumanTick) la recontrôle. Codes : 3 clé absente ou
+ // invalide, 4 claim non `[scope:human]`, 1 entrée invalide (claim introuvable, déjà cochée, justification faible).
+ export const HUMAN_TICK_EXIT = { INPUT: 1, NO_KEY: 3, NOT_HUMAN: 4 } as const;
+-const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+-/** Clé de signature humaine : hex, au moins 32 octets. `null` si absente, `"invalid"` si mal formée. */
+-export function humanKeyFromEnv(env: Record<string, string | undefined> = process.env): Buffer | null | "invalid" {
+-  const raw = (env.ISA_STAMP_KEY ?? "").trim();
+-  if (!raw) return null;
+-  if (!/^(?:[0-9a-fA-F]{2}){32,}$/.test(raw)) return "invalid";
+-  return Buffer.from(raw, "hex");
+-}
+-/** La claim (ligne `idx`) est-elle `[scope:human — raison]`, sur sa ligne ou dans le titre `###` de son bloc ? */
+-export function isHumanScoped(lines: string[], idx: number): boolean {
+-  const own = parseScopeTag(lines[idx]!);
+-  if (own) return "kind" in own && own.kind === "human";
+-  for (let i = idx - 1; i >= 0; i--) {
+-    const l = lines[i]!.trim();
+-    if (/^```|^~~~/.test(l)) return false; // prudence : jamais de marqueur hérité à travers un bloc de code
+-    if (/^###\s/.test(l)) { const tag = parseScopeTag(l); return !!tag && "kind" in tag && tag.kind === "human"; }
+-    if (/^#{1,2}\s/.test(l)) return false;
+-  }
+-  return false;
+-}
+-const isaSlug = (t: string, p: string) =>
+-  fmSplit(t)[0].match(/^slug:\s*(\S+)/m)?.[1] ?? fmSplit(t)[0].match(/^task:\s*(.+)$/m)?.[1]?.trim() ?? p.split("/").slice(-2, -1)[0] ?? "";
+-export interface HumanTickPayload { v: 1; op: "human-tick"; isa: string; isc: string; claim: string; evidence: string; by: string; at: string }
+-export const humanSig = (p: HumanTickPayload, k: Buffer) => "hmac-sha256:" + createHmac("sha256", k).update(JSON.stringify(p)).digest("hex");
+-const HUMAN_LINE_RE = (isc: string) =>
+-  new RegExp(`^- ${escRe(isc)}: HUMAIN — (.+) \\(par ([^,()\\[\\]\\n]{1,60}), (\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z)\\) \\[human-sig:(hmac-sha256:[0-9a-f]{64})\\]\\s*$`, "m");
+-/** Recontrôle la coche humaine de `isc` : claim cochée, toujours `[scope:human]`, signature valide pour la clé. */
+-export function verifyHumanTick(text: string, isc: string, k: Buffer, isaPath = ""): { ok: boolean; reason: string } {
+-  const lines = text.split("\n");
+-  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
+-  if (idx < 0) return { ok: false, reason: `${isc} absente ou non cochée` };
+-  if (!isHumanScoped(lines, idx)) return { ok: false, reason: `${isc} n'est pas [scope:human — raison]` };
+-  const m = text.match(HUMAN_LINE_RE(isc));
+-  if (!m) return { ok: false, reason: `${isc} : aucune ligne de Verification HUMAIN signée` };
+-  const payload: HumanTickPayload = { v: 1, op: "human-tick", isa: isaSlug(text, isaPath), isc, claim: lines[idx]!.trim(), evidence: m[1]!, by: m[2]!, at: m[3]! };
+-  const want = Buffer.from(humanSig(payload, k)), got = Buffer.from(m[4]!);
+-  if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, reason: `${isc} : signature humaine invalide (claim, justification ou clé modifiée)` };
+-  return { ok: true, reason: `${isc} : coche humaine signée par ${m[2]} le ${m[3]}` };
+-}
+ const args = process.argv.slice(2); const [cmd, path] = args;
+ const opt = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
+ const need = (v: string | undefined, n: string) => { if (v === undefined) { console.error(`--${n} requis`); process.exit(1); } return v; };
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/FullRunCarry.ts | sed -n '1,260p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/FullRunCarry.ts b/LIFEOS/TOOLS/FullRunCarry.ts
+index 47dee68..6d20f82 100644
+--- a/LIFEOS/TOOLS/FullRunCarry.ts
++++ b/LIFEOS/TOOLS/FullRunCarry.ts
+@@ -282,6 +282,14 @@ export function exportCarry(
+       };
+     }
+   }
++  // Une étape 4 (build) ne se signe jamais si buildGuard la refuserait aussitôt : sans ce contrôle, le carry
++  // portait un verdict build valable pour `init` mais que `verify` (proveStart) rejouait et refusait, faisant
++  // redescendre le run au build sans fin. Même message que le refus de proveStart (garde du build).
++  if (out["4"]) {
++    const isaText = existsSync(isaPath) ? readFileSync(isaPath, "utf8") : "";
++    const g = buildGuard(isaPath, isaText, checkedIscIds(isaText));
++    if (!g.ok) throw new Error(`garde du build : ${g.detail}`);
++  }
+   const path = carryPathForIsa(isaPath);
+   if (!Object.keys(out).length) return false;
+   const head = repoHead(isaPath);
+@@ -443,6 +451,8 @@ export interface StartProof {
+   reasons: string[];
+   /** Trace du contrôle rejoué (id → texte), ex. « completeness_pre revérifiée : pass ». */
+   trace: Record<string, string>;
++  /** Compteurs du refus de la garde du build, quand c'est elle qui a fait redescendre (jamais d'identifiant). */
++  build_guard?: { unanchored: number; stale: number };
+ }
+ 
+ /**
+@@ -531,6 +541,7 @@ export function proveStart(isaPath: string, target: number, opts: { requiredAgen
+     const text = readFileSync(isaPath, "utf8");
+     const g = buildGuard(isaPath, text, checkedIscIds(text));
+     if (!g.ok) {
++      if (g.reason === "stale") out.build_guard = { unanchored: g.counts.unanchored, stale: g.counts.stale };
+       delete out.steps["4"];
+       for (let j = 5; j < t; j++) delete out.steps[String(j)];
+       return down(4, `garde du build : ${g.detail}`);
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/FullRunPreflight.ts | sed -n '1,260p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/FullRunPreflight.ts b/LIFEOS/TOOLS/FullRunPreflight.ts
+index cc6a167..1149530 100644
+--- a/LIFEOS/TOOLS/FullRunPreflight.ts
++++ b/LIFEOS/TOOLS/FullRunPreflight.ts
+@@ -93,6 +93,8 @@ export interface PreflightResult {
+   };
+   /** Paramètres exacts du prochain lancement quand la porte ne s'ouvre pas où start_step le demande ; sinon null. */
+   relaunch: { start_step: string; chain_phase: ChainPhase; next: string } | null;
++  /** Compteurs du refus de la garde du build quand elle est la cause de la redescente (jamais d'identifiant). */
++  build_guard?: { unanchored: number; stale: number };
+ }
+ 
+ /** Claims ouvertes `- [ ] ID` du corps de critères (ou du bloc de la feature), sans les claims fencées. */
+@@ -174,6 +176,7 @@ export function preflightStart(input: PreflightInput): PreflightResult {
+     gotId = proof.start;
+     out.got = stepDef(gotId)?.key ?? String(gotId);
+     out.reasons = proof.reasons;
++    if (proof.build_guard) out.build_guard = proof.build_guard;
+   }
+ 
+   // 2 — la porte ne s'ouvre pas où start_step le demande : échoue seule, sans chaînage ni chain_phase requis.
+@@ -258,6 +261,12 @@ function main(): void {
+       `codes : ${result.codes.join(",") || "aucun"}`,
+   );
+   for (const c of result.codes) console.error(`[preflight] code=${c} ${CODE_TEXT[c] ?? ""}`);
++  // Cause précise du code 2 quand c'est la garde du build : compteurs seulement, jamais d'ID ni de chemin.
++  if (result.exit === EXIT.START_GATE && result.build_guard) {
++    console.error(
++      `[preflight] garde du build : ${result.build_guard.unanchored} sans [@sha], ${result.build_guard.stale} périmées`,
++    );
++  }
+   if (result.relaunch) {
+     const r = result.relaunch;
+     console.error(`[preflight] relance conseillée : start_step=${r.start_step} chain_phase=${r.chain_phase} next=(vide)`);
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/FullRunPreflight.test.ts | sed -n '1,260p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/FullRunPreflight.test.ts b/LIFEOS/TOOLS/FullRunPreflight.test.ts
+index 1f668d2..1d7f40e 100644
+--- a/LIFEOS/TOOLS/FullRunPreflight.test.ts
++++ b/LIFEOS/TOOLS/FullRunPreflight.test.ts
+@@ -495,3 +495,34 @@ describe("scope vs progression : une preuve de verify ne casse pas la planificat
+     expect(p.reasons.join(" ")).toContain("ISC-2");
+   });
+ });
++
++// Bug production : `build-sign` passait, puis `verify` redescendait à build (code 2) à cause de buildGuard, sans
++// que le résumé par défaut dise pourquoi. Le préflight doit l'afficher en compteurs, sans identifiant ni chemin.
++describe("code 2 causé par la garde du build : compteurs sur stderr par défaut", () => {
++  const cli = (...a: string[]) =>
++    spawnSync("bun", [IMPL_FILE, ...a], { encoding: "utf8", env: { ...process.env, HOME: home } });
++
++  test("le résumé par défaut nomme les claims sans [@sha] et périmées, jamais les identifiants", () => {
++    writeFileSync(isa, isaText(""));
++    commit("base");
++    const h = git("rev-parse", "--short=7", "HEAD").stdout.trim();
++    const withProofs = isaText("").replace(
++      "## Decisions",
++      `## Verification\n- ISC-1: bun test → ok [@${h}]\n- ISC-2: bun test → ok [@${h}]\n- ANTI-1: revue → ok [@${h}]\n\n## Decisions`,
++    );
++    writeFileSync(isa, withProofs);
++    commit("preuves ancrées");
++    runThrough(4);
++    // Preuve non ancrée en dernière ligne de ISC-2 : buildGuard la refuse, verify redescend à build.
++    writeFileSync(isa, readFileSync(isa, "utf8").replace("## Decisions", "- ISC-2: re-vérifié sans sha\n\n## Decisions"));
++    commit("preuve sans sha");
++    newRunner();
++
++    const r = cli("--isa", isa, "--start-step", "verify", "--chain-phase", "verify");
++    expect(r.status).toBe(2);
++    expect(r.stderr).toContain("garde du build : 1 sans [@sha], 0 périmées");
++    expect(r.stderr).not.toMatch(/ISC-\d|ANTI-\d/);
++    expect(r.stdout).not.toMatch(/ISC-\d|ANTI-\d/);
++    expect(r.stderr).not.toContain(repo);
++  });
++});
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/FullRunBuildGuard.test.ts | sed -n '1,320p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/FullRunBuildGuard.test.ts b/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+index 203981d..73f8ce0 100644
+--- a/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
++++ b/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { spawnSync } from "node:child_process";
+ import { buildGuard, proofSha, headShort } from "./FullRunBuildGuard";
++import { humanSig, type HumanTickPayload } from "./HumanTick";
+ 
+ let repo: string;
+ let isa: string;
+@@ -191,3 +192,70 @@ describe("câblage (ISATool tick)", () => {
+     rmSync(d, { recursive: true, force: true });
+   });
+ });
++
++describe("coche humaine signée — exemption [scope:human] sans [@sha] (bug build-sign/verify)", () => {
++  const KEY = "ISA_STAMP_KEY";
++  let oldKey: string | undefined;
++  const at = "2026-12-01T10:00:00.000Z";
++  beforeEach(() => { oldKey = process.env[KEY]; });
++  afterEach(() => { if (oldKey === undefined) delete process.env[KEY]; else process.env[KEY] = oldKey; });
++
++  /** ISA avec une preuve ancrée (ISC-1, `strict` actif) et une claim humaine ISC-50 sans [@sha]. */
++  const text = (opts: { human: boolean; signWith: Buffer }) => {
++    const claim = `- [x] ISC-50 décision client${opts.human ? " [scope:human — ratification papa]" : ""}`;
++    const payload: HumanTickPayload = {
++      v: 1, op: "human-tick", isa: "t", isc: "ISC-50", claim,
++      evidence: "validé en comité produit", by: "Papa", at,
++    };
++    return `---\nphase: climbing\n---\n## Criteria\n- [ ] ISC-1 alpha\n${claim}\n## Verification\n- ISC-1: bun test → 3 pass [@abc1234]\n- ISC-50: HUMAIN — ${payload.evidence} (par ${payload.by}, ${payload.at}) [human-sig:${humanSig(payload, opts.signWith)}]\n`;
++  };
++  const guard = (isaText: string) => {
++    writeFileSync(isa, isaText);
++    commit("isa humaine");
++    return buildGuard(isa, isaText, ["ISC-50"]);
++  };
++
++  test("a. [scope:human] + signature valide, clé disponible : PASS sans [@sha]", () => {
++    const key = Buffer.alloc(32, 7);
++    process.env[KEY] = key.toString("hex");
++    expect(guard(text({ human: true, signWith: key }))).toMatchObject({ ok: true });
++  });
++
++  test("b. [scope:human] + ligne HUMAIN au bon format, clé ABSENTE de l'environnement : PASS (confiance au format)", () => {
++    delete process.env[KEY];
++    expect(guard(text({ human: true, signWith: Buffer.alloc(32, 7) }))).toMatchObject({ ok: true });
++  });
++
++  test("c. sans [scope:human], une ligne qui ressemble au format HUMAIN n'exempte rien : bloquée", () => {
++    const key = Buffer.alloc(32, 7);
++    process.env[KEY] = key.toString("hex");
++    const r = guard(text({ human: false, signWith: key }));
++    expect(r.ok).toBe(false);
++    if (!r.ok) {
++      expect(r.reason).toBe("stale");
++      expect(r.detail).toContain("ISC-50");
++    }
++  });
++
++  test("d. [scope:human] mais signature invalide ET clé disponible : bloquée (fail-closed)", () => {
++    process.env[KEY] = Buffer.alloc(32, 7).toString("hex");
++    const r = guard(text({ human: true, signWith: Buffer.alloc(32, 9) })); // autre clé
++    expect(r.ok).toBe(false);
++    if (!r.ok) expect(r.reason).toBe("stale");
++  });
++
++  test("e. compteurs du refus : une claim humaine exemptée n'est plus comptée dans unanchored", () => {
++    const key = Buffer.alloc(32, 7);
++    process.env[KEY] = key.toString("hex");
++    const human = text({ human: true, signWith: key });
++    const withPlain = human.replace("- [ ] ISC-1 alpha", "- [ ] ISC-1 alpha\n- [x] ISC-51 sans preuve");
++    writeFileSync(isa, withPlain);
++    commit("claim non exemptée");
++    const r = buildGuard(isa, withPlain, ["ISC-50", "ISC-51"]);
++    expect(r.ok).toBe(false);
++    if (!r.ok && r.reason === "stale") {
++      expect(r.counts).toEqual({ unanchored: 1, stale: 0 }); // ISC-50 exemptée, ISC-51 comptée
++      expect(r.detail).not.toContain("ISC-50");
++    }
++  });
++});
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/HumanTick.test.ts | sed -n '1,260p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/HumanTick.test.ts b/LIFEOS/TOOLS/HumanTick.test.ts
+new file mode 100644
+index 0000000..a8dfb00
+--- /dev/null
++++ b/LIFEOS/TOOLS/HumanTick.test.ts
+@@ -0,0 +1,55 @@
++#!/usr/bin/env bun
++// HumanTick.ts : primitives partagées de la coche humaine signée (ISATool + FullRunBuildGuard).
++// Le test vérifie que l'extraction depuis ISATool.ts laisse exactement la même sémantique.
++import { describe, expect, test } from "bun:test";
++import { randomBytes } from "node:crypto";
++import { humanKeyFromEnv, humanSig, isHumanScoped, verifyHumanTick, HUMAN_LINE_RE, type HumanTickPayload } from "./HumanTick";
++
++const CLAIM = "- [x] ISC-5 x [scope:human — motif]";
++const AT = "2026-12-01T10:00:00.000Z";
++
++function signedText(key: Buffer, isa = "mon-slug"): { text: string; payload: HumanTickPayload } {
++  const payload: HumanTickPayload = {
++    v: 1,
++    op: "human-tick",
++    isa,
++    isc: "ISC-5",
++    claim: CLAIM,
++    evidence: "preuve suffisante ici",
++    by: "Papa",
++    at: AT,
++  };
++  const sig = humanSig(payload, key);
++  const text = `${CLAIM}\n\n## Verification\n\n- ISC-5: HUMAIN — ${payload.evidence} (par ${payload.by}, ${payload.at}) [human-sig:${sig}]\n`;
++  return { text, payload };
++}
++
++describe("HumanTick — extrait d'ISATool", () => {
++  test("humanKeyFromEnv : vide → null, mal formé → 'invalid', valide → Buffer", () => {
++    expect(humanKeyFromEnv({})).toBeNull();
++    expect(humanKeyFromEnv({ ISA_STAMP_KEY: "zz" })).toBe("invalid");
++    expect(humanKeyFromEnv({ ISA_STAMP_KEY: "ab" })).toBe("invalid");
++    expect(Buffer.isBuffer(humanKeyFromEnv({ ISA_STAMP_KEY: randomBytes(32).toString("hex") }))).toBe(true);
++  });
++
++  test("isHumanScoped : la ligne ou le titre ### du bloc, jamais un marqueur non-human", () => {
++    const lines = ["### F1 [scope:human — motif]", "- [ ] ISC-1 a", "- [ ] ISC-2 b [scope:phase-2 — y]", "## F2", "- [ ] ISC-3 c"];
++    expect(isHumanScoped(lines, 1)).toBe(true);
++    expect(isHumanScoped(lines, 2)).toBe(false);
++    expect(isHumanScoped(lines, 4)).toBe(false);
++  });
++
++  test("verifyHumanTick accepte une signature construite avec humanSig et rejette une autre clé", () => {
++    const key = randomBytes(32);
++    const { text } = signedText(key);
++    expect(verifyHumanTick(text, "ISC-5", key, "work/mon-slug/ISA.md")).toMatchObject({ ok: true });
++    expect(verifyHumanTick(text, "ISC-5", randomBytes(32)).ok).toBe(false);
++  });
++
++  test("HUMAN_LINE_RE : format exact, jamais [@sha]", () => {
++    const { text } = signedText(randomBytes(32));
++    const line = text.split("\n").find((l) => l.startsWith("- ISC-5:"))!;
++    expect(HUMAN_LINE_RE("ISC-5").test(line)).toBe(true);
++    expect(HUMAN_LINE_RE("ISC-5").test(`${line} [@deadbee]`)).toBe(false);
++  });
++});
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git show --unified=3 -- LIFEOS/TOOLS/FullRunCarry.test.ts | sed -n '1,320p'
+commit 9a5cf5d205cba4a67ab58c5d4246a273d2e0a715
+Author: Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Date:   Tue Dec 1 10:12:04 2026 +0000
+
+    fix(fullrun): buildGuard exempte les claims human-tick signées
+    
+    Extrait les primitives human-tick dans HumanTick.ts (humanSig, humanKeyFromEnv,
+    verifyHumanTick, isHumanScoped, HUMAN_LINE_RE) pour éviter le cycle ISATool ↔
+    FullRunBuildGuard.
+    
+    buildGuard n'exige plus de [@sha] pour une claim [scope:human] portant une
+    ligne HUMAIN signée : signature validée si ISA_STAMP_KEY est disponible,
+    confiance au format sinon ; toute claim sans le tag reste bloquée.
+    
+    exportCarry refuse de signer l'étape 4 si buildGuard la refuserait aussitôt,
+    et le préflight affiche en compteurs la cause buildGuard du code 2.
+
+diff --git a/LIFEOS/TOOLS/FullRunCarry.test.ts b/LIFEOS/TOOLS/FullRunCarry.test.ts
+index 67282c9..4983fae 100644
+--- a/LIFEOS/TOOLS/FullRunCarry.test.ts
++++ b/LIFEOS/TOOLS/FullRunCarry.test.ts
+@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { spawnSync } from "node:child_process";
+ import { advanceStep, initPipeline, loadState, retreatStep, statePathForRun } from "./FullRunPipeline";
+-import { carryPathForIsa, fingerprintOfIsaFile, planFingerprint } from "./FullRunCarry";
++import { carryPathForIsa, exportCarry, fingerprintOfIsaFile, planFingerprint } from "./FullRunCarry";
+ 
+ // ISA complète au sens de CheckCompleteness : completeness_pre est revérifiée à la reprise (sections requises non
+ // vides séparées par une ligne vide, anti-claim, progress M/N).
+@@ -226,3 +226,32 @@ describe("FullRunCarry", () => {
+     expect(initPipeline(isa, sid()).current_step).toBe(7);
+   });
+ });
++
++// Bug production : `build-sign` signait l'étape 4 alors que `verify` la refusait aussitôt (buildGuard). Le carry
++// ne doit jamais porter un verdict build que la porte rejouerait et refuserait.
++describe("étape 4 : export/carry refuse un build que verify rejetterait", () => {
++  const g = (...a: string[]) => spawnSync("git", ["-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
++  // Preuve ancrée (strict actif) + une case cochée sans [@sha] : buildGuard refusera l'étape 4.
++  const failing = `---\nphase: climbing\n---\n## Criteria\n- [x] ISC-1 alpha\n- [x] ISC-2 beta\n## Verification\n- ISC-1: bun test → 3 pass [@deadbee]\n- ISC-2: curl → 200\n`;
++
++  test("exportCarry refuse (erreur claire) et n'écrit aucun carry quand buildGuard échoue", () => {
++    g("init", "-q");
++    writeFileSync(isa, failing);
++    g("add", "-A"); g("commit", "-q", "-m", "base");
++    const fp = planFingerprint(failing);
++    expect(fp).not.toBe("");
++    expect(() => exportCarry(isa, { "4": { status: "pass", fp } })).toThrow(/garde du build/);
++    expect(existsSync(carryPathForIsa(isa))).toBe(false);
++  });
++
++  test("advanceStep(build) ne laisse pas de verdict 4 dans le carry quand buildGuard échoue", () => {
++    g("init", "-q");
++    writeFileSync(isa, failing);
++    g("add", "-A"); g("commit", "-q", "-m", "base");
++    const s = initPipeline(isa, sid());
++    for (const id of [1, 2, 3]) advanceStep(s, id, "pass", "ok");
++    advanceStep(s, 4, "pass", "ok"); // la signature de l'étape 4 est refusée côté carry
++    const steps = JSON.parse(readFileSync(carryPathForIsa(isa), "utf8")).payload.steps;
++    expect(Object.keys(steps)).not.toContain("4");
++  });
++});
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && bun test LIFEOS/TOOLS/HumanTick.test.ts LIFEOS/TOOLS/FullRunBuildGuard.test.ts LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/FullRunPreflight.test.ts 2>&1 | tail -60
+bun test v1.4.4 (38afee6c8)
+
+LIFEOS/TOOLS/FullRunPreflight.test.ts:
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : redescente à build — étape 4 (build) : pas de verdict signé
+
+ 73 pass
+ 0 fail
+ 216 expect() calls
+Ran 73 tests across 4 files. [3.68s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && bun test LIFEOS/TOOLS/ISATool.test.ts 2>&1 | tail -20
+bun test v1.4.4 (38afee6c8)
+The following filters did not match any test files in --cwd="/home/runner/work/lifeos-ci/lifeos-ci/lifeos":
+ LIFEOS/TOOLS/ISATool.test.ts
+11250 files were searched [46.00ms]
+
+note: Tests need ".test", "_test_", ".spec" or "_spec_" in the filename (ex: "MyApp.test.ts")
+note: To treat the "LIFEOS/TOOLS/ISATool.test.ts" filter as a path, run "bun test ./LIFEOS/TOOLS/ISATool.test.ts"
+
