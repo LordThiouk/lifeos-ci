@@ -965,6 +965,15 @@ jobs:
             else
               status="erreur"
             fi
+            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+            # ne survit pas à la fin du job). On ne persiste que le fichier redacté, sous
+            # contrôle root ; la porte de statut ne lit que sa 1re ligne JSON stricte.
+            if [ -f /tmp/task_done.md ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+              fi
+            fi
             break
           done
           # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
@@ -1004,9 +1013,44 @@ jobs:
               ok|quota|timeout|vide|erreur) status="$s" ;;
             esac
           fi
+          # Verdict read-only (étape verify du pipeline FullRun : code-reviewer, Silas,
+          # Forge audit — prompts/galass/f6-verify-fullrun.md — et étape close/Max, qui
+          # suit le même protocole, ex. prompts/galass/max-driver-ms-fullrun.md). Un
+          # statut harnais "ok" (commit ou task_done.md présent) ne veut pas dire PASS :
+          # on lit la 1re ligne JSON stricte de task_done.md, jamais le corps, jamais un
+          # repli silencieux.
+          gate_applies=false
+          if [ "${CHAIN_PHASE:-}" = "verify" ]; then
+            gate_applies=true
+          elif [ "${CHAIN_PHASE:-}" = "close" ] && [ "${TARGET_AGENT:-}" = "Max" ]; then
+            gate_applies=true
+          fi
+          verdict=""
+          verdict_reason=""
+          if [ "$status" = "ok" ] && [ "$gate_applies" = true ]; then
+            if td=$(sudo cat "$STATE_DIR/task-done" 2>/dev/null); then
+              first_line=$(printf '%s\n' "$td" | head -n1)
+              case "$first_line" in
+                '{"status":"pass"}') verdict="pass" ;;
+                '{"status":"fail"}') verdict="fail"; verdict_reason="verdict déclaré fail" ;;
+                *) verdict_reason="1re ligne non conforme : ${first_line:0:80}" ;;
+              esac
+            else
+              verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
+            fi
+            if [ "$verdict" != "pass" ]; then
+              status="verdict_fail"
+              echo "::error::verdict non PASS (${verdict_reason:-raison inconnue}) — un statut harnais \"ok\" ne vaut pas PASS"
+            fi
+            { echo "### Verdict ($CHAIN_PHASE, $TARGET_AGENT)"
+              echo "- Statut harnais : ok (task_done.md ou commit présent)"
+              echo "- Verdict réel (1re ligne de task_done.md) : ${verdict:-absent/invalide}${verdict_reason:+ — $verdict_reason}"
+            } >> "$GITHUB_STEP_SUMMARY" || true
+          fi
           printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
           printf 'model=%s\n' "$model" >> "$GITHUB_OUTPUT"
           printf 'rc=%s\n' "$rc" >> "$GITHUB_OUTPUT"
+          printf 'verdict=%s\n' "$verdict" >> "$GITHUB_OUTPUT"
           echo "Statut recalculé depuis l'état root : status=$status model=$model rc=${rc:-?}"
           if [ "$status" = "erreur" ]; then
             if [ -s "$STATE_DIR/oc-tail" ]; then
@@ -1016,6 +1060,14 @@ jobs:
             else
               echo "::warning::Aucune sortie opencode conservée pour ce run"
             fi
+          fi
+          # Rapport task_done.md : toujours surfacé quand la porte verdict s'applique,
+          # PASS compris, pour qu'un reviewer puisse relire le rapport complet même sur
+          # un run vert (il n'est sinon persisté nulle part d'autre).
+          if [ "$gate_applies" = true ] && [ -s "$STATE_DIR/task-done" ]; then
+            echo "::group::task_done.md (masqué, verdict=${verdict:-absent/invalide})"
+            sudo cat "$STATE_DIR/task-done" | head -c 20000 || true
+            echo "::endgroup::"
           fi
 
       # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
