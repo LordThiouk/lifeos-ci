@@ -1552,3 +1552,364 @@ Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGua
 
 ✗ Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts failed
 Error: Could not find oldString in the file. It must match exactly, including whitespace, indentation, and line endings.
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+@@ -171,8 +171,81 @@
+     }
+   });
+ });
+ 
++describe("garde build — claims humaines signées exemptées du [@sha]", () => {
++  // Une coche humaine (`ISATool human-tick`) n'écrit jamais de `[@sha]` : sans exemption, la garde build la
++  // bloquait À VIE dès qu'une preuve ancrée existait (ISA Galass en production). L'exemption exige le tag
++  // `[scope:human — raison]` ET une ligne `HUMAIN — … [human-sig:…]` ; la signature est contrôlée si la clé
++  // est dans l'environnement (fail-closed sinon).
++  let oldKey: string | undefined;
++  beforeEach(() => {
++    oldKey = process.env.ISA_STAMP_KEY;
++    delete process.env.ISA_STAMP_KEY;
++  });
++  afterEach(() => {
++    if (oldKey === undefined) delete process.env.ISA_STAMP_KEY;
++    else process.env.ISA_STAMP_KEY = oldKey;
++  });
++
++  const HUMAN_CLAIM = "- [x] ISC-50: ratification des seuils de sécurité [scope:human — Papa ratifie après revue]";
++  const NO_TAG_CLAIM = "- [x] ISC-50: ratification des seuils de sécurité";
++  const EVIDENCE = "validé par Papa en comité produit le 2026-11-20";
++
++  function humanLine(text: string, isc: string, k: Buffer): string {
++    const lines = text.split("\n");
++    const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${isc}\\b`).test(l));
++    const payload: HumanTickPayload = {
++      v: 1, op: "human-tick", isa: "t", isc, claim: lines[idx]!.trim(),
++      evidence: EVIDENCE, by: "Papa Diop", at: "2026-11-20T10:00:00.000Z",
++    };
++    return `- ${isc}: HUMAIN — ${payload.evidence} (par ${payload.by}, ${payload.at}) [human-sig:${humanSig(payload, k)}]`;
++  }
++
++  /** ISA ancrée (ISC-1/ISC-2 portent un [@sha]) + la claim étudiée + sa ligne de preuve HUMAIN signée. */
++  function cmpText(claim: string, isc: string, signingKey: Buffer): string {
++    const h = headShort(isa)!;
++    const base = `---\nphase: climbing\n---\n## Features\n- [x] ISC-1 alpha\n- [x] ISC-2 beta\n${claim}\n## Verification\n- ISC-1: bun test → 3 pass [@${h}]\n- ISC-2: curl -i → 200 [@${h}]\n`;
++    return `${base}${humanLine(base, isc, signingKey)}\n`;
++  }
++
++  test("(a) claim [scope:human] + ligne HUMAIN signée (clé dispo) : PASS même sans [@sha]", () => {
++    const k = randomBytes(32);
++    process.env.ISA_STAMP_KEY = k.toString("hex");
++    const t = cmpText(HUMAN_CLAIM, "ISC-50", k);
++    expect(buildGuard(isa, t, checkedIscIds(t))).toEqual({ ok: true });
++  });
++
++  test("(b) la même claim sans la clé dans l'environnement : PASS (le format signé fait foi)", () => {
++    delete process.env.ISA_STAMP_KEY;
++    const t = cmpText(HUMAN_CLAIM, "ISC-50", randomBytes(32));
++    expect(buildGuard(isa, t, checkedIscIds(t))).toEqual({ ok: true });
++  });
++
++  test("(c) claim SANS [scope:human] malgré une ligne qui ressemble au format HUMAIN : toujours bloquée", () => {
++    const k = randomBytes(32);
++    process.env.ISA_STAMP_KEY = k.toString("hex");
++    const t = cmpText(NO_TAG_CLAIM, "ISC-50", k);
++    const r = buildGuard(isa, t, checkedIscIds(t));
++    expect(r.ok).toBe(false);
++    if (!r.ok) {
++      expect(r.reason).toBe("stale");
++      expect(r.detail).toContain("ISC-50");
++    }
++  });
++
++  test("(d) claim [scope:human] avec une signature invalide (clé dispo) : toujours bloquée (fail-closed)", () => {
++    process.env.ISA_STAMP_KEY = randomBytes(32).toString("hex"); // clé de contrôle différente de la clé de signature
++    const t = cmpText(HUMAN_CLAIM, "ISC-50", randomBytes(32));
++    const r = buildGuard(isa, t, checkedIscIds(t));
++    expect(r.ok).toBe(false);
++    if (!r.ok) {
++      expect(r.reason).toBe("stale");
++      expect(r.detail).toContain("ISC-50");
++    }
++  });
++});
++
+ describe("câblage (ISATool tick)", () => {
+   test("tick écrit [@sha] ; puis un changement de code rend la preuve périmée", () => {
+     const d = mkdtempSync(join(tmpdir(), "bg-wire-"));
+     const sh = (...a: string[]) => spawnSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+@@ -2,12 +2,12 @@
+ // Report de la planification (Vera, Serena…) d'un run à l'autre : l'avancement voyage avec l'ISA.
+ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+-import { join } from "node:path";
++import { join, dirname } from "node:path";
+ import { spawnSync } from "node:child_process";
+ import { advanceStep, initPipeline, loadState, retreatStep, statePathForRun } from "./FullRunPipeline";
+-import { carryPathForIsa, fingerprintOfIsaFile, planFingerprint } from "./FullRunCarry";
++import { carryPathForIsa, exportCarry, fingerprintOfIsaFile, planFingerprint } from "./FullRunCarry";
+ 
+ // ISA complète au sens de CheckCompleteness : completeness_pre est revérifiée à la reprise (sections requises non
+ // vides séparées par une ligne vide, anti-claim, progress M/N).
+ const ISA = (extra = "", box = " ") => `---
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+@@ -224,5 +224,25 @@
+     writeFileSync(isa, ISA().replace("phase: climbing", "phase: complete"));
+     newRunner();
+     expect(initPipeline(isa, sid()).current_step).toBe(7);
+   });
++
++  test("build-sign (étape 4) refusé si buildGuard échouerait juste après : aucune signature écrite", () => {
++    // Dépôt git dans le dossier de l'ISA (home/ est hors dépôt) : arbre sale = build non fini.
++    const work = dirname(isa);
++    const g = (...a: string[]) => spawnSync("git", ["-C", work, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
++    g("init", "-q");
++    g("add", "ISA.md");
++    g("commit", "-q", "-m", "base");
++    const steps = { "4": { status: "pass", fp: fingerprintOfIsaFile(isa), sha: g("rev-parse", "HEAD").stdout.trim() } } as unknown as Parameters<typeof exportCarry>[1];
++    expect(() => exportCarry(isa, steps)).toThrow(/garde du build/);
++    expect(existsSync(carryPathForIsa(isa))).toBe(false); // rien n'a été signé
++
++    // Contrôle positif : arbre propre, la garde passe et l'étape 4 est bien exportée.
++    mkdirSync(join(work, "src"));
++    writeFileSync(join(work, "src", "a.ts"), "export const a = 1;\n");
++    g("add", "-A");
++    g("commit", "-q", "-m", "build");
++    expect(exportCarry(isa, steps)).toBe(true);
++    expect(JSON.parse(readFileSync(carryPathForIsa(isa), "utf8")).payload.steps["4"].status).toBe("pass");
++  });
+ });
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+@@ -233,14 +233,14 @@
+ g("init", "-q");
+ g("add", "ISA.md");
+ g("commit", "-q", "-m", "base");
+ const steps = { "4": { status: "pass", fp: fingerprintOfIsaFile(isa), sha: g("rev-parse", "HEAD").stdout.trim() } } as unknown as Parameters<typeof exportCarry>[1];
++mkdirSync(join(work, "src"));
++writeFileSync(join(work, "src", "a.ts"), "export const a = 1;\n"); // non commité : arbre sale
+ expect(() => exportCarry(isa, steps)).toThrow(/garde du build/);
+ expect(existsSync(carryPathForIsa(isa))).toBe(false); // rien n'a été signé
+ 
+ // Contrôle positif : arbre propre, la garde passe et l'étape 4 est bien exportée.
+-mkdirSync(join(work, "src"));
+-writeFileSync(join(work, "src", "a.ts"), "export const a = 1;\n");
+ g("add", "-A");
+ g("commit", "-q", "-m", "build");
+ expect(exportCarry(isa, steps)).toBe(true);
+ expect(JSON.parse(readFileSync(carryPathForIsa(isa), "utf8")).payload.steps["4"].status).toBe("pass");
+
+
+✗ Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts failed
+Error: Could not find oldString in the file. It must match exactly, including whitespace, indentation, and line endings.
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts
+@@ -413,8 +413,22 @@
+   expect(r.stdout).not.toMatch(/ISC-\d|ANTI-\d/);
+   expect(r.stderr).not.toContain(repo);
+ });
+ 
++test("code 2 causé par la garde build : le résumé par défaut porte les compteurs, jamais les IDs", () => {
++  setup("");
++  runThrough(4);
++  const h = git("rev-parse", "--short=7", "HEAD").stdout.trim();
++  // Une preuve ancrée (ISC-1) force le mode strict ; ISC-2, cochée, n'a pas de [@sha] → garde build en échec.
++  writeFileSync(isa, `${readFileSync(isa, "utf8")}\n## Verification\n- ISC-1: bun test → 3 pass [@${h}]\n`);
++  newRunner();
++  const r = cli("--isa", isa, "--start-step", "verify");
++  expect(r.status).toBe(2);
++  expect(r.stderr).toContain("[preflight] garde du build : 1 sans [@sha], 0 périmées");
++  expect(r.stderr).not.toMatch(/ISC-\d|ANTI-\d/); // compteurs seulement
++  expect(r.stderr).not.toContain(repo);
++});
++
+ test("--details ajoute les identifiants (jamais publié) ; sans, aucun identifiant", () => {
+   setup(MARKED);
+   runThrough(4);
+   const r = cli("--isa", isa, ...chain, "--details");
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+@@ -10,8 +10,9 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { spawnSync } from "node:child_process";
+ import { humanKeyFromEnv, humanSig, isHumanScoped, verifyHumanTick, HUMAN_TICK_EXIT, type HumanTickPayload } from "./ISATool";
++import * as HumanTick from "./HumanTick";
+ 
+ const TOOL = join(import.meta.dir, "ISATool.ts");
+ const dirs: string[] = [];
+ afterEach(() => {
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+@@ -196,5 +196,17 @@
+     const r = verifyHumanTick("- [ ] ISC-5 x [scope:human — motif]\n", "ISC-5", key);
+     expect(r.ok).toBe(false);
+     expect(r.reason).toContain("ISC-5");
+   });
++
++  test("HumanTick.ts est la source unique (extraction d'ISATool) : mêmes fonctions, même vérification", () => {
++    const key = randomBytes(32);
++    const payload: HumanTick.HumanTickPayload = { v: 1, op: "human-tick", isa: "mon-slug", isc: "ISC-5", claim: "- [x] ISC-5 x [scope:human — motif]", evidence: "preuve suffisante ici", by: "Papa", at: new Date().toISOString() };
++    const sig = HumanTick.humanSig(payload, key);
++    const text = `- [x] ISC-5 x [scope:human — motif]\n\n## Verification\n\n- ISC-5: HUMAIN — ${payload.evidence} (par ${payload.by}, ${payload.at}) [human-sig:${sig}]\n`;
++    expect(HumanTick.verifyHumanTick(text, "ISC-5", key, "work/mon-slug/ISA.md").ok).toBe(true);
++    expect(HumanTick.isHumanScoped(["- [ ] ISC-5 x [scope:human — motif]"], 0)).toBe(true);
++    expect(HumanTick.HUMAN_LINE_RE("ISC-5").test(text)).toBe(true);
++    // ISATool ré-exporte exactement le même contrôle (aucune divergence).
++    expect(verifyHumanTick(text, "ISC-5", key, "work/mon-slug/ISA.md").ok).toBe(true);
++  });
+ });
+
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && bun test LIFEOS/TOOLS/FullRunBuildGuard.test.ts LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/ISAToolHumanTick.test.ts LIFEOS/TOOLS/FullRunPreflight.test.ts 2>&1 | tail -50
+bun test v1.4.4 (38afee6c8)
+
+LIFEOS/TOOLS/FullRunPreflight.test.ts:
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : redescente à build — étape 4 (build) : pas de verdict signé
+
+ 85 pass
+ 0 fail
+ 243 expect() calls
+Ran 85 tests across 4 files. [4.14s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && bun test 2>&1 | tail -60
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : aucun fichier de report
+[fullrun] start_step=build : redescente à vera — étape 2 (vera) : ISC-3 ajouté
+[fullrun] start_step=build : redescente à vera — étape 2 (vera) : ISC-2 modifié
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+[fullrun] start_step=build : redescente à vera — étape 2 (vera) : pas de verdict signé
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial) : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial)
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : signature invalide (fichier modifié ou autre clé)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : fichier de report illisible
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+
+LIFEOS/TOOLS/SessionBridge.drift.test.ts:
+[ISASync] criteriaParseWarning=all-dropped slug=drift-isa-1796121045492 isa=/home/runner/work/_temp/oc-agent/isa-sess-drift-ndnVLJ/ISA.md: checkbox lines present but all failed to parse (regex miss — investigate line format)
+[ISASync] progressMismatch slug=drift-isa-1796121045492 frontmatter=0/1 body=0/0 isa=/home/runner/work/_temp/oc-agent/isa-sess-drift-ndnVLJ/ISA.md: frontmatter and body disagree — one is stale
+
+LIFEOS/TOOLS/DispatchContext.test.ts:
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+
+LIFEOS/TOOLS/FullRunDoneAgents.test.ts:
+[fullrun] start_step=max : redescente à verify — étape 5 (verify) : verdict verify sans PASS frais de Silas (done_agents) : redescente à verify, relance Silas
+[fullrun] start_step=max : porte ouverte, démarrage à max (étapes avant prouvées)
+[fullrun] start_step=max : redescente à build — étape 4 (build) : du code a changé depuis ce verdict (preuve périmée)
+[fullrun] start_step=close : redescente à verify — étape 5 (verify) : verdict verify sans PASS frais de Silas (done_agents) : redescente à verify, relance Silas
+[fullrun] start_step=max : porte ouverte, démarrage à max (étapes avant prouvées)
+
+LIFEOS/TOOLS/GoalBridge.test.ts:
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+
+opencode/tests/ci-config.test.ts:
+94 |     // propre (jamais une exception) et aucune injection silencieuse.
+95 |     if (res.reason) {
+96 |       expect(typeof res.reason).toBe("string");
+97 |       expect(res.injected.length).toBe(0);
+98 |     } else {
+99 |       expect(res.injected.length).toBeGreaterThan(0);
+                                       ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received: 0
+
+      at <anonymous> (/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/tests/ci-config.test.ts:99:35)
+(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.13ms]
+
+ 550 pass
+ 7 skip
+ 3 fail
+ 1932 expect() calls
+Ran 560 tests across 41 files. [12.82s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && bun test 2>&1 | grep -E "^\(fail\)|^ *[0-9]+ (pass|fail|skip)|error: expect|Expected:|Received:" | head -60
+error: expect(received).toEqual(expected)
+(fail) spawn integrity (balancing loop) > no integrity issues against on-disk catalog [0.52ms]
+error: expect(received).toBe(expected)
+Expected: true
+Received: undefined
+(fail) spawn integrity (balancing loop) > ThreatModel is lifeos-domain so Algorithm route sees it [0.11ms]
+error: expect(received).toBeGreaterThan(expected)
+Expected: > 0
+Received: 0
+(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.16ms]
+ 550 pass
+ 7 skip
+ 3 fail
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -rln "spawn integrity\|balancing loop\|ThreatModel is lifeos-domain" --include=*.test.ts . ; echo ---; grep -rn "skill-inject fonctionne" --include=*.test.ts .
+./LIFEOS/TOOLS/AgentSkillRouter.test.ts
+---
+./opencode/tests/ci-config.test.ts:88:  test("skill-inject fonctionne avec les skills du dépôt", () => {
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git worktree add -q /tmp/lifeos-baseline main 2>&1 | tail -2 && cd /tmp/lifeos-baseline && bun test LIFEOS/TOOLS/AgentSkillRouter.test.ts opencode/tests/ci-config.test.ts 2>&1 | tail -20
+opencode/tests/ci-config.test.ts:
+94 |     // propre (jamais une exception) et aucune injection silencieuse.
+95 |     if (res.reason) {
+96 |       expect(typeof res.reason).toBe("string");
+97 |       expect(res.injected.length).toBe(0);
+98 |     } else {
+99 |       expect(res.injected.length).toBeGreaterThan(0);
+                                       ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received: 0
+
+      at <anonymous> (/tmp/lifeos-baseline/opencode/tests/ci-config.test.ts:99:35)
+(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.56ms]
+
+ 12 pass
+ 3 fail
+ 99 expect() calls
+Ran 15 tests across 2 files. [51.00ms]
+
