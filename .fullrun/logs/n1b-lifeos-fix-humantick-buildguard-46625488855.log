@@ -685,3 +685,524 @@ describe("clé de porte start_step", () => {
   test("saut accepté : verify prouvé jusqu'au build, le run démarre à verify sans refaire 1 à 4", () => {
     runThrough(4);
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "import" hooks/lib/isa-utils.ts && echo "---" && grep -rn "from \"./ISATool\"\|from './ISATool'" --include=*.ts LIFEOS/TOOLS | head
+20:import { writeFileSync, readdirSync, statSync, existsSync, mkdirSync, appendFileSync } from 'fs';
+21:import { join, basename } from 'path';
+22:import { createHash } from 'crypto';
+23:import { paiPath } from './paths';
+24:import { appendWorkEvents, diffRegistry, foldToSnapshot, readLiveRegistry, workEventsPath } from './work-events';
+25:import { PHASE_TO_ASCENT, ascentTag, deriveAscent, isRunActive } from '../../LIFEOS/TOOLS/ascent';
+111:/** @deprecated use findLatestISA — alias kept so older imports keep compiling. */
+---
+LIFEOS/TOOLS/ISAToolHumanTick.test.ts:13:import { humanKeyFromEnv, humanSig, isHumanScoped, verifyHumanTick, HUMAN_TICK_EXIT, type HumanTickPayload } from "./ISATool";
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "^import\|from \"" LIFEOS/TOOLS/ascent.ts | head -20; echo "---work-events---"; grep -n "from \"" hooks/lib/work-events.ts | head; echo "---paths---"; grep -n "from \"" hooks/lib/paths.ts | head
+---work-events---
+---paths---
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && ls LIFEOS/TOOLS/ascent* hooks/lib/work-events* hooks/lib/paths*
+LIFEOS/TOOLS/ascent.ts
+hooks/lib/paths.ts
+hooks/lib/work-events.ts
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && head -30 LIFEOS/TOOLS/ascent.ts; echo ---; head -20 hooks/lib/work-events.ts; echo ---; head -20 hooks/lib/paths.ts
+/**
+ * ascent.ts — the ONE table of Algorithm run states, their names, and their icons.
+ *
+ * Why this file exists: before 2026-07-27 the same concept was spelled four
+ * different ways — Kitty tab config (9 dead station keys + 3 live ones), Pulse's
+ * derived lifecycle (basecamp/routefinding/…), the ISA HTML mirror's 4-stage bar
+ * (scoping/climbing/learning/done), and cmux log levels that only knew the dead
+ * stations. Nothing agreed, so a run looked like one thing in Kitty and another
+ * on the board, and the status line showed nothing at all.
+ *
+ * The Algorithm has no stations left. What a run is doing is DERIVED from what
+ * the run's data shows — declared stations rot, derived states can't, because
+ * they ARE the data. So there is one derivation (`deriveAscent`), one metadata
+ * table (`ASCENT`), and every surface reads from here:
+ *
+ *   Kitty tabs        hooks/lib/tab-constants.ts → tab-setter.ts
+ *   cmux sidebar      hooks/lib/tab-setter.ts
+ *   work.json rows    hooks/lib/isa-utils.ts (writes the resolved `ascent` object)
+ *   Status line       LIFEOS_StatusLine.sh (pure jq read of that object)
+ *   Pulse board       PULSE/Observability/src/lib/lifecycle.ts → WorkBoard.tsx
+ *   ISA HTML mirror   LIFEOS/TOOLS/ISARender.ts
+ *
+ * Theme: climbing a hill you had to name first. A run marks the summit (states
+ * what done means), ascends, anchors each hold in evidence, and leaves a cairn.
+ * Change an icon here and it changes everywhere — that is the whole point.
+ * SIX states since 2026-07-30 (traverse · marking · ascending · anchoring ·
+ * camped · cairn) — see LEGACY_ASCENT_ALIASES for the fold.
+ *
+ * PURE MODULE. No imports, no fs, no side effects — it is bundled into the Pulse
+ * browser build as well as run from hooks. Keep it that way.
+---
+/**
+ * work-events — append-only event log + derived snapshot for work.json.
+ *
+ * Write path (writers): diff → appendWorkEvents() → foldToSnapshot() under lock.
+ * Read path (readers):  readLiveRegistry() = snapshot + suffix replay. Never writes.
+ *
+ * Invariants (tested in hooks/work-events.test.ts):
+ *   - File order is authoritative. The reducer never sorts by timestamp.
+ *   - Replay is idempotent: re-applying a suffix converges to the same state,
+ *     which is what makes the compaction crash window (snapshot written, log
+ *     not yet truncated) safe.
+ *   - A torn trailing line (crash mid-append) is skipped silently; a corrupt
+ *     MIDDLE line is skipped and reported to work-anomalies.jsonl.
+ *   - Events without a non-empty slug are rejected at append time.
+ *
+ * Concurrency primitives (first-principles checked 2026-06-10):
+ *   - One appendFileSync call per event batch → O_APPEND offset placement is
+ *     atomic per write() on local filesystems; no interleaved lines.
+ *   - mkdir lock with mtime-based stale takeover; a skipped fold is safe
+ *     because readers replay the suffix themselves.
+---
+/**
+ * Centralized Path Resolution
+ *
+ * Two root directories:
+ * - LIFEOS_DIR (~/.claude/LIFEOS) — LifeOS data: MEMORY, Algorithm, Tools, USER
+ * - Claude home (~/.claude) — Claude Code: settings, skills, hooks, commands, agents
+ *
+ * Usage:
+ *   import { getLifeosDir, getClaudeDir, paiPath } from '';
+ */
+
+import { homedir } from 'os';
+import { join } from 'path';
+
+/**
+ * Expand shell variables in a path string
+ * Supports: $HOME, ${HOME}, ~
+ */
+export function expandPath(path: string): string {
+  const home = homedir();
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -rn "advanceStep(.*4\|passUpTo(.*4\|runThrough(4\|exportCarry\|payload.steps" --include=*.test.ts LIFEOS/TOOLS | head -50
+LIFEOS/TOOLS/FullRunCarry.test.ts:107:    expect(Object.keys(payload.steps)).toEqual(["1", "2", "3", "4"]);
+LIFEOS/TOOLS/FullRunCarry.test.ts:150:    f.payload.steps["2"] = { status: "pass", fp: fingerprintOfIsaFile(isa) };
+LIFEOS/TOOLS/FullRunCarry.test.ts:151:    f.payload.steps["3"] = { status: "pass", fp: fingerprintOfIsaFile(isa) };
+LIFEOS/TOOLS/FullRunCarry.test.ts:184:    const keys = Object.keys(JSON.parse(readFileSync(carryPathForIsa(isa), "utf8")).payload.steps);
+LIFEOS/TOOLS/FullRunStepJob.test.ts:136:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunStepJob.test.ts:154:    passUpTo(s, 4); // current_step = 5
+LIFEOS/TOOLS/FullRunStepJob.test.ts:187:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunStepJob.test.ts:197:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunStepJob.test.ts:207:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunStepJob.test.ts:217:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunStepJob.test.ts:237:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunScopeProgress.test.ts:188:    expect(carry.payload.steps["4"].progress_fp).toBe(progressFingerprint(readFileSync(isa, "utf8")));
+LIFEOS/TOOLS/FullRunScopeProgress.test.ts:198:    for (const r of Object.values(payload.steps) as Array<Record<string, unknown>>) {
+LIFEOS/TOOLS/FullRunPreflight.test.ts:119:    runThrough(4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:136:    runThrough(4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:236:    runThrough(4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:240:    f.payload.steps["4"].sha = "0".repeat(40); // modifié à la main, signature non refaite
+LIFEOS/TOOLS/FullRunPreflight.test.ts:251:  const open = () => { setup(MARKED); runThrough(4); };
+LIFEOS/TOOLS/FullRunPreflight.test.ts:302:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:382:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:419:    runThrough(4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:428:    runThrough(4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:458:    runThrough(4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:475:    runThrough(4);
+LIFEOS/TOOLS/FullRunPreflight.test.ts:488:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:10:import { carryPathForIsa, criteriaFingerprintDetail, diffCriteriaIds, exportCarry } from "./FullRunCarry";
+LIFEOS/TOOLS/FullRunStartStep.test.ts:100:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:146:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:158:    f.payload.steps["5"].sha = "0".repeat(40); // modifié à la main, signature non refaite
+LIFEOS/TOOLS/FullRunStartStep.test.ts:167:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:176:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:185:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:195:    advanceStep(after, 4, "pass", "build refait");
+LIFEOS/TOOLS/FullRunStartStep.test.ts:214:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:227:    expect(Object.keys(payload.steps)).toEqual(["1", "2", "3", "4", "5"]);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:228:    for (const id of Object.keys(payload.steps)) {
+LIFEOS/TOOLS/FullRunStartStep.test.ts:229:      expect(payload.steps[id].sha).toMatch(/^[0-9a-f]{40}$/);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:230:      expect(payload.steps[id].fp).toMatch(/^[0-9a-f]{64}$/);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:249:    advanceStep(resumed, 4, "pass", "build ok");
+LIFEOS/TOOLS/FullRunStartStep.test.ts:296:    runThrough(4); // 1,2,3,4 passés, carry signé
+LIFEOS/TOOLS/FullRunStartStep.test.ts:311:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:329:    runThrough(4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:343:    passUpTo(s, 4);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:348:    exportCarry(isa, steps as unknown as Parameters<typeof exportCarry>[1]);
+LIFEOS/TOOLS/FullRunStartStep.test.ts:372:    runThrough(4);
+LIFEOS/TOOLS/FullRunStopAfter.test.ts:144:    passUpTo(s, 3); // current_step passe à 4 une fois serena signé
+LIFEOS/TOOLS/FullRunStopAfter.test.ts:237:    advanceStep(s, 4, "pass", "build clos — toutes les tâches du plan sont faites");
+LIFEOS/TOOLS/FullRunStopAfter.test.ts:295:    passUpTo(s, 4);
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '176,260p' LIFEOS/TOOLS/FullRunStartStep.test.ts
+runThrough(4);
+    writeFileSync(isa, ISA.replace("le banc rejoue sans erreur", "le banc rejoue avec holdout"));
+    commit("isa: critère reformulé");
+    const s = initPipeline(isa, sid(), false, { startStep: "verify" });
+    expect(s.current_step).toBe(2);
+    expect(s.steps["1"]?.note).toContain("prouvée");
+  });
+
+  test("verify KO : retour à build, puis on remonte normalement", () => {
+    runThrough(4);
+    const s = initPipeline(isa, sid(), false, { startStep: "verify" });
+    expect(s.current_step).toBe(5);
+    advanceStep(s, 5, "fail", "Silas BLOCK");
+    const after = loadState(isa)!;
+    expect(after.current_step).toBe(4);
+    expect(after.status).toBe("active");
+    expect(after.start_gate!.jumped).toBe(false);
+    expect(after.start_gate!.reasons.join(" ")).toContain("retour au build");
+    expect(after.steps["4"]!.status).toBe("pending");
+    advanceStep(after, 4, "pass", "build refait");
+    expect(loadState(isa)!.current_step).toBe(5);
+  });
+
+  test("sans start_step : comportement inchangé (reprise à 4 au plus tôt, build non reporté)", () => {
+    runThrough(5);
+    const s = initPipeline(isa, sid());
+    expect(s.current_step).toBe(4);
+    expect(s.start_gate).toBeUndefined();
+    expect(s.steps["4"]!.status).toBe("pending");
+    expect(s.steps["3"]!.note).toContain("reportée depuis la session précédente");
+  });
+
+  test("start_step est une demande : deploy et valeurs inconnues sont ignorés, phase complete aussi", () => {
+    expect(parseStartStep("deploy")).toBe("invalid");
+    expect(parseStartStep("n'importe quoi")).toBe("invalid");
+    expect(parseStartStep("")).toBeNull();
+    expect(parseStartStep("Verify")).toEqual({ id: 5, label: "verify" });
+    expect(parseStartStep("5")).toEqual({ id: 5, label: "verify" });
+    runThrough(4);
+    expect(initPipeline(isa, sid(), false, { startStep: "deploy" }).current_step).toBe(4);
+    newRunner();
+    writeFileSync(isa, ISA.replace("phase: climbing", "phase: complete"));
+    commit("isa complete");
+    const s = initPipeline(isa, sid(), false, { startStep: "verify" });
+    expect(s.start_gate).toBeUndefined();
+    expect(s.current_step).toBe(7);
+  });
+
+  test("le carry porte un verdict signé par étape, ancré sur un commit et l'empreinte de l'ISA", () => {
+    runThrough(5);
+    const { payload } = JSON.parse(readFileSync(carryPathForIsa(isa), "utf8"));
+    expect(Object.keys(payload.steps)).toEqual(["1", "2", "3", "4", "5"]);
+    for (const id of Object.keys(payload.steps)) {
+      expect(payload.steps[id].sha).toMatch(/^[0-9a-f]{40}$/);
+      expect(payload.steps[id].fp).toMatch(/^[0-9a-f]{64}$/);
+    }
+    expect(existsSync(carryPathForIsa(isa))).toBe(true);
+  });
+});
+
+describe("le carry survit à une reprise sur ISA terminée (run Antenly 44198441402)", () => {
+  // Cas réel : l'ISA est en `phase: complete`, le run reprend à l'étape 7 (étapes 1 à 6 posées « resume », sans
+  // empreinte), un retour au build repasse la seule étape 4, puis le runner disparaît. Le carry écrit alors ne
+  // devait pas perdre les étapes 1 à 3 déjà signées : sinon start_step=build redescend à l'étape 1.
+  test("reprise sur phase complete + retour au build : start_step=build ouvre la porte (étapes 1 à 3 gardées)", () => {
+    runThrough(7);
+    writeFileSync(isa, ISA.replace("phase: climbing", "phase: complete"));
+    commit("isa complete");
+    const resumed = initPipeline(isa, sid());
+    expect(resumed.current_step).toBe(7);
+    // Chemin sans porte (phase complete) : c'est CE correctif qui garde l'empreinte de 1 à 3 pour l'export du carry.
+    for (const id of ["1", "2", "3"]) expect(resumed.steps[id]?.fp).toBeTruthy();
+    retreatStep(resumed, 3, "Silas FAIL");
+    advanceStep(resumed, 4, "pass", "build ok");
+    commit("wip(ci): état non commité à la fin du run"); // l'autosave embarque le carry
+    newRunner();
+    writeFileSync(isa, ISA);
+    commit("isa rouverte");
+
+    const s = initPipeline(isa, sid(), false, { startStep: "build" });
+
+    expect(s.start_gate?.reasons).toEqual([]);
+    expect(s.current_step).toBe(4);
+    expect(s.steps["1"]?.fp).toBeTruthy();
+  });
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '1,70p' LIFEOS/TOOLS/FullRunScopeProgress.test.ts; sed -n '160,205p' LIFEOS/TOOLS/FullRunScopeProgress.test.ts
+#!/usr/bin/env bun
+// Lot A1 — scope (définition des critères) et progression (coches) sont deux empreintes distinctes.
+// Contrat : une correction ou un recochage en verify ne peut invalider au pire que jusqu'au build (4),
+// jamais vera (2) ni serena (3). Un vrai changement de scope redescend toujours à vera.
+// Vrai dépôt git, vraie clé HMAC générée à l'exécution (randomBytes), vrai carry signé.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHmac, randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { advanceStep, initPipeline, statePathForRun } from "./FullRunPipeline";
+import {
+  carryPathForIsa,
+  importCarry,
+  legacyPlanFingerprint,
+  planFingerprint,
+  progressFingerprint,
+  proveStart,
+} from "./FullRunCarry";
+
+const BASE = (claims: string[]) => `---
+task: porte
+phase: climbing
+progress: 0/0
+---
+# ISA
+## Problem
+Le banc ne rejoue pas.
+
+## Vision
+Un banc qui rejoue.
+
+## Out of Scope
+Le déploiement.
+
+## Constraints
+Aucun secret en clair.
+
+## Goal
+Rejouer sans erreur.
+
+## Criteria
+${claims.join("\n")}
+
+## Test Strategy
+pytest banc.
+
+## Features
+- F1: rejeu
+
+## Decisions
+- note libre
+`;
+const CLAIMS = [
+  "- [x] ISC-1: le banc rejoue sans erreur",
+  "- [x] ISC-2: le rapport porte le holdout",
+  "- [x] ANTI-1: Anti: ne jamais affaiblir une porte",
+];
+
+describe("empreintes pures : scope vs progression", () => {
+  const t0 = BASE(CLAIMS);
+
+  test("cocher, ajouter une preuve, un SHA, un horodatage, un commentaire : le scope ne bouge pas", () => {
+    const variants = [
+      t0.replace("- [x] ISC-2", "- [ ] ISC-2"),
+      t0.replace("le holdout", "le holdout — preuve: bun test 12 pass"),
+      t0.replace("le holdout", "le holdout (preuve: rapport.json)"),
+      t0.replace("le holdout", "le holdout [@a1b2c3d4]"),
+      t0.replace("le holdout", "le holdout 2026-11-23T10:00:00Z"),
+    const s = initPipeline(isa, sid());
+    for (let i = s.current_step; i <= 4; i++) advanceStep(s, i, "pass", "ok");
+    commit("build");
+    edit("- [ ] ISC-3", "- [x] ISC-3");
+    edit("## Decisions", "## Verification\n- ISC-3: revue code-reviewer, bun test 4 pass\n\n## Decisions");
+    commit("verify: ISC-3 coché avec preuve");
+    advanceStep(s, 5, "pass", "ok");
+    commit("carry verify");
+    newRunner();
+
+    const p = proveStart(isa, 6);
+    expect(p.reasons).toEqual([]);
+    expect(p.start).toBe(6);
+  });
+
+  test("le progress_fp du build voyage d'un lien au suivant (porte start_step=verify)", () => {
+    writeFileSync(isa, BASE(CLAIMS));
+    commit("isa");
+    const s1 = initPipeline(isa, sid());
+    for (let i = s1.current_step; i <= 4; i++) advanceStep(s1, i, "pass", "ok");
+    commit("carry");
+    newRunner();
+
+    const s2 = initPipeline(isa, sid(), false, { startStep: "verify" });
+    expect(s2.current_step).toBe(5);
+    expect(s2.steps["4"]!.progressFp).toBe(progressFingerprint(readFileSync(isa, "utf8")));
+    advanceStep(s2, 5, "pass", "ok");
+    const carry = JSON.parse(readFileSync(carryPathForIsa(isa), "utf8"));
+    expect(carry.payload.steps["4"].progress_fp).toBe(progressFingerprint(readFileSync(isa, "utf8")));
+  });
+});
+
+describe("report signé d'avant scope_fp (ancien format)", () => {
+  /** Réécrit le carry comme l'aurait fait la version précédente : `fp` ancien calcul, ni scope_fp ni progress_fp. */
+  function downgradeCarry() {
+    const path = carryPathForIsa(isa);
+    const { payload } = JSON.parse(readFileSync(path, "utf8"));
+    const legacy = legacyPlanFingerprint(readFileSync(isa, "utf8"));
+    for (const r of Object.values(payload.steps) as Array<Record<string, unknown>>) {
+      delete r.scope_fp;
+      delete r.progress_fp;
+      r.fp = legacy;
+    }
+    const key = Buffer.from(readFileSync(keyFile(), "utf8").trim(), "hex");
+    const sig = createHmac("sha256", key).update(JSON.stringify(payload)).digest("hex");
+    writeFileSync(path, JSON.stringify({ payload, sig }, null, 2) + "\n");
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '100,170p' LIFEOS/TOOLS/FullRunScopeProgress.test.ts
+let isa: string;
+let oldHome: string | undefined;
+let n = 0;
+const sid = () => `ses_sp_${process.pid}_${++n}`;
+const git = (...a: string[]) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+const commit = (msg: string) => {
+  git("add", "-A");
+  git("commit", "-q", "-m", msg);
+};
+const newRunner = () => rmSync(statePathForRun(isa), { force: true });
+const keyFile = () => join(home, ".claude/LIFEOS/MEMORY/STATE/.isa-stamp-key");
+const edit = (from: string, to: string) => writeFileSync(isa, readFileSync(isa, "utf8").replace(from, to));
+
+beforeEach(() => {
+  delete process.env.FULLRUN_START_STEP;
+  delete process.env.OC_DONE_AGENTS;
+  repo = mkdtempSync(join(tmpdir(), "sp-"));
+  home = join(repo, "..", `sp-home-${process.pid}-${n}`);
+  mkdirSync(join(home, ".claude/LIFEOS/MEMORY/STATE"), { recursive: true });
+  writeFileSync(keyFile(), randomBytes(32).toString("hex")); // clé générée à l'exécution, jamais en dur
+  oldHome = process.env.HOME;
+  process.env.HOME = home;
+  git("init", "-q");
+  mkdirSync(join(repo, "src"));
+  mkdirSync(join(repo, "MEMORY/WORK/porte"), { recursive: true });
+  writeFileSync(join(repo, "src/a.ts"), "export const a = 1;\n");
+  isa = join(repo, "MEMORY/WORK/porte/ISA.md");
+});
+
+afterEach(() => {
+  process.env.HOME = oldHome;
+  try {
+    rmSync(statePathForRun(isa), { force: true });
+  } catch {
+    /* sans effet */
+  }
+  rmSync(repo, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe("porte de départ : recochage en verify", () => {
+  test("recochage après le build, sans verdict postérieur : redescente au build, vera et serena conservés", () => {
+    writeFileSync(isa, BASE(CLAIMS));
+    commit("isa");
+    const s = initPipeline(isa, sid());
+    for (let i = s.current_step; i <= 4; i++) advanceStep(s, i, "pass", "ok");
+    commit("carry");
+    newRunner();
+    edit("- [x] ISC-2", "- [ ] ISC-2");
+    commit("verify: recochage");
+
+    const p = proveStart(isa, 5);
+    expect(p.start).toBe(4);
+    expect(p.reasons.join(" ")).toContain("build à rejouer");
+    expect(Object.keys(p.steps).sort()).toEqual(["1", "2", "3"]);
+  });
+
+  test("case cochée PENDANT verify puis verify PASS : max s'ouvre, le build n'est pas rejoué", () => {
+    writeFileSync(isa, BASE([...CLAIMS.slice(0, 2), "- [ ] ISC-3: troisième critère", CLAIMS[2]!]));
+    commit("isa");
+    const s = initPipeline(isa, sid());
+    for (let i = s.current_step; i <= 4; i++) advanceStep(s, i, "pass", "ok");
+    commit("build");
+    edit("- [ ] ISC-3", "- [x] ISC-3");
+    edit("## Decisions", "## Verification\n- ISC-3: revue code-reviewer, bun test 4 pass\n\n## Decisions");
+    commit("verify: ISC-3 coché avec preuve");
+    advanceStep(s, 5, "pass", "ok");
+    commit("carry verify");
+    newRunner();
+
+    const p = proveStart(isa, 6);
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '100,150p' LIFEOS/TOOLS/FullRunStepJob.test.ts; echo "---git?---"; grep -n "git(\|spawnSync\|carryPath\|payload.steps" LIFEOS/TOOLS/FullRunStepJob.test.ts | head
+writeFileSync(isa, ISA);
+  commit("base");
+});
+
+afterEach(() => {
+  process.env.HOME = oldHome;
+  try {
+    rmSync(statePathForRun(isa), { force: true });
+  } catch {
+    /* sans effet */
+  }
+  rmSync(repo, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe("computeStepJob — cible et position", () => {
+  test("cible invalide (8, deploy, texte) : échec explicite, jamais un 0 silencieux", () => {
+    const s = initPipeline(isa, sid());
+    for (const target of ["8", "deploy", "n'importe"]) {
+      const r = computeStepJob(s, target);
+      expect(r.exit).toBe("echec");
+      expect(r.code).toBe(1);
+      expect(r.step_key).toBe("invalid");
+    }
+  });
+
+  test("étape pas encore atteinte : suite à faire, prochaine étape = current_step", () => {
+    const s = initPipeline(isa, sid());
+    const r = computeStepJob(s, "max");
+    expect(r.exit).toBe("suite_a_faire");
+    expect(r.code).toBe(10);
+    expect(r.next).toBe("1");
+  });
+
+  test("étape déjà validée : terminé, même si le run a avancé", () => {
+    const s = initPipeline(isa, sid());
+    passUpTo(s, 4);
+    const r = computeStepJob(s, "serena");
+    expect(r.exit).toBe("termine");
+    expect(r.code).toBe(0);
+    expect(computeStepJob(s, "build").code).toBe(0);
+  });
+
+  test("étape courante non validée : suite à faire sur cette même étape", () => {
+    const s = initPipeline(isa, sid());
+    const r = computeStepJob(s, "1");
+    expect(r.exit).toBe("suite_a_faire");
+    expect(r.next).toBe("1");
+  });
+});
+
+---git?---
+11:import { spawnSync } from "node:child_process";
+68:  spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+70:  git("add", "-A");
+71:  git("commit", "-q", "-m", msg);
+95:  git("init", "-q");
+226:    spawnSync("bun", [TOOL, "unit", "--isa", isa, ...args], {
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git checkout -b fix/humantick-buildguard 2>&1 | tail -2 && git branch --show-current
+Switched to a new branch 'fix/humantick-buildguard'
+fix/humantick-buildguard
+
+← Write /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/HumanTick.ts
+Wrote file successfully.
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+@@ -6,9 +6,23 @@
+ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, chmodSync, realpathSync } from "node:fs";
+ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+ import { dirname, join } from "node:path";
+ import { headShort } from "./FullRunBuildGuard";
+-import { parseScopeTag } from "./IsaFeatures";
++import {
++  HUMAN_LINE_RE,
++  HUMAN_TICK_EXIT,
++  escRe,
++  humanKeyFromEnv,
++  humanSig,
++  isaSlug,
++  isHumanScoped,
++  verifyHumanTick,
++  type HumanTickPayload,
++} from "./HumanTick";
++// Compatibilité : les éléments human-tick vivaient ici avant l'extraction dans HumanTick.ts (module neutre,
++// importé aussi par FullRunBuildGuard). Les ré-exporter garde les appelants et tests existants inchangés.
++export { HUMAN_LINE_RE, HUMAN_TICK_EXIT, humanKeyFromEnv, humanSig, isHumanScoped, verifyHumanTick } from "./HumanTick";
++export type { HumanTickPayload } from "./HumanTick";
+ const HOME = process.env.HOME!;
+ const STATE = join(HOME, ".claude/LIFEOS/MEMORY/STATE");
+ const KEY = join(STATE, ".isa-stamp-key");
+ const LEDGER = join(STATE, "isa-provenance.jsonl");
+
+
