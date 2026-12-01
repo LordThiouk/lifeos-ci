@@ -1014,12 +1014,20 @@ jobs:
             esac
           fi
           # Verdict read-only (étape verify du pipeline FullRun : code-reviewer, Silas,
-          # Forge audit — prompts/galass/f6-verify-fullrun.md). Un statut harnais "ok"
-          # (commit ou task_done.md présent) ne veut pas dire PASS : on lit la 1re ligne
-          # JSON stricte de task_done.md, jamais le corps, jamais un repli silencieux.
+          # Forge audit — prompts/galass/f6-verify-fullrun.md — et étape close/Max, qui
+          # suit le même protocole, ex. prompts/galass/max-driver-ms-fullrun.md). Un
+          # statut harnais "ok" (commit ou task_done.md présent) ne veut pas dire PASS :
+          # on lit la 1re ligne JSON stricte de task_done.md, jamais le corps, jamais un
+          # repli silencieux.
+          gate_applies=false
+          if [ "${CHAIN_PHASE:-}" = "verify" ]; then
+            gate_applies=true
+          elif [ "${CHAIN_PHASE:-}" = "close" ] && [ "${TARGET_AGENT:-}" = "Max" ]; then
+            gate_applies=true
+          fi
           verdict=""
           verdict_reason=""
-          if [ "$status" = "ok" ] && [ "${CHAIN_PHASE:-}" = "verify" ]; then
+          if [ "$status" = "ok" ] && [ "$gate_applies" = true ]; then
             if td=$(sudo cat "$STATE_DIR/task-done" 2>/dev/null); then
               first_line=$(printf '%s\n' "$td" | head -n1)
               case "$first_line" in
@@ -1032,9 +1040,9 @@ jobs:
             fi
             if [ "$verdict" != "pass" ]; then
               status="verdict_fail"
-              echo "::error::verdict verify non PASS (${verdict_reason:-raison inconnue}) — un statut harnais \"ok\" ne vaut pas PASS"
+              echo "::error::verdict non PASS (${verdict_reason:-raison inconnue}) — un statut harnais \"ok\" ne vaut pas PASS"
             fi
-            { echo "### Verdict verify ($TARGET_AGENT)"
+            { echo "### Verdict ($CHAIN_PHASE, $TARGET_AGENT)"
               echo "- Statut harnais : ok (task_done.md ou commit présent)"
               echo "- Verdict réel (1re ligne de task_done.md) : ${verdict:-absent/invalide}${verdict_reason:+ — $verdict_reason}"
             } >> "$GITHUB_STEP_SUMMARY" || true
@@ -1053,8 +1061,11 @@ jobs:
               echo "::warning::Aucune sortie opencode conservée pour ce run"
             fi
           fi
-          if [ "$status" = "verdict_fail" ] && [ -s "$STATE_DIR/task-done" ]; then
-            echo "::group::task_done.md (masqué, verdict non-pass)"
+          # Rapport task_done.md : toujours surfacé quand la porte verdict s'applique,
+          # PASS compris, pour qu'un reviewer puisse relire le rapport complet même sur
+          # un run vert (il n'est sinon persisté nulle part d'autre).
+          if [ "$gate_applies" = true ] && [ -s "$STATE_DIR/task-done" ]; then
+            echo "::group::task_done.md (masqué, verdict=${verdict:-absent/invalide})"
             sudo cat "$STATE_DIR/task-done" | head -c 20000 || true
             echo "::endgroup::"
           fi
