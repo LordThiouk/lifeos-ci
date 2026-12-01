@@ -1246,3 +1246,443 @@ afterEach(() => {
 
 /** Un run complet jusqu'à `last` (1 à 7), puis le runner disparaît : l'ISA, le carry et git restent. */
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && ls LIFEOS/TOOLS/*.test.ts | grep -i "human\|isa" ; echo ---; grep -rln "verifyHumanTick\|human-tick\|humanSig\|isHumanScoped" --include=*.test.ts . | head
+LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+LIFEOS/TOOLS/ISAToolScopeLog.test.ts
+LIFEOS/TOOLS/IsaFeatures.test.ts
+---
+./LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts [limit=120]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '120,240p' LIFEOS/TOOLS/FullRunPreflight.test.ts; echo "..."; sed -n '380,497p' LIFEOS/TOOLS/FullRunPreflight.test.ts
+const s = initPipeline(isa, sid(), false, { startStep: "verify" });
+    expect(s.current_step).toBe(5);
+    expect(s.start_gate).toMatchObject({ asked: "verify", got: 5, jumped: true, reasons: [] });
+    expect(s.steps["4"]!.note).toContain("prouvée par le report signé");
+    newRunner();
+    const p = preflightStart({ isaPath: isa, startStep: "verify", chainPhase: "verify", next: "code-reviewer" });
+    expect(p.ok).toBe(true);
+    expect(p.got).toBe("verify");
+    expect(p.conflicts).toEqual([]);
+    expect(p.relaunch).toBeNull();
+    expect(p.scope.frozen_out.map((e) => e.id)).toEqual(["ISC-3"]);
+    expect(p.scope.open_in_scope).toEqual([]);
+  });
+
+  test("agent imposé par le chaînage : code-reviewer est accepté quand la porte est ouverte à verify", () => {
+    setup(MARKED);
+    runThrough(4);
+    const id = sid();
+    initPipeline(isa, id, false, { startStep: "verify" });
+    expect(gateAgentForSession(id, "code-reviewer").allow).toBe(true);
+  });
+});
+
+describe("agent imposé par le chaînage pendant verify, porte redescendue au build", () => {
+  test("sans verdict build signé : la porte redescend, rejette code-reviewer, et le préflight le dit avant le lancement", () => {
+    setup(UNMARKED);
+    runThrough(3);
+    const id = sid();
+    const s = initPipeline(isa, id, false, { startStep: "verify" });
+    expect(s.current_step).toBe(4); // le comportement de la porte ne change pas : une demande, jamais un forçage
+    expect(s.start_gate!.reasons.join(" ")).toContain("pas de verdict signé");
+    const gate = gateAgentForSession(id, "code-reviewer");
+    expect(gate.allow).toBe(false);
+    expect(gate.message).toContain("rejects agent");
+    newRunner();
+
+    const p = preflightStart({ isaPath: isa, startStep: "verify", chainPhase: "verify", next: "code-reviewer" });
+    expect(p.ok).toBe(false);
+    expect(p.asked).toBe("verify");
+    expect(p.got).toBe("build");
+    expect(p.reasons.join(" ")).toContain("pas de verdict signé");
+    expect(p.codes).toEqual([2, 3]); // porte redescendue (2) ET agent refusé à l'étape où elle démarre (3)
+    expect(p.exit).toBe(2);
+    expect(p.conflicts).toHaveLength(2);
+    expect(p.conflicts[0]).toContain("build");
+    expect(p.conflicts.join(" ")).not.toContain("code-reviewer"); // sortie publique : ni agent ni identifiant
+    expect(p.scope.open_in_scope).toContain("ISC-3");
+    expect(p.relaunch).toEqual({ start_step: "build", chain_phase: "build", next: "" });
+  });
+
+  test("marqueur sans raison : inopérant, la claim reste dans le périmètre et le préflight la nomme", () => {
+    setup(NO_REASON);
+    runThrough(3);
+    const p = preflightStart({ isaPath: isa, startStep: "build" });
+    expect(p.ok).toBe(true);
+    expect(p.scope.frozen_out).toEqual([]);
+    expect(p.scope.open_in_scope).toContain("ISC-3");
+    expect(p.scope.ignored_tags).toContain("ISC-3");
+  });
+
+  test("sans start_step : aucun conflit possible, le préflight ne rapporte que le périmètre", () => {
+    setup(MARKED);
+    const p = preflightStart({ isaPath: isa, chainPhase: "verify", next: "code-reviewer" });
+    expect(p.ok).toBe(true);
+    expect(p.exit).toBe(0);
+    expect(p.asked).toBeNull();
+    expect(p.conflicts).toEqual([]);
+    expect(p.scope.frozen_out.map((e) => e.id)).toEqual(["ISC-3"]);
+  });
+});
+
+describe("la porte de départ incohérente avec start_step échoue seule (code 2)", () => {
+  test("sans chaînage du tout : start_step=verify, aucun verdict build signé", () => {
+    setup(UNMARKED);
+    runThrough(3);
+    const p = preflightStart({ isaPath: isa, startStep: "verify" });
+    expect(p.ok).toBe(false);
+    expect(p.codes).toEqual([2]);
+    expect(p.exit).toBe(2);
+    expect(p.got).toBe("build");
+    expect(p.source).toBe("proof");
+    expect(p.relaunch).toEqual({ start_step: "build", chain_phase: "build", next: "" });
+  });
+
+  test("chain_phase=build : la redescente échoue aussi (ancien comportement « pas de conflit » retiré)", () => {
+    setup(UNMARKED);
+    runThrough(3);
+    const p = preflightStart({ isaPath: isa, startStep: "verify", chainPhase: "build", next: "T-12" });
+    expect(p.got).toBe("build");
+    expect(p.codes).toEqual([2]);
+    expect(p.ok).toBe(false);
+  });
+
+  test("start_step=build avec une claim ouverte dans le périmètre : c'est le travail du build, pas un échec", () => {
+    setup(UNMARKED);
+    runThrough(3);
+    const p = preflightStart({ isaPath: isa, startStep: "build", chainPhase: "build", next: "T-12" });
+    expect(p.ok).toBe(true);
+    expect(p.exit).toBe(0);
+    expect(p.scope.open_in_scope).toContain("ISC-3");
+  });
+
+  test("contrôle négatif done_agents : verdict verify sans PASS frais de Silas → redescente à verify ; sans exigence → ouvert", () => {
+    setup(MARKED);
+    runThrough(5);
+    const demanded = preflightStart({ isaPath: isa, startStep: "max", env: { OC_DONE_AGENTS: "Silas" } });
+    expect(demanded.codes).toEqual([2]);
+    expect(demanded.got).toBe("verify");
+    expect(demanded.reasons.join(" ")).toContain("done_agents");
+    const none = preflightStart({ isaPath: isa, startStep: "max", env: {} });
+    expect(none.ok).toBe(true);
+    expect(none.got).toBe("max");
+  });
+
+  test("contrôle négatif carry falsifié : signature invalide → redescente, jamais une acceptation", () => {
+    setup(MARKED);
+    runThrough(4);
+    const ok = preflightStart({ isaPath: isa, startStep: "verify" });
+    expect(ok.ok).toBe(true);
+    const f = JSON.parse(readFileSync(carryPathForIsa(isa), "utf8"));
+    f.payload.steps["4"].sha = "0".repeat(40); // modifié à la main, signature non refaite
+...
+    setup(MARKED);
+    const s = initPipeline(isa, sid());
+    passUpTo(s, 4);
+    const before = snapshot();
+    preflightStart({ isaPath: isa, startStep: "verify", chainPhase: "verify", next: "code-reviewer" });
+    expect(snapshot()).toEqual(before);
+  });
+
+  test("le contrôle de la comparaison existe : un vrai changement d'état est détecté", () => {
+    setup(MARKED);
+    initPipeline(isa, sid());
+    const before = snapshot();
+    rmSync(statePathForRun(isa), { force: true });
+    expect(snapshot().state).not.toBe(before.state);
+  });
+});
+
+describe("CLI FullRunPreflight", () => {
+  const cli = (...a: string[]) =>
+    spawnSync("bun", [IMPL_FILE, ...a], { encoding: "utf8", env: { ...process.env, HOME: home } });
+  const chain = ["--start-step", "verify", "--chain-phase", "verify", "--next", "code-reviewer"];
+
+  test("code 2 : relance sur stdout, stderr avec compteurs et codes, sans identifiant de claim", () => {
+    setup(UNMARKED);
+    runThrough(3);
+    const r = cli("--isa", isa, ...chain);
+    expect(r.status).toBe(2);
+    const j = JSON.parse(r.stdout);
+    expect(j.ok).toBe(false);
+    expect(j.relaunch).toEqual({ start_step: "build", chain_phase: "build", next: "" });
+    expect(j.counts.open_in_scope).toBe(1);
+    expect(r.stderr).toContain("code=2");
+    expect(r.stderr).not.toMatch(/ISC-\d|ANTI-\d/);
+    expect(r.stdout).not.toMatch(/ISC-\d|ANTI-\d/);
+    expect(r.stderr).not.toContain(repo);
+  });
+
+  test("--details ajoute les identifiants (jamais publié) ; sans, aucun identifiant", () => {
+    setup(MARKED);
+    runThrough(4);
+    const r = cli("--isa", isa, ...chain, "--details");
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout).scope.frozen_out[0].id).toBe("ISC-3");
+    expect(r.stderr).not.toMatch(/ISC-\d/);
+  });
+
+  test("codes 0, 3, 4, 5 distincts", () => {
+    setup(MARKED);
+    runThrough(4);
+    expect(cli("--isa", isa, ...chain).status).toBe(0);
+    expect(cli("--isa", isa, "--start-step", "verify", "--chain-phase", "verify", "--next", "Max").status).toBe(3);
+    expect(cli("--isa", isa, "--start-step", "verify", "--chain-phase", "close").status).toBe(5);
+    writeFileSync(isa, readFileSync(isa, "utf8").replace("- [x] ANTI-1", "- [ ] ISC-9: x\n- [x] ANTI-1"));
+    initPipeline(isa, sid());
+    expect(cli("--isa", isa, "--start-step", "verify").status).toBeOneOf([0, 2, 4]);
+  });
+
+  test("entrée invalide : code 64, jamais un passe silencieux, jamais le code d'un crash", () => {
+    expect(cli().status).toBe(64);
+    expect(cli("--isa", join(repo, "absent.md"), "--start-step", "verify").status).toBe(64);
+    setup(MARKED);
+    expect(cli("--isa", isa, "--start-step", "deploy").status).toBe(64);
+    expect(cli("--isa", isa, "--chain-phase", "nimporte").status).toBe(64);
+    expect(cli("--isa", isa, "--inconnue", "x").status).toBe(64);
+  });
+
+  test("crash interne : code 70, signalé comme « le contrôle n'a PAS eu lieu »", () => {
+    const r = cli("--isa", join(repo, "MEMORY/WORK/porte"), "--start-step", "verify"); // un dossier, pas un fichier ISA
+    expect(r.status).toBe(70);
+    expect(r.stderr).toContain("n'a PAS eu lieu");
+  });
+});
+
+// Lot A1 : le hash du SCOPE (IDs + intitulés) et celui de la PROGRESSION (coches, preuves, journal) sont séparés.
+// Une correction en verify ne peut plus faire retomber à vera (2) ou serena (3) — le bug d'origine.
+describe("scope vs progression : une preuve de verify ne casse pas la planification", () => {
+  test("preuve inline et journal mis à jour en verify : la porte reste OK à verify (aucune casse de planification)", () => {
+    setup("");
+    runThrough(4);
+    const text = readFileSync(isa, "utf8")
+      .replace("- [x] ISC-1: le banc rejoue sans erreur", "- [x] ISC-1: le banc rejoue sans erreur — preuve: bun test 12 pass")
+      .replace("## Decisions", "## Verification\n- ISC-1: bun test 12 pass\n\n## Decisions");
+    writeFileSync(isa, text);
+    commit("verify: preuve mise à jour");
+    newRunner();
+
+    const p = preflightStart({ isaPath: isa, startStep: "verify", chainPhase: "verify", next: "code-reviewer" });
+    expect(p.ok).toBe(true);
+    expect(p.got).toBe("verify");
+    expect(p.reasons).toEqual([]);
+    expect(p.scope.open_in_scope).toEqual([]);
+  });
+
+  test("recochage d'une case (aucun texte de critère modifié) : au pire build", () => {
+    setup("");
+    runThrough(4);
+    writeFileSync(isa, readFileSync(isa, "utf8").replace("- [x] ISC-2", "- [ ] ISC-2"));
+    commit("verify: recochage");
+    newRunner();
+
+    const p = preflightStart({ isaPath: isa, startStep: "verify", chainPhase: "verify", next: "code-reviewer" });
+    expect(p.got).toBe("build"); // au pire build : la planification (vera, serena) reste prouvée
+    expect(p.source).toBe("proof");
+    expect(p.reasons.join(" ")).not.toMatch(/vera|serena/);
+  });
+
+  test("un VRAI changement de scope (ISC reformulé) redescend toujours à vera — la séparation n'affaiblit rien", () => {
+    setup("");
+    runThrough(4);
+    writeFileSync(isa, readFileSync(isa, "utf8").replace("le rapport porte le holdout", "le rapport porte le holdout ET la date"));
+    commit("isc reformulé en verify");
+    newRunner();
+
+    const p = preflightStart({ isaPath: isa, startStep: "verify", chainPhase: "verify", next: "code-reviewer" });
+    expect(p.got).toBe("vera");
+    expect(p.reasons.join(" ")).toContain("ISC-2");
+  });
+});
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && cat package.json; echo ---; ls .git/HEAD && git status --porcelain | head
+{
+  "name": "lifeos-runtime",
+  "private": true,
+  "type": "module",
+  "description": "Shared runtime dependencies for LifeOS hooks and LIFEOS/TOOLS scripts. Deployed to <configRoot>/package.json by DeployCore.ts so `bun install` resolves node_modules for both <configRoot>/hooks/ and <configRoot>/LIFEOS/.",
+  "dependencies": {
+    "yaml": "^2.8.2",
+    "smol-toml": "^1.3.1"
+  }
+}
+---
+.git/HEAD
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && bun --version && ls node_modules >/dev/null 2>&1 && echo has_node_modules || echo no_node_modules
+1.4.4
+no_node_modules
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 300 bun test LIFEOS/TOOLS/ISAToolHumanTick.test.ts LIFEOS/TOOLS/FullRunBuildGuard.test.ts 2>&1 | tail -30
+bun test v1.4.4 (38afee6c8)
+
+ 34 pass
+ 0 fail
+ 68 expect() calls
+Ran 34 tests across 2 files. [1.59s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 400 bun test LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/FullRunPreflight.test.ts LIFEOS/TOOLS/FullRunStartStep.test.ts 2>&1 | tail -30
+[fullrun] start_step=max : redescente à build — étape 4 (build) : du code a changé depuis ce verdict (preuve périmée)
+[fullrun] start_step=verify : redescente à build — étape 4 (build) : garde du build : code non commité (src/a.ts) : le build n'est pas fini — commite le travail (un commit wip suffit) avant de le déclarer passé
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=max : redescente à completeness_pre — étape 1 (completeness_pre) : signature invalide (fichier modifié ou autre clé)
+[fullrun] start_step=verify : redescente à completeness_pre — étape 1 (completeness_pre) : clé d'empreinte ISA absente
+[fullrun] start_step=verify : redescente à vera — étape 2 (vera) : ISC-1 modifié
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : verify KO — retour au build
+[fullrun] start_step=deploy ignoré : étape inconnue (ou deploy, jamais une porte)
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : aucun fichier de report
+[fullrun] start_step=build : redescente à vera — étape 2 (vera) : ISC-3 ajouté
+[fullrun] start_step=build : redescente à vera — étape 2 (vera) : ISC-2 modifié
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+[fullrun] start_step=build : redescente à vera — étape 2 (vera) : pas de verdict signé
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial) : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial)
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : signature invalide (fichier modifié ou autre clé)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : fichier de report illisible
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+
+ 72 pass
+ 0 fail
+ 275 expect() calls
+Ran 72 tests across 3 files. [4.46s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git checkout -b fix/buildguard-human-tick-20261201 && git status --short
+Switched to a new branch 'fix/buildguard-human-tick-20261201'
+
+← Write /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/HumanTick.ts
+Wrote file successfully.
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+@@ -6,9 +6,21 @@
+ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, chmodSync, realpathSync } from "node:fs";
+ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+ import { dirname, join } from "node:path";
+ import { headShort } from "./FullRunBuildGuard";
+-import { parseScopeTag } from "./IsaFeatures";
++import {
++  escRe,
++  fmSplit,
++  humanKeyFromEnv,
++  humanSig,
++  isHumanScoped,
++  isaSlug,
++  verifyHumanTick,
++  HUMAN_LINE_RE,
++  type HumanTickPayload,
++} from "./HumanTick";
++// Ré-exportés : l'API historique d'ISATool.ts reste la même (tests et appels existants).
++export { escRe, fmSplit, humanKeyFromEnv, humanSig, isHumanScoped, isaSlug, verifyHumanTick, HUMAN_LINE_RE, type HumanTickPayload };
+ const HOME = process.env.HOME!;
+ const STATE = join(HOME, ".claude/LIFEOS/MEMORY/STATE");
+ const KEY = join(STATE, ".isa-stamp-key");
+ const LEDGER = join(STATE, "isa-provenance.jsonl");
+
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts
+@@ -31,9 +31,8 @@
+   if (!existsSync(KEY)) { if (!create) return null; mkdirSync(STATE, { recursive: true }); writeFileSync(KEY, randomBytes(32).toString("hex")); chmodSync(KEY, 0o600); }
+   const k = Buffer.from(readFileSync(KEY, "utf8").trim(), "hex"); if (k.length < 32) throw new Error("clé d'empreinte ISA invalide (< 32 octets)"); return k;
+ }
+ // l'empreinte ne vit que dans le frontmatter : une ligne `isa_stamp:` du corps n'est ni retirée ni lue
+-const fmSplit = (t: string) => { const m = t.match(/^---\n[\s\S]*?\n---/); return m ? [m[0], t.slice(m[0].length)] : ["", t]; };
+ export const unstamped = (t: string) => { const [f, b] = fmSplit(t); return f.replace(STAMP_RE, "") + b; };
+ export function computeStamp(text: string, k = key()): string | null {
+   return k ? "hmac-sha256:" + createHmac("sha256", k).update(unstamped(text)).digest("hex") : null;
+ }
+
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts [offset=70, limit=55]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '82,120p' LIFEOS/TOOLS/ISATool.ts | head -3; echo "..."; sed -n '118,122p' LIFEOS/TOOLS/ISATool.ts
+const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Clé de signature humaine : hex, au moins 32 octets. `null` si absente, `"invalid"` si mal formée. */
+export function humanKeyFromEnv(env: Record<string, string | undefined> = process.env): Buffer | null | "invalid" {
+...
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, reason: `${isc} : signature humaine invalide (claim, justification ou clé modifiée)` };
+  return { ok: true, reason: `${isc} : coche humaine signée par ${m[2]} le ${m[3]}` };
+}
+const args = process.argv.slice(2); const [cmd, path] = args;
+const opt = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && python3 - <<'PY'
+from pathlib import Path
+p = Path("LIFEOS/TOOLS/ISATool.ts")
+s = p.read_text()
+start = s.index("const escRe = (v: string)")
+end = s.index("const args = process.argv.slice(2);")
+s = s[:start] + s[end:]
+p.write_text(s)
+print("ok")
+PY
+sed -n '74,92p' LIFEOS/TOOLS/ISATool.ts
+ok
+}
+// ── human-tick : coche d'une claim `[scope:human — raison]` par le principal, signée ─────────────────────────
+// Une claim humaine (ratification, acte de Papa) n'est jamais cochée par un agent : `tick` la laisserait passer
+// pour une preuve outil. `human-tick` exige la clé ISA_STAMP_KEY dans l'ENVIRONNEMENT (secret du principal ou de
+// la CI, jamais lu sur disque) et signe { ISA, claim, justification, auteur, horodatage } en HMAC-SHA256. La ligne
+// de Verification porte la signature : `human-verify` (ou verifyHumanTick) la recontrôle. Codes : 3 clé absente ou
+// invalide, 4 claim non `[scope:human]`, 1 entrée invalide (claim introuvable, déjà cochée, justification faible).
+export const HUMAN_TICK_EXIT = { INPUT: 1, NO_KEY: 3, NOT_HUMAN: 4 } as const;
+const args = process.argv.slice(2); const [cmd, path] = args;
+const opt = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
+const need = (v: string | undefined, n: string) => { if (v === undefined) { console.error(`--${n} requis`); process.exit(1); } return v; };
+// Une preuve (ou une raison de décochage) tient en une phrase mesurable, pas en un jeton.
+const weakNote = (v: string) => { const s = v.trim(); return s.length < 20 || /^(?:todo|tbd|n\/?a|à faire|a faire|ok|done|passe|test|…)$/i.test(s); };
+const readIsa = () => { if (!existsSync(path)) { console.error(`introuvable: ${path}`); process.exit(1); } return readFileSync(path, "utf8"); };
+const fromFileOrText = () => opt("file") ? readFileSync(opt("file")!, "utf8") : need(opt("text"), "text");
+if (import.meta.main) {
+  if (!cmd || !path) { console.log(`usage: ISATool.ts <scaffold|append|tick|untick|set|replace|adopt|verify> <ISA.md> [opts]
+  scaffold --slug s --goal "…" [--title t]      crée l'ISA (sections Problem…Decisions)
+  append   --section "Claims" --text "…"|--file f  ajoute sous une section (créée si absente)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "createHmac\|timingSafeEqual\|parseScopeTag" LIFEOS/TOOLS/ISATool.ts
+7:import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+37:  return k ? "hmac-sha256:" + createHmac("sha256", k).update(unstamped(text)).digest("hex") : null;
+44:  if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, code: "provenance-mismatch", message: "isa_stamp does not match content — the ISA was edited outside ISATool.ts (hand edit). Revert, or re-apply the change via ISATool.ts." };
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -16,14 +16,18 @@
+ // Une ISA qui n'a jamais eu de preuve ancrée = ancien format, tolérée.
+ // Hors dépôt git : pas de garde. Erreur git dans un dépôt : refus (fail-closed), jamais un passe silencieux.
+ import { spawnSync } from "node:child_process";
+ import { dirname, relative, resolve } from "node:path";
++import { escRe, humanKeyFromEnv, isHumanScoped, verifyHumanTick, HUMAN_LINE_RE } from "./HumanTick";
+ 
+ /** Dossiers de suivi (ISA, rapports, points de reprise) : ne comptent pas comme « code ». */
+ const NON_CODE = ["MEMORY", ".fullrun", ".archive", ".claude"];
+ const EXCLUDE = NON_CODE.map((d) => `:(exclude)${d}`);
+ 
+-export type GuardResult = { ok: true } | { ok: false; reason: "stale" | "dirty" | "error"; detail: string };
++export type GuardResult =
++  | { ok: true }
++  | { ok: false; reason: "stale"; detail: string; counts: { unanchored: number; stale: number } }
++  | { ok: false; reason: "dirty" | "error"; detail: string };
+ 
+ function git(cwd: string, args: string[]): { rc: number; out: string } {
+   const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 });
+   return { rc: r.status ?? 1, out: r.stdout ?? "" }; // sortie brute : pas de trim (porcelain commence par un espace)
+
+
