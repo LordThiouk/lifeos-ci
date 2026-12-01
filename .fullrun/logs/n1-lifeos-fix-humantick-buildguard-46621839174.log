@@ -2302,3 +2302,753 @@ carry after true
   "sig": "[REDACTED:hex64]"
 }
 
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+Index: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
++++ /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+@@ -248,8 +248,10 @@
+     g("init", "-q");
+     writeFileSync(isa, failing);
+     g("add", "-A"); g("commit", "-q", "-m", "base");
+     const s = initPipeline(isa, sid());
++    for (const id of [1, 2, 3]) advanceStep(s, id, "pass", "ok");
+     advanceStep(s, 4, "pass", "ok"); // la signature de l'étape 4 est refusée côté carry
+-    expect(existsSync(carryPathForIsa(isa))).toBe(false);
++    const steps = JSON.parse(readFileSync(carryPathForIsa(isa), "utf8")).payload.steps;
++    expect(Object.keys(steps)).not.toContain("4");
+   });
+ });
+
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 300 bun test LIFEOS/TOOLS/FullRunCarry.test.ts 2>&1 | tail -20
+bun test v1.4.4 (38afee6c8)
+
+ 15 pass
+ 0 fail
+ 39 expect() calls
+Ran 15 tests across 1 file. [337.00ms]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 500 bun test LIFEOS/TOOLS/HumanTick.test.ts LIFEOS/TOOLS/ISAToolHumanTick.test.ts LIFEOS/TOOLS/FullRunBuildGuard.test.ts LIFEOS/TOOLS/FullRunCarry.test.ts LIFEOS/TOOLS/FullRunPreflight.test.ts LIFEOS/TOOLS/FullRunStartStep.test.ts LIFEOS/TOOLS/FullRunScopeProgress.test.ts 2>&1 | tail -15
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial) : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial)
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : signature invalide (fichier modifié ou autre clé)
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : fichier de report illisible
+[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+[fullrun] start_step=build : porte ouverte, démarrage à build (étapes avant prouvées)
+
+ 127 pass
+ 0 fail
+ 403 expect() calls
+Ran 127 tests across 7 files. [7.30s]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && timeout 1500 bun test > /tmp/fulltest.log 2>&1; echo "EXIT=$?"; tail -25 /tmp/fulltest.log
+EXIT=1
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+[ISASync] progressMismatch slug=goal-smoke-test frontmatter=11/11 body=7/7 isa=TOOLS/fixtures/ISA-goal-smoke.md: frontmatter and body disagree — one is stale
+
+opencode/tests/ci-config.test.ts:
+94 |     // propre (jamais une exception) et aucune injection silencieuse.
+95 |     if (res.reason) {
+96 |       expect(typeof res.reason).toBe("string");
+97 |       expect(res.injected.length).toBe(0);
+98 |     } else {
+99 |       expect(res.injected.length).toBeGreaterThan(0);
+                                       ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received: 0
+
+      at <anonymous> (/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/tests/ci-config.test.ts:99:35)
+(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.32ms]
+
+ 555 pass
+ 7 skip
+ 3 fail
+ 1942 expect() calls
+Ran 565 tests across 42 files. [14.12s]
+
+$ grep -n "(fail)\|^error:" /tmp/fulltest.log | head -40; echo ===; grep -n "fail" /tmp/fulltest.log | head
+11:error: expect(received).toEqual(expected)
+132:(fail) spawn integrity (balancing loop) > no integrity issues against on-disk catalog [0.75ms]
+140:error: expect(received).toBe(expected)
+146:(fail) spawn integrity (balancing loop) > ThreatModel is lifeos-domain so Algorithm route sees it [0.11ms]
+217:error: expect(received).toBeGreaterThan(expected)
+223:(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.32ms]
+===
+132:(fail) spawn integrity (balancing loop) > no integrity issues against on-disk catalog [0.75ms]
+146:(fail) spawn integrity (balancing loop) > ThreatModel is lifeos-domain so Algorithm route sees it [0.11ms]
+175:[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+176:[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+177:[fullrun] completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial) : reprise à l'étape 1
+178:[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Anti-claims: no anti-claim found (≥1 required for substantial)
+182:[fullrun] completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty : reprise à l'étape 1
+183:[fullrun] start_step=build : redescente à completeness_pre — étape 1 (completeness_pre) : completeness_pre revérifiée : fail — Problem: required for substantial work, missing or empty
+187:[ISASync] criteriaParseWarning=all-dropped slug=drift-isa-1796119808433 isa=/home/runner/work/_temp/oc-agent/isa-sess-drift-eO2lQI/ISA.md: checkbox lines present but all failed to parse (regex miss — investigate line format)
+223:(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.32ms]
+
+$ sed -n '1,160p' /tmp/fulltest.log
+bun test v1.4.4 (38afee6c8)
+
+LIFEOS/TOOLS/AgentSkillRouter.test.ts:
+46 | });
+47 | 
+48 | describe("spawn integrity (balancing loop)", () => {
+49 |   test("no integrity issues against on-disk catalog", () => {
+50 |     const issues = spawnIntegrityIssues(scanAllSkills());
+51 |     expect(issues).toEqual([]);
+                        ^
+error: expect(received).toEqual(expected)
+
+- []
++ [
++   "Architect: spawn skill not on disk: SystemsThinking",
++   "Architect: spawn skill not on disk: premortem",
++   "Architect: spawn skill not on disk: architecture-decision-records",
++   "Architect: spawn skill not on disk: FirstPrinciples",
++   "Architect: spawn skill not on disk: brainstorming",
++   "Architect: spawn skill not on disk: ISA",
++   "Architect: spawn skill not on disk: graphify",
++   "Architect: spawn skill not on disk: writing-plans",
++   "Engineer: spawn skill not on disk: SystemsThinking",
++   "Engineer: spawn skill not on disk: premortem",
++   "Engineer: spawn skill not on disk: graphify",
++   "Engineer: spawn skill not on disk: executing-plans",
++   "Engineer: spawn skill not on disk: verification-before-completion",
++   "Engineer: spawn skill not on disk: systematic-debugging",
++   "Engineer: spawn skill not on disk: git-workflow",
++   "Engineer: spawn skill not on disk: requesting-code-review",
++   "Engineer: spawn skill not on disk: ISA",
++   "Designer: spawn skill not on disk: SystemsThinking",
++   "Designer: spawn skill not on disk: premortem",
++   "Designer: spawn skill not on disk: design",
++   "Designer: spawn skill not on disk: design-system",
++   "Designer: spawn skill not on disk: ui-styling",
++   "Designer: spawn skill not on disk: ui-ux-pro-max",
++   "Designer: spawn skill not on disk: impeccable",
++   "Designer: spawn skill not on disk: apple-design",
++   "Designer: spawn skill not on disk: emil-design-eng",
++   "Designer: spawn skill not on disk: animate",
++   "Designer: spawn skill not on disk: find-animation-opportunities",
++   "Artist: spawn skill not on disk: Art",
++   "Artist: spawn skill not on disk: banner-design",
++   "Artist: spawn skill not on disk: brand",
++   "Artist: spawn skill not on disk: popular-web-designs",
++   "Artist: spawn skill not on disk: slides",
++   "Artist: spawn skill not on disk: architecture-diagram",
++   "QATester: spawn skill not on disk: Interceptor",
++   "QATester: spawn skill not on disk: browser-qa",
++   "QATester: spawn skill not on disk: e2e-testing",
++   "QATester: spawn skill not on disk: click-path-audit",
++   "QATester: spawn skill not on disk: ai-regression-testing",
++   "UIReviewer: spawn skill not on disk: Interceptor",
++   "UIReviewer: spawn skill not on disk: browser-qa",
++   "UIReviewer: spawn skill not on disk: click-path-audit",
++   "BrowserAgent: spawn skill not on disk: Interceptor",
++   "Silas: spawn skill not on disk: SystemsThinking",
++   "Silas: spawn skill not on disk: premortem",
++   "Silas: spawn skill not on disk: ThreatModel",
++   "Silas: spawn skill not on disk: Hardening",
++   "Silas: spawn skill not on disk: requesting-code-review",
++   "Silas: spawn skill not on disk: systematic-debugging",
++   "Algorithm: spawn skill not on disk: SystemsThinking",
++   "Algorithm: spawn skill not on disk: premortem",
++   "Algorithm: spawn skill not on disk: ISA",
++   "Algorithm: spawn skill not on disk: LifeOS",
++   "Algorithm: spawn skill not on disk: Telos",
++   "Algorithm: spawn skill not on disk: Delegation",
++   "Algorithm: spawn skill not on disk: Interceptor",
++   "Algorithm: spawn skill not on disk: Prompting",
++   "Algorithm: spawn skill not on disk: BitterPillEngineering",
++   "Algorithm: spawn skill not on disk: FirstPrinciples",
++   "Algorithm: spawn skill not on disk: Knowledge",
++   "Algorithm: spawn skill not on disk: Fabric",
++   "Algorithm: spawn skill not on disk: Research",
++   "Algorithm: spawn skill not on disk: RootCauseAnalysis",
++   "Algorithm: spawn skill not on disk: IterativeDepth",
++   "Algorithm: spawn skill not on disk: Council",
++   "Algorithm: spawn skill not on disk: Hardening",
++   "Algorithm: spawn skill not on disk: ThreatModel",
++   "Algorithm: spawn skill not on disk: Evals",
++   "Algorithm: spawn skill not on disk: Upgrade",
++   "Algorithm: spawn skill not on disk: Trim",
++   "Anvil: spawn skill not on disk: SystemsThinking",
++   "Anvil: spawn skill not on disk: premortem",
++   "Anvil: spawn skill not on disk: graphify",
++   "Anvil: spawn skill not on disk: verification-before-completion",
++   "Anvil: spawn skill not on disk: executing-plans",
++   "Arthur: spawn skill not on disk: LifeOS",
++   "ClaudeResearcher: spawn skill not on disk: SystemsThinking",
++   "ClaudeResearcher: spawn skill not on disk: premortem",
++   "ClaudeResearcher: spawn skill not on disk: Research",
++   "ClaudeResearcher: spawn skill not on disk: ArXiv",
++   "ClaudeResearcher: spawn skill not on disk: BiasCheck",
++   "ClaudeResearcher: spawn skill not on disk: ContextSearch",
++   "CodexResearcher: spawn skill not on disk: Research",
++   "CodexResearcher: spawn skill not on disk: BiasCheck",
++   "CodexResearcher: spawn skill not on disk: github-code-review",
++   "GeminiResearcher: spawn skill not on disk: Research",
++   "GeminiResearcher: spawn skill not on disk: BiasCheck",
++   "GeminiResearcher: spawn skill not on disk: graphify",
++   "Grok: spawn skill not on disk: SystemsThinking",
++   "Grok: spawn skill not on disk: premortem",
++   "Grok: spawn skill not on disk: Research",
++   "Grok: spawn skill not on disk: BiasCheck",
++   "Gemini: spawn skill not on disk: Research",
++   "Gemini: spawn skill not on disk: BiasCheck",
++   "PerplexityResearcher: spawn skill not on disk: SystemsThinking",
++   "PerplexityResearcher: spawn skill not on disk: premortem",
++   "PerplexityResearcher: spawn skill not on disk: Research",
++   "PerplexityResearcher: spawn skill not on disk: BrightData",
++   "PerplexityResearcher: spawn skill not on disk: BiasCheck",
++   "Forge: spawn skill not on disk: SystemsThinking",
++   "Forge: spawn skill not on disk: premortem",
++   "Forge: spawn skill not on disk: graphify",
++   "Forge: spawn skill not on disk: verification-before-completion",
++   "Forge: spawn skill not on disk: systematic-debugging",
++   "Forge: spawn skill not on disk: git-workflow",
++   "Forge: spawn skill not on disk: ISA",
++   "Max: spawn skill not on disk: SystemsThinking",
++   "Max: spawn skill not on disk: premortem",
++   "Max: spawn skill not on disk: FirstPrinciples",
++   "Max: spawn skill not on disk: BiasCheck",
++   "Max: spawn skill not on disk: BitterPillEngineering",
++ ]
+
+- Expected  - 1
++ Received  + 113
+
+      at <anonymous> (/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/AgentSkillRouter.test.ts:51:20)
+(fail) spawn integrity (balancing loop) > no integrity issues against on-disk catalog [0.75ms]
+75 |     }
+76 |   });
+77 | 
+78 |   test("ThreatModel is lifeos-domain so Algorithm route sees it", () => {
+79 |     const hit = scanAllSkills().find((s) => s.id === "ThreatModel");
+80 |     expect(hit?.domains.includes("lifeos") || hit?.domains.includes("security")).toBe(true);
+                                                                                      ^
+error: expect(received).toBe(expected)
+
+Expected: true
+Received: undefined
+
+      at <anonymous> (/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/AgentSkillRouter.test.ts:80:82)
+(fail) spawn integrity (balancing loop) > ThreatModel is lifeos-domain so Algorithm route sees it [0.11ms]
+
+LIFEOS/TOOLS/FullRunScopeProgress.test.ts:
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+
+LIFEOS/TOOLS/FullRunPreflight.test.ts:
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=verify : redescente à build — étape 4 (build) : pas de verdict signé
+
+LIFEOS/TOOLS/FullRunStartStep.test.ts:
+[fullrun] start_step=verify : porte ouverte, démarrage à verify (étapes avant prouvées)
+[fullrun] start_step=max : porte ouverte, démarrage à max (étapes avant prouvées)
+[fullrun] start_step=max : porte ouverte, démarrage à max (étapes avant prouvées)
+[fullrun] start_step=max : redescente à build — étape 4 (build) : du code a changé depuis ce verdict (preuve périmée)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git worktree add -q /tmp/lifeos-base main 2>&1 | tail -3; cd /tmp/lifeos-base && timeout 300 bun test LIFEOS/TOOLS/AgentSkillRouter.test.ts opencode/tests/ci-config.test.ts > /tmp/base-fail.log 2>&1; echo "EXIT=$?"; tail -8 /tmp/base-fail.log
+EXIT=1
+
+      at <anonymous> (/tmp/lifeos-base/opencode/tests/ci-config.test.ts:99:35)
+(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [2.16ms]
+
+ 12 pass
+ 3 fail
+ 99 expect() calls
+Ran 15 tests across 2 files. [59.00ms]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git worktree remove --force /tmp/lifeos-base && git worktree list
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos e0d8c74 [fix/buildguard-human-tick-20261201]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && ls tsconfig*.json 2>/dev/null; git diff --stat; git status --short
+LIFEOS/TOOLS/FullRunBuildGuard.test.ts | 68 ++++++++++++++++++++++++++++++++++
+ LIFEOS/TOOLS/FullRunBuildGuard.ts      | 29 ++++++++++++++-
+ LIFEOS/TOOLS/FullRunCarry.test.ts      | 31 +++++++++++++++-
+ LIFEOS/TOOLS/FullRunCarry.ts           | 11 ++++++
+ LIFEOS/TOOLS/FullRunPreflight.test.ts  | 31 ++++++++++++++++
+ LIFEOS/TOOLS/FullRunPreflight.ts       |  9 +++++
+ LIFEOS/TOOLS/ISATool.ts                | 54 +++++++--------------------
+ 7 files changed, 189 insertions(+), 44 deletions(-)
+ M LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+ M LIFEOS/TOOLS/FullRunBuildGuard.ts
+ M LIFEOS/TOOLS/FullRunCarry.test.ts
+ M LIFEOS/TOOLS/FullRunCarry.ts
+ M LIFEOS/TOOLS/FullRunPreflight.test.ts
+ M LIFEOS/TOOLS/FullRunPreflight.ts
+ M LIFEOS/TOOLS/ISATool.ts
+?? LIFEOS/TOOLS/HumanTick.test.ts
+?? LIFEOS/TOOLS/HumanTick.ts
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && git diff LIFEOS/TOOLS/ISATool.ts LIFEOS/TOOLS/FullRunBuildGuard.ts LIFEOS/TOOLS/FullRunCarry.ts LIFEOS/TOOLS/FullRunPreflight.ts
+diff --git a/LIFEOS/TOOLS/FullRunBuildGuard.ts b/LIFEOS/TOOLS/FullRunBuildGuard.ts
+index 4dc6e12..4c82a1a 100644
+--- a/LIFEOS/TOOLS/FullRunBuildGuard.ts
++++ b/LIFEOS/TOOLS/FullRunBuildGuard.ts
+@@ -17,12 +17,16 @@
+ // Hors dépôt git : pas de garde. Erreur git dans un dépôt : refus (fail-closed), jamais un passe silencieux.
+ import { spawnSync } from "node:child_process";
+ import { dirname, relative, resolve } from "node:path";
++import { escRe, humanKeyFromEnv, isHumanScoped, verifyHumanTick, HUMAN_LINE_RE } from "./HumanTick";
+ 
+ /** Dossiers de suivi (ISA, rapports, points de reprise) : ne comptent pas comme « code ». */
+ const NON_CODE = ["MEMORY", ".fullrun", ".archive", ".claude"];
+ const EXCLUDE = NON_CODE.map((d) => `:(exclude)${d}`);
+ 
+-export type GuardResult = { ok: true } | { ok: false; reason: "stale" | "dirty" | "error"; detail: string };
++export type GuardResult =
++  | { ok: true }
++  | { ok: false; reason: "stale"; detail: string; counts: { unanchored: number; stale: number } }
++  | { ok: false; reason: "dirty" | "error"; detail: string };
+ 
+ function git(cwd: string, args: string[]): { rc: number; out: string } {
+   const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 });
+@@ -49,6 +53,24 @@ export function proofSha(isaText: string, isc: string): string | null {
+   return m ? m[1]! : null;
+ }
+ 
++/**
++ * Une claim `[scope:human — raison]` cochée par `ISATool human-tick` porte une ligne HUMAIN signée, jamais de
++ * `[@sha]`. Elle est exemptée de l'exigence d'ancrage — mais SEULEMENT avec le tag explicite : une ligne qui
++ * ressemble au format HUMAIN par coïncidence n'exempte rien.
++ *  - clé ISA_STAMP_KEY absente de l'environnement : confiance au format (il ne peut être produit que par l'outil) ;
++ *  - clé présente : la signature doit être valide (fail-closed sur clé mal formée ou signature fausse).
++ */
++function humanClaimExempt(isaText: string, isc: string, isaPath: string): boolean {
++  const lines = isaText.split("\n");
++  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
++  if (idx < 0 || !isHumanScoped(lines, idx)) return false;
++  if (!HUMAN_LINE_RE(isc).test(isaText)) return false;
++  const k = humanKeyFromEnv();
++  if (k === null) return true; // lecture seule / contexte sans secret : le format signé fait foi
++  if (k === "invalid") return false; // clé disponible mais mal formée : jamais d'exemption
++  return verifyHumanTick(isaText, isc, k, isaPath).ok;
++}
++
+ /** Vrai si l'ISA ancre au moins une de ses preuves à un commit (format actuel de `ISATool tick`). */
+ function anchored(isaText: string): boolean {
+   return /^\s*-\s*(?:\*\*)?ISC-[A-Za-z0-9_-]+(?:\*\*)?\s*:.*\[@[0-9a-f]{7,40}\]/m.test(isaText);
+@@ -131,7 +153,9 @@ export function buildGuard(isaPath: string, isaText: string, checkedIds: string[
+     for (const id of checkedIds) {
+       const sha = proofSha(isaText, id);
+       if (sha === null) {
+-        if (strict) unanchored.push(id);
++        // Coche humaine signée : hors du format ancré par nature, exemptée seulement avec `[scope:human]` et
++        // une ligne HUMAIN au format exact. Une signature invalide (clé disponible) reste dans `unanchored`.
++        if (strict && !humanClaimExempt(isaText, id, isaPath)) unanchored.push(id);
+         continue;
+       }
+       const c = codeChangedSince(root, sha, exclude);
+@@ -146,6 +170,7 @@ export function buildGuard(isaPath: string, isaText: string, checkedIds: string[
+         ok: false,
+         reason: "stale",
+         detail: `${parts.join(" ; ")} : rejoue la vérification et re-coche via ISATool tick --evidence`,
++        counts: { unanchored: unanchored.length, stale: stale.length },
+       };
+     }
+     return { ok: true };
+diff --git a/LIFEOS/TOOLS/FullRunCarry.ts b/LIFEOS/TOOLS/FullRunCarry.ts
+index 47dee68..6d20f82 100644
+--- a/LIFEOS/TOOLS/FullRunCarry.ts
++++ b/LIFEOS/TOOLS/FullRunCarry.ts
+@@ -282,6 +282,14 @@ export function exportCarry(
+       };
+     }
+   }
++  // Une étape 4 (build) ne se signe jamais si buildGuard la refuserait aussitôt : sans ce contrôle, le carry
++  // portait un verdict build valable pour `init` mais que `verify` (proveStart) rejouait et refusait, faisant
++  // redescendre le run au build sans fin. Même message que le refus de proveStart (garde du build).
++  if (out["4"]) {
++    const isaText = existsSync(isaPath) ? readFileSync(isaPath, "utf8") : "";
++    const g = buildGuard(isaPath, isaText, checkedIscIds(isaText));
++    if (!g.ok) throw new Error(`garde du build : ${g.detail}`);
++  }
+   const path = carryPathForIsa(isaPath);
+   if (!Object.keys(out).length) return false;
+   const head = repoHead(isaPath);
+@@ -443,6 +451,8 @@ export interface StartProof {
+   reasons: string[];
+   /** Trace du contrôle rejoué (id → texte), ex. « completeness_pre revérifiée : pass ». */
+   trace: Record<string, string>;
++  /** Compteurs du refus de la garde du build, quand c'est elle qui a fait redescendre (jamais d'identifiant). */
++  build_guard?: { unanchored: number; stale: number };
+ }
+ 
+ /**
+@@ -531,6 +541,7 @@ export function proveStart(isaPath: string, target: number, opts: { requiredAgen
+     const text = readFileSync(isaPath, "utf8");
+     const g = buildGuard(isaPath, text, checkedIscIds(text));
+     if (!g.ok) {
++      if (g.reason === "stale") out.build_guard = { unanchored: g.counts.unanchored, stale: g.counts.stale };
+       delete out.steps["4"];
+       for (let j = 5; j < t; j++) delete out.steps[String(j)];
+       return down(4, `garde du build : ${g.detail}`);
+diff --git a/LIFEOS/TOOLS/FullRunPreflight.ts b/LIFEOS/TOOLS/FullRunPreflight.ts
+index cc6a167..1149530 100644
+--- a/LIFEOS/TOOLS/FullRunPreflight.ts
++++ b/LIFEOS/TOOLS/FullRunPreflight.ts
+@@ -93,6 +93,8 @@ export interface PreflightResult {
+   };
+   /** Paramètres exacts du prochain lancement quand la porte ne s'ouvre pas où start_step le demande ; sinon null. */
+   relaunch: { start_step: string; chain_phase: ChainPhase; next: string } | null;
++  /** Compteurs du refus de la garde du build quand elle est la cause de la redescente (jamais d'identifiant). */
++  build_guard?: { unanchored: number; stale: number };
+ }
+ 
+ /** Claims ouvertes `- [ ] ID` du corps de critères (ou du bloc de la feature), sans les claims fencées. */
+@@ -174,6 +176,7 @@ export function preflightStart(input: PreflightInput): PreflightResult {
+     gotId = proof.start;
+     out.got = stepDef(gotId)?.key ?? String(gotId);
+     out.reasons = proof.reasons;
++    if (proof.build_guard) out.build_guard = proof.build_guard;
+   }
+ 
+   // 2 — la porte ne s'ouvre pas où start_step le demande : échoue seule, sans chaînage ni chain_phase requis.
+@@ -258,6 +261,12 @@ function main(): void {
+       `codes : ${result.codes.join(",") || "aucun"}`,
+   );
+   for (const c of result.codes) console.error(`[preflight] code=${c} ${CODE_TEXT[c] ?? ""}`);
++  // Cause précise du code 2 quand c'est la garde du build : compteurs seulement, jamais d'ID ni de chemin.
++  if (result.exit === EXIT.START_GATE && result.build_guard) {
++    console.error(
++      `[preflight] garde du build : ${result.build_guard.unanchored} sans [@sha], ${result.build_guard.stale} périmées`,
++    );
++  }
+   if (result.relaunch) {
+     const r = result.relaunch;
+     console.error(`[preflight] relance conseillée : start_step=${r.start_step} chain_phase=${r.chain_phase} next=(vide)`);
+diff --git a/LIFEOS/TOOLS/ISATool.ts b/LIFEOS/TOOLS/ISATool.ts
+index 25b64ab..09189b9 100644
+--- a/LIFEOS/TOOLS/ISATool.ts
++++ b/LIFEOS/TOOLS/ISATool.ts
+@@ -7,7 +7,19 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, chm
+ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+ import { dirname, join } from "node:path";
+ import { headShort } from "./FullRunBuildGuard";
+-import { parseScopeTag } from "./IsaFeatures";
++import {
++  escRe,
++  fmSplit,
++  humanKeyFromEnv,
++  humanSig,
++  isHumanScoped,
++  isaSlug,
++  verifyHumanTick,
++  HUMAN_LINE_RE,
++  type HumanTickPayload,
++} from "./HumanTick";
++// Ré-exportés : l'API historique d'ISATool.ts reste la même (tests et appels existants).
++export { escRe, fmSplit, humanKeyFromEnv, humanSig, isHumanScoped, isaSlug, verifyHumanTick, HUMAN_LINE_RE, type HumanTickPayload };
+ const HOME = process.env.HOME!;
+ const STATE = join(HOME, ".claude/LIFEOS/MEMORY/STATE");
+ const KEY = join(STATE, ".isa-stamp-key");
+@@ -20,7 +32,6 @@ function key(create = false): Buffer | null {
+   const k = Buffer.from(readFileSync(KEY, "utf8").trim(), "hex"); if (k.length < 32) throw new Error("clé d'empreinte ISA invalide (< 32 octets)"); return k;
+ }
+ // l'empreinte ne vit que dans le frontmatter : une ligne `isa_stamp:` du corps n'est ni retirée ni lue
+-const fmSplit = (t: string) => { const m = t.match(/^---\n[\s\S]*?\n---/); return m ? [m[0], t.slice(m[0].length)] : ["", t]; };
+ export const unstamped = (t: string) => { const [f, b] = fmSplit(t); return f.replace(STAMP_RE, "") + b; };
+ export function computeStamp(text: string, k = key()): string | null {
+   return k ? "hmac-sha256:" + createHmac("sha256", k).update(unstamped(text)).digest("hex") : null;
+@@ -68,45 +79,6 @@ function save(path: string, text: string, op: string, stampOnly = false) {
+ // de Verification porte la signature : `human-verify` (ou verifyHumanTick) la recontrôle. Codes : 3 clé absente ou
+ // invalide, 4 claim non `[scope:human]`, 1 entrée invalide (claim introuvable, déjà cochée, justification faible).
+ export const HUMAN_TICK_EXIT = { INPUT: 1, NO_KEY: 3, NOT_HUMAN: 4 } as const;
+-const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+-/** Clé de signature humaine : hex, au moins 32 octets. `null` si absente, `"invalid"` si mal formée. */
+-export function humanKeyFromEnv(env: Record<string, string | undefined> = process.env): Buffer | null | "invalid" {
+-  const raw = (env.ISA_STAMP_KEY ?? "").trim();
+-  if (!raw) return null;
+-  if (!/^(?:[0-9a-fA-F]{2}){32,}$/.test(raw)) return "invalid";
+-  return Buffer.from(raw, "hex");
+-}
+-/** La claim (ligne `idx`) est-elle `[scope:human — raison]`, sur sa ligne ou dans le titre `###` de son bloc ? */
+-export function isHumanScoped(lines: string[], idx: number): boolean {
+-  const own = parseScopeTag(lines[idx]!);
+-  if (own) return "kind" in own && own.kind === "human";
+-  for (let i = idx - 1; i >= 0; i--) {
+-    const l = lines[i]!.trim();
+-    if (/^```|^~~~/.test(l)) return false; // prudence : jamais de marqueur hérité à travers un bloc de code
+-    if (/^###\s/.test(l)) { const tag = parseScopeTag(l); return !!tag && "kind" in tag && tag.kind === "human"; }
+-    if (/^#{1,2}\s/.test(l)) return false;
+-  }
+-  return false;
+-}
+-const isaSlug = (t: string, p: string) =>
+-  fmSplit(t)[0].match(/^slug:\s*(\S+)/m)?.[1] ?? fmSplit(t)[0].match(/^task:\s*(.+)$/m)?.[1]?.trim() ?? p.split("/").slice(-2, -1)[0] ?? "";
+-export interface HumanTickPayload { v: 1; op: "human-tick"; isa: string; isc: string; claim: string; evidence: string; by: string; at: string }
+-export const humanSig = (p: HumanTickPayload, k: Buffer) => "hmac-sha256:" + createHmac("sha256", k).update(JSON.stringify(p)).digest("hex");
+-const HUMAN_LINE_RE = (isc: string) =>
+-  new RegExp(`^- ${escRe(isc)}: HUMAIN — (.+) \\(par ([^,()\\[\\]\\n]{1,60}), (\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z)\\) \\[human-sig:(hmac-sha256:[0-9a-f]{64})\\]\\s*$`, "m");
+-/** Recontrôle la coche humaine de `isc` : claim cochée, toujours `[scope:human]`, signature valide pour la clé. */
+-export function verifyHumanTick(text: string, isc: string, k: Buffer, isaPath = ""): { ok: boolean; reason: string } {
+-  const lines = text.split("\n");
+-  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
+-  if (idx < 0) return { ok: false, reason: `${isc} absente ou non cochée` };
+-  if (!isHumanScoped(lines, idx)) return { ok: false, reason: `${isc} n'est pas [scope:human — raison]` };
+-  const m = text.match(HUMAN_LINE_RE(isc));
+-  if (!m) return { ok: false, reason: `${isc} : aucune ligne de Verification HUMAIN signée` };
+-  const payload: HumanTickPayload = { v: 1, op: "human-tick", isa: isaSlug(text, isaPath), isc, claim: lines[idx]!.trim(), evidence: m[1]!, by: m[2]!, at: m[3]! };
+-  const want = Buffer.from(humanSig(payload, k)), got = Buffer.from(m[4]!);
+-  if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, reason: `${isc} : signature humaine invalide (claim, justification ou clé modifiée)` };
+-  return { ok: true, reason: `${isc} : coche humaine signée par ${m[2]} le ${m[3]}` };
+-}
+ const args = process.argv.slice(2); const [cmd, path] = args;
+ const opt = (n: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
+ const need = (v: string | undefined, n: string) => { if (v === undefined) { console.error(`--${n} requis`); process.exit(1); } return v; };
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && cat > LIFEOS/TOOLS/__e2e.ts <<'EOF'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { buildGuard, checkedIscIds } from "./FullRunBuildGuard";
+
+const tmp = mkdtempSync(join(tmpdir(), "e2e-human-"));
+const home = join(tmp, "home");
+mkdirSync(join(home, ".claude/LIFEOS/MEMORY/STATE"), { recursive: true });
+const key = "cd".repeat(32);
+process.env.HOME = home;
+process.env.ISA_STAMP_KEY = key;
+const dir = join(tmp, "MEMORY", "WORK", "galass-rider");
+mkdirSync(dir, { recursive: true });
+const isa = join(dir, "ISA.md");
+const g = (...a: string[]) => spawnSync("git", ["-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+g("init", "-q");
+writeFileSync(isa, `---\ntask: Galass Rider lot client\nphase: climbing\n---\n## Criteria\n- [x] ISC-1 livre\n\n## Features\n- [ ] ISC-50 prix final [scope:human — ratification papa]\n`);
+writeFileSync(join(tmp, "src.ts"), "export const x = 1;\n");
+g("add", "-A"); g("commit", "-q", "-m", "base");
+const h = g("rev-parse", "--short=7", "HEAD").stdout.trim();
+// preuve outil ancrée pour ISC-1
+let t = readFileSync(isa, "utf8").replace("## Features", `## Verification\n- ISC-1: bun test → 3 pass [@${h}]\n\n## Features`);
+writeFileSync(isa, t); g("add", "-A"); g("commit", "-q", "-m", "proof");
+// human-tick réel via le CLI
+const r = spawnSync("bun", [join(import.meta.dir, "ISATool.ts"), "human-tick", isa, "--isc", "ISC-50", "--evidence", "validé par Papa en comité produit le 2026-12-01", "--by", "Papa"], { encoding: "utf8", env: { ...process.env, HOME: home, ISA_STAMP_KEY: key } });
+console.log("human-tick status", r.status, r.stderr.slice(0,120));
+g("add", "-A"); g("commit", "-q", "-m", "human tick");
+const text = readFileSync(isa, "utf8");
+const ids = checkedIscIds(text);
+console.log("ids", ids);
+console.log("with-key", JSON.stringify(buildGuard(isa, text, ids)));
+delete process.env.ISA_STAMP_KEY;
+console.log("no-key", JSON.stringify(buildGuard(isa, text, ids)));
+rmSync(tmp, { recursive: true, force: true });
+EOF
+timeout 120 bun LIFEOS/TOOLS/__e2e.ts 2>&1 | tail -20; rm -f LIFEOS/TOOLS/__e2e.ts
+human-tick status 0 ISATool: marqueur [scope:] écrit (human-tick:ISC-50) — journalisé dans ~/.claude/LIFEOS/MEMORY/STATE/isa-scope-tags.json
+ids [ "ISC-1", "ISC-50" ]
+with-key {"ok":false,"reason":"stale","detail":"preuve périmée (du code a changé depuis) pour ISC-1 : rejoue la vérification et re-coche via ISATool tick --evidence","counts":{"unanchored":0,"stale":1}}
+no-key {"ok":false,"reason":"stale","detail":"preuve périmée (du code a changé depuis) pour ISC-1 : rejoue la vérification et re-coche via ISATool tick --evidence","counts":{"unanchored":0,"stale":1}}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && cat > LIFEOS/TOOLS/__e2e.ts <<'EOF'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { buildGuard, checkedIscIds } from "./FullRunBuildGuard";
+
+const tmp = mkdtempSync(join(tmpdir(), "e2e-human-"));
+const home = mkdtempSync(join(tmpdir(), "e2e-home-"));
+mkdirSync(join(home, ".claude/LIFEOS/MEMORY/STATE"), { recursive: true });
+const key = "cd".repeat(32);
+process.env.HOME = home;
+process.env.ISA_STAMP_KEY = key;
+const dir = join(tmp, "MEMORY", "WORK", "galass-rider");
+mkdirSync(dir, { recursive: true });
+const isa = join(dir, "ISA.md");
+const g = (...a: string[]) => spawnSync("git", ["-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+g("init", "-q");
+writeFileSync(isa, `---\ntask: Galass Rider lot client\nphase: climbing\n---\n## Criteria\n- [x] ISC-1 livre\n\n## Features\n- [ ] ISC-50 prix final [scope:human — ratification papa]\n`);
+writeFileSync(join(tmp, "src.ts"), "export const x = 1;\n");
+g("add", "-A"); g("commit", "-q", "-m", "base");
+const h = g("rev-parse", "--short=7", "HEAD").stdout.trim();
+let t = readFileSync(isa, "utf8").replace("## Features", `## Verification\n- ISC-1: bun test → 3 pass [@${h}]\n\n## Features`);
+writeFileSync(isa, t); g("add", "-A"); g("commit", "-q", "-m", "proof");
+const r = spawnSync("bun", [join(import.meta.dir, "ISATool.ts"), "human-tick", isa, "--isc", "ISC-50", "--evidence", "validé par Papa en comité produit le 2026-12-01", "--by", "Papa"], { encoding: "utf8", env: { ...process.env, HOME: home, ISA_STAMP_KEY: key } });
+console.log("human-tick status", r.status);
+g("add", "-A"); g("commit", "-q", "-m", "human tick");
+const text = readFileSync(isa, "utf8");
+const ids = checkedIscIds(text);
+console.log("with-key", JSON.stringify(buildGuard(isa, text, ids)));
+delete process.env.ISA_STAMP_KEY;
+console.log("no-key", JSON.stringify(buildGuard(isa, text, ids)));
+rmSync(tmp, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
+EOF
+timeout 120 bun LIFEOS/TOOLS/__e2e.ts 2>&1 | tail -20; rm -f LIFEOS/TOOLS/__e2e.ts
+human-tick status 0
+with-key {"ok":true}
+no-key {"ok":true}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -E "^ [0-9]+ (pass|fail|skip)|^Ran " /tmp/fulltest.log; echo "--- failing:"; grep -E "^\(fail\)" /tmp/fulltest.log; echo "--- status:"; git status --short
+555 pass
+ 7 skip
+ 3 fail
+Ran 565 tests across 42 files. [14.12s]
+--- failing:
+(fail) spawn integrity (balancing loop) > no integrity issues against on-disk catalog [0.75ms]
+(fail) spawn integrity (balancing loop) > ThreatModel is lifeos-domain so Algorithm route sees it [0.11ms]
+(fail) config CI opencode > skill-inject fonctionne avec les skills du dépôt [1.32ms]
+--- status:
+ M LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+ M LIFEOS/TOOLS/FullRunBuildGuard.ts
+ M LIFEOS/TOOLS/FullRunCarry.test.ts
+ M LIFEOS/TOOLS/FullRunCarry.ts
+ M LIFEOS/TOOLS/FullRunPreflight.test.ts
+ M LIFEOS/TOOLS/FullRunPreflight.ts
+ M LIFEOS/TOOLS/ISATool.ts
+?? LIFEOS/TOOLS/HumanTick.test.ts
+?? LIFEOS/TOOLS/HumanTick.ts
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && ls skills | head; echo ---; ls skills-shared | head; echo ---; grep -n "function scanAllSkills\|SKILLS_DIR\|skills-shared\|readdir" LIFEOS/TOOLS/AgentSkillRouter.ts | head -20
+AgentSkillRouting
+Agents
+ApertureOscillation
+Aphorisms
+Apify
+ArXiv
+Art
+AudioEditor
+BeCreative
+BiasCheck
+---
+agent-introspection-debugging
+agent-management-lifeos-subagents
+agent-reach
+agent-self-evaluation
+agent-skill-routing
+agent-sort
+ai-regression-testing
+animate
+animation-vocabulary
+aperture-oscillation
+---
+4:import { existsSync, readdirSync, readFileSync } from "node:fs";
+90:export function scanAllSkills(): ScannedSkill[] {
+95:      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && sed -n '80,150p' LIFEOS/TOOLS/AgentSkillRouter.ts
+if (hit(/mcp|integration\/|config-gc/)) domains.push("mcp");
+  if (hit(/architect|adr|writing-plans|plan-canvas|code-tour|codebase-onboarding|repo-scan/)) domains.push("architecture");
+  if (hit(/debug|tdd|test-driven|systematic-debug|verification-before|executing-plans|finishing-a-development|error-handling|plankton|full-output|receiving-code-review|spike|ito-compute/)) domains.push("engineering");
+  if (hit(/productivity|notion|pdf|docx|xlsx|obsidian|email|imessage|apple-|himalaya|google-workspace|airtable|findmy|openhue|maps|meeting-action|weekly-review|offer-evaluation|product-price/)) domains.push("productivity");
+  if (hit(/mlops|huggingface|llama|vllm|weights-and-biases|ito-compute|evaluating-llms/)) domains.push("mlops");
+  if (hit(/create-skill|create-hook|create-rule|hookify|configure-ecc|statusline|automate|autopilot|migrate-to-skills|writing-skills|update-cursor|update-cli|rename-chat|sdk|share|shell|onboard/)) domains.push("cursor-meta");
+  if (!domains.length) domains.push("general");
+  return domains;
+}
+
+export function scanAllSkills(): ScannedSkill[] {
+  const seen = new Map<string, ScannedSkill>();
+  for (const root of SKILL_ROOTS) {
+    if (!existsSync(root)) continue;
+    const walk = (dir: string) => {
+      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (SKIP.some((s) => full.includes(s))) continue;
+          walk(full);
+          continue;
+        }
+        if (ent.name !== "SKILL.md") continue;
+        if (SKIP.some((s) => full.includes(s))) continue;
+        const text = readFileSync(full, "utf8");
+        const fm = parseFrontmatter(text);
+        const id = fm.name ?? ent.parent?.name ?? ent.name;
+        const folder = full.replace(/\/SKILL\.md$/, "");
+        const idKey = id.toLowerCase();
+        if (seen.has(idKey)) continue;
+        const desc = fm.description ?? "";
+        seen.set(idKey, { id, path: full, desc, domains: classifyDomains(id, full, desc) });
+      }
+    };
+    walk(root);
+  }
+  return [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+const DOMAIN_WHEN: Record<string, string> = {
+  thinking: "reasoning / audit / structural analysis",
+  lifeos: "Algorithm, ISA, hooks, delegation",
+  knowledge: "codebase graph, context, patterns",
+  research: "web / scholarly investigation",
+  design: "UX/UI, motion, design-system work",
+  creative: "visual / media generation",
+  qa: "verification, tests, browser proof",
+  security: "threat model, hardening, scan",
+  git: "repo, PR, branch workflow",
+  agents: "orchestration, ECC, subagent dispatch",
+  mcp: "MCP integration patterns",
+  architecture: "system design, ADR, plans",
+  engineering: "implement, debug, TDD, ship",
+  productivity: "personal ops, docs, email",
+  mlops: "models, inference, eval infra",
+  "cursor-meta": "Cursor IDE / skill authoring",
+  general: "misc — pick only if task fits description",
+};
+
+type AgentSpec = { domains: string[]; extra?: SkillRef[]; mcp?: McpRef[]; avoid?: string[] };
+
+/**
+ * Curated spawn briefs — the ONLY surface injected at subagentStart.
+ * Domain pools (`route`) are discovery; spawn is attention budget (SystemsThinking:
+ * coverage dumps shift the burden onto the agent → skills ignored).
+ * tier: core = read when shape matches; if = conditional reach.
+ */
+const SPAWN_SKILLS: Record<string, SkillRef[]> = {
+  Algorithm: [
+    { id: "ISA", when: "every substantial run — ISC / claims", tier: "core" },
+    { id: "LifeOS", when: "phase gates, hooks, routing table", tier: "core" },
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/lifeos && grep -n "SKILL_ROOTS\|SKIP =" LIFEOS/TOOLS/AgentSkillRouter.ts | head; sed -n '1,40p' LIFEOS/TOOLS/AgentSkillRouter.ts
+18:const SKILL_ROOTS = [
+24:const SKIP = ["LifeOS/install/skills", "downloads/lifeos", "plugins/marketplaces", "/plugins/cache/"];
+92:  for (const root of SKILL_ROOTS) {
+#!/usr/bin/env bun
+/** Domain skill + MCP routing. Scans disk so no skill is forgotten. */
+
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export type SkillRef = { id: string; when: string; tier?: "core" | "if" };
+export type McpRef = { ns: string; when: string };
+export type AgentRoute = { skills: SkillRef[]; mcp: McpRef[]; avoid: string[] };
+
+/** Structural core for any agent whose domains include thinking (SystemsThinking Iceberg). */
+const THINKING_SPAWN: SkillRef[] = [
+  { id: "SystemsThinking", when: "recurring failure, feedback, leverage, unintended effects", tier: "core" },
+  { id: "premortem", when: "before irreversible build / ship / public release", tier: "if" },
+];
+
+const HOME = process.env.HOME ?? "";
+const SKILL_ROOTS = [
+  join(HOME, ".claude/skills"),
+  join(HOME, ".cursor/skills"),
+  join(HOME, ".cursor/skills-cursor"),
+  join(HOME, ".agents/skills"),
+];
+const SKIP = ["LifeOS/install/skills", "downloads/lifeos", "plugins/marketplaces", "/plugins/cache/"];
+
+export type ScannedSkill = { id: string; path: string; desc: string; domains: string[] };
+
+function parseFrontmatter(text: string): { name?: string; description?: string } {
+  const out: { name?: string; description?: string } = {};
+  let inFm = false;
+  for (const line of text.split("\n").slice(0, 40)) {
+    if (line.trim() === "---") { inFm = !inFm; continue; }
+    if (!inFm) continue;
+    if (line.startsWith("name:")) out.name = line.slice(5).trim().replace(/^["']|["']$/g, "");
+    if (line.startsWith("description:")) out.description = line.slice(12).trim().replace(/^["']|["']$/g, "");
+  }
+  return out;
+}
+
+/** Explicit primary owner when domain pools would miss or duplicate wrongly. */
+
