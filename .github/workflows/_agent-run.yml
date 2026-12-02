@@ -1579,38 +1579,82 @@ jobs:
               [ -n "$fslug" ] || fslug=all
               state_branch="verify/$slug/$fslug/$IN_AGENT"
               state_repo="$work/state"
-              git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
-              if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-                   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-                   GIT_CONFIG_COUNT=1 \
-                   GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-                   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-                   git -C "$state_repo" fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
-                gclean -C "$state_repo" checkout -q -B "$state_branch" FETCH_HEAD
-              else
-                gclean -C "$state_repo" checkout -q --orphan "$state_branch"
-              fi
-              gclean -C "$state_repo" rm -rf . >/dev/null 2>&1 || true
-              mkdir -p "$state_repo"
-              cp -a "$cache/." "$state_repo/"
-              gclean -C "$state_repo" add -A
-              if ! gclean -C "$state_repo" diff --cached --quiet; then
-                gclean -C "$state_repo" -c user.name="Papa Diop" \
-                  -c user.email="76528706+LordThiouk@users.noreply.github.com" \
-                  commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
-                env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-                  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-                  GIT_CONFIG_COUNT=2 \
-                  GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
-                  GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
-                  GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
-                  git -C "$state_repo" push --no-verify --porcelain \
-                  "https://github.com/LordThiouk/$TARGET_REPO.git" \
-                  "HEAD:refs/heads/$state_branch" >/dev/null
-                echo "Push état verify OK : $TARGET_REPO@$state_branch"
-              else
-                echo "État verify inchangé"
-              fi
+              state_remote="https://github.com/LordThiouk/$TARGET_REPO.git"
+              git init -q "$state_repo"
+              # Le contenu est un instantané complet (pas des commits incrémentaux de
+              # l'agent) : pas de rebase possible. On retente tout le cycle
+              # fetch -> checkout -> copie -> commit -> push une seconde fois si le
+              # push échoue (branche distante bougée entre le fetch et le push),
+              # en refetchant la branche distante à chaque tentative. Jamais de force.
+              #
+              # Le fetch cible le vrai remote GitHub ($state_remote), jamais le clone
+              # local "$GITHUB_WORKSPACE/target" : celui-ci n'a jamais les branches
+              # verify/* (seul GitHub les connaît), donc "fetch origin" y échouait
+              # toujours et retombait en --orphan, écrasant l'historique distant réel
+              # et provoquant le non-fast-forward au push (bug constaté, F0 forge-audit).
+              # On distingue : branche absente côté distant (ls-remote OK, vide → orphan
+              # légitime) d'une vraie erreur de fetch/ls-remote (réseau, auth → fail-closed,
+              # jamais un passage silencieux en orphan).
+              attempt=1
+              max_attempts=2
+              pushed=false
+              while [ "$attempt" -le "$max_attempts" ]; do
+                if ls_out=$(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                     GIT_CONFIG_COUNT=1 \
+                     GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+                     GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+                     git -C "$state_repo" ls-remote --heads "$state_remote" "$state_branch" 2>/dev/null); then
+                  ls_rc=0
+                else
+                  ls_rc=1
+                fi
+                if [ "$ls_rc" -ne 0 ]; then
+                  fail "$TARGET_REPO : ls-remote $state_branch impossible (réseau/auth), push annulé"
+                elif [ -z "$ls_out" ]; then
+                  gclean -C "$state_repo" checkout -q --orphan "$state_branch"
+                else
+                  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                     GIT_CONFIG_COUNT=1 \
+                     GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+                     GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+                     git -C "$state_repo" fetch --no-tags "$state_remote" "$state_branch" >/dev/null 2>&1 \
+                    || fail "$TARGET_REPO : fetch $state_branch impossible (branche distante existe mais fetch en erreur), push annulé"
+                  gclean -C "$state_repo" checkout -q -B "$state_branch" FETCH_HEAD
+                fi
+                gclean -C "$state_repo" rm -rf . >/dev/null 2>&1 || true
+                mkdir -p "$state_repo"
+                cp -a "$cache/." "$state_repo/"
+                gclean -C "$state_repo" add -A
+                if ! gclean -C "$state_repo" diff --cached --quiet; then
+                  gclean -C "$state_repo" -c user.name="Papa Diop" \
+                    -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                    commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+                  if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                       GIT_CONFIG_COUNT=2 \
+                       GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+                       GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
+                       GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+                       git -C "$state_repo" push --no-verify --porcelain \
+                       "https://github.com/LordThiouk/$TARGET_REPO.git" \
+                       "HEAD:refs/heads/$state_branch" >/dev/null 2>&1; then
+                    echo "Push état verify OK : $TARGET_REPO@$state_branch"
+                    pushed=true
+                    break
+                  else
+                    echo "Push état verify : échec tentative $attempt/$max_attempts (branche distante bougée), nouvelle tentative"
+                  fi
+                else
+                  echo "État verify inchangé"
+                  pushed=true
+                  break
+                fi
+                attempt=$((attempt + 1))
+              done
+              [ "$pushed" = true ] \
+                || fail "$TARGET_REPO : push $state_branch impossible après $max_attempts tentatives (non-fast-forward persistant), push annulé"
             fi
           fi
 
