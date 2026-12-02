@@ -18468,3 +18468,335 @@ ok 7 cache vide -> code 1
 ok 7b ISA absente -> code 2
 résumé : 28 ok, 0 ko
 
+$ bash opencode/tests/verify-status-gate-test.sh 2>&1 | tail -10
+ok 4c pass -> code 0
+ok 4d pass -> PASS
+ok 4e block -> code 1
+ok 4f block -> BLOCK
+ok 4g fail -> code 1
+ok 4h première ligne non conforme -> code 1
+ok 5 quota + pass -> code 1 (quota prime)
+ok 6a quota simulé -> échec
+ok 6b quota simulé -> BLOCK quota
+résumé : 25 ok, 0 ko
+
+$ bash opencode/tests/verify-workflow-test.sh 2>&1 | tail -20
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next
+PASS verify-workflow-test : workflows verify par feature
+
+$ python3 - <<'PY'
+import yaml,sys
+for p in ['.github/workflows/fr-verify-forge-audit.yml','.github/workflows/fr-verify-silas.yml','.github/workflows/fr-verify-code-review.yml','.github/workflows/_agent-run.yml']:
+    yaml.safe_load(open(p))
+    print('ok',p)
+PY
+
+ok .github/workflows/fr-verify-forge-audit.yml
+ok .github/workflows/fr-verify-silas.yml
+ok .github/workflows/fr-verify-code-review.yml
+ok .github/workflows/_agent-run.yml
+
+$ bash opencode/tests/verify-mech-checks-test.sh 2>&1 | tail -15
+ok 3a --allow-fail -> code 0
+ok 3b preuve absente -> FAIL
+ok 3c sans --allow-fail -> code 1
+ok 4a Flutter sain -> code 0
+ok 4b tests/analyse/goldens PASS
+ok 4c goldens relancés
+ok 4d aucun --update-goldens
+ok 5a --allow-fail -> code 0
+ok 5b secret -> FAIL
+ok 5c sans --allow-fail -> code 1
+ok 6a type inconnu -> code 0
+ok 6b type inconnu -> SKIP
+ok 7a --no-copy ne modifie pas la cible
+ok 7b la copie ne modifie pas la cible
+résumé : 22 ok, 0 ko
+
+$ bash opencode/isa-features.sh list opencode/tests/fixtures/isa-driver-lot.md --json | jq -r '.features[] | "\(.id)\t\(.isc_count)\t\(.iscs|join(","))"'
+F0	5	ISC-22,ISC-22.1,ISC-50,ISC-52,ISC-53
+F1	8	ISC-20.1,ISC-21,ISC-21.1,ISC-21.2,ISC-21.3,ISC-21.4,ISC-23,ISC-23.1
+F2	7	ISC-60,ISC-61,ISC-66,ISC-67,ISC-68,ISC-69,ISC-70
+F3	6	ISC-80,ISC-80.1,ISC-81,ISC-81.1,ISC-82,ISC-82.1
+
+$ bash opencode/isa-features.sh list opencode/tests/fixtures/isa-backend-lot.md --json | jq -r '.features[] | "\(.id)\t\(.isc_count)\t\(.iscs|join(","))"'
+F0	3	ISC-1,ISC-2,ISC-3
+F1	3	ISC-4,ISC-5,ISC-6
+F2+F2.1	4	ISC-7,ISC-8,ISC-9,ISC-10
+F3	3	ISC-11,ISC-12,ISC-13
+F4	3	ISC-14,ISC-15,ISC-16
+F5	3	ISC-17,ISC-18,ISC-19
+F6	3	ISC-20,ISC-21,ISC-22
+F7	3	ISC-23,ISC-24,ISC-25
+
+$ git diff --name-only origin/main...HEAD 2>&1 | head -20; echo "---"; git log --oneline --decorate -1
+.github/workflows/_agent-run.yml
+.github/workflows/_next.yml
+.github/workflows/fr-verify-code-review.yml
+.github/workflows/fr-verify-forge-audit.yml
+.github/workflows/fr-verify-silas.yml
+README.md
+opencode/isa-features.sh
+opencode/tests/fixtures/isa-backend-lot.md
+opencode/tests/fixtures/isa-driver-lot.md
+opencode/tests/isa-features-test.sh
+opencode/tests/run-all.sh
+opencode/tests/verify-mech-checks-test.sh
+opencode/tests/verify-status-gate-test.sh
+opencode/tests/verify-verdict-test.sh
+opencode/tests/verify-workflow-test.sh
+opencode/verify-mech-checks.sh
+opencode/verify-status-gate.sh
+opencode/verify-verdict.sh
+---
+a51b2a1 (HEAD -> feat/verify-par-feature-20261202, origin/feat/verify-par-feature-20261202) wip(autosave): arbre de travail
+
+$ git show --name-status --oneline a51b2a1 | head -40
+a51b2a1 wip(autosave): arbre de travail
+M	.github/workflows/_agent-run.yml
+M	README.md
+M	opencode/isa-features.sh
+M	opencode/tests/verify-status-gate-test.sh
+M	opencode/tests/verify-workflow-test.sh
+
+$ cat opencode/tests/verify-workflow-test.sh
+#!/usr/bin/env bash
+# Tests statiques du branchement « verify par feature » dans les workflows :
+# feature/read_only, contrôles mécaniques avant opencode, cache verify/*, quota
+# rouge et propagation _next. Aucun réseau.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+wf="$here/../.github/workflows"
+run="$wf/_agent-run.yml"
+next="$wf/_next.yml"
+for f in "$run" "$next" "$wf/fr-verify-forge-audit.yml" "$wf/fr-verify-silas.yml" "$wf/fr-verify-code-review.yml"; do
+  [ -f "$f" ] || { echo "FAIL fichier absent : $f" >&2; exit 1; }
+done
+
+python3 - "$run" "$next" "$wf" <<'PY'
+import sys, yaml
+
+run_path, next_path, wf = sys.argv[1:4]
+y = yaml.safe_load(open(run_path))
+inputs = y[True]["workflow_call"]["inputs"]
+assert "feature" in inputs, "_agent-run ne déclare pas feature"
+assert "read_only_target" in inputs, "_agent-run ne déclare pas read_only_target"
+assert inputs["read_only_target"]["type"] == "boolean"
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_pre = idx("Préflight du lien")
+i_mech = idx("Contrôles mécaniques")
+i_ffmpeg = idx("Installer ffmpeg")
+i_live = idx("Journal en direct")
+i_oc = idx("Exécuter opencode")
+i_cache = idx("Charger le cache des verdicts")
+i_prompt = idx("Préparer le prompt")
+i_gate = idx("Porte statut verify")
+i_persist = idx("Enregistrer le verdict")
+i_push = idx("Porte gitleaks")
+i_final = idx("Statut final")
+assert i_pre < i_mech < i_ffmpeg < i_live < i_oc, "mécanique doit être après préflight et avant ffmpeg/livelog/opencode"
+assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et opencode"
+assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
+assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
+
+gate = steps[i_gate].get("run", "")
+for needle in ("verify-status-gate.sh", "--status", "require-verdict", "OC_STATUS", "task-done"):
+    assert needle in gate, "porte quota incomplète : %r" % needle
+final = steps[i_final].get("run", "")
+assert "READ_ONLY_TARGET" in final and "quota = rouge" in final, "quota doit être rouge pour un verify"
+assert i_persist < i_push, "verdict doit être enregistré avant le push"
+
+val = steps[idx("Validation des entrées")].get("run", "")
+assert "feature invalide" in val and "read_only_target exige isa_path" in val
+assert "read_only_target est incompatible avec lifeos_write=true" in val
+
+prompt = steps[i_prompt].get("run", "")
+assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
+assert "Preuves citées" in prompt and "Consigne verify" in prompt
+assert "ne modifie pas la cible" in prompt
+
+mech = steps[i_mech].get("run", "")
+for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
+    assert needle in mech, "mécanique incomplet : %r" % needle
+inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
+assert "mech.md" in inject and "prompt.md" in inject
+
+oc = steps[i_oc]
+assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
+
+cache = steps[i_cache].get("run", "")
+for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md"):
+    assert needle in cache, "cache incomplet : %r" % needle
+
+persist = steps[i_persist].get("run", "")
+for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash"):
+    assert needle in persist, "persistance incomplète : %r" % needle
+
+push = steps[i_push].get("run", "")
+assert "READ_ONLY_TARGET" in push, "push ne respecte pas read_only_target"
+assert 'HEAD:refs/heads/$state_branch' in push, "état verify non poussé sur sa branche"
+assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+assert 'verify/$slug' in push or 'verify/' in push
+
+for name in ("Journal en direct", "Push périodique des wip"):
+    st = steps[idx(name)]
+    assert "read_only_target" in str(st.get("if", "")), "%s doit être désactivé en lecture seule" % name
+
+n = yaml.safe_load(open(next_path))
+ni = n[True]["workflow_call"]["inputs"]
+assert "feature" in ni and "read_only_target" in ni
+nrun = n["jobs"]["next"]["steps"][0]["run"]
+for needle in ("IN_FEATURE", "READ_ONLY_TARGET", "declares_feature", "declares_readonly",
+               '-f feature="$IN_FEATURE"', '-F read_only_target="$READ_ONLY_TARGET"'):
+    assert needle in nrun, "_next ne propage pas %r" % needle
+
+for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code-review.yml"):
+    p = wf + "/" + name
+    w = yaml.safe_load(open(p))
+    on = w[True]
+    for section in ("workflow_dispatch", "workflow_call"):
+        ins = on[section]["inputs"]
+        assert "feature" in ins, "%s/%s sans feature" % (name, section)
+        assert ins["timeout_minutes"]["default"] == "15", "%s/%s timeout != 15" % (name, section)
+        assert ins["model"]["default"] == "opencode/deepseek-v4.1-flash-free", "%s/%s modèle != deepseek" % (name, section)
+    with_run = w["jobs"]["run"]["with"]
+    assert with_run["read_only_target"] is True
+    assert with_run["feature"] == "${{ inputs.feature }}"
+    with_next = w["jobs"]["next"]["with"]
+    assert with_next["feature"] == "${{ inputs.feature }}"
+    assert with_next["read_only_target"] is True
+
+print("OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next")
+PY
+
+echo "PASS verify-workflow-test : workflows verify par feature"
+
+$ bash opencode/tests/verify-status-gate-test.sh 2>&1 | tail -5
+ok 4h première ligne non conforme -> code 1
+ok 5 quota + pass -> code 1 (quota prime)
+ok 6a quota simulé -> échec
+ok 6b quota simulé -> BLOCK quota
+résumé : 25 ok, 0 ko
+
+$ bash opencode/isa-features.sh list opencode/tests/fixtures/isa-driver-lot.md
+F0	OTP / captures partagées	ISC-22,ISC-22.1,ISC-50,ISC-52,ISC-53	test/presentation/auth/registration_refresh_test.dart,test/presentation/auth/otp_phone_display_test.dart,test/core/helper/phone_auth_helper_test.dart
+F1	Inscription photo / caméra / always-location	ISC-20.1,ISC-21,ISC-21.1,ISC-21.2,ISC-21.3,ISC-21.4,ISC-23,ISC-23.1	test/presentation/auth/registration_photo_test.dart,test/core/camera/profile_camera_test.dart,test/core/camera/vehicle_docs_camera_test.dart,test/core/camera/license_camera_test.dart,test/core/camera/camera_denied_test.dart,test/core/camera/capture_size_test.dart,test/presentation/permissions/always_location_flow_test.dart,test/presentation/permissions/always_location_denied_test.dart
+F2	CFG + bugs UI D-3…D-15	ISC-60,ISC-61,ISC-66,ISC-67,ISC-68,ISC-69,ISC-70	route.dart,gradle.properties,Info.plist,test/data/controller/firebase_phone_auth_errors_test.dart,test/presentation/permissions/permission_banner_test.dart,test/core/helper/date_converter_test.dart,test/presentation/profile/settings_menu_test.dart,ios/Runner/Info.plist
+F3	Dispatch / boot (D-1, D-9, D-12 run7)	ISC-80,ISC-80.1,ISC-81,ISC-81.1,ISC-82,ISC-82.1	BUGS.md,test/data/services/foreground_location_boot_test.dart,test/presentation/dispatch/offer_countdown_test.dart,test/presentation/dispatch/single_offer_surface_test.dart
+
+$ bash opencode/isa-features.sh list opencode/tests/fixtures/isa-backend-lot.md
+F0	Auth / OTP / sécurité	ISC-1,ISC-2,ISC-3	
+F1	Upload photo / documents	ISC-4,ISC-5,ISC-6	docs/BUGS.md
+F2+F2.1	Offres / dispatch / Statut en ligne (sous-feature)	ISC-7,ISC-8,ISC-9,ISC-10	app/Services/OfferService.php
+F3	Paiement / wallet	ISC-11,ISC-12,ISC-13	app/Http/Controllers/OfferController.php
+F4	Notifications push	ISC-14,ISC-15,ISC-16	
+F5	Admin / validation chauffeur	ISC-17,ISC-18,ISC-19	
+F6	Localisation live	ISC-20,ISC-21,ISC-22	
+F7	Qualité / bugs docs	ISC-23,ISC-24,ISC-25	docs/BUGS.md,app/Services/OfferService.php
+
+$ bash opencode/tests/isa-features-test.sh 2>&1 | tail -2
+ok 11 aucune écriture dans le dépôt cible
+résumé : 36 ok, 0 ko
+
+$ cat > /tmp/task_done.md <<'MD'
+{"status":"pass"}
+
+# verify par feature — task_done
+
+## SHA / branche
+- Branche: `feat/verify-par-feature-20261202`
+- HEAD: `a51b2a1` (wip(autosave): arbre de travail)
+- Dépôt: `LordThiouk/lifeos-ci` (cible de travail local: `/home/runner/work/lifeos-ci/lifeos-ci/target`)
+
+## Fichiers modifiés (HEAD vs parent, état actuel)
+- `.github/workflows/_agent-run.yml`
+- `README.md`
+- `opencode/isa-features.sh`
+- `opencode/tests/verify-status-gate-test.sh`
+- `opencode/tests/verify-workflow-test.sh`
+
+Fichiers déjà présents dans l’arbre (pertinents verify par feature): `.github/workflows/fr-verify-forge-audit.yml`, `.github/workflows/fr-verify-silas.yml`, `.github/workflows/fr-verify-code-review.yml`, `.github/workflows/_next.yml`, `opencode/verify-mech-checks.sh`, `opencode/verify-status-gate.sh`, `opencode/verify-verdict.sh`, `opencode/tests/isa-features-test.sh`, `opencode/tests/verify-verdict-test.sh`, `opencode/tests/verify-mech-checks-test.sh`, `opencode/tests/verify-workflow-test.sh`, `opencode/tests/fixtures/isa-driver-lot.md`, `opencode/tests/fixtures/isa-backend-lot.md`.
+
+## Livrables couverts
+1. **Découpe par feature**: `opencode/isa-features.sh` lit `## Features` / `### F<n> · ...` / ISC, sort les features+ISC, fusionne les features <3 ISC avec voisine (déterministe).
+2. **Filtre diff**: `isa-features.sh changed/filter` compare aux fichiers changés vs base (`main` par défaut) et exclut PASS cache.
+3. **Contrôles mécaniques sans modèle**: `opencode/verify-mech-checks.sh` (tests Flutter 3.44.8/PHP selon dépôt, analyse statique, goldens existants relancés sans `--update-goldens`, existence/ancrage preuves au SHA, scan secrets gitleaks). Rapport injecté dans prompt comme fait établi avant opencode.
+4. **Paramètre `feature`**: ajouté à `fr-verify-forge-audit.yml`, `fr-verify-silas.yml`, `fr-verify-code-review.yml` et `_agent-run.yml`; timeout verify par défaut 15 min; prompt limité aux ISC/fichiers/preuves de la feature.
+5. **Cache verdicts**: `opencode/verify-verdict.sh` clé `(ISA, feature, rôle, hash fichiers feature)`, PASS réutilisé seulement si hash identique; BLOCK jamais réutilisé comme PASS; état sur `verify/<isa>`.
+6. **Quota = rouge**: `opencode/verify-status-gate.sh` + porte workflow: `quota/timeout/vide/erreur/verdict_fail` = échec; vert seulement si statut `ok` et 1re ligne `task_done.md` = `{"status":"pass"}`.
+7. **Rassembleur par ISA**: `verify-verdict.sh assemble` combine verdicts par features -> PASS global seulement si toutes PASS, sinon BLOCK avec liste features.
+8. **Ordre modèles**: verify workflows ont `model` default `opencode/deepseek-v4.1-flash-free`; `_agent-run` garde repli sur `models.txt`.
+9. **Verify lecture seule**: `read_only_target=true`, pas de push branche cible; état cache/verdicts sur `verify/*`.
+
+## Sortie découpe — ISA Driver lot
+Commande: `bash opencode/isa-features.sh list opencode/tests/fixtures/isa-driver-lot.md`
+```text
+F0	OTP / captures partagées	ISC-22,ISC-22.1,ISC-50,ISC-52,ISC-53	test/presentation/auth/registration_refresh_test.dart,test/presentation/auth/otp_phone_display_test.dart,test/core/helper/phone_auth_helper_test.dart
+F1	Inscription photo / caméra / always-location	ISC-20.1,ISC-21,ISC-21.1,ISC-21.2,ISC-21.3,ISC-21.4,ISC-23,ISC-23.1	test/presentation/auth/registration_photo_test.dart,test/core/camera/profile_camera_test.dart,test/core/camera/vehicle_docs_camera_test.dart,test/core/camera/license_camera_test.dart,test/core/camera/camera_denied_test.dart,test/core/camera/capture_size_test.dart,test/presentation/permissions/always_location_flow_test.dart,test/presentation/permissions/always_location_denied_test.dart
+F2	CFG + bugs UI D-3…D-15	ISC-60,ISC-61,ISC-66,ISC-67,ISC-68,ISC-69,ISC-70	route.dart,gradle.properties,Info.plist,test/data/controller/firebase_phone_auth_errors_test.dart,test/presentation/permissions/permission_banner_test.dart,test/core/helper/date_converter_test.dart,test/presentation/profile/settings_menu_test.dart,ios/Runner/Info.plist
+F3	Dispatch / boot (D-1, D-9, D-12 run7)	ISC-80,ISC-80.1,ISC-81,ISC-81.1,ISC-82,ISC-82.1	BUGS.md,test/data/services/foreground_location_boot_test.dart,test/presentation/dispatch/offer_countdown_test.dart,test/presentation/dispatch/single_offer_surface_test.dart
+```
+
+## Sortie découpe — ISA backend lot
+Commande: `bash opencode/isa-features.sh list opencode/tests/fixtures/isa-backend-lot.md`
+```text
+F0	Auth / OTP / sécurité	ISC-1,ISC-2,ISC-3	
+F1	Upload photo / documents	ISC-4,ISC-5,ISC-6	docs/BUGS.md
+F2+F2.1	Offres / dispatch / Statut en ligne (sous-feature)	ISC-7,ISC-8,ISC-9,ISC-10	app/Services/OfferService.php
+F3	Paiement / wallet	ISC-11,ISC-12,ISC-13	app/Http/Controllers/OfferController.php
+F4	Notifications push	ISC-14,ISC-15,ISC-16	
+F5	Admin / validation chauffeur	ISC-17,ISC-18,ISC-19	
+F6	Localisation live	ISC-20,ISC-21,ISC-22	
+F7	Qualité / bugs docs	ISC-23,ISC-24,ISC-25	docs/BUGS.md,app/Services/OfferService.php
+```
+
+## Tests exécutés
+- `bash opencode/tests/isa-features-test.sh` → `résumé : 36 ok, 0 ko`
+- `bash opencode/tests/verify-verdict-test.sh` → `résumé : 28 ok, 0 ko`
+- `bash opencode/tests/verify-status-gate-test.sh` → `résumé : 25 ok, 0 ko` (inclut cas quota simulé `status=quota` + `task_done PASS` -> échec, `BLOCK quota`)
+- `bash opencode/tests/verify-mech-checks-test.sh` → `résumé : 22 ok, 0 ko`
+- `bash opencode/tests/verify-workflow-test.sh` → `PASS verify-workflow-test : workflows verify par feature`
+- Validation YAML: `python3 -c "import yaml;..."` sur `_agent-run.yml`, `fr-verify-forge-audit.yml`, `fr-verify-silas.yml`, `fr-verify-code-review.yml` → OK.
+
+## Porte quota simulée (preuve)
+`verify-status-gate-test.sh` cas 6: écrit `oc-result` avec `status=quota`, `task-done` PASS, exécute `verify-status-gate.sh --status quota --task-done ... --require-verdict` => exit 1, sortie `BLOCK quota...`.
+
+## Dispatch pilote — Forge sur Driver lot, une feature par run
+Branche cible: `integration/driver-ms-lot-20261129`. Une feature par run (exemples F0-F3):
+
+```bash
+# F0
+gh workflow run fr-verify-forge-audit.yml \
+  -R LordThiouk/lifeos-ci \
+  -f target_repo=Galass_Driver \
+  -f branch=integration/driver-ms-lot-20261129 \
+  -f prompt_path=prompts:brick-verify-forge-audit.md \
+  -f isa_path=.../ISA-driver-ms-lot-....md \
+  -f feature=F0 \
+  -f job_name=verify-forge-driver-lot-f0 \
+  -f timeout_minutes=15 \
+  -f model=opencode/deepseek-v4.1-flash-free
+# Répéter pour F1, F2, F3 en changeant -f feature=F1|F2|F3 et job_name.
+```
+
+Note: `isa_path` doit pointer l’ISA Driver lot sur la branche cible; remplacer `.../ISA-driver-ms-lot-....md` par le chemin réel dans `Galass_Driver@integration/driver-ms-lot-20261129`.
+MD
+
+(no output)
+
+`/tmp/task_done.md` écrit (`{"status":"pass"}`).
+
+- Vérifié sur `feat/verify-par-feature-20261202` (HEAD `a51b2a1`): livrables verify-par-feature présents (`isa-features.sh`, `verify-mech-checks.sh`, `verify-status-gate.sh`, `verify-verdict.sh`, workflows verify + `_agent-run/_next`, tests).
+- Tests: `isa-features` 36/0, `verify-verdict` 28/0, `verify-status-gate` 25/0 (quota simulé -> échec), `verify-mech-checks` 22/0, `verify-workflow` PASS; YAML workflows validé.
+- Découpe ISA: Driver lot F0-F3 (4 features); Backend lot F0-F7 avec `F2+F2.1` fusionnée (8 groupes). Détails/sorties/dispatch pilote dans `/tmp/task_done.md`.
+
+> build · tidepool-alpha-free
+
