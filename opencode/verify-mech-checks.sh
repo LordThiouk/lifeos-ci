@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# Contrôles mécaniques d'une feature, sans modèle, avant opencode.
+#
+#   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
+#       [--base main] --out <rapport.md> [--json <rapport.json>]
+#       [--work-dir <dir>] [--allow-fail] [--no-copy]
+#
+# Lance, sur une copie du dépôt (jamais dans la cible) :
+#   - les tests (Flutter 3.44.8 ou PHPUnit/php -l selon le dépôt) ;
+#   - l'analyse statique ;
+#   - les goldens existants (relancés, jamais régénérés) ;
+#   - l'existence et l'ancrage des preuves au SHA ;
+#   - le scan de secrets (gitleaks).
+# Le rapport est injecté dans le prompt comme fait établi. Code 1 si un
+# contrôle critique échoue (sauf --allow-fail), pour ne pas dépenser de quota.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo) repo=${2-}; shift 2 ;;
+    --isa) isa=${2-}; shift 2 ;;
+    --feature) feature=${2-}; shift 2 ;;
+    --base) base=${2-}; shift 2 ;;
+    --out) out=${2-}; shift 2 ;;
+    --json) json_out=${2-}; shift 2 ;;
+    --work-dir) work=${2-}; shift 2 ;;
+    --allow-fail) allow_fail=1; shift ;;
+    --no-copy) copy=0; shift ;;
+    -h|--help) usage ;;
+    *) die "option inconnue : $1" ;;
+  esac
+done
+[ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+[ -n "$isa" ] && [ -f "$isa" ] || die "--isa requis"
+[ -n "$out" ] || die "--out requis"
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+cleanup() {
+  rm -rf "$tmp"
+  if [ -n "${owned_work:-}" ] && [ -d "${owned_work:-}" ]; then rm -rf "$owned_work"; fi
+}
+trap cleanup EXIT
+
+critical=0
+declare -a lines=()
+add() { lines+=("$1"); }
+
+# ── Copie de travail (lecture seule sur la cible) ────────────────────────────
+if [ "$copy" -eq 1 ]; then
+  if [ -z "$work" ]; then
+    work=$(mktemp -d "$tmp/work.XXXXXX")
+    owned_work=$work
+  fi
+  cp -a "$repo/." "$work/" 2>/dev/null || true
+  rm -rf "$work/.git"
+else
+  work=$repo
+fi
+
+kind=unknown
+if [ -f "$work/pubspec.yaml" ]; then
+  kind=flutter
+elif [ -f "$work/composer.json" ] || [ -f "$work/artisan" ]; then
+  kind=php
+fi
+
+run_check() {
+  # run_check <nom> <répertoire> <commande...> : exécute, écrit la sortie, retourne le code.
+  local name=$1 dir=$2
+  shift 2
+  local log="$tmp/${name}.log" start end rc=0
+  start=$(date +%s)
+  ( cd "$dir" && timeout 900 "$@" ) >"$log" 2>&1 || rc=$?
+  end=$(date +%s)
+  printf '%s|%s|%s|%s\n' "$name" "$rc" "$((end - start))" "$log"
+  return 0
+}
+
+# ── Fichiers de la feature (ou du diff) ──────────────────────────────────────
+files=""
+if [ -n "$feature" ]; then
+  files=$("$script_dir/isa-features.sh" files "$isa" --feature "$feature" 2>/dev/null || true)
+else
+  files=$(git -C "$repo" diff --name-only "$base...HEAD" 2>/dev/null || true)
+fi
+
+# ── Tests ────────────────────────────────────────────────────────────────────
+tests_status=SKIP tests_detail=""
+case "$kind" in
+  flutter)
+    flutter_bin=${FLUTTER_BIN:-flutter}
+    if ! command -v "$flutter_bin" >/dev/null 2>&1; then
+      tests_status=FAIL
+      tests_detail="flutter introuvable (3.44.8 attendu)"
+      critical=1
+    else
+      pub=$(run_check flutter-pub "$work" "$flutter_bin" pub get)
+      IFS='|' read -r _ prc _ plog <<< "$pub"
+      if [ "$prc" -ne 0 ]; then
+        tests_status=FAIL
+        tests_detail="flutter pub get a échoué (voir journal)"
+        critical=1
+      else
+        res=$(run_check flutter-test "$work" "$flutter_bin" test)
+        IFS='|' read -r _ trc tsec tlog <<< "$res"
+        if [ "$trc" -eq 0 ]; then
+          tests_status=PASS
+          tests_detail="flutter test (${tsec}s)"
+        else
+          tests_status=FAIL
+          tests_detail="flutter test code $trc (${tsec}s)"
+          critical=1
+        fi
+      fi
+    fi
+    ;;
+  php)
+    if [ -f "$work/artisan" ] && [ -f "$work/vendor/autoload.php" ]; then
+      res=$(run_check phpunit "$work" php artisan test)
+    elif [ -f "$work/vendor/bin/phpunit" ]; then
+      res=$(run_check phpunit "$work" php vendor/bin/phpunit)
+    else
+      # Pas de dépendances installées : au minimum la syntaxe des fichiers PHP.
+      : > "$tmp/php-lint.log"
+      lrc=0
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        case "$f" in *.php) ;; *) continue ;; esac
+        [ -f "$work/$f" ] || continue
+        ( cd "$work" && php -l "$f" ) >> "$tmp/php-lint.log" 2>&1 || lrc=$?
+      done <<< "$files"
+      res="php-lint|$lrc|0|$tmp/php-lint.log"
+    fi
+    IFS='|' read -r _ trc tsec tlog <<< "$res"
+    if [ "$trc" -eq 0 ]; then
+      tests_status=PASS
+      tests_detail="tests PHP (${tsec}s)"
+    else
+      tests_status=FAIL
+      tests_detail="tests PHP code $trc (${tsec}s)"
+      critical=1
+    fi
+    ;;
+  *)
+    tests_status=SKIP
+    tests_detail="type de dépôt non reconnu (ni pubspec.yaml ni composer.json)"
+    ;;
+esac
+add "- Tests : **$tests_status**${tests_detail:+ — $tests_detail}"
+
+# ── Analyse statique ─────────────────────────────────────────────────────────
+static_status=SKIP static_detail=""
+case "$kind" in
+  flutter)
+    if command -v "${FLUTTER_BIN:-flutter}" >/dev/null 2>&1; then
+      res=$(run_check flutter-analyze "$work" "${FLUTTER_BIN:-flutter}" analyze --no-pub)
+      IFS='|' read -r _ arc asec alog <<< "$res"
+      if [ "$arc" -eq 0 ]; then
+        static_status=PASS; static_detail="flutter analyze --no-pub (${asec}s)"
+      else
+        static_status=FAIL; static_detail="flutter analyze code $arc (${asec}s)"; critical=1
+      fi
+    else
+      static_status=FAIL; static_detail="flutter introuvable"; critical=1
+    fi
+    ;;
+  php)
+    : > "$tmp/php-analyze.log"
+    arc=0
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      case "$f" in *.php) ;; *) continue ;; esac
+      [ -f "$work/$f" ] || continue
+      ( cd "$work" && php -l "$f" ) >> "$tmp/php-analyze.log" 2>&1 || arc=$?
+    done <<< "$files"
+    if [ "$arc" -eq 0 ]; then
+      static_status=PASS; static_detail="php -l sur les fichiers de la feature"
+    else
+      static_status=FAIL; static_detail="php -l code $arc"; critical=1
+    fi
+    ;;
+  *) static_status=SKIP; static_detail="non applicable" ;;
+esac
+add "- Analyse statique : **$static_status**${static_detail:+ — $static_detail}"
+
+# ── Goldens existants (jamais régénérés) ─────────────────────────────────────
+goldens_status=SKIP goldens_detail=""
+if [ "$kind" = flutter ]; then
+  if [ -d "$work/test/goldens" ]; then
+    res=$(run_check flutter-goldens "$work" "${FLUTTER_BIN:-flutter}" test test/goldens)
+    IFS='|' read -r _ grc gsec glog <<< "$res"
+    if [ "$grc" -eq 0 ]; then
+      goldens_status=PASS; goldens_detail="goldens relancés sans --update-goldens (${gsec}s)"
+    else
+      goldens_status=FAIL; goldens_detail="goldens code $grc (${gsec}s)"; critical=1
+    fi
+  else
+    goldens_status=SKIP; goldens_detail="aucun dossier test/goldens"
+  fi
+else
+  goldens_status=SKIP; goldens_detail="non applicable"
+fi
+add "- Goldens : **$goldens_status**${goldens_detail:+ — $goldens_detail}"
+
+# ── Preuves : existence + ancrage au SHA ─────────────────────────────────────
+ev_status=PASS ev_missing=0 ev_unanchored=0 ev_total=0
+if [ -n "$feature" ]; then
+  ev_paths=$("$script_dir/isa-features.sh" evidence "$isa" --feature "$feature" 2>/dev/null || true)
+  ev_text=$("$script_dir/isa-features.sh" extract "$isa" --feature "$feature" 2>/dev/null || true)
+else
+  ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '`[^`]+`|[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|js|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null | tr -d '`' | sort -u || true)
+  ev_text=$(cat "$isa")
+fi
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  ev_total=$((ev_total + 1))
+  if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
+    ev_missing=$((ev_missing + 1))
+    critical=1
+  fi
+done <<< "$ev_paths"
+
+# SHA cités : backtickés (7–40 hex) ou précédés de SHA/commit.
+while IFS= read -r sha; do
+  [ -n "$sha" ] || continue
+  sha=${sha//\`/}
+  sha=${sha#SHA}; sha=${sha#sha}; sha=${sha#commit}; sha=${sha#Commit}
+  sha=${sha#:}; sha=${sha# }
+  [ -n "$sha" ] || continue
+  if ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    ev_unanchored=$((ev_unanchored + 1))
+    critical=1
+  elif ! git -C "$repo" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+    ev_unanchored=$((ev_unanchored + 1))
+    critical=1
+  fi
+done < <(printf '%s\n' "$ev_text" | grep -oE '`[0-9a-f]{7,40}`|(SHA|sha|commit|Commit)[ :]+[0-9a-f]{7,40}' 2>/dev/null || true)
+
+if [ "$ev_missing" -gt 0 ] || [ "$ev_unanchored" -gt 0 ]; then
+  ev_status=FAIL
+  critical=1
+fi
+add "- Preuves : **$ev_status** — $ev_total fichier(s), $ev_missing absent(s), $ev_unanchored SHA non ancré(s)"
+
+# ── Secrets ──────────────────────────────────────────────────────────────────
+secrets_status=SKIP secrets_detail=""
+gitleaks_bin=${GITLEAKS_BIN:-}
+if [ -z "$gitleaks_bin" ]; then
+  gitleaks_bin=$(command -v gitleaks 2>/dev/null || true)
+fi
+if [ -n "$gitleaks_bin" ]; then
+  if git -C "$repo" rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 \
+     && [ "$(git -C "$repo" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)" -gt 0 ]; then
+    if "$gitleaks_bin" detect --source "$repo" --log-opts="$base..HEAD" --no-banner --redact >"$tmp/gitleaks.log" 2>&1; then
+      secrets_status=PASS; secrets_detail="gitleaks sur $base..HEAD"
+    else
+      secrets_status=FAIL; secrets_detail="gitleaks a détecté un secret"; critical=1
+    fi
+  else
+    if "$gitleaks_bin" detect --source "$repo" --no-git --no-banner --redact >"$tmp/gitleaks.log" 2>&1; then
+      secrets_status=PASS; secrets_detail="gitleaks sans historique"
+    else
+      secrets_status=FAIL; secrets_detail="gitleaks a détecté un secret"; critical=1
+    fi
+  fi
+else
+  secrets_status=SKIP; secrets_detail="gitleaks absent"
+fi
+add "- Secrets : **$secrets_status**${secrets_detail:+ — $secrets_detail}"
+
+# ── Rapport ──────────────────────────────────────────────────────────────────
+mkdir -p "$(dirname "$out")"
+{
+  printf '# Contrôles mécaniques — %s\n\n' "${feature:-ISA entière}"
+  printf 'Dépôt : %s\n\n' "$kind"
+  for l in "${lines[@]}"; do printf '%s\n' "$l"; done
+  printf '\nAucun golden n'\''a été régénéré (`--update-goldens` interdit).\n'
+} > "$out"
+
+if [ -n "$json_out" ]; then
+  mkdir -p "$(dirname "$json_out")"
+  jq -n \
+    --arg repo "$kind" --arg feature "$feature" \
+    --arg tests "$tests_status" --arg tests_detail "$tests_detail" \
+    --arg static "$static_status" --arg static_detail "$static_detail" \
+    --arg goldens "$goldens_status" --arg goldens_detail "$goldens_detail" \
+    --arg evidence "$ev_status" --argjson evidence_total "$ev_total" \
+    --argjson evidence_missing "$ev_missing" --argjson evidence_unanchored "$ev_unanchored" \
+    --arg secrets "$secrets_status" --arg secrets_detail "$secrets_detail" \
+    '{project:$repo,feature:$feature,
+      tests:{status:$tests,detail:$tests_detail},
+      static:{status:$static,detail:$static_detail},
+      goldens:{status:$goldens,detail:$goldens_detail},
+      evidence:{status:$evidence,total:$evidence_total,missing:$evidence_missing,unanchored:$evidence_unanchored},
+      secrets:{status:$secrets,detail:$secrets_detail}}' > "$json_out"
+fi
+
+cat "$out"
+if [ "$critical" -ne 0 ] && [ "$allow_fail" -eq 0 ]; then
+  exit 1
+fi
+exit 0
