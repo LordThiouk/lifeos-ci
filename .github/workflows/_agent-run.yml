@@ -177,6 +177,7 @@ jobs:
             ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
             ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
             ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
             ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
             ci/opencode/bench-capped \
             ci/targets/allowed-repos.sh "$FT/"
@@ -460,6 +461,16 @@ jobs:
                 printf -- '- LordThiouk/%s : extra/%s\n' "$e" "$e"
               done
             fi
+            # Duplication volontaire de la consigne « Exécution directe » de
+            # opencode/ci-preamble.md (lu tel quel par opencode-fullrun.yml/antenly,
+            # pas ici : ses variables $OC_REPORT/$OC_MODEL_MAX/... ne correspondent
+            # pas au contrat de ce workflow). Toute modification de cette consigne
+            # doit être répercutée dans les deux fichiers.
+            printf '\n## Exécution directe (obligatoire)\n\n'
+            printf -- '- Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.\n'
+            printf -- '- Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.\n'
+            printf -- '- Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.\n'
+            printf -- '- Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.\n'
             printf '\n## Prompt\n\n'
           } > "$pfile"
           scheme="${IN_PROMPT%%:*}"
@@ -1008,6 +1019,11 @@ jobs:
           SILENCE_SEC="${OC_SILENCE_SEC:-180}"
           SILENCE_POLL="${OC_SILENCE_POLL:-15}"
           SILENCE_GRACE="${OC_SILENCE_GRACE:-30}"
+          # Arrêt automatique : task_done.md valide puis courte grâce (30-60 s) pour
+          # finir l'écriture et le commit, ou inactivité après ce signal.
+          AUTOSTOP_GRACE="${OC_AUTOSTOP_GRACE:-45}"
+          AUTOSTOP_IDLE="${OC_AUTOSTOP_IDLE:-45}"
+          AUTOSTOP_POLL="${OC_AUTOSTOP_POLL:-5}"
           rc=""
           for m in "${models[@]}"; do
             used="$m"
@@ -1022,9 +1038,10 @@ jobs:
             marker="$agent_tmp/attempt.start"
             pid_file="$agent_tmp/oc.pid"
             silence_flag="$agent_tmp/silence.flag"
+            autostop_flag="$agent_tmp/autostop.flag"
             : > "$agent_tmp/oc-tail"
             : > "$log"
-            rm -f "$pid_file" "$silence_flag"
+            rm -f "$pid_file" "$silence_flag" "$autostop_flag"
             touch "$marker"
             set +e
             # Watchdog silence en parallèle : kill + flag si le journal stagne.
@@ -1037,6 +1054,18 @@ jobs:
               --poll "$SILENCE_POLL" \
               --grace "$SILENCE_GRACE" &
             watch_pid=$!
+            # Arrêt automatique : coupe opencode dès que task_done.md est valide
+            # (+ courte grâce), au lieu d'attendre le plafond.
+            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+              --task-done /tmp/task_done.md \
+              --pid-file "$pid_file" \
+              --flag "$autostop_flag" \
+              --log "$log" \
+              --live-log "$live_log" \
+              --grace "$AUTOSTOP_GRACE" \
+              --idle "$AUTOSTOP_IDLE" \
+              --poll "$AUTOSTOP_POLL" &
+            autostop_pid=$!
             # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
             # évite bash -c '…$1…' (SC2016 actionlint).
             (cd target && env -i \
@@ -1055,9 +1084,19 @@ jobs:
             rc=${PIPESTATUS[0]}
             kill "$watch_pid" 2>/dev/null || true
             wait "$watch_pid" 2>/dev/null || true
+            kill "$autostop_pid" 2>/dev/null || true
+            wait "$autostop_pid" 2>/dev/null || true
             set -e
+            # Fin de l'agent : opencode a été coupé après un task_done.md valide.
+            # Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
+            autostop_hit=0
+            if [ -f "$autostop_flag" ]; then
+              autostop_hit=1
+              status="ok"
+              echo "Fin de l'agent (task_done.md valide) : opencode arrêté proprement sur $m"
+            fi
             # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
-            if [ -f "$silence_flag" ]; then
+            if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
               status="timeout"
               echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
               continue
@@ -1072,6 +1111,9 @@ jobs:
                 echo "::warning::redaction du journal opencode impossible"
               fi
             fi
+            # Arrêt automatique : pas de lecture quota/rc sur un process coupé par
+            # le signal de fin ; on garde status=ok et on va au commit/push.
+            if [ "$autostop_hit" -eq 0 ]; then
             qrc=0
             bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
               --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
@@ -1099,6 +1141,7 @@ jobs:
               status="erreur"
               echo "opencode a échoué sur $m (rc=$rc) : bascule vers le modèle suivant"
               continue
+            fi
             fi
             new_commits=0
             while IFS=$'\t' read -r r dir base; do
