@@ -196,6 +196,53 @@ feature_files() {
   rm -f "$raw"
 }
 
+# Empreinte de l'état coché/décoché des ISC de la feature (indépendante des
+# chemins de code). Sort des lignes "<ISC-id><TAB><x| >" : utilisée par
+# cmd_hash pour qu'un PASS en cache ne soit jamais réutilisé si une case de
+# la feature a changé, même quand aucun fichier de code n'a bougé.
+feature_isc_states() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local id name body
+  local -a ids=() names=()
+  while IFS=$'\t' read -r id name; do
+    ids+=("$id"); names+=("$name")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      awk '
+        {
+          line = $0
+          if (line !~ /^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*(ISC|Bridge)-/) next
+          state = (line ~ /^[[:space:]]*-[[:space:]]*\[[xX]\]/) ? "x" : " "
+          sub(/^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*/, "", line)
+          gsub(/\*\*/, "", line)
+          if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+            printf "%s\t%s\n", substr(line, RSTART, RLENGTH), state
+          }
+        }
+      ' "$body"
+    done
+  done
+  [ "$found" -eq 1 ] || return 1
+}
+
 feature_evidence() {
   local isa=$1 wanted=$2
   local tmp
@@ -464,6 +511,14 @@ cmd_hash() {
       printf '%s\t%s\n' "$p" "$blob" >> "$out"
     fi
   done < <(feature_files "$isa" "$feature")
+
+  # Empreinte des cases ISC de la feature : jamais de PASS en cache réutilisé
+  # si une case a bougé, même sans changement de fichier de code.
+  local isc state
+  while IFS=$'\t' read -r isc state; do
+    [ -n "$isc" ] || continue
+    printf 'progress:%s\t%s\n' "$isc" "$state" >> "$out"
+  done < <(feature_isc_states "$isa" "$feature" 2>/dev/null || true)
 
   if [ -s "$out" ]; then
     sort -u "$out" | sha256sum | awk '{print $1}'
