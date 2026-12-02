@@ -2101,3 +2101,155 @@ jobs:
 
 → Read opencode/tests/agent-run-concurrency-test.sh
 → Read opencode/tests/run-all.sh
+
+$ git diff origin/main...HEAD -- .github/workflows/_agent-run.yml opencode/tests/run-all.sh
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index cf47d5d..7365a84 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -116,7 +116,7 @@ jobs:
+     permissions:
+       contents: read
+     concurrency:
+-      group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
++      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+       cancel-in-progress: false
+     outputs:
+       status: ${{ steps.oc.outputs.status }}
+@@ -376,7 +376,7 @@ jobs:
+           sudo chmod 0644 "$STATE_DIR/bases"
+           echo "État de départ figé (root) dans $STATE_DIR"
+ 
+-      # Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
++      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+       - name: Charger le cache des verdicts (verify)
+         id: verdictcache
+         if: inputs.read_only_target && inputs.isa_path != ''
+@@ -388,7 +388,9 @@ jobs:
+           rm -rf "$cache"; mkdir -p "$cache"
+           slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+           [ -n "$slug" ] || slug=isa
+-          state_branch="verify/$slug"
++          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++          [ -n "$fslug" ] || fslug=all
++          state_branch="verify/$slug/$fslug/$IN_AGENT"
+           auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+           echo "::add-mask::$auth"
+           if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+@@ -1432,14 +1434,16 @@ jobs:
+             pr_for "$r" "$IN_BRANCH"
+           done < "$STATE_DIR/bases"
+ 
+-          # Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
++          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+           # la branche de fonctionnalité de la cible.
+           if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+             cache="$RUNNER_TEMP/oc/verdict-cache"
+             if [ -d "$cache/verdicts" ]; then
+               slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+               [ -n "$slug" ] || slug=isa
+-              state_branch="verify/$slug"
++              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++              [ -n "$fslug" ] || fslug=all
++              state_branch="verify/$slug/$fslug/$IN_AGENT"
+               state_repo="$work/state"
+               git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
+               if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index deda1df..b2ee9bf 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -7,6 +7,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ # Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+ TESTS=(
++  agent-run-concurrency-test.sh
+   agent-run-livelog-test.sh
+   agent-run-preflight-test.sh
+   agent-run-wippush-test.sh
+
+✱ Grep "state_branch=|Porte gitleaks|verify/\$slug" in .github/workflows/_agent-run.yml · 4 matches
+
+$ grep -n "job_name\|agent:\|read_only_target\|feature:\|isa_path" .github/workflows/fr-verify-*.yml .github/workflows/task.yml .github/workflows/pipeline.yml | head -80
+.github/workflows/fr-verify-code-review.yml:2:run-name: FullRun verify-code-review ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+.github/workflows/fr-verify-code-review.yml:41:      isa_path:
+.github/workflows/fr-verify-code-review.yml:46:      feature:
+.github/workflows/fr-verify-code-review.yml:51:      job_name:
+.github/workflows/fr-verify-code-review.yml:99:      isa_path:
+.github/workflows/fr-verify-code-review.yml:104:      feature:
+.github/workflows/fr-verify-code-review.yml:109:      job_name:
+.github/workflows/fr-verify-code-review.yml:152:      agent: code-review
+.github/workflows/fr-verify-code-review.yml:153:      target_agent: code-reviewer
+.github/workflows/fr-verify-code-review.yml:161:      isa_path: ${{ inputs.isa_path }}
+.github/workflows/fr-verify-code-review.yml:162:      feature: ${{ inputs.feature }}
+.github/workflows/fr-verify-code-review.yml:163:      read_only_target: true
+.github/workflows/fr-verify-code-review.yml:164:      job_name: ${{ inputs.job_name }}
+.github/workflows/fr-verify-code-review.yml:175:      agent: code-review
+.github/workflows/fr-verify-code-review.yml:184:      isa_path: ${{ inputs.isa_path }}
+.github/workflows/fr-verify-code-review.yml:185:      feature: ${{ inputs.feature }}
+.github/workflows/fr-verify-code-review.yml:186:      read_only_target: true
+.github/workflows/fr-verify-code-review.yml:187:      job_name: ${{ inputs.job_name }}
+.github/workflows/fr-verify-forge-audit.yml:2:run-name: FullRun verify-forge-audit ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+.github/workflows/fr-verify-forge-audit.yml:41:      isa_path:
+.github/workflows/fr-verify-forge-audit.yml:46:      feature:
+.github/workflows/fr-verify-forge-audit.yml:51:      job_name:
+.github/workflows/fr-verify-forge-audit.yml:99:      isa_path:
+.github/workflows/fr-verify-forge-audit.yml:104:      feature:
+.github/workflows/fr-verify-forge-audit.yml:109:      job_name:
+.github/workflows/fr-verify-forge-audit.yml:152:      agent: forge-audit
+.github/workflows/fr-verify-forge-audit.yml:153:      target_agent: Forge
+.github/workflows/fr-verify-forge-audit.yml:161:      isa_path: ${{ inputs.isa_path }}
+.github/workflows/fr-verify-forge-audit.yml:162:      feature: ${{ inputs.feature }}
+.github/workflows/fr-verify-forge-audit.yml:163:      read_only_target: true
+.github/workflows/fr-verify-forge-audit.yml:164:      job_name: ${{ inputs.job_name }}
+.github/workflows/fr-verify-forge-audit.yml:175:      agent: forge-audit
+.github/workflows/fr-verify-forge-audit.yml:184:      isa_path: ${{ inputs.isa_path }}
+.github/workflows/fr-verify-forge-audit.yml:185:      feature: ${{ inputs.feature }}
+.github/workflows/fr-verify-forge-audit.yml:186:      read_only_target: true
+.github/workflows/fr-verify-forge-audit.yml:187:      job_name: ${{ inputs.job_name }}
+.github/workflows/fr-verify-silas.yml:2:run-name: FullRun verify-silas ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+.github/workflows/fr-verify-silas.yml:41:      isa_path:
+.github/workflows/fr-verify-silas.yml:46:      feature:
+.github/workflows/fr-verify-silas.yml:51:      job_name:
+.github/workflows/fr-verify-silas.yml:99:      isa_path:
+.github/workflows/fr-verify-silas.yml:104:      feature:
+.github/workflows/fr-verify-silas.yml:109:      job_name:
+.github/workflows/fr-verify-silas.yml:152:      agent: silas
+.github/workflows/fr-verify-silas.yml:153:      target_agent: Silas
+.github/workflows/fr-verify-silas.yml:161:      isa_path: ${{ inputs.isa_path }}
+.github/workflows/fr-verify-silas.yml:162:      feature: ${{ inputs.feature }}
+.github/workflows/fr-verify-silas.yml:163:      read_only_target: true
+.github/workflows/fr-verify-silas.yml:164:      job_name: ${{ inputs.job_name }}
+.github/workflows/fr-verify-silas.yml:175:      agent: silas
+.github/workflows/fr-verify-silas.yml:184:      isa_path: ${{ inputs.isa_path }}
+.github/workflows/fr-verify-silas.yml:185:      feature: ${{ inputs.feature }}
+.github/workflows/fr-verify-silas.yml:186:      read_only_target: true
+.github/workflows/fr-verify-silas.yml:187:      job_name: ${{ inputs.job_name }}
+.github/workflows/task.yml:2:run-name: Task ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+.github/workflows/task.yml:41:      isa_path:
+.github/workflows/task.yml:46:      job_name:
+.github/workflows/task.yml:73:      agent: task
+.github/workflows/task.yml:79:      isa_path: ${{ inputs.isa_path }}
+.github/workflows/task.yml:80:      job_name: ${{ inputs.job_name }}
+.github/workflows/pipeline.yml:25:        description: "JSON array d'étapes {job_name, branch, prompt_path, timeout_minutes}"
+.github/workflows/pipeline.yml:50:      agent: task
+.github/workflows/pipeline.yml:55:      job_name: ${{ matrix.step.job_name }}
+
+✱ Grep "verify/\$slug|verify/<isa|state_branch" in . · 18 matches
+
+$ bash opencode/tests/agent-run-concurrency-test.sh; echo "rc=$?"
+OK   concurrence _agent-run : verify par job_name/feature, écriture par dépôt+branche
+PASS agent-run-concurrency-test
+rc=0
+
+→ Read opencode/tests/verify-workflow-test.sh
+
+$ grep -rn "verify/" --include=*.sh --include=*.yml --include=*.md opencode .github README.md | grep -v "read_only\|read-only\|Verify\|verify-verdict\|verify-mech\|verify-status\|verify-workflow\|verify/" | head -40; echo ===; grep -rn 'refs/heads/verify\|verify/\$' --include=*.sh --include=*.yml . | head -40
+===
+./opencode/tests/agent-run-concurrency-test.sh:193:    assert 'state_branch="verify/$slug/$fslug/$IN_AGENT"' in text, \
+./opencode/tests/verify-workflow-test.sh:74:for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md"):
+./opencode/tests/verify-workflow-test.sh:85:assert 'verify/$slug' in push or 'verify/' in push
+./.github/workflows/_agent-run.yml:393:          state_branch="verify/$slug/$fslug/$IN_AGENT"
+./.github/workflows/_agent-run.yml:1446:              state_branch="verify/$slug/$fslug/$IN_AGENT"
+
+→ Read .github/workflows/_agent-run.yml [offset=1265, limit=260]
