@@ -232,13 +232,39 @@ else
   ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null | sort -u || true)
   ev_text=$(cat "$isa")
 fi
+declare -a ev_notes=()
+# Index des fichiers versionnés (HEAD), pour la résolution des noms sans chemin.
+ev_all_files=$(git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null || true)
 while IFS= read -r p; do
   [ -n "$p" ] || continue
   ev_total=$((ev_total + 1))
-  if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
-    ev_missing=$((ev_missing + 1))
-    critical=1
-  fi
+  case "$p" in
+    */*)
+      # Chemin complet fourni : vérification exacte, inchangée.
+      if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
+        ev_missing=$((ev_missing + 1))
+        critical=1
+        ev_notes+=("absent : $p")
+      fi
+      ;;
+    *)
+      # Nom de fichier sans chemin : recherche par basename dans l'arbre HEAD.
+      ev_matches=$(printf '%s\n' "$ev_all_files" | awk -F/ -v f="$p" '{n=split($0,a,"/"); if (a[n]==f) print}')
+      ev_nmatch=0
+      [ -n "$ev_matches" ] && ev_nmatch=$(printf '%s\n' "$ev_matches" | grep -c .)
+      if [ "$ev_nmatch" -eq 1 ]; then
+        ev_notes+=("résolu : $p -> $ev_matches")
+      elif [ "$ev_nmatch" -eq 0 ]; then
+        ev_missing=$((ev_missing + 1))
+        critical=1
+        ev_notes+=("absent : $p (aucune correspondance dans l'arbre)")
+      else
+        ev_missing=$((ev_missing + 1))
+        critical=1
+        ev_notes+=("ambigu : $p -> $(printf '%s' "$ev_matches" | tr '\n' ',' | sed -E 's/,$//;s/,/, /g')")
+      fi
+      ;;
+  esac
 done <<< "$ev_paths"
 
 # SHA cités : backtickés (7–40 hex) ou précédés de SHA/commit.
@@ -263,6 +289,11 @@ if [ "$ev_missing" -gt 0 ] || [ "$ev_unanchored" -gt 0 ]; then
   critical=1
 fi
 add "- Preuves : **$ev_status** — $ev_total fichier(s), $ev_missing absent(s), $ev_unanchored SHA non ancré(s)"
+if [ "${#ev_notes[@]}" -gt 0 ]; then
+  for ev_note in "${ev_notes[@]}"; do
+    add "  - $ev_note"
+  done
+fi
 
 # ── Secrets ──────────────────────────────────────────────────────────────────
 secrets_status=SKIP secrets_detail=""
