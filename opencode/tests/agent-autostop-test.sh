@@ -68,6 +68,31 @@ prompt = steps[idx("Préparer le prompt")].get("run", "")
 for needle in ("Exécution directe", "tout de suite", "arrête-toi immédiatement"):
     assert needle in prompt, "préambule workflow sans consigne directe : %r" % needle
 
+# Un seul step opencode, partagé par tous les rôles (task/build/fix/close/verify) :
+# l'arrêt auto s'applique donc identiquement, quel que soit chain_phase/target_agent.
+assert len([n for n in names if n.startswith("Exécuter opencode")]) == 1, \
+    "un seul step opencode attendu : l'arrêt auto doit s'appliquer à tous les rôles"
+
+push_step = steps[i_push]
+assert push_step.get("if", "") == "always() && !cancelled()", \
+    "le push/verdict doit s'exécuter même si l'arrêt auto a coupé opencode avant"
+push = push_step.get("run", "")
+# Écriture (build/fix/task/close) : wip_commit (filet de sécurité si l'arrêt a coupé
+# avant un commit propre) précède toujours push_branch.
+i_wip = push.index('wip_commit "$r" "$dir" "$IN_BRANCH"')
+i_pushbranch = push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+assert i_wip < i_pushbranch, \
+    "wip_commit (filet de sécurité post-arrêt) doit précéder push_branch"
+# Lecture seule (verify) : la garde read_only_target doit sauter (continue)
+# wip_commit/push_branch, pas les exécuter — rien n'est jamais poussé sur la
+# branche de l'ISA, arrêt auto ou non.
+i_readonly_guard = push.index('if [ "$READ_ONLY_TARGET" = true ]')
+assert i_readonly_guard < i_wip, \
+    "la garde read_only_target doit précéder wip_commit/push_branch (verify = aucun push)"
+guard_block = push[i_readonly_guard:i_wip]
+assert "continue" in guard_block, \
+    "read_only_target doit sauter wip_commit/push_branch (continue), jamais les exécuter"
+
 pre = open(preamble, encoding="utf-8").read()
 for needle in ("Exécution directe", "tout de suite", "Ne relis pas", "/tmp/task_done.md"):
     assert needle in pre, "préambule commun sans consigne directe : %r" % needle
@@ -84,6 +109,8 @@ cleanup() {
   [ -n "${fake1:-}" ] && kill -KILL "$fake1" 2>/dev/null || true
   [ -n "${fake2:-}" ] && kill -KILL "$fake2" 2>/dev/null || true
   [ -n "${fake3:-}" ] && kill -KILL "$fake3" 2>/dev/null || true
+  [ -n "${fake4:-}" ] && kill -KILL "$fake4" 2>/dev/null || true
+  [ -n "${fake5:-}" ] && kill -KILL "$fake5" 2>/dev/null || true
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -173,4 +200,76 @@ set -e
 [ ! -f "$T/stop3.flag" ] || ko "arrêt sur une 1re ligne JSON invalide"
 ok "1re ligne invalide : aucun arrêt (JSON strict)"
 
-echo "PASS agent-autostop : arrêt automatique fiable, timeout préservé"
+# --- 4. Type « écriture » (build/fix/task/close) : l'agent commit AVANT task_done.md,
+#        l'arrêt auto coupe après — le commit doit survivre (rien n'est perdu). ------
+repo4="$T/repo4"
+mkdir -p "$repo4"
+git -C "$repo4" init -q
+git -C "$repo4" config user.name "Test"
+git -C "$repo4" config user.email "test@example.com"
+printf 'contenu\n' > "$repo4/fichier.txt"
+git -C "$repo4" add -A
+git -C "$repo4" commit -q -m "feat: travail de l'agent"
+commit_before=$(git -C "$repo4" rev-parse HEAD)
+(
+  printf '%s\n' "$BASHPID" > "$T/agent4.pid"
+  printf '{"status":"pass"}\nrapport factice (écriture)\n' > "$T/task_done4.md"
+  sleep 300
+) &
+fake4=$!
+for _ in $(seq 1 50); do [ -s "$T/agent4.pid" ] && break; sleep 0.1; done
+set +e
+timeout 30 bash "$watch" \
+  --task-done "$T/task_done4.md" \
+  --pid-file "$T/agent4.pid" \
+  --flag "$T/stop4.flag" \
+  --log "$T/agent4.log" \
+  --grace 3 --idle 3 --poll 1
+wrc=$?
+set -e
+kill -KILL "$fake4" 2>/dev/null || true
+wait "$fake4" 2>/dev/null || true
+fake4=""
+[ "$wrc" -eq 0 ] || ko "type écriture : autostop-watch a échoué (rc=$wrc)"
+[ -f "$T/stop4.flag" ] || ko "type écriture : flag d'arrêt absent"
+commit_after=$(git -C "$repo4" rev-parse HEAD)
+[ "$commit_before" = "$commit_after" ] || ko "type écriture : le commit de l'agent a été altéré par l'arrêt"
+[ -z "$(git -C "$repo4" status --porcelain)" ] || ko "type écriture : arbre non propre après arrêt (commit perdu)"
+ok "type écriture : commit de l'agent intact après l'arrêt auto (status ok)"
+
+# --- 5. Type « lecture seule » (verify) : task_done.md sans aucune écriture dans
+#        le dépôt cible — l'arrêt doit être tout aussi fiable, aucun commit attendu. --
+repo5="$T/repo5"
+mkdir -p "$repo5"
+git -C "$repo5" init -q
+git -C "$repo5" config user.name "Test"
+git -C "$repo5" config user.email "test@example.com"
+printf 'etat initial\n' > "$repo5/fichier.txt"
+git -C "$repo5" add -A
+git -C "$repo5" commit -q -m "etat initial (verify = lecture seule)"
+commit_ref=$(git -C "$repo5" rev-parse HEAD)
+(
+  printf '%s\n' "$BASHPID" > "$T/agent5.pid"
+  printf '{"status":"pass"}\nverdict verify factice\n' > "$T/task_done5.md"
+  sleep 300
+) &
+fake5=$!
+for _ in $(seq 1 50); do [ -s "$T/agent5.pid" ] && break; sleep 0.1; done
+set +e
+timeout 30 bash "$watch" \
+  --task-done "$T/task_done5.md" \
+  --pid-file "$T/agent5.pid" \
+  --flag "$T/stop5.flag" \
+  --log "$T/agent5.log" \
+  --grace 3 --idle 3 --poll 1
+wrc=$?
+set -e
+kill -KILL "$fake5" 2>/dev/null || true
+wait "$fake5" 2>/dev/null || true
+fake5=""
+[ "$wrc" -eq 0 ] || ko "type lecture seule : autostop-watch a échoué (rc=$wrc)"
+[ -f "$T/stop5.flag" ] || ko "type lecture seule : flag d'arrêt absent"
+[ "$(git -C "$repo5" rev-parse HEAD)" = "$commit_ref" ] || ko "type lecture seule : un commit a eu lieu (verify doit rester en lecture seule)"
+ok "type lecture seule (verify) : arrêt fiable, aucune écriture dans le dépôt cible"
+
+echo "PASS agent-autostop : arrêt automatique fiable, timeout préservé, écriture/verify couverts"
