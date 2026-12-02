@@ -5044,3 +5044,56 @@ Why: repro device puis fix ou BUGS.md OBSOLÈTE.
 $ mkdir -p /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures && ls /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures
 (no output)
 
+← Write opencode/isa-features.sh
+Wrote file successfully.
+
+← Edit opencode/isa-features.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+@@ -158,25 +158,30 @@
+   while IFS=$'\t' read -r id name; do
+     ids+=("$id"); names+=("$name")
+   done < "$tmp/feat/index.tsv"
+ 
+-  local i found=0
++  local i found=0 raw
++  raw=$(mktemp)
+   for i in "${!ids[@]}"; do
+     id=${ids[$i]}
+     for s in "${sources[@]}"; do
+       [ "$id" = "$s" ] || continue
+       found=1
+       body="$tmp/feat/$id.body"
+       [ -f "$body" ] || continue
+-      extract_paths "$body"
++      extract_paths "$body" >> "$raw"
+       while IFS= read -r isc; do
+         [ -n "$isc" ] || continue
+-        grep -E "^[[:space:]]*\|[[:space:]]*${isc//./\\.}[[:space:]]*\|" "$isa" 2>/dev/null || true
++        grep -E "^[[:space:]]*\|[[:space:]]*${isc//./\\.}[[:space:]]*\|" "$isa" 2>/dev/null >> "$raw" || true
+       done < <(extract_iscs "$body")
+     done
+-  done | extract_paths /dev/stdin | uniq_lines
+-
+-  [ "$found" -eq 1 ] || return 1
++  done
++  if [ "$found" -eq 0 ]; then
++    rm -f "$raw"
++    return 1
++  fi
++  extract_paths "$raw" | uniq_lines
++  rm -f "$raw"
+ }
+ 
+ feature_evidence() {
+   local isa=$1 wanted=$2
+
+
+← Write opencode/verify-verdict.sh
+Wrote file successfully.
+
+← Write opencode/verify-status-gate.sh
+Wrote file successfully.
+
