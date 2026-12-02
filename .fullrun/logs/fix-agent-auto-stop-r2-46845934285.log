@@ -1978,3 +1978,863 @@ drwxr-xr-x  8 runner runner 4096 Dec  2 08:56 target
 ---actionlint?---
 /usr/bin/python3
 
+$ cat opencode/tests/verify-workflow-test.sh && echo "---autosave head---" && sed -n '1,60p' opencode/autosave.sh && echo "---notify---" && cat opencode/notify.sh
+#!/usr/bin/env bash
+# Tests statiques du branchement « verify par feature » dans les workflows :
+# feature/read_only, contrôles mécaniques avant opencode, cache verify/*, quota
+# rouge et propagation _next. Aucun réseau.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+wf="$here/../.github/workflows"
+run="$wf/_agent-run.yml"
+next="$wf/_next.yml"
+for f in "$run" "$next" "$wf/fr-verify-forge-audit.yml" "$wf/fr-verify-silas.yml" "$wf/fr-verify-code-review.yml"; do
+  [ -f "$f" ] || { echo "FAIL fichier absent : $f" >&2; exit 1; }
+done
+
+python3 - "$run" "$next" "$wf" <<'PY'
+import sys, yaml
+
+run_path, next_path, wf = sys.argv[1:4]
+y = yaml.safe_load(open(run_path))
+inputs = y[True]["workflow_call"]["inputs"]
+assert "feature" in inputs, "_agent-run ne déclare pas feature"
+assert "read_only_target" in inputs, "_agent-run ne déclare pas read_only_target"
+assert inputs["read_only_target"]["type"] == "boolean"
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_pre = idx("Préflight du lien")
+i_mech = idx("Contrôles mécaniques")
+i_ffmpeg = idx("Installer ffmpeg")
+i_live = idx("Journal en direct")
+i_oc = idx("Exécuter opencode")
+i_cache = idx("Charger le cache des verdicts")
+i_prompt = idx("Préparer le prompt")
+i_gate = idx("Porte statut verify")
+i_persist = idx("Enregistrer le verdict")
+i_push = idx("Porte gitleaks")
+i_final = idx("Statut final")
+assert i_pre < i_mech < i_ffmpeg < i_live < i_oc, "mécanique doit être après préflight et avant ffmpeg/livelog/opencode"
+assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et opencode"
+assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
+assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
+
+gate = steps[i_gate].get("run", "")
+for needle in ("verify-status-gate.sh", "--status", "require-verdict", "OC_STATUS", "task-done"):
+    assert needle in gate, "porte quota incomplète : %r" % needle
+final = steps[i_final].get("run", "")
+assert "READ_ONLY_TARGET" in final and "quota = rouge" in final, "quota doit être rouge pour un verify"
+assert i_persist < i_push, "verdict doit être enregistré avant le push"
+
+val = steps[idx("Validation des entrées")].get("run", "")
+assert "feature invalide" in val and "read_only_target exige isa_path" in val
+assert "read_only_target est incompatible avec lifeos_write=true" in val
+
+prompt = steps[i_prompt].get("run", "")
+assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
+assert "Preuves citées" in prompt and "Consigne verify" in prompt
+assert "ne modifie pas la cible" in prompt
+
+mech = steps[i_mech].get("run", "")
+for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
+    assert needle in mech, "mécanique incomplet : %r" % needle
+inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
+assert "mech.md" in inject and "prompt.md" in inject
+
+oc = steps[i_oc]
+assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
+
+cache = steps[i_cache].get("run", "")
+for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md"):
+    assert needle in cache, "cache incomplet : %r" % needle
+
+persist = steps[i_persist].get("run", "")
+for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash"):
+    assert needle in persist, "persistance incomplète : %r" % needle
+
+push = steps[i_push].get("run", "")
+assert "READ_ONLY_TARGET" in push, "push ne respecte pas read_only_target"
+assert 'HEAD:refs/heads/$state_branch' in push, "état verify non poussé sur sa branche"
+assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+assert 'verify/$slug' in push or 'verify/' in push
+
+for name in ("Journal en direct", "Push périodique des wip"):
+    st = steps[idx(name)]
+    assert "read_only_target" in str(st.get("if", "")), "%s doit être désactivé en lecture seule" % name
+
+n = yaml.safe_load(open(next_path))
+ni = n[True]["workflow_call"]["inputs"]
+assert "feature" in ni and "read_only_target" in ni
+nrun = n["jobs"]["next"]["steps"][0]["run"]
+for needle in ("IN_FEATURE", "READ_ONLY_TARGET", "declares_feature", "declares_readonly",
+               '-f feature="$IN_FEATURE"', '-F read_only_target="$READ_ONLY_TARGET"'):
+    assert needle in nrun, "_next ne propage pas %r" % needle
+
+for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code-review.yml"):
+    p = wf + "/" + name
+    w = yaml.safe_load(open(p))
+    on = w[True]
+    for section in ("workflow_dispatch", "workflow_call"):
+        ins = on[section]["inputs"]
+        assert "feature" in ins, "%s/%s sans feature" % (name, section)
+        assert ins["timeout_minutes"]["default"] == "15", "%s/%s timeout != 15" % (name, section)
+        assert ins["model"]["default"] == "opencode/deepseek-v4.1-flash-free", "%s/%s modèle != deepseek" % (name, section)
+    with_run = w["jobs"]["run"]["with"]
+    assert with_run["read_only_target"] is True
+    assert with_run["feature"] == "${{ inputs.feature }}"
+    with_next = w["jobs"]["next"]["with"]
+    assert with_next["feature"] == "${{ inputs.feature }}"
+    assert with_next["read_only_target"] is True
+
+print("OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next")
+PY
+
+echo "PASS verify-workflow-test : workflows verify par feature"
+---autosave head---
+#!/usr/bin/env bash
+# Sauvegarde automatique du travail d'un FullRun, appelée par wippush.sh avant chaque push : un
+# runner qui tombe (annulation, panne, quota) ne perd plus le report ISA, le point de reprise ni
+# l'arbre de code non commité.
+#
+#   autosave.sh once        un passage (commits locaux `wip(carry)` puis `wip(autosave)`)
+#
+# Deux groupes, deux commits :
+#  1. carry/checkpoint : MEMORY/WORK/<slug>/fullrun-carry.json et .fullrun/<job>_checkpoint.json
+#     (de simples indices de reprise, JSON valide, taille bornée). Message `wip(carry)`.
+#  2. arbre de code : tout le reste modifié ou nouveau, SAUF la liste d'exclusion
+#     (opencode/autosave-deny.txt : .env, clés et keystores, google-services, comptes de service,
+#     secrets PSP, builds et dépendances…), les liens symboliques, les binaires et les fichiers trop gros.
+#     Message `wip(autosave)`.
+# Règles fixes :
+#  - jamais `git add -A` ni `git add .` : seuls des chemins nommés un à un, déjà filtrés, sont ajoutés ;
+#  - gitleaks (config et ignores du run) scanne le contenu INDEXÉ avant le commit ; un fichier qui fuit
+#    est retiré de l'index et reste non commité, le reste est sauvé ; un contrôle impossible = rien commité ;
+#  - le commit ne prend que ces chemins (`git commit -- chemins`) : l'index de l'agent n'est pas touché ;
+#  - aucun passage si l'agent tient l'index (index.lock), si une fusion/un rebase est en cours, ou si la
+#    branche courante n'est pas la branche de travail ;
+#  - exécuté comme propriétaire du dépôt (setpriv) quand le démon est root : aucun fichier root dans .git ;
+#  - les messages ne contiennent aucun mot de la porte de clôture (verdict, isa, phase, complete…) et le
+#    commit part hors d'opencode : aucune porte ni hook n'est contourné ou modifié.
+# Sortie : une ligne de suivi par fait (jamais un secret, un contenu, ni un chemin hors liste assainie).
+set +x
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+: "${AS_REPO:?}" "${AS_BRANCH:?}" "${AS_TMP:?}"
+GL="${AS_GITLEAKS:-gitleaks}"
+CTL="${AS_CTL_TIMEOUT:-120}"
+MAXB="${AS_MAX_BYTES:-5242880}"
+DENY="${AS_DENY_FILE:-$HERE/autosave-deny.txt}"
+[[ "$CTL" =~ ^[0-9]{1,4}$ ]] || CTL=120
+[[ "$MAXB" =~ ^[0-9]{1,9}$ ]] || MAXB=5242880
+
+[ -d "$AS_REPO/.git" ] || exit 0
+[ -f "$DENY" ] || { echo "autosave : liste d'exclusion introuvable, rien commité"; exit 0; }
+OWNER_UID=$(stat -c %u "$AS_REPO/.git" 2>/dev/null || echo 0)
+OWNER_GID=$(stat -c %g "$AS_REPO/.git" 2>/dev/null || echo 0)
+
+as_git() {
+  local base=(env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+              GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+              git -C "$AS_REPO" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false
+                  -c core.quotepath=false)
+  if [ "$(id -u)" = 0 ] && [ "$OWNER_UID" != 0 ]; then
+    setpriv --reuid="$OWNER_UID" --regid="$OWNER_GID" --clear-groups "${base[@]}" "$@"
+  else
+    "${base[@]}" "$@"
+  fi
+}
+
+# --- Conditions de passage --------------------------------------------------------------------
+G="$AS_REPO/.git"
+[ -e "$G/index.lock" ] && { echo "autosave : index occupé par l'agent, on réessaie au prochain passage"; exit 0; }
+for m in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+  [ -e "$G/$m" ] && { echo "autosave : opération git en cours ($m), rien commité"; exit 0; }
+done
+cur=$(as_git symbolic-ref -q --short HEAD 2>/dev/null || true)
+---notify---
+#!/usr/bin/env bash
+# Webhook de fin de run. Toujours non bloquant (sortie 0), jamais de secret affiché.
+# Variables lues : OC_NOTIFY_URL, OC_NOTIFY_KEY, OC_JOB, OC_AGENT, OC_STATUS,
+# OC_OPENCODE_STATUS, OC_TARGET_REPO, OC_BRANCH, OC_MODEL, OC_SHA, OC_RUN_URL,
+# OC_MESSAGE. OC_STATUS est le statut final du job ; OC_OPENCODE_STATUS le statut
+# propre à opencode (champ distinct).
+# Le code HTTP est toujours affiché et un ::warning:: est émis hors 2xx.
+set -euo pipefail
+
+notify_main() {
+  local url="${OC_NOTIFY_URL:-}" key="${OC_NOTIFY_KEY:-}" payload message
+  local job="${OC_JOB:-}" agent="${OC_AGENT:-}" status="${OC_STATUS:-}" target="${OC_TARGET_REPO:-}"
+  local opencode_status="${OC_OPENCODE_STATUS:-}"
+  local branch="${OC_BRANCH:-}" model="${OC_MODEL:-}" sha="${OC_SHA:-}" run_url="${OC_RUN_URL:-}"
+  local extra="${OC_MESSAGE:-}"
+  local tmp code
+
+  if [ -z "$url" ] || [ -z "$key" ]; then
+    echo "notification ignorée : OC_NOTIFY_URL ou OC_NOTIFY_KEY absent"
+    return 0
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "notification ignorée : jq absent"
+    return 0
+  fi
+
+  message="${extra:-${job} (${target}@${branch}) : status=${status} opencode=${opencode_status} model=${model} sha=${sha} — ${run_url}}"
+  payload=$(jq -cn \
+    --arg job "$job" \
+    --arg agent "$agent" \
+    --arg status "$status" \
+    --arg opencode_status "$opencode_status" \
+    --arg target_repo "$target" \
+    --arg branch "$branch" \
+    --arg model "$model" \
+    --arg sha "$sha" \
+    --arg run_url "$run_url" \
+    --arg message "$message" \
+    '{job:$job, agent:$agent, status:$status, opencode_status:$opencode_status, target_repo:$target_repo, branch:$branch, model:$model, sha:$sha, run_url:$run_url, message:$message}') || return 0
+
+  tmp=$(mktemp "${TMPDIR:-/tmp}/oc-notify.XXXXXX") || {
+    echo "notification ignorée : fichier temporaire impossible"
+    return 0
+  }
+
+  # -o : corps jamais affiché (il peut contenir des données sensibles).
+  # -w : on récupère le code HTTP, y compris 000 en cas de timeout/réseau.
+  if ! code=$(curl -sS --max-time 15 -o "$tmp" -w '%{http_code}' -X POST "$url" \
+      -H "Authorization: Bearer $key" \
+      -H "X-Automation-Key: $key" \
+      -H "Content-Type: application/json" \
+      -d "$payload"); then
+    code="000"
+  fi
+  [ -n "$code" ] || code="000"
+
+  echo "notify: HTTP $code"
+  case "$code" in
+    2[0-9][0-9]) ;;
+    *)
+      echo "::warning::notification échouée (HTTP $code)"
+      ;;
+  esac
+
+  rm -f "$tmp"
+  return 0
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  notify_main || true
+  exit 0
+fi
+
+$ grep -n "Statut final\|notify\|OC_STATUS\|steps.oc.outputs.status\|timeout" .github/workflows/_agent-run.yml | sed -n '1,80p'
+58:      timeout_minutes:
+87:        description: "ok, quota, timeout, vide ou erreur"
+115:    timeout-minutes: 110
+122:      status: ${{ steps.oc.outputs.status }}
+137:      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+239:            || fail "timeout_minutes doit être entre 10 et 90"
+848:      # Push périodique wip + autosave (comme opencode-fullrun) : un timeout ne perd plus les commits.
+910:        # Le plafond interne (timeout_minutes - 5) expire AVANT ce timeout-minutes :
+913:        timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
+968:          # Marge de 5 min sous le timeout-minutes du step : le kill vient de `timeout`,
+1015:              status="timeout"
+1038:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+1059:              status="timeout"
+1092:              status="timeout"
+1139:            timeout) stop_prog=plafond ;;
+1169:              ok|quota|timeout|vide|erreur) status="$s" ;;
+1229:      # Porte quota du verify : quota/timeout/vide/erreur = rouge. Un run n'est
+1235:          OC_STATUS: ${{ steps.oc.outputs.status }}
+1241:            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+1501:      - name: Statut final
+1504:          OC_STATUS: ${{ steps.oc.outputs.status }}
+1508:          case "${OC_STATUS:-erreur}" in
+1520:              echo "::error::run opencode non terminé : ${OC_STATUS:-erreur}"
+1530:        timeout-minutes: 3
+1536:          OC_STATUS: ${{ job.status }}
+1537:          OC_OPENCODE_STATUS: ${{ steps.oc.outputs.status }}
+1544:          if [ -x "$TOOLS_DIR/opencode/notify.sh" ]; then
+1545:            bash "$TOOLS_DIR/opencode/notify.sh"
+
+$ sed -n '1490,1560p' .github/workflows/_agent-run.yml
+else
+              # shellcheck disable=SC2086
+              bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+                "HEAD:refs/heads/$lifeos_branch"
+              pr_for "lifeos" "$lifeos_branch"
+            fi
+          fi
+
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Statut final
+        if: always()
+        env:
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+        run: |
+          set -euo pipefail
+          case "${OC_STATUS:-erreur}" in
+            ok)
+              echo "Run opencode terminé : ok"
+              ;;
+            quota)
+              if [ "${READ_ONLY_TARGET:-}" = true ]; then
+                echo "::error::verify : quota = rouge (aucun verdict PASS)"
+                exit 1
+              fi
+              echo "::notice::quota atteint sur tous les modèles disponibles : fin propre, pas de lien suivant"
+              ;;
+            *)
+              echo "::error::run opencode non terminé : ${OC_STATUS:-erreur}"
+              exit 1
+              ;;
+          esac
+
+      # Envoyée en tout dernier : statut final du job (job.status, donc échec des
+      # étapes précédentes inclus), le statut opencode restant un champ séparé.
+      - name: Notification de fin
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          OC_NOTIFY_URL: ${{ secrets.OC_NOTIFY_URL }}
+          OC_NOTIFY_KEY: ${{ secrets.OC_NOTIFY_KEY }}
+          OC_JOB: ${{ inputs.job_name }}
+          OC_AGENT: ${{ inputs.agent }}
+          OC_STATUS: ${{ job.status }}
+          OC_OPENCODE_STATUS: ${{ steps.oc.outputs.status }}
+          OC_TARGET_REPO: ${{ inputs.target_repo }}
+          OC_BRANCH: ${{ inputs.branch }}
+          OC_MODEL: ${{ steps.oc.outputs.model }}
+          OC_SHA: ${{ steps.push.outputs.head_sha }}
+          OC_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -x "$TOOLS_DIR/opencode/notify.sh" ]; then
+            bash "$TOOLS_DIR/opencode/notify.sh"
+          fi
+
+← Write opencode/autostop-watch.sh
+Wrote file successfully.
+
+Now I understand the structure. Let me create the autostop watcher.
+$ chmod +x opencode/autostop-watch.sh && bash -n opencode/autostop-watch.sh && echo OK
+OK
+
+$ sed -n '170,190p' .github/workflows/_agent-run.yml
+# opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+          # TARGET_REPO du run) et non de opencode/ (liste Galass historique).
+          FT=/opt/fullrun-tools; FL=/opt/fullrun-live
+          sudo install -d -o root -g root -m 0755 "$FT" "$FL"
+          # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
+          # progress, checkpoint, done_check, emu-e2e — hors de portée de l'agent.
+          sudo install -o root -g root -m 0755 \
+            ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+            ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+            ci/opencode/bench-capped \
+            ci/targets/allowed-repos.sh "$FT/"
+          sudo install -o root -g root -m 0644 \
+            ci/opencode/log-recipient.txt ci/opencode/autosave-deny.txt "$FT/"
+          # Visible dans le PATH d'opencode (préambule : `bench-capped` sans chemin).
+          sudo install -o root -g root -m 0755 "$FT/bench-capped" /usr/local/bin/bench-capped
+          command -v bench-capped >/dev/null \
+            || { echo "::error::bench-capped absent du PATH"; exit 1; }
+          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -176,8 +176,9 @@
+ sudo install -o root -g root -m 0755 \
+   ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+   ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+   ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
++  ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+   ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+   ci/opencode/bench-capped \
+   ci/targets/allowed-repos.sh "$FT/"
+ sudo install -o root -g root -m 0644 \
+
+
+$ grep -n "silence-watch" .github/workflows/_agent-run.yml
+180:            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+1030:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+
+$ grep -n "TOOLS_DIR\|T=\|ci/opencode" .github/workflows/_agent-run.yml | sed -n '1,50p'
+107:  TOOLS_DIR: /opt/lifeos-ci-tools
+158:          T="$TOOLS_DIR"
+166:          sudo cp -a ci/opencode "$T/opencode"
+172:          FT=/opt/fullrun-tools; FL=/opt/fullrun-live
+177:            ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+178:            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+179:            ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+180:            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+181:            ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+182:            ci/opencode/bench-capped \
+185:            ci/opencode/log-recipient.txt ci/opencode/autosave-deny.txt "$FT/"
+252:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+256:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+261:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+264:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+266:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+335:            GIT_CONFIG_COUNT=1 \
+346:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+406:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+408:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+485:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+489:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+497:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+534:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+608:            bash "$TOOLS_DIR/opencode/install-hook-profile.sh" "$GITHUB_WORKSPACE/lifeos" "$oc_cfg" \
+670:            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+671:              "$TOOLS_DIR/opencode/config/opencode.json" \
+778:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+811:          T=/opt/fullrun-tools; L=/opt/fullrun-live
+835:            LIVE_FIRST=30 LIVE_INTERVAL=120 \
+859:          T=/opt/fullrun-tools; L=/opt/fullrun-wip
+930:            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+958:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+985:            agent_env+=(FULLRUN_TARGET_AGENT="$TARGET_AGENT")
+994:          OC_START=$(date +%s)
+1030:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+1039:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+1049:              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+1068:                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+1075:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1130:                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+1232:      # explicite. Le script est figé dans TOOLS_DIR (copie root, hors d'atteinte).
+1241:          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+1245:      # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
+1255:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+1256:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+1258:          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+1293:              GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+1320:              GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+1321:              GIT_CONFIG_COUNT=1 \
+
+$ sed -n '1018,1140p' .github/workflows/_agent-run.yml
+break
+            fi
+            log="$agent_tmp/run-${m##*/}.log"
+            marker="$agent_tmp/attempt.start"
+            pid_file="$agent_tmp/oc.pid"
+            silence_flag="$agent_tmp/silence.flag"
+            : > "$agent_tmp/oc-tail"
+            : > "$log"
+            rm -f "$pid_file" "$silence_flag"
+            touch "$marker"
+            set +e
+            # Watchdog silence en parallèle : kill + flag si le journal stagne.
+            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+              --log "$log" \
+              --pid-file "$pid_file" \
+              --flag "$silence_flag" \
+              --live-log "$live_log" \
+              --sec "$SILENCE_SEC" \
+              --poll "$SILENCE_POLL" \
+              --grace "$SILENCE_GRACE" &
+            watch_pid=$!
+            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+            # évite bash -c '…$1…' (SC2016 actionlint).
+            (cd target && env -i \
+              PATH="/usr/local/bin:/usr/bin:/bin" \
+              HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
+              CHAIN_PHASE="$CHAIN_PHASE" \
+              "${agent_env[@]}" \
+              "${hf_env[@]}" \
+              "${proxy_env[@]}" \
+              OPENCODE_CONFIG="$RUNNER_TEMP/oc/opencode.json" \
+              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+              opencode run --model "$m" \
+              "${agent_args[@]}" \
+              "Lis $RUNNER_TEMP/oc/prompt.md et exécute-le complètement.") 2>&1 | \
+              tee -a "$live_log" > "$log"
+            rc=${PIPESTATUS[0]}
+            kill "$watch_pid" 2>/dev/null || true
+            wait "$watch_pid" 2>/dev/null || true
+            set -e
+            # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
+            if [ -f "$silence_flag" ]; then
+              status="timeout"
+              echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+              continue
+            fi
+            # Conserve une trace masquée : le brut reste dans RUNNER_TEMP (agent),
+            # la copie root-owned est publiée plus bas pour le statut.
+            if [ -s "$log" ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+                tail -n 200 "$agent_tmp/redacted.log" > "$agent_tmp/oc-tail"
+              else
+                echo "::warning::redaction du journal opencode impossible"
+              fi
+            fi
+            qrc=0
+            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+              --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
+            if [ "$qrc" -eq 10 ]; then
+              echo "Quota atteint sur $m : bascule vers le modèle suivant"
+              status="quota"
+              continue
+            fi
+            if [ "$qrc" -eq 20 ]; then
+              status="quota"
+              echo "Quota atteint sur $m : plus aucun modèle dans models.txt"
+              break
+            fi
+            if [ "$qrc" -ne 0 ]; then
+              status="erreur"
+              echo "quota.sh next a échoué (qrc=$qrc) : arrêt"
+              break
+            fi
+            if [ "$rc" -eq 124 ]; then
+              status="timeout"
+              break
+            fi
+            if [ "$rc" -ne 0 ]; then
+              # Erreur fournisseur (unavailable, IP/geo, etc.) : enchaîner la liste.
+              status="erreur"
+              echo "opencode a échoué sur $m (rc=$rc) : bascule vers le modèle suivant"
+              continue
+            fi
+            new_commits=0
+            while IFS=$'\t' read -r r dir base; do
+              [ -n "$r" ] || continue
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C "$dir" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+            done < "$STATE_DIR/bases"
+            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+              if [ -n "$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -C lifeos status --porcelain 2>/dev/null)" ]; then
+                new_commits=$((new_commits + 1))
+              fi
+            fi
+            if [ "$new_commits" -gt 0 ] || [ -f /tmp/task_done.md ]; then
+              status="ok"
+            elif [ ! -s "$log" ]; then
+              status="vide"
+            else
+              status="erreur"
+            fi
+            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+            # ne survit pas à la fin du job). On ne persiste que le fichier redacté, sous
+            # contrôle root ; la porte de statut ne lit que sa 1re ligne JSON stricte.
+            if [ -f /tmp/task_done.md ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+              fi
+            fi
+            break
+          done
+          # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
+          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          case "$status" in
+            ok) stop_prog=ok ;;
+            timeout) stop_prog=plafond ;;
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1006,8 +1006,13 @@
+ # tant qu'il reste du temps.
+ SILENCE_SEC="${OC_SILENCE_SEC:-180}"
+ SILENCE_POLL="${OC_SILENCE_POLL:-15}"
+ SILENCE_GRACE="${OC_SILENCE_GRACE:-30}"
++# Arrêt automatique : task_done.md valide puis courte grâce (30-60 s) pour
++# finir l'écriture et le commit, ou inactivité après ce signal.
++AUTOSTOP_GRACE="${OC_AUTOSTOP_GRACE:-45}"
++AUTOSTOP_IDLE="${OC_AUTOSTOP_IDLE:-45}"
++AUTOSTOP_POLL="${OC_AUTOSTOP_POLL:-5}"
+ rc=""
+ for m in "${models[@]}"; do
+   used="$m"
+   now=$(date +%s)
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1025,11 +1025,12 @@
+ log="$agent_tmp/run-${m##*/}.log"
+ marker="$agent_tmp/attempt.start"
+ pid_file="$agent_tmp/oc.pid"
+ silence_flag="$agent_tmp/silence.flag"
++autostop_flag="$agent_tmp/autostop.flag"
+ : > "$agent_tmp/oc-tail"
+ : > "$log"
+-rm -f "$pid_file" "$silence_flag"
++rm -f "$pid_file" "$silence_flag" "$autostop_flag"
+ touch "$marker"
+ set +e
+ # Watchdog silence en parallèle : kill + flag si le journal stagne.
+ bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+@@ -1040,8 +1041,20 @@
+   --sec "$SILENCE_SEC" \
+   --poll "$SILENCE_POLL" \
+   --grace "$SILENCE_GRACE" &
+ watch_pid=$!
++# Arrêt automatique : coupe opencode dès que task_done.md est valide
++# (+ courte grâce), au lieu d'attendre le plafond.
++bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
++  --task-done /tmp/task_done.md \
++  --pid-file "$pid_file" \
++  --flag "$autostop_flag" \
++  --log "$log" \
++  --live-log "$live_log" \
++  --grace "$AUTOSTOP_GRACE" \
++  --idle "$AUTOSTOP_IDLE" \
++  --poll "$AUTOSTOP_POLL" &
++autostop_pid=$!
+ # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+ # évite bash -c '…$1…' (SC2016 actionlint).
+ (cd target && env -i \
+   PATH="/usr/local/bin:/usr/bin:/bin" \
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1071,11 +1071,21 @@
+   tee -a "$live_log" > "$log"
+ rc=${PIPESTATUS[0]}
+ kill "$watch_pid" 2>/dev/null || true
+ wait "$watch_pid" 2>/dev/null || true
++kill "$autostop_pid" 2>/dev/null || true
++wait "$autostop_pid" 2>/dev/null || true
+ set -e
++# Fin de l'agent : opencode a été coupé après un task_done.md valide.
++# Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
++autostop_hit=0
++if [ -f "$autostop_flag" ]; then
++  autostop_hit=1
++  status="ok"
++  echo "Fin de l'agent (task_done.md valide) : opencode arrêté proprement sur $m"
++fi
+ # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
+-if [ -f "$silence_flag" ]; then
++if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
+   status="timeout"
+   echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+   continue
+ fi
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1098,8 +1098,11 @@
+   else
+     echo "::warning::redaction du journal opencode impossible"
+   fi
+ fi
++# Arrêt automatique : pas de lecture quota/rc sur un process coupé par
++# le signal de fin ; on garde status=ok et on va au commit/push.
++if [ "$autostop_hit" -eq 0 ]; then
+ qrc=0
+ bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+   --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
+ if [ "$qrc" -eq 10 ]; then
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1129,8 +1129,9 @@
+   status="erreur"
+   echo "opencode a échoué sur $m (rc=$rc) : bascule vers le modèle suivant"
+   continue
+ fi
++fi
+ new_commits=0
+ while IFS=$'\t' read -r r dir base; do
+   [ -n "$r" ] || continue
+   c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+
+
+$ sed -n '1040,1145p' .github/workflows/_agent-run.yml
+--live-log "$live_log" \
+              --sec "$SILENCE_SEC" \
+              --poll "$SILENCE_POLL" \
+              --grace "$SILENCE_GRACE" &
+            watch_pid=$!
+            # Arrêt automatique : coupe opencode dès que task_done.md est valide
+            # (+ courte grâce), au lieu d'attendre le plafond.
+            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+              --task-done /tmp/task_done.md \
+              --pid-file "$pid_file" \
+              --flag "$autostop_flag" \
+              --log "$log" \
+              --live-log "$live_log" \
+              --grace "$AUTOSTOP_GRACE" \
+              --idle "$AUTOSTOP_IDLE" \
+              --poll "$AUTOSTOP_POLL" &
+            autostop_pid=$!
+            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+            # évite bash -c '…$1…' (SC2016 actionlint).
+            (cd target && env -i \
+              PATH="/usr/local/bin:/usr/bin:/bin" \
+              HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
+              CHAIN_PHASE="$CHAIN_PHASE" \
+              "${agent_env[@]}" \
+              "${hf_env[@]}" \
+              "${proxy_env[@]}" \
+              OPENCODE_CONFIG="$RUNNER_TEMP/oc/opencode.json" \
+              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+              opencode run --model "$m" \
+              "${agent_args[@]}" \
+              "Lis $RUNNER_TEMP/oc/prompt.md et exécute-le complètement.") 2>&1 | \
+              tee -a "$live_log" > "$log"
+            rc=${PIPESTATUS[0]}
+            kill "$watch_pid" 2>/dev/null || true
+            wait "$watch_pid" 2>/dev/null || true
+            kill "$autostop_pid" 2>/dev/null || true
+            wait "$autostop_pid" 2>/dev/null || true
+            set -e
+            # Fin de l'agent : opencode a été coupé après un task_done.md valide.
+            # Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
+            autostop_hit=0
+            if [ -f "$autostop_flag" ]; then
+              autostop_hit=1
+              status="ok"
+              echo "Fin de l'agent (task_done.md valide) : opencode arrêté proprement sur $m"
+            fi
+            # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
+            if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
+              status="timeout"
+              echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+              continue
+            fi
+            # Conserve une trace masquée : le brut reste dans RUNNER_TEMP (agent),
+            # la copie root-owned est publiée plus bas pour le statut.
+            if [ -s "$log" ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+                tail -n 200 "$agent_tmp/redacted.log" > "$agent_tmp/oc-tail"
+              else
+                echo "::warning::redaction du journal opencode impossible"
+              fi
+            fi
+            # Arrêt automatique : pas de lecture quota/rc sur un process coupé par
+            # le signal de fin ; on garde status=ok et on va au commit/push.
+            if [ "$autostop_hit" -eq 0 ]; then
+            qrc=0
+            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+              --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
+            if [ "$qrc" -eq 10 ]; then
+              echo "Quota atteint sur $m : bascule vers le modèle suivant"
+              status="quota"
+              continue
+            fi
+            if [ "$qrc" -eq 20 ]; then
+              status="quota"
+              echo "Quota atteint sur $m : plus aucun modèle dans models.txt"
+              break
+            fi
+            if [ "$qrc" -ne 0 ]; then
+              status="erreur"
+              echo "quota.sh next a échoué (qrc=$qrc) : arrêt"
+              break
+            fi
+            if [ "$rc" -eq 124 ]; then
+              status="timeout"
+              break
+            fi
+            if [ "$rc" -ne 0 ]; then
+              # Erreur fournisseur (unavailable, IP/geo, etc.) : enchaîner la liste.
+              status="erreur"
+              echo "opencode a échoué sur $m (rc=$rc) : bascule vers le modèle suivant"
+              continue
+            fi
+            fi
+            new_commits=0
+            while IFS=$'\t' read -r r dir base; do
+              [ -n "$r" ] || continue
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C "$dir" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+            done < "$STATE_DIR/bases"
+            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+              if [ -n "$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+
+← Edit opencode/ci-preamble.md
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/ci-preamble.md
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/ci-preamble.md
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/ci-preamble.md
+@@ -1,8 +1,15 @@
+ # Contexte CI (galass-ci, GitHub Actions) — à lire avant le prompt FullRun
+ 
+ Tu tournes sur un runner GitHub Actions public, pas sur la box. Suis le FullRun.
+ 
++## Exécution directe (obligatoire)
++
++- Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d'observation supplémentaire.
++- Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.
++- Lance les tests une fois, corrige ce qui échoue ; ne relance que si c'est réellement nécessaire.
++- Dès que la tâche est finie, écris le rapport demandé (`/tmp/task_done.md`) puis arrête-toi immédiatement.
++
+ - Dépôt de travail : le répertoire courant (`$TARGET_DIR`), checkout de `LordThiouk/$TARGET_REPO`
+   sur la branche `$OC_BRANCH`. Les chemins `/home/box/...` et `/workspace/...` du prompt
+   désignent ici `$HOME/...` et ce checkout (`/home/box` est un lien vers `$HOME`).
+ - Dépôts supplémentaires : s'il y en a (`$EXTRA_REPOS`, vide si aucun), chacun est dans
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -458,8 +458,13 @@
+       [ -n "$e" ] || continue
+       printf -- '- LordThiouk/%s : extra/%s\n' "$e" "$e"
+     done
+   fi
++  printf '\n## Exécution directe (obligatoire)\n\n'
++  printf -- '- Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.\n'
++  printf -- '- Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.\n'
++  printf -- '- Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.\n'
++  printf -- '- Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.\n'
+   printf '\n## Prompt\n\n'
+ } > "$pfile"
+ scheme="${IN_PROMPT%%:*}"
+ rel="${IN_PROMPT#*:}"
+
+
+← Write opencode/tests/agent-autostop-test.sh
+Wrote file successfully.
+
+$ chmod +x opencode/tests/agent-autostop-test.sh && bash -n opencode/tests/agent-autostop-test.sh && bash opencode/tests/agent-autostop-test.sh
+OK   autostop branché, status ok, étapes de fin après l'arrêt, préambule direct
+Autostop : task_done.md valide, grâce 3s écoulée (pid=5159)
+FAIL autostop-watch a échoué (rc=143)
+
