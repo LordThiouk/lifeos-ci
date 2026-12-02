@@ -1473,6 +1473,37 @@ jobs:
               echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
               return 1
             }
+            # Garde du build AVANT signature (incident 2 déc. 2026, lot Galass) : FullRunSignBuild.ts signe
+            # l'étape 4 "pass" sans jamais relire buildGuard (FullRunBuildGuard.ts). Un build-noop qui ne
+            # touche pas l'ISA (cas normal, agent sans mandat d'écrire dedans) signe alors un carry qui
+            # ROUVRE faussement verify : le prochain FullRunPreflight (t>4) relit buildGuard tout seul et
+            # redescend aussitôt à build ("garde du build : N périmée(s)"), en boucle — carry signé mais
+            # verify jamais débloqué. Décision Papa : soit le build re-ancre les preuves périmées (voir
+            # k3-*-lot-build-sign-carry.md), soit il ne signe rien. On vérifie donc ICI, avant d'appeler
+            # FullRunSignBuild.ts, que la garde passerait déjà — sinon on échoue au lieu de signer un carry
+            # trompeur.
+            local bg="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts"
+            if [ -f "$bg" ]; then
+              local gd="$RUNNER_TEMP/buildguard-check"
+              mkdir -p "$gd"
+              cat > "$gd/check.mjs" <<'NODE'
+              import { readFileSync } from "node:fs";
+              const { buildGuard, checkedIscIds } = await import(process.env.LIFEOS_BUILDGUARD_PATH);
+              const isaPath = process.env.LIFEOS_ISA_ABS;
+              const text = readFileSync(isaPath, "utf8");
+              const r = buildGuard(isaPath, text, checkedIscIds(text));
+              console.log(JSON.stringify(r));
+              process.exit(r.ok ? 0 : 1);
+          NODE
+              local guard_out guard_rc=0
+              guard_out=$(LIFEOS_BUILDGUARD_PATH="$bg" LIFEOS_ISA_ABS="$dir/$IN_ISA" bun "$gd/check.mjs" 2>&1) || guard_rc=$?
+              if [ "$guard_rc" -ne 0 ]; then
+                echo "::error::garde du build : preuves périmées avant signature, carry NON signé (re-ancre via ISATool tick --evidence puis relance) — $guard_out"
+                return 1
+              fi
+            else
+              echo "::warning::FullRunBuildGuard.ts absent de lifeos/ : garde du build non vérifiée avant signature (lifeos_ref trop ancien ?)"
+            fi
             local key_home="$RUNNER_TEMP/carry-sign"
             mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
             ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
