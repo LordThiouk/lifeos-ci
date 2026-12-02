@@ -2123,3 +2123,442 @@ bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
               remote=$(remote_sha "$dir" "$IN_BRANCH") \
                 || fail "$r : lecture de la référence distante $IN_BRANCH impossible"
 
+$ sed -n '110,124p' .github/workflows/_agent-run.yml; echo ===; sed -n '379,405p' .github/workflows/_agent-run.yml; echo ===; sed -n '1433,1448p' .github/workflows/_agent-run.yml
+jobs:
+  run:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    concurrency:
+      group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+===
+      # Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
+      - name: Charger le cache des verdicts (verify)
+        id: verdictcache
+        if: inputs.read_only_target && inputs.isa_path != ''
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          rm -rf "$cache"; mkdir -p "$cache"
+          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$slug" ] || slug=isa
+          state_branch="verify/$slug"
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+               -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+            git -C target archive FETCH_HEAD | tar -x -C "$cache"
+            echo "Cache chargé depuis $state_branch"
+          else
+            echo "Pas de branche $state_branch : cache vide"
+          fi
+          printf 'state_branch=%s\n' "$state_branch" >> "$GITHUB_OUTPUT"
+          printf 'cache=%s\n' "$cache" >> "$GITHUB_OUTPUT"
+          if [ -n "$IN_FEATURE" ]; then
+            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+===
+          done < "$STATE_DIR/bases"
+
+          # Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
+          # la branche de fonctionnalité de la cible.
+          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+            cache="$RUNNER_TEMP/oc/verdict-cache"
+            if [ -d "$cache/verdicts" ]; then
+              slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+              [ -n "$slug" ] || slug=isa
+              state_branch="verify/$slug"
+              state_repo="$work/state"
+              git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
+              if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                   GIT_CONFIG_COUNT=1 \
+                   GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -115,9 +115,9 @@
+ timeout-minutes: 110
+ permissions:
+   contents: read
+ concurrency:
+-  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
++  group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+   cancel-in-progress: false
+ outputs:
+   status: ${{ steps.oc.outputs.status }}
+   model: ${{ steps.oc.outputs.model }}
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -375,9 +375,9 @@
+     fi
+     sudo chmod 0644 "$STATE_DIR/bases"
+     echo "État de départ figé (root) dans $STATE_DIR"
+ 
+-# Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
++# Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+ - name: Charger le cache des verdicts (verify)
+   id: verdictcache
+   if: inputs.read_only_target && inputs.isa_path != ''
+   env:
+@@ -387,9 +387,11 @@
+     cache="$RUNNER_TEMP/oc/verdict-cache"
+     rm -rf "$cache"; mkdir -p "$cache"
+     slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+     [ -n "$slug" ] || slug=isa
+-    state_branch="verify/$slug"
++    fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++    [ -n "$fslug" ] || fslug=all
++    state_branch="verify/$slug/$fslug/$IN_AGENT"
+     auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+     echo "::add-mask::$auth"
+     if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+          -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1433,16 +1433,18 @@
+   push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+   pr_for "$r" "$IN_BRANCH"
+ done < "$STATE_DIR/bases"
+ 
+-# Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
++# Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+ # la branche de fonctionnalité de la cible.
+ if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+   cache="$RUNNER_TEMP/oc/verdict-cache"
+   if [ -d "$cache/verdicts" ]; then
+     slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+     [ -n "$slug" ] || slug=isa
+-    state_branch="verify/$slug"
++    fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++    [ -n "$fslug" ] || fslug=all
++    state_branch="verify/$slug/$fslug/$IN_AGENT"
+     state_repo="$work/state"
+     git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
+     if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+          GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+
+
+← Write opencode/tests/agent-run-concurrency-test.sh
+Wrote file successfully.
+
+← Edit opencode/tests/run-all.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+@@ -6,8 +6,9 @@
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ # Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+ TESTS=(
++  agent-run-concurrency-test.sh
+   agent-run-livelog-test.sh
+   agent-run-preflight-test.sh
+   agent-run-wippush-test.sh
+   agent-run-silence-test.sh
+
+
+← Edit opencode/tests/agent-run-concurrency-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-concurrency-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-concurrency-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-concurrency-test.sh
+@@ -176,8 +176,24 @@
+     "groupe d'écriture inattendu : %r / %r" % (w1, w2)
+ for bad in ("build-engineer", "task-fix", "F2"):
+     assert bad not in w1, "le groupe d'écriture ne doit pas inclure %r" % bad
+ 
++steps = y["jobs"]["run"]["steps"]
++
++def step_run(needle):
++    for step in steps:
++        if needle in step.get("name", ""):
++            return step.get("run", "")
++    raise AssertionError("step introuvable : %s" % needle)
++
++for label, text in (
++    ("chargement", step_run("Charger le cache des verdicts")),
++    ("push", step_run("Porte gitleaks")),
++):
++    assert 'fslug=$(printf' in text, "%s : feature absente de la clé verify/*" % label
++    assert 'state_branch="verify/$slug/$fslug/$IN_AGENT"' in text, \
++        "%s : clé verify/* non unique par ISA+feature+rôle" % label
++
+ print("OK   concurrence _agent-run : verify par job_name/feature, écriture par dépôt+branche")
+ PY
+ 
+ echo "PASS agent-run-concurrency-test"
+
+
+$ chmod +x opencode/tests/agent-run-concurrency-test.sh && bash opencode/tests/agent-run-concurrency-test.sh && bash opencode/tests/verify-workflow-test.sh
+OK   concurrence _agent-run : verify par job_name/feature, écriture par dépôt+branche
+PASS agent-run-concurrency-test
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next
+PASS verify-workflow-test : workflows verify par feature
+
+$ command -v actionlint || true; python3 - <<'PY'
+import glob, yaml
+for f in sorted(glob.glob('.github/workflows/*.yml')):
+    with open(f) as fh:
+        yaml.safe_load(fh)
+    print('YAML OK', f)
+PY
+YAML OK .github/workflows/_agent-run.yml
+YAML OK .github/workflows/_next.yml
+YAML OK .github/workflows/ci.yml
+YAML OK .github/workflows/fr-build-aditi-ui.yml
+YAML OK .github/workflows/fr-build-anvil.yml
+YAML OK .github/workflows/fr-build-engineer.yml
+YAML OK .github/workflows/fr-build-forge-code.yml
+YAML OK .github/workflows/fr-close-max.yml
+YAML OK .github/workflows/fr-fullrun.yml
+YAML OK .github/workflows/fr-plan-serena.yml
+YAML OK .github/workflows/fr-plan-vera.yml
+YAML OK .github/workflows/fr-verify-code-review.yml
+YAML OK .github/workflows/fr-verify-forge-audit.yml
+YAML OK .github/workflows/fr-verify-silas.yml
+YAML OK .github/workflows/opencode-fullrun.yml
+YAML OK .github/workflows/pipeline.yml
+YAML OK .github/workflows/task.yml
+
+
+> build · mimo-v2.6-flash-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/ && echo "---" && ls /home/runner/work/lifeos-ci/lifeos-ci/target
+ci
+lifeos
+target
+---
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+TESTS-DIAG.md
+docs
+models.txt
+opencode
+prompts
+targets
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git status && git log --oneline -5 && git branch -a
+On branch fix/verify-concurrency-20261202
+Your branch is up to date with 'origin/fix/verify-concurrency-20261202'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   .github/workflows/_agent-run.yml
+	modified:   opencode/tests/run-all.sh
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	opencode/tests/agent-run-concurrency-test.sh
+
+no changes added to commit (use "git add" and/or "git commit -a")
+e8eb42c Merge pull request #54 from LordThiouk/feat/verify-par-feature-20261202
+a51b2a1 wip(autosave): arbre de travail
+2c687df wip(autosave): arbre de travail
+00ac566 wip(autosave): arbre de travail
+fc38db1 Merge pull request #53 from LordThiouk/fix/agent-run-verify-verdict-gate-20261201
+* fix/verify-concurrency-20261202
+  remotes/origin/cursor/agent-idle-push-e410
+  remotes/origin/cursor/driver-f5-19-prompt-e410
+  remotes/origin/cursor/driver-f6-prompts-e410
+  remotes/origin/cursor/e3-accel-forge-e410
+  remotes/origin/cursor/e3-backend-carry-e410
+  remotes/origin/cursor/e3-carry-build-papa-e410
+  remotes/origin/cursor/e3-disable-wip-carry-e410
+  remotes/origin/cursor/e3-disable-wip-on-fix-e410
+  remotes/origin/cursor/e3-forge-ms-mimo-e410
+  remotes/origin/cursor/e3-isa-stamp-seed-e410
+  remotes/origin/cursor/e3-lot-carry-pf2-e410
+  remotes/origin/cursor/e3-serena-key-hint-e410
+  remotes/origin/cursor/essai5-smoke-prep-e410
+  remotes/origin/cursor/etape-a-isa-replace-e410
+  remotes/origin/cursor/etape-a-slice-a1a8-e410
+  remotes/origin/cursor/f4-21-forge-prompt-e410
+  remotes/origin/cursor/f4-23-forge-prompt-e410
+  remotes/origin/cursor/f4-24-forge-prompt-e410
+  remotes/origin/cursor/f421-finish-prompt-e410
+  remotes/origin/cursor/f427-verify-prompt-e410
+  remotes/origin/cursor/f428-finish-prompt-e410
+  remotes/origin/cursor/f428-prompt-e410
+  remotes/origin/cursor/f430-finish-prompt-e410
+  remotes/origin/cursor/galass-prompts-e410
+  remotes/origin/cursor/l5-backend-review-prompt-e410
+  remotes/origin/cursor/lifeos-clone-hang-e410
+  remotes/origin/cursor/lot-bugs-tests-prompt-e410
+  remotes/origin/cursor/lot-isc10-etape2-prompt-e410
+  remotes/origin/cursor/lot-isc10-prompts-e410
+  remotes/origin/cursor/lot-otp-restore-ticks-e410
+  remotes/origin/cursor/lot-rollup-camera-otp-e410
+  remotes/origin/cursor/lot-signup-relaunch-e410
+  remotes/origin/cursor/lot-w3-prompts-e410
+  remotes/origin/cursor/lot-w4-prompts-e410
+  remotes/origin/cursor/ms-f424-seq-prompts-e410
+  remotes/origin/cursor/ms-isc39-tick-prompt-e410
+  remotes/origin/cursor/papa-f427-ticks-etape3-e410
+  remotes/origin/cursor/preflight-plan-map-e410
+  remotes/origin/cursor/reports-galass-chantiers-e410
+  remotes/origin/cursor/rescue-merge-push-e410
+  remotes/origin/cursor/restore-preflight-model-e410
+  remotes/origin/cursor/rider-ms-tiny-f429-e410
+  remotes/origin/cursor/runner-isolation-e410
+  remotes/origin/cursor/silence-switch-e410
+  remotes/origin/cursor/sot-e3-prompts-e410
+  remotes/origin/cursor/task-model-deepseek-e410
+  remotes/origin/cursor/wire-livelog-e410
+  remotes/origin/cursor/wstunnel-proxy-e410
+  remotes/origin/feat/verify-par-feature-20261202
+  remotes/origin/fix/agent-run-isa-stamp-key-20261201
+  remotes/origin/fix/agent-run-verify-verdict-gate-20261201
+  remotes/origin/fix/agents-load-2026-11-26
+  remotes/origin/fix/verify-concurrency-20261202
+  remotes/origin/fix/wire-livelog-2026-11-26
+  remotes/origin/fr/agent-run-inputs
+  remotes/origin/fr/assemble
+  remotes/origin/fr/brick-build-aditi-ui
+  remotes/origin/fr/brick-build-anvil
+  remotes/origin/fr/brick-build-engineer
+  remotes/origin/fr/brick-build-forge-code
+  remotes/origin/fr/brick-close-max
+  remotes/origin/fr/brick-fullrun
+  remotes/origin/fr/brick-plan-serena
+  remotes/origin/fr/brick-verify-code-review
+  remotes/origin/fr/brick-verify-forge-audit
+  remotes/origin/fr/brick-verify-silas
+  remotes/origin/fr/brick-wire-inputs
+  remotes/origin/fr/fix-push
+  remotes/origin/fr/pipeline
+  remotes/origin/full/extra-repos-full
+  remotes/origin/fullrun-logs/e3-task-push-rescue-merge-46248882878
+  remotes/origin/fullrun-logs/n1-lifeos-fix-humantick-buildguard-46621839174
+  remotes/origin/fullrun-logs/n1b-lifeos-fix-humantick-buildguard-46625488855
+  remotes/origin/fullrun-logs/pipe-smoke-main2-45815967855
+  remotes/origin/fullrun-logs/pipe-smoke-t10-retest-45832427158
+  remotes/origin/fullrun-logs/smoke-direct1-45837936884
+  remotes/origin/fullrun-logs/smoke-old-0813-45839494834
+  remotes/origin/fullrun-logs/smoke-post27-45824600816
+  remotes/origin/fullrun-logs/smoke-post27b-45826380621
+  remotes/origin/fullrun-logs/smoke-proxy1-45828288794
+  remotes/origin/fullrun-logs/smoke-proxy2-45832536724
+  remotes/origin/fullrun-logs/smoke-quota-check-45909075240
+  remotes/origin/fullrun-logs/smoke-usbox3-45842094698
+  remotes/origin/fullrun-logs/smoke-wstunnel2-45835867455
+  remotes/origin/fullrun-logs/smoke-wstunnel3-45837074924
+  remotes/origin/fullrun-logs/verify-par-feature-46799287567
+  remotes/origin/fullrun-logs/verify-par-feature-46807002440
+  remotes/origin/fullrun-prompts
+  remotes/origin/main
+  remotes/origin/ops/host-lifeos-buildguard-fix-20261201
+  remotes/origin/pipe-smoke-main
+  remotes/origin/plan/agents-2026-11-25
+  remotes/origin/report
+  remotes/origin/review/bricks
+  remotes/origin/review/bricks-a
+  remotes/origin/review/bricks-c
+  remotes/origin/seed/socle-2026-11-25
+  remotes/origin/test/ci-old-0813
+  remotes/origin/verify/agents-load-cr
+  remotes/origin/verify/agents-load-forge
+  remotes/origin/verify/agents-load-silas
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index cf47d5d..7365a84 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -116,7 +116,7 @@ jobs:
+     permissions:
+       contents: read
+     concurrency:
+-      group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
++      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+       cancel-in-progress: false
+     outputs:
+       status: ${{ steps.oc.outputs.status }}
+@@ -376,7 +376,7 @@ jobs:
+           sudo chmod 0644 "$STATE_DIR/bases"
+           echo "État de départ figé (root) dans $STATE_DIR"
+ 
+-      # Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
++      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+       - name: Charger le cache des verdicts (verify)
+         id: verdictcache
+         if: inputs.read_only_target && inputs.isa_path != ''
+@@ -388,7 +388,9 @@ jobs:
+           rm -rf "$cache"; mkdir -p "$cache"
+           slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+           [ -n "$slug" ] || slug=isa
+-          state_branch="verify/$slug"
++          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++          [ -n "$fslug" ] || fslug=all
++          state_branch="verify/$slug/$fslug/$IN_AGENT"
+           auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+           echo "::add-mask::$auth"
+           if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+@@ -1432,14 +1434,16 @@ jobs:
+             pr_for "$r" "$IN_BRANCH"
+           done < "$STATE_DIR/bases"
+ 
+-          # Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
++          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+           # la branche de fonctionnalité de la cible.
+           if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+             cache="$RUNNER_TEMP/oc/verdict-cache"
+             if [ -d "$cache/verdicts" ]; then
+               slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+               [ -n "$slug" ] || slug=isa
+-              state_branch="verify/$slug"
++              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++              [ -n "$fslug" ] || fslug=all
++              state_branch="verify/$slug/$fslug/$IN_AGENT"
+               state_repo="$work/state"
+               git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
+               if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index deda1df..b2ee9bf 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -7,6 +7,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ # Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+ TESTS=(
++  agent-run-concurrency-test.sh
+   agent-run-livelog-test.sh
+   agent-run-preflight-test.sh
+   agent-run-wippush-test.sh
+
+→ Read opencode/tests/agent-run-concurrency-test.sh
