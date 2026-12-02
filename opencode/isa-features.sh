@@ -28,6 +28,7 @@ cleanup_tmp() {
   local x
   for x in "${TMP_DIRS[@]:-}"; do [ -n "$x" ] && rm -rf "$x"; done
   for x in "${TMP_FILES[@]:-}"; do [ -n "$x" ] && rm -f "$x"; done
+  return 0
 }
 trap cleanup_tmp EXIT
 
@@ -134,6 +135,7 @@ extract_iscs() {
       sub(/^-[[:space:]]*/, "", line)
       sub(/^\[[ xX]\][[:space:]]*/, "", line)
       gsub(/\*\*/, "", line)
+      if (line ~ /^(ISC|Bridge)-[A-Za-z0-9_.-]+:[[:space:]]*RETIR[ÉE]/) next
       if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
         print substr(line, RSTART, RLENGTH)
       }
@@ -144,10 +146,11 @@ extract_iscs() {
 # Chemins candidats : backticks et chemins nus avec une extension connue.
 extract_paths() {
   local file=$1
-  grep -oE '(`[^`]+`|[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden))' "$file" 2>/dev/null \
+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
     | tr -d '`' \
     | sed -E 's/[),;:]+$//' \
     | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
+    | grep -vE '^(github|gitlab|bitbucket)\.' \
     | uniq_lines || true
 }
 
@@ -163,7 +166,7 @@ feature_files() {
   parse_features "$isa" "$tmp/feat"
   [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
 
-  local id name body isc line
+  local id name body isc
   local -a ids=() names=()
   while IFS=$'\t' read -r id name; do
     ids+=("$id"); names+=("$name")
@@ -254,22 +257,30 @@ build_groups() {
     else
       if [ "${#G_IDS[@]}" -gt 0 ]; then
         local j=$((${#G_IDS[@]} - 1))
-        G_IDS[$j]="${G_IDS[$j]}+$id"
-        G_NAMES[$j]="${G_NAMES[$j]} / $name"
-        G_ISCS[$j]=$(printf '%s\n%s\n' "${G_ISCS[$j]}" "$iscs" | uniq_lines)
-        G_FILES[$j]=$(printf '%s\n%s\n' "${G_FILES[$j]}" "$files" | uniq_lines)
+        G_IDS[j]="${G_IDS[j]}+$id"
+        G_NAMES[j]="${G_NAMES[j]} / $name"
+        G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "$iscs" | uniq_lines)
+        G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "$files" | uniq_lines)
       else
-        pending_id="$id"; pending_name="$name"; pending_iscs="$iscs"; pending_files="$files"; pending_count=$count
+        if [ -n "$pending_id" ]; then
+          pending_id="$pending_id+$id"
+          pending_name="$pending_name / $name"
+          pending_iscs=$(printf '%s\n%s\n' "$pending_iscs" "$iscs" | uniq_lines)
+          pending_files=$(printf '%s\n%s\n' "$pending_files" "$files" | uniq_lines)
+          pending_count=$((pending_count + count))
+        else
+          pending_id="$id"; pending_name="$name"; pending_iscs="$iscs"; pending_files="$files"; pending_count=$count
+        fi
       fi
     fi
   done
   if [ -n "$pending_id" ]; then
     if [ "${#G_IDS[@]}" -gt 0 ]; then
       local j=$((${#G_IDS[@]} - 1))
-      G_IDS[$j]="${G_IDS[$j]}+$pending_id"
-      G_NAMES[$j]="${G_NAMES[$j]} / $pending_name"
-      G_ISCS[$j]=$(printf '%s\n%s\n' "${G_ISCS[$j]}" "$pending_iscs" | uniq_lines)
-      G_FILES[$j]=$(printf '%s\n%s\n' "${G_FILES[$j]}" "$pending_files" | uniq_lines)
+      G_IDS[j]="${G_IDS[j]}+$pending_id"
+      G_NAMES[j]="${G_NAMES[j]} / $pending_name"
+      G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "$pending_iscs" | uniq_lines)
+      G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "$pending_files" | uniq_lines)
     else
       G_IDS+=("$pending_id"); G_NAMES+=("$pending_name"); G_ISCS+=("$pending_iscs"); G_FILES+=("$pending_files")
     fi
@@ -280,17 +291,17 @@ build_groups() {
   while [ "$changed" -eq 1 ] && [ "${#G_IDS[@]}" -gt 1 ]; do
     changed=0
     for i in "${!G_IDS[@]}"; do
-      count=$(printf '%s\n' "${G_ISCS[$i]}" | awk 'NF{n++} END{print n+0}')
+      count=$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')
       [ "$count" -lt 3 ] || continue
       if [ "$i" -gt 0 ]; then
         j=$((i - 1))
       else
         j=$((i + 1))
       fi
-      G_IDS[$j]="${G_IDS[$j]}+${G_IDS[$i]}"
-      G_NAMES[$j]="${G_NAMES[$j]} / ${G_NAMES[$i]}"
-      G_ISCS[$j]=$(printf '%s\n%s\n' "${G_ISCS[$j]}" "${G_ISCS[$i]}" | uniq_lines)
-      G_FILES[$j]=$(printf '%s\n%s\n' "${G_FILES[$j]}" "${G_FILES[$i]}" | uniq_lines)
+      G_IDS[j]="${G_IDS[j]}+${G_IDS[i]}"
+      G_NAMES[j]="${G_NAMES[j]} / ${G_NAMES[i]}"
+      G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "${G_ISCS[i]}" | uniq_lines)
+      G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "${G_FILES[i]}" | uniq_lines)
       unset 'G_IDS[i]' 'G_NAMES[i]' 'G_ISCS[i]' 'G_FILES[i]'
       G_IDS=("${G_IDS[@]}"); G_NAMES=("${G_NAMES[@]}"); G_ISCS=("${G_ISCS[@]}"); G_FILES=("${G_FILES[@]}")
       changed=1
@@ -302,9 +313,9 @@ build_groups() {
 print_list_text() {
   local i iscs files
   for i in "${!G_IDS[@]}"; do
-    iscs=$(printf '%s\n' "${G_ISCS[$i]}" | paste -sd, -)
-    files=$(printf '%s\n' "${G_FILES[$i]}" | paste -sd, -)
-    printf '%s\t%s\t%s\t%s\n' "${G_IDS[$i]}" "${G_NAMES[$i]}" "$iscs" "$files"
+    iscs=$(printf '%s\n' "${G_ISCS[i]}" | paste -sd, -)
+    files=$(printf '%s\n' "${G_FILES[i]}" | paste -sd, -)
+    printf '%s\t%s\t%s\t%s\n' "${G_IDS[i]}" "${G_NAMES[i]}" "$iscs" "$files"
   done
 }
 
@@ -315,11 +326,11 @@ print_list_json() {
     [ "$first" -eq 1 ] || printf ','
     first=0
     printf '{"id":"%s","name":"%s","iscs":' \
-      "$(json_escape "${G_IDS[$i]}")" "$(json_escape "${G_NAMES[$i]}")"
-    printf '%s\n' "${G_ISCS[$i]}" | json_array
+      "$(json_escape "${G_IDS[i]}")" "$(json_escape "${G_NAMES[i]}")"
+    printf '%s\n' "${G_ISCS[i]}" | json_array
     printf ',"files":'
-    printf '%s\n' "${G_FILES[$i]}" | json_array
-    printf ',"isc_count":%s}' "$(printf '%s\n' "${G_ISCS[$i]}" | awk 'NF{n++} END{print n+0}')"
+    printf '%s\n' "${G_FILES[i]}" | json_array
+    printf ',"isc_count":%s}' "$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')"
   done
   printf ']}\n'
 }
@@ -446,11 +457,11 @@ cmd_hash() {
   local p blob
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    if blob=$(git -C "$repo" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
-      printf '%s\t%s\n' "$p" "$blob" >> "$out"
-    elif [ -f "$repo/$p" ]; then
+    if [ -f "$repo/$p" ]; then
       blob=$(git -C "$repo" hash-object "$repo/$p" 2>/dev/null || true)
       [ -n "$blob" ] && printf '%s\t%s\n' "$p" "$blob" >> "$out"
+    elif blob=$(git -C "$repo" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+      printf '%s\t%s\n' "$p" "$blob" >> "$out"
     fi
   done < <(feature_files "$isa" "$feature")
 
@@ -516,23 +527,23 @@ cmd_filter() {
   [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
 
   build_groups "$isa"
-  local i hash verdict selected="" cached="" status
+  local i hash verdict
   local -a sel_ids=() sel_names=() sel_iscs=() sel_files=()
   local -a cached_ids=()
   for i in "${!G_IDS[@]}"; do
-    hash=$(cmd_hash "$isa" --feature "${G_IDS[$i]}" --repo "$repo")
+    hash=$(cmd_hash "$isa" --feature "${G_IDS[i]}" --repo "$repo")
     verdict=""
     if [ -n "$cache" ] && [ -n "$role" ] && [ -x "$(dirname "$0")/verify-verdict.sh" ]; then
       verdict=$("$(dirname "$0")/verify-verdict.sh" get --cache-dir "$cache" \
-        --isa "$isa" --feature "${G_IDS[$i]}" --role "$role" --files-hash "$hash" 2>/dev/null || true)
+        --isa "$isa" --feature "${G_IDS[i]}" --role "$role" --files-hash "$hash" 2>/dev/null || true)
     fi
     if [ "$verdict" = PASS ]; then
-      cached_ids+=("${G_IDS[$i]}")
+      cached_ids+=("${G_IDS[i]}")
       continue
     fi
-    if cmd_changed "$isa" --feature "${G_IDS[$i]}" --repo "$repo" --base "$base"; then
-      sel_ids+=("${G_IDS[$i]}"); sel_names+=("${G_NAMES[$i]}")
-      sel_iscs+=("${G_ISCS[$i]}"); sel_files+=("${G_FILES[$i]}")
+    if cmd_changed "$isa" --feature "${G_IDS[i]}" --repo "$repo" --base "$base"; then
+      sel_ids+=("${G_IDS[i]}"); sel_names+=("${G_NAMES[i]}")
+      sel_iscs+=("${G_ISCS[i]}"); sel_files+=("${G_FILES[i]}")
     fi
   done
 

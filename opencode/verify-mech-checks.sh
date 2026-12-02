@@ -44,6 +44,7 @@ done
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
+# shellcheck disable=SC2329 # appelée par trap
 cleanup() {
   rm -rf "$tmp"
   if [ -n "${owned_work:-}" ] && [ -d "${owned_work:-}" ]; then rm -rf "$owned_work"; fi
@@ -104,14 +105,14 @@ case "$kind" in
       critical=1
     else
       pub=$(run_check flutter-pub "$work" "$flutter_bin" pub get)
-      IFS='|' read -r _ prc _ plog <<< "$pub"
+      IFS='|' read -r _ prc _ _ <<< "$pub"
       if [ "$prc" -ne 0 ]; then
         tests_status=FAIL
         tests_detail="flutter pub get a échoué (voir journal)"
         critical=1
       else
         res=$(run_check flutter-test "$work" "$flutter_bin" test)
-        IFS='|' read -r _ trc tsec tlog <<< "$res"
+        IFS='|' read -r _ trc tsec _ <<< "$res"
         if [ "$trc" -eq 0 ]; then
           tests_status=PASS
           tests_detail="flutter test (${tsec}s)"
@@ -140,7 +141,7 @@ case "$kind" in
       done <<< "$files"
       res="php-lint|$lrc|0|$tmp/php-lint.log"
     fi
-    IFS='|' read -r _ trc tsec tlog <<< "$res"
+    IFS='|' read -r _ trc tsec _ <<< "$res"
     if [ "$trc" -eq 0 ]; then
       tests_status=PASS
       tests_detail="tests PHP (${tsec}s)"
@@ -163,7 +164,7 @@ case "$kind" in
   flutter)
     if command -v "${FLUTTER_BIN:-flutter}" >/dev/null 2>&1; then
       res=$(run_check flutter-analyze "$work" "${FLUTTER_BIN:-flutter}" analyze --no-pub)
-      IFS='|' read -r _ arc asec alog <<< "$res"
+      IFS='|' read -r _ arc asec _ <<< "$res"
       if [ "$arc" -eq 0 ]; then
         static_status=PASS; static_detail="flutter analyze --no-pub (${asec}s)"
       else
@@ -197,7 +198,7 @@ goldens_status=SKIP goldens_detail=""
 if [ "$kind" = flutter ]; then
   if [ -d "$work/test/goldens" ]; then
     res=$(run_check flutter-goldens "$work" "${FLUTTER_BIN:-flutter}" test test/goldens)
-    IFS='|' read -r _ grc gsec glog <<< "$res"
+    IFS='|' read -r _ grc gsec _ <<< "$res"
     if [ "$grc" -eq 0 ]; then
       goldens_status=PASS; goldens_detail="goldens relancés sans --update-goldens (${gsec}s)"
     else
@@ -217,7 +218,8 @@ if [ -n "$feature" ]; then
   ev_paths=$("$script_dir/isa-features.sh" evidence "$isa" --feature "$feature" 2>/dev/null || true)
   ev_text=$("$script_dir/isa-features.sh" extract "$isa" --feature "$feature" 2>/dev/null || true)
 else
-  ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '`[^`]+`|[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|js|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null | tr -d '`' | sort -u || true)
+  # shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+  ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null | sort -u || true)
   ev_text=$(cat "$isa")
 fi
 while IFS= read -r p; do
@@ -230,6 +232,7 @@ while IFS= read -r p; do
 done <<< "$ev_paths"
 
 # SHA cités : backtickés (7–40 hex) ou précédés de SHA/commit.
+# shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
 while IFS= read -r sha; do
   [ -n "$sha" ] || continue
   sha=${sha//\`/}
@@ -283,6 +286,7 @@ mkdir -p "$(dirname "$out")"
   printf '# Contrôles mécaniques — %s\n\n' "${feature:-ISA entière}"
   printf 'Dépôt : %s\n\n' "$kind"
   for l in "${lines[@]}"; do printf '%s\n' "$l"; done
+  # shellcheck disable=SC2016 # backticks affichés, pas exécutés
   printf '\nAucun golden n'\''a été régénéré (`--update-goldens` interdit).\n'
 } > "$out"
 

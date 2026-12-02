@@ -128,18 +128,21 @@ cmd_from_task_done() {
 }
 
 cmd_assemble() {
-  local cache="" isa="" role="" json=0
+  local cache="" isa="" role="" json=0 repo=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cache-dir) cache=$2; shift 2 ;;
       --isa) isa=$2; shift 2 ;;
       --role) role=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
       --json) json=1; shift ;;
       *) die "option inconnue : $1" ;;
     esac
   done
   [ -n "$cache" ] && [ -n "$isa" ] || die "assemble : --cache-dir et --isa requis"
   [ -f "$isa" ] || die "assemble : ISA introuvable"
+  [ -n "$repo" ] || repo=${VERIFY_REPO:-$PWD}
+  [ -d "$repo" ] || die "assemble : --repo introuvable"
 
   local script_dir
   script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -152,10 +155,9 @@ cmd_assemble() {
   [ "${#ids[@]}" -gt 0 ] || die "assemble : aucune feature dans l'ISA"
 
   local all_pass=1
-  local i
   for id in "${ids[@]}"; do
     local hash f v r
-    hash=$("$script_dir/isa-features.sh" hash "$isa" --feature "$id" --repo "${VERIFY_REPO:-$PWD}")
+    hash=$("$script_dir/isa-features.sh" hash "$isa" --feature "$id" --repo "$repo")
     f=$(verdict_path "$cache" "$isa" "$id" "${role:-all}")
     v=""
     r=""
@@ -169,9 +171,6 @@ cmd_assemble() {
     if [ "$v" != PASS ]; then
       all_pass=0
       details+="${id}:${r:-BLOCK};"
-    fi
-    if [ "$json" -eq 1 ]; then
-      :
     fi
   done
 

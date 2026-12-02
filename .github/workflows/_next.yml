@@ -47,6 +47,16 @@ on:
         required: false
         type: string
         default: ""
+      feature:
+        description: "Feature ISA à vérifier (propagée aux liens verify)"
+        required: false
+        type: string
+        default: ""
+      read_only_target:
+        description: "Verify en lecture seule sur la cible (état sur verify/*)"
+        required: false
+        type: boolean
+        default: false
       job_name:
         required: true
         type: string
@@ -89,6 +99,8 @@ jobs:
           IN_BRANCH: ${{ inputs.branch }}
           IN_PROMPT: ${{ inputs.prompt_path }}
           IN_ISA: ${{ inputs.isa_path }}
+          IN_FEATURE: ${{ inputs.feature }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
           IN_JOB: ${{ inputs.job_name }}
           LIFEOS_REF: ${{ inputs.lifeos_ref }}
           IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
@@ -164,6 +176,10 @@ jobs:
           wf_declares model && declares_model=1
           declares_chain=0
           wf_declares chain && declares_chain=1
+          declares_feature=0
+          wf_declares feature && declares_feature=1
+          declares_readonly=0
+          wf_declares read_only_target && declares_readonly=1
           dispatch_args=(
             -f target_repo="$IN_TARGET"
             -f extra_repos="$IN_EXTRA"
@@ -179,6 +195,12 @@ jobs:
             echo "model non transmis à $next_wf (entrée absente sur $dispatch_ref)"
           elif [ -n "$IN_MODEL" ]; then
             dispatch_args+=(-f model="$IN_MODEL")
+          fi
+          if [ "$declares_feature" -eq 1 ] && [ -n "$IN_FEATURE" ]; then
+            dispatch_args+=(-f feature="$IN_FEATURE")
+          fi
+          if [ "$declares_readonly" -eq 1 ]; then
+            dispatch_args+=(-F read_only_target="$READ_ONLY_TARGET")
           fi
           if [ "$declares_chain" -eq 1 ]; then
             dispatch_args+=(-F chain=true)

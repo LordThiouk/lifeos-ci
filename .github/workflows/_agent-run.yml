@@ -36,6 +36,16 @@ on:
         required: false
         type: string
         default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        required: false
+        type: string
+        default: ""
+      read_only_target:
+        description: "Verify en lecture seule : aucun push de la branche cible, état sur verify/*"
+        required: false
+        type: boolean
+        default: false
       job_name:
         description: "Nom court du job (lettres, chiffres, - _ .)"
         required: true
@@ -120,6 +130,8 @@ jobs:
       IN_BRANCH: ${{ inputs.branch }}
       IN_PROMPT: ${{ inputs.prompt_path }}
       IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
@@ -207,6 +219,17 @@ jobs:
           if [ -n "$IN_ISA" ]; then
             [[ "$IN_ISA" =~ ^[A-Za-z0-9._/-]+$ && "$IN_ISA" != *..* && "$IN_ISA" != /* ]] \
               || fail "isa_path invalide"
+          fi
+          if [ -n "$IN_FEATURE" ]; then
+            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+          fi
+          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+            fail "read_only_target exige isa_path"
+          fi
+          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+            fail "read_only_target est incompatible avec lifeos_write=true"
           fi
           [[ "$LIFEOS_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "lifeos_ref invalide"
           case "${LIFEOS_REF,,}" in
@@ -353,6 +376,51 @@ jobs:
           sudo chmod 0644 "$STATE_DIR/bases"
           echo "État de départ figé (root) dans $STATE_DIR"
 
+      # Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
+      - name: Charger le cache des verdicts (verify)
+        id: verdictcache
+        if: inputs.read_only_target && inputs.isa_path != ''
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          rm -rf "$cache"; mkdir -p "$cache"
+          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$slug" ] || slug=isa
+          state_branch="verify/$slug"
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+               -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+            git -C target archive FETCH_HEAD | tar -x -C "$cache"
+            echo "Cache chargé depuis $state_branch"
+          else
+            echo "Pas de branche $state_branch : cache vide"
+          fi
+          printf 'state_branch=%s\n' "$state_branch" >> "$GITHUB_OUTPUT"
+          printf 'cache=%s\n' "$cache" >> "$GITHUB_OUTPUT"
+          if [ -n "$IN_FEATURE" ]; then
+            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+            if [ "$verdict" = PASS ]; then
+              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+              printf 'cached=true\n' >> "$GITHUB_OUTPUT"
+              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+            else
+              printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Préparer le prompt (préambule + prompt + ISA)
         env:
           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
@@ -378,6 +446,9 @@ jobs:
               printf -- '- lifeos est en lecture seule : ne tente jamais de le modifier.\n'
             else
               printf -- '- lifeos/ est modifiable : le workflow committe tes changements sur une branche dédiée et ouvre la PR ; ne pousse jamais toi-même.\n'
+            fi
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              printf -- '- Run verify en lecture seule : ne modifie pas la cible, ne committe pas, aucun push.\n'
             fi
             if [ -n "$EXTRA_NORM" ]; then
               printf '\n## Dépôts supplémentaires\n\n'
@@ -408,7 +479,32 @@ jobs:
               exit 1
               ;;
           esac
-          if [ -n "$IN_ISA" ]; then
+          if [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+            printf '\n\n## Feature à vérifier : %s\n\n' "$IN_FEATURE" >> "$pfile"
+            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+            printf '\n\n### Fichiers de la feature\n\n' >> "$pfile"
+            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+            if [ -n "$files" ]; then
+              printf '%s\n' "$files" | sed 's/^/- /' >> "$pfile"
+            else
+              printf -- '- (aucun fichier mappé)\n' >> "$pfile"
+            fi
+            printf '\n### Preuves citées\n\n' >> "$pfile"
+            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+            if [ -n "$evidence" ]; then
+              printf '%s\n' "$evidence" | sed 's/^/- /' >> "$pfile"
+            else
+              printf -- '- (aucune preuve fichier citée)\n' >> "$pfile"
+            fi
+            printf '\n### Consigne verify\n\n' >> "$pfile"
+            printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
+            printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
+            printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+          elif [ -n "$IN_ISA" ]; then
             printf '\n\n## ISA\n\n' >> "$pfile"
             git -C target show "HEAD:$IN_ISA" >> "$pfile" \
               || { echo "::error::ISA introuvable : $IN_ISA"; exit 1; }
@@ -636,6 +732,63 @@ jobs:
               { echo ""; echo "**PRÉFLIGHT EN PANNE (code $rc).**"; } >> "$GITHUB_STEP_SUMMARY" || true ;;
           esac
 
+      # Contrôles mécaniques sans modèle : exécutés sur une copie, avant opencode.
+      - name: Détecter le type de dépôt (verify)
+        id: detect
+        if: inputs.read_only_target
+        run: |
+          set -euo pipefail
+          if [ -f target/pubspec.yaml ]; then
+            printf 'flutter=true\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'flutter=false\n' >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f target/composer.json ] || [ -f target/artisan ]; then
+            printf 'php=true\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'php=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Installer Flutter 3.44.8 (verify)
+        if: inputs.read_only_target && steps.detect.outputs.flutter == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+
+      - name: Contrôles mécaniques (sans modèle)
+        if: inputs.read_only_target
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oc"
+          base=""
+          for b in origin/main origin/master; do
+            if git -C target rev-parse --verify --quiet "$b^{commit}" >/dev/null 2>&1; then
+              base="$b"; break
+            fi
+          done
+          [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
+          args=(--repo target --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --base "$base"
+                --out "$RUNNER_TEMP/oc/mech.md" --json "$RUNNER_TEMP/oc/mech.json")
+          if [ -n "$IN_FEATURE" ]; then
+            args+=(--feature "$IN_FEATURE")
+          fi
+          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+
+      - name: Injecter les contrôles mécaniques dans le prompt
+        if: inputs.read_only_target
+        run: |
+          set -euo pipefail
+          [ -s "$RUNNER_TEMP/oc/mech.md" ] || { echo "::error::rapport mécanique absent"; exit 1; }
+          {
+            printf '\n\n## Contrôles mécaniques (faits établis, sans modèle)\n\n'
+            cat "$RUNNER_TEMP/oc/mech.md"
+            printf '\nJSON :\n```json\n'
+            cat "$RUNNER_TEMP/oc/mech.json"
+            printf '\n```\n'
+          } >> "$RUNNER_TEMP/oc/prompt.md"
+
       - name: Installer ffmpeg
         run: |
           set -euo pipefail
@@ -645,6 +798,7 @@ jobs:
       # Journal en direct : démon root ; mini FullRun = intervalle 2 min (fullrun reste 10).
       - name: Journal en direct (démon root, jeton hors d'opencode)
         id: live
+        if: inputs.read_only_target != true
         continue-on-error: true
         env:
           PUSH_TOKEN: ${{ secrets.CI_TOKEN }}
@@ -694,6 +848,7 @@ jobs:
       # Push périodique wip + autosave (comme opencode-fullrun) : un timeout ne perd plus les commits.
       - name: Push périodique des wip (démon root, jeton hors d'opencode)
         id: wip
+        if: inputs.read_only_target != true
         continue-on-error: true
         env:
           PUSH_TOKEN: ${{ secrets.CI_TOKEN }}
@@ -751,6 +906,7 @@ jobs:
       # GITHUB_PATH, ni de $RUNNER_TEMP. Son résultat est déposé en root dans
       # STATE_DIR ; le statut est publié par l'étape suivante, hors de sa portée.
       - name: Exécuter opencode (quota/erreur, bascule bornée)
+        if: steps.verdictcache.outputs.cached != 'true'
         # Le plafond interne (timeout_minutes - 5) expire AVANT ce timeout-minutes :
         # opencode est arrêté proprement (rc=124) au lieu de faire annuler le job, donc
         # le commit du travail partiel et le push s'exécutent encore.
@@ -1073,6 +1229,23 @@ jobs:
       # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
       # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
       # filtre, include ou alias du dépôt de l'agent n'est exécuté avec CI_TOKEN.
+      - name: Enregistrer le verdict dans le cache (verify)
+        if: always() && inputs.read_only_target && inputs.isa_path != ''
+        run: |
+          set -euo pipefail
+          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          mkdir -p "$cache"
+          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+            --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" >/dev/null
+          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+
       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
         id: push
         if: always() && !cancelled()
@@ -1080,6 +1253,7 @@ jobs:
           CI_TOKEN: ${{ secrets.CI_TOKEN }}
           GH_TOKEN: ${{ secrets.CI_TOKEN }}
           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
           GIT_CONFIG_GLOBAL: /dev/null
           GIT_CONFIG_NOSYSTEM: "1"
         run: |
@@ -1226,6 +1400,12 @@ jobs:
               echo "$r : extra en lecture seule, aucun push (HEAD local ignoré)"
               continue
             fi
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              echo "$r : verify en lecture seule, aucun push de la branche cible"
+              continue
+            fi
             wip_commit "$r" "$dir" "$IN_BRANCH"
             h=$(gclean -C "$dir" rev-parse HEAD)
             head_sha="$h"
@@ -1237,6 +1417,50 @@ jobs:
             push_branch "$r" "$dir" "$base" "$IN_BRANCH"
             pr_for "$r" "$IN_BRANCH"
           done < "$STATE_DIR/bases"
+
+          # Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
+          # la branche de fonctionnalité de la cible.
+          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+            cache="$RUNNER_TEMP/oc/verdict-cache"
+            if [ -d "$cache/verdicts" ]; then
+              slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+              [ -n "$slug" ] || slug=isa
+              state_branch="verify/$slug"
+              state_repo="$work/state"
+              git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
+              if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                   GIT_CONFIG_COUNT=1 \
+                   GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+                   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+                   git -C "$state_repo" fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+                gclean -C "$state_repo" checkout -q -B "$state_branch" FETCH_HEAD
+              else
+                gclean -C "$state_repo" checkout -q --orphan "$state_branch"
+              fi
+              gclean -C "$state_repo" rm -rf . >/dev/null 2>&1 || true
+              mkdir -p "$state_repo"
+              cp -a "$cache/." "$state_repo/"
+              gclean -C "$state_repo" add -A
+              if ! gclean -C "$state_repo" diff --cached --quiet; then
+                gclean -C "$state_repo" -c user.name="Papa Diop" \
+                  -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                  commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+                env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                  GIT_CONFIG_COUNT=2 \
+                  GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+                  GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
+                  GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+                  git -C "$state_repo" push --no-verify --porcelain \
+                  "https://github.com/LordThiouk/$TARGET_REPO.git" \
+                  "HEAD:refs/heads/$state_branch" >/dev/null
+                echo "Push état verify OK : $TARGET_REPO@$state_branch"
+              else
+                echo "État verify inchangé"
+              fi
+            fi
+          fi
 
           # Écriture LifeOS : commit sur une branche dédiée, push par le workflow,
           # puis PR brouillon. Jamais main/master comme destination.

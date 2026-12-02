@@ -27,6 +27,11 @@ TESTS=(
   notify-test.sh
   quota-test.sh
   redact-test.sh
+  isa-features-test.sh
+  verify-verdict-test.sh
+  verify-status-gate-test.sh
+  verify-mech-checks-test.sh
+  verify-workflow-test.sh
   split-diff-test.sh
   subagent-fail-test.sh
   watchdog-test.sh
