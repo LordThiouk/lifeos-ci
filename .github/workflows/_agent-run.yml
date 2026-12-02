@@ -1226,6 +1226,20 @@ jobs:
             echo "::endgroup::"
           fi
 
+      # Porte quota du verify : quota/timeout/vide/erreur = rouge. Un run n'est
+      # vert que si le statut est `ok` ET que task_done.md porte un verdict PASS
+      # explicite. Le script est figé dans TOOLS_DIR (copie root, hors d'atteinte).
+      - name: Porte statut verify (quota = rouge)
+        if: always() && inputs.read_only_target && !cancelled()
+        env:
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+        run: |
+          set -euo pipefail
+          td="$RUNNER_TEMP/oc/task-done.gate"
+          sudo cat "$STATE_DIR/task-done" > "$td" 2>/dev/null || : > "$td"
+          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+
       # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
       # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
       # filtre, include ou alias du dépôt de l'agent n'est exécuté avec CI_TOKEN.
@@ -1488,6 +1502,7 @@ jobs:
         if: always()
         env:
           OC_STATUS: ${{ steps.oc.outputs.status }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
         run: |
           set -euo pipefail
           case "${OC_STATUS:-erreur}" in
@@ -1495,6 +1510,10 @@ jobs:
               echo "Run opencode terminé : ok"
               ;;
             quota)
+              if [ "${READ_ONLY_TARGET:-}" = true ]; then
+                echo "::error::verify : quota = rouge (aucun verdict PASS)"
+                exit 1
+              fi
               echo "::notice::quota atteint sur tous les modèles disponibles : fin propre, pas de lien suivant"
               ;;
             *)

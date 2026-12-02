@@ -493,7 +493,9 @@ cmd_changed() {
   [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
 
   local files changed
-  files=$(feature_files "$isa" "$feature")
+  files=$(printf '%s\n%s\n' \
+    "$(feature_files "$isa" "$feature" || true)" \
+    "$(feature_evidence "$isa" "$feature" || true)" | uniq_lines)
   if [ -z "$files" ]; then
     # Aucun fichier mappé : on ne peut pas prouver l'absence de changement,
     # donc on vérifie (jamais de PASS implicite).

@@ -22,6 +22,53 @@ défaut `false`), `branch`, `prompt_path`, `isa_path`, `job_name`, `lifeos_ref`
 `prompt_path` accepte `prompts:<chemin>` (branche `fullrun-prompts` de lifeos-ci)
 ou `target:<chemin>` (branche cible).
 
+## Verify par feature
+
+Les trois briques verify (`fr-verify-forge-audit`, `fr-verify-silas`,
+`fr-verify-code-review`) acceptent `feature` (`F2`, `F2.1`, `F2+F2.1`). Un run
+ne relit que les ISC, fichiers et preuves de cette feature ; le défaut de
+timeout est 15 min et le modèle de départ est
+`opencode/deepseek-v4.1-flash-free` (repli automatique sur `models.txt`).
+
+Outils (bash, sans modèle) :
+
+- `opencode/isa-features.sh` : découpe `## Features`, fusionne les features de
+  moins de 3 ISC, filtre par diff et calcule le hash des fichiers.
+- `opencode/verify-mech-checks.sh` : tests (Flutter 3.44.8 / PHP), analyse
+  statique, goldens relancés sans `--update-goldens`, preuves au SHA, gitleaks.
+  Exécuté sur une copie, avant opencode ; le rapport est injecté dans le prompt.
+- `opencode/verify-verdict.sh` : cache `(ISA, feature, rôle, hash)` et
+  assemblage par ISA (`assemble`). Seul un PASS au même hash est réutilisé.
+- `opencode/verify-status-gate.sh` : quota/timeout/vide/erreur = rouge ; un run
+  n'est vert que si `task_done.md` commence par un verdict explicite.
+
+Les verify sont en **lecture seule sur la cible** : aucun push de la branche de
+fonctionnalité, aucun wip/livelog. L'état est poussé uniquement sur
+`verify/<isa-slug>` (`verdicts/<isa>/<feature>/<role>.json`). L'assemblage
+global se fait avec :
+
+```bash
+bash opencode/verify-verdict.sh assemble --cache-dir <cache> \
+  --isa <ISA.md> --role forge-audit --repo <dépôt-cible> --json
+```
+
+Pilote Forge sur le lot Driver, une feature par run, branche
+`integration/driver-ms-lot-20261129` :
+
+```bash
+gh workflow run fr-verify-forge-audit.yml --repo LordThiouk/lifeos-ci \
+  -f target_repo=Galass_Driver \
+  -f branch=integration/driver-ms-lot-20261129 \
+  -f prompt_path=prompts:galass/f6-verify-fullrun.md \
+  -f isa_path=MEMORY/WORK/2026-11-22-galass-driver-lot-client/ISA.md \
+  -f feature=F0 \
+  -f job_name=verify-driver-lot-f0 \
+  -f timeout_minutes=15 \
+  -f model=opencode/deepseek-v4.1-flash-free
+```
+
+Répéter en changeant `feature` (`F1`, `F2`, `F3`) et `job_name`.
+
 ## Règles lifeos_write
 
 - `false` (défaut) : lifeos est cloné en lecture seule (`chmod -R a-w`), sans

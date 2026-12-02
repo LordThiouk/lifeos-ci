@@ -36,10 +36,20 @@ i_live = idx("Journal en direct")
 i_oc = idx("Exécuter opencode")
 i_cache = idx("Charger le cache des verdicts")
 i_prompt = idx("Préparer le prompt")
+i_gate = idx("Porte statut verify")
 i_persist = idx("Enregistrer le verdict")
 i_push = idx("Porte gitleaks")
+i_final = idx("Statut final")
 assert i_pre < i_mech < i_ffmpeg < i_live < i_oc, "mécanique doit être après préflight et avant ffmpeg/livelog/opencode"
 assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et opencode"
+assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
+assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
+
+gate = steps[i_gate].get("run", "")
+for needle in ("verify-status-gate.sh", "--status", "require-verdict", "OC_STATUS", "task-done"):
+    assert needle in gate, "porte quota incomplète : %r" % needle
+final = steps[i_final].get("run", "")
+assert "READ_ONLY_TARGET" in final and "quota = rouge" in final, "quota doit être rouge pour un verify"
 assert i_persist < i_push, "verdict doit être enregistré avant le push"
 
 val = steps[idx("Validation des entrées")].get("run", "")

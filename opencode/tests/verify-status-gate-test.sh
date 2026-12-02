@@ -52,5 +52,14 @@ eq "$rc" "1" "4h première ligne non conforme -> code 1"
 bash "$G" --status quota --require-verdict --task-done "$T/pass.md" >/dev/null 2>&1; rc=$?
 eq "$rc" "1" "5 quota + pass -> code 1 (quota prime)"
 
+# --- 6. cas quota simulé (oc-result du harnais) -> échec de la porte ---
+sim="$T/sim"; mkdir -p "$sim"
+printf 'status=quota\nmodel=opencode/deepseek-v4.1-flash-free\nrc=0\n' > "$sim/oc-result"
+cp "$T/pass.md" "$sim/task-done"
+st=$(sed -n 's/^status=//p' "$sim/oc-result" | tail -1)
+out=$(bash "$G" --status "$st" --task-done "$sim/task-done" --require-verdict 2>&1); rc=$?
+eq "$rc" "1" "6a quota simulé -> échec"
+printf '%s\n' "$out" | grep -q '^BLOCK quota' && ok "6b quota simulé -> BLOCK quota" || ko "6b quota simulé -> [$out]"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
