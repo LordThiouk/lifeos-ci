@@ -8204,3 +8204,72 @@ $ grep -rn "actionlint" . --include='*.yml' --include='*.sh' --include='*.md' | 
 ./.github/workflows/ci.yml:72:          actionlint --version
 ./.github/workflows/ci.yml:77:          actionlint -ignore 'SC2129' .github/workflows/*.yml
 
+$ sed -n '50,85p' .github/workflows/ci.yml && echo '--- cached actionlint? ---' && ls -la /tmp/opencode/bin 2>/dev/null || true; ls /usr/local/bin/actionlint 2>/dev/null || true
+- name: ShellCheck
+        run: |
+          set -euo pipefail
+          shellcheck -x opencode/*.sh targets/*.sh
+
+      # ripgrep n'est plus fourni par l'image ubuntu-latest : les tests shell l'appellent (rg -q), et le step
+      # extrait par preflight-test.sh tourne avec PATH=/usr/bin:/bin, d'où apt (binaire dans /usr/bin).
+      - name: Installer ripgrep (tests shell)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep && rg --version | head -1
+
+      - name: Installer actionlint (binaire officiel épinglé)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+        run: |
+          set -euo pipefail
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          curl -sSfL -o "$RUNNER_TEMP/${archive}" "${base}/${archive}"
+          (cd "$RUNNER_TEMP" && grep " ${archive}\$" checksums.txt | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" actionlint
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+          actionlint --version
+
+      - name: Actionlint
+        run: |
+          set -euo pipefail
+          actionlint -ignore 'SC2129' .github/workflows/*.yml
+
+      - name: Setup bun (épinglé par SHA)
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      # Chiffrement du journal opencode quand les contrôles refusent le push : sans age, le
+      # journal disparaît avec le runner et personne ne sait ce que l'agent a fait.
+--- cached actionlint? ---
+
+# Todos
+[✓] Explore repo: workflow _agent-run.yml and opencode/ supervision scripts
+[•] Implement auto-stop detection of agent completion with graceful period
+[✓] Add direct-execution instructions to shared agent preamble
+[•] Add agent-autostop-test.sh and wire into run-all.sh
+[ ] Run full test suite and YAML/actionlint validation
+[ ] Commit changes and write /tmp/task_done.md report
+
+
+> build · nemotron-3.5-lightning-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+• Explore agent run workflow Explore Agent
+✓ Explore agent run workflow Explore Agent
+→ Read opencode/tests/agent-autostop-test.sh
+→ Read opencode/autostop-watch.sh
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml
+Let me read the key files I need to modify.
+→ Read opencode/tests/run-all.sh
+✱ Glob "**/ci-preamble.md" in /home/runner/work/lifeos-ci/lifeos-ci · 2 matches
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml [offset=999]
+✱ Grep "autostop|autostop-watch|task_done" in /home/runner/work/lifeos-ci/lifeos-ci · 51 matches
+Let me check a few more files to understand the full picture.
+→ Read .github/workflows/_agent-run.yml [offset=1020, limit=100]
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/ci-preamble.md
+→ Read opencode/ci-preamble.md
+Let me also check the target workflow and the ci-preamble.md files:
+Now I have a comprehensive understanding. Let me analyze what needs to be changed based on the prompt and the test expectations.
+
+Let me first try running the existing test to see what fails:
