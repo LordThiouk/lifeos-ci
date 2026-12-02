@@ -200,5 +200,64 @@ eq "$rc" "0" "9a --allow-fail -> code 0"
 jq -e '.static.status=="FAIL"' "$T/flutter-err-report.json" >/dev/null \
   && ok "9b une vraie erreur reste FAIL malgré --no-fatal-infos/--no-fatal-warnings" || ko "9b static devrait rester FAIL"
 
+# --- 10. Preuves : nom de fichier sans chemin, une seule correspondance -> PASS ---
+repo7="$T/basename-unique"; mkdir -p "$repo7/lib/core/route"
+mkrepo "$repo7"
+printf 'void main() {}\n' > "$repo7/lib/core/route/route.dart"
+mkisa "$T/basename-unique.md" "route.dart"
+git -C "$repo7" add -A && git -C "$repo7" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo7" --isa "$T/basename-unique.md" --feature F0 \
+  --base main --out "$T/basename-unique-report.md" --json "$T/basename-unique-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "10a nom unique -> code 0"
+jq -e '.evidence.status=="PASS" and .evidence.missing==0' "$T/basename-unique-report.json" >/dev/null \
+  && ok "10b nom de fichier sans chemin résolu -> PASS" || ko "10b preuve basename unique"
+grep -q 'résolu : route.dart -> lib/core/route/route.dart' "$T/basename-unique-report.md" \
+  && ok "10c chemin résolu noté dans le rapport" || ko "10c note de résolution absente"
+
+# --- 11. Preuves : nom de fichier sans chemin, plusieurs correspondances -> FAIL ---
+repo8="$T/basename-ambiguous"; mkdir -p "$repo8/lib/a" "$repo8/lib/b"
+mkrepo "$repo8"
+printf 'name: test\n' > "$repo8/pubspec.yaml"
+printf 'void main() {}\n' > "$repo8/lib/a/util.dart"
+printf 'void main() {}\n' > "$repo8/lib/b/util.dart"
+mkisa "$T/basename-ambiguous.md" "util.dart"
+git -C "$repo8" add -A && git -C "$repo8" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo8" --isa "$T/basename-ambiguous.md" --feature F0 \
+  --base main --out "$T/basename-ambiguous-report.md" --json "$T/basename-ambiguous-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "11a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/basename-ambiguous-report.json" >/dev/null \
+  && ok "11b nom ambigu -> FAIL" || ko "11b preuve ambiguë"
+grep -q 'ambigu : util.dart' "$T/basename-ambiguous-report.md" \
+  && ok "11c ambiguïté notée dans le rapport" || ko "11c note d'ambiguïté absente"
+
+# --- 12. Preuves : nom de fichier sans chemin, aucune correspondance -> FAIL ---
+repo9="$T/basename-absent"; mkdir -p "$repo9/lib"
+mkrepo "$repo9"
+printf 'name: test\n' > "$repo9/pubspec.yaml"
+printf 'void main() {}\n' > "$repo9/lib/main.dart"
+mkisa "$T/basename-absent.md" "introuvable.dart"
+git -C "$repo9" add -A && git -C "$repo9" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo9" --isa "$T/basename-absent.md" --feature F0 \
+  --base main --out "$T/basename-absent-report.md" --json "$T/basename-absent-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "12a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/basename-absent-report.json" >/dev/null \
+  && ok "12b nom absent -> FAIL" || ko "12b preuve absente"
+grep -q 'absent : introuvable.dart (aucune correspondance' "$T/basename-absent-report.md" \
+  && ok "12c absence notée dans le rapport" || ko "12c note d'absence manquante"
+
+# --- 13. Preuves : chemin complet fourni mais fichier absent à cet emplacement exact
+#         (même si le même nom de base existe ailleurs) -> FAIL, pas de repli basename ---
+repo10="$T/exactpath-strict"; mkdir -p "$repo10/lib/core/route"
+mkrepo "$repo10"
+printf 'name: test\n' > "$repo10/pubspec.yaml"
+printf 'void main() {}\n' > "$repo10/lib/core/route/route.dart"
+mkisa "$T/exactpath-strict.md" "lib/other/route.dart"
+git -C "$repo10" add -A && git -C "$repo10" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo10" --isa "$T/exactpath-strict.md" --feature F0 \
+  --base main --out "$T/exactpath-strict-report.md" --json "$T/exactpath-strict-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "13a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/exactpath-strict-report.json" >/dev/null \
+  && ok "13b chemin exact absent -> FAIL (pas de repli basename)" || ko "13b chemin exact devrait rester strict"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
