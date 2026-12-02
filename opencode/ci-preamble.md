@@ -2,6 +2,13 @@
 
 Tu tournes sur un runner GitHub Actions public, pas sur la box. Suis le FullRun.
 
+## Exécution directe (obligatoire)
+
+- Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d'observation supplémentaire.
+- Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.
+- Lance les tests une fois, corrige ce qui échoue ; ne relance que si c'est réellement nécessaire.
+- Dès que la tâche est finie, écris le rapport demandé (`/tmp/task_done.md`) puis arrête-toi immédiatement.
+
 - Dépôt de travail : le répertoire courant (`$TARGET_DIR`), checkout de `LordThiouk/$TARGET_REPO`
   sur la branche `$OC_BRANCH`. Les chemins `/home/box/...` et `/workspace/...` du prompt
   désignent ici `$HOME/...` et ce checkout (`/home/box` est un lien vers `$HOME`).
