@@ -116,7 +116,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
       cancel-in-progress: false
     outputs:
       status: ${{ steps.oc.outputs.status }}
@@ -376,7 +376,7 @@ jobs:
           sudo chmod 0644 "$STATE_DIR/bases"
           echo "État de départ figé (root) dans $STATE_DIR"
 
-      # Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
+      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
       - name: Charger le cache des verdicts (verify)
         id: verdictcache
         if: inputs.read_only_target && inputs.isa_path != ''
@@ -388,7 +388,9 @@ jobs:
           rm -rf "$cache"; mkdir -p "$cache"
           slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
           [ -n "$slug" ] || slug=isa
-          state_branch="verify/$slug"
+          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$fslug" ] || fslug=all
+          state_branch="verify/$slug/$fslug/$IN_AGENT"
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
@@ -1432,14 +1434,16 @@ jobs:
             pr_for "$r" "$IN_BRANCH"
           done < "$STATE_DIR/bases"
 
-          # Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
+          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
           # la branche de fonctionnalité de la cible.
           if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
             cache="$RUNNER_TEMP/oc/verdict-cache"
             if [ -d "$cache/verdicts" ]; then
               slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
               [ -n "$slug" ] || slug=isa
-              state_branch="verify/$slug"
+              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+              [ -n "$fslug" ] || fslug=all
+              state_branch="verify/$slug/$fslug/$IN_AGENT"
               state_repo="$work/state"
               git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
               if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
