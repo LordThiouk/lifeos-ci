@@ -145,5 +145,60 @@ GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo" --isa "$T/php.md" --feature F0 \
 after=$(git -C "$repo" status --porcelain)
 eq "$after" "$before" "7b la copie ne modifie pas la cible"
 
+# --- 8. Flutter : info/warning non bloquants (--no-fatal-infos --no-fatal-warnings) ---
+repo6="$T/flutter-lint"; mkdir -p "$repo6/lib"
+mkrepo "$repo6"
+printf 'name: test\n' > "$repo6/pubspec.yaml"
+printf 'void main() {}\n' > "$repo6/lib/main.dart"
+mkisa "$T/flutter-lint.md" "lib/main.dart"
+git -C "$repo6" add -A && git -C "$repo6" commit -qm init
+cat > "$T/bin/flutter" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FLUTTER_LOG:?}"
+case "$*" in
+  *"analyze "*)
+    printf '   info • un détail sans gravité • lib/main.dart:1:1 • unnecessary_import\n'
+    printf 'warning • un avertissement non bloquant • lib/main.dart:2:2 • dead_code\n'
+    printf '2 issues found.\n'
+    exit 0
+    ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/flutter"
+FLUTTER_LOG="$T/flutter-lint.log" FLUTTER_BIN="$T/bin/flutter" GITLEAKS_BIN=/bin/true \
+  bash "$M" --repo "$repo6" --isa "$T/flutter-lint.md" --feature F0 --base main \
+  --out "$T/flutter-lint-report.md" --json "$T/flutter-lint-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "8a Flutter avec infos/warnings seuls -> code 0"
+jq -e '.static.status=="PASS"' "$T/flutter-lint-report.json" >/dev/null \
+  && ok "8b analyse statique reste PASS (rien de fatal)" || ko "8b static non PASS"
+grep -q -- '--no-fatal-infos' "$T/flutter-lint.log" && grep -q -- '--no-fatal-warnings' "$T/flutter-lint.log" \
+  && ok "8c flutter analyze appelé avec --no-fatal-infos --no-fatal-warnings" \
+  || ko "8c flags --no-fatal-* absents de l'appel"
+grep -q 'un détail sans gravité' "$T/flutter-lint-report.md" && grep -q 'un avertissement non bloquant' "$T/flutter-lint-report.md" \
+  && ok "8d infos/warnings listés dans le rapport" || ko "8d infos/warnings absents du rapport"
+jq -e '.static.detail | contains("non bloquant")' "$T/flutter-lint-report.json" >/dev/null \
+  && ok "8e détail JSON mentionne les non-bloquants" || ko "8e détail JSON"
+
+# --- 9. Flutter : une vraie erreur reste bloquante même avec --no-fatal-* ---
+cat > "$T/bin/flutter" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FLUTTER_LOG:?}"
+case "$*" in
+  *"analyze "*)
+    printf '  error • erreur réelle • lib/main.dart:3:3 • undefined_identifier\n'
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/flutter"
+FLUTTER_LOG="$T/flutter-err.log" FLUTTER_BIN="$T/bin/flutter" GITLEAKS_BIN=/bin/true \
+  bash "$M" --repo "$repo6" --isa "$T/flutter-lint.md" --feature F0 --base main \
+  --out "$T/flutter-err-report.md" --json "$T/flutter-err-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "9a --allow-fail -> code 0"
+jq -e '.static.status=="FAIL"' "$T/flutter-err-report.json" >/dev/null \
+  && ok "9b une vraie erreur reste FAIL malgré --no-fatal-infos/--no-fatal-warnings" || ko "9b static devrait rester FAIL"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

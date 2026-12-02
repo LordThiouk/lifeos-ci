@@ -163,10 +163,14 @@ static_status=SKIP static_detail=""
 case "$kind" in
   flutter)
     if command -v "${FLUTTER_BIN:-flutter}" >/dev/null 2>&1; then
-      res=$(run_check flutter-analyze "$work" "${FLUTTER_BIN:-flutter}" analyze --no-pub)
-      IFS='|' read -r _ arc asec _ <<< "$res"
+      res=$(run_check flutter-analyze "$work" "${FLUTTER_BIN:-flutter}" analyze --no-pub --no-fatal-infos --no-fatal-warnings)
+      IFS='|' read -r _ arc asec alog <<< "$res"
+      # info/warning listés mais non bloquants (seules les erreurs le sont, cf. --no-fatal-*)
+      static_noise=$(grep -cE '^\s*(info|warning) •' "$alog" 2>/dev/null || true)
+      static_noise=${static_noise:-0}
       if [ "$arc" -eq 0 ]; then
         static_status=PASS; static_detail="flutter analyze --no-pub (${asec}s)"
+        [ "$static_noise" -gt 0 ] && static_detail="$static_detail, $static_noise info/warning non bloquant(s)"
       else
         static_status=FAIL; static_detail="flutter analyze code $arc (${asec}s)"; critical=1
       fi
@@ -192,6 +196,12 @@ case "$kind" in
   *) static_status=SKIP; static_detail="non applicable" ;;
 esac
 add "- Analyse statique : **$static_status**${static_detail:+ — $static_detail}"
+if [ "$kind" = flutter ] && [ -n "${alog:-}" ] && [ -s "$alog" ]; then
+  while IFS= read -r iw; do
+    [ -n "$iw" ] || continue
+    add "  - $iw"
+  done < <(grep -E '^\s*(info|warning) •' "$alog" 2>/dev/null || true)
+fi
 
 # ── Goldens existants (jamais régénérés) ─────────────────────────────────────
 goldens_status=SKIP goldens_detail=""
