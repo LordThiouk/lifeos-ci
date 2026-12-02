@@ -727,6 +727,14 @@ jobs:
           if [ -n "${CHAIN_PHASE:-}" ]; then
             args+=(--chain-phase "$CHAIN_PHASE")
           fi
+          # Décisions Papa (2026-12-02), point A.2 : un verify scopé à une feature (IN_FEATURE, déjà
+          # reçu par ce workflow — voir verify-par-feature, PR #54) ne doit comparer que les ISC DE
+          # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+          # CLI l'ignorait silencieusement : cocher une ISC hors de la feature redescendait quand même
+          # un verify déjà signé.
+          if [ -n "${IN_FEATURE:-}" ]; then
+            args+=(--feature "$IN_FEATURE")
+          fi
           rc=0
           HOME="$agent_home" \
             bun "$pf" "${args[@]}" >"$RUNNER_TEMP/preflight.json" 2>"$RUNNER_TEMP/preflight.err" || rc=$?
@@ -1313,6 +1321,8 @@ jobs:
           GH_TOKEN: ${{ secrets.CI_TOKEN }}
           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
           READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
           GIT_CONFIG_GLOBAL: /dev/null
           GIT_CONFIG_NOSYSTEM: "1"
         run: |
@@ -1444,6 +1454,45 @@ jobs:
             fi
           }
 
+          # Décisions Papa (2026-12-02) : signature AUTOMATIQUE du carry (fullrun-carry.json, voir
+          # FullRunCarry.ts dans lifeos) par le WORKFLOW lui-même après un build réussi (fr-build-*,
+          # build-noop) — jamais dépendante du prompt de l'agent, qui peut très bien ne jamais avancer
+          # l'ISA (cas build-noop). Commit ajouté AVANT le calcul de `count`/le push normal du dépôt
+          # cible : il part donc dans le MÊME push fast-forward, et c'est lui qui déclenche ce push même
+          # quand l'agent n'a lui-même rien commité (cas build-noop, racine de l'incident du 1er déc.
+          # 2026 : un build-noop "vert" ne signait jamais rien, le carry restait périmé pour toujours).
+          sign_carry_step() {
+            local dir="$1"
+            [ "${CHAIN_PHASE:-}" = build ] || return 0
+            [ "${OC_STATUS:-}" = ok ] || return 0
+            [ -n "${IN_ISA:-}" ] || return 0
+            local sb="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
+            [ -f "$sb" ] || { echo "::warning::FullRunSignBuild.ts absent de lifeos/ : carry non signé (lifeos_ref trop ancien ?)"; return 0; }
+            command -v bun >/dev/null 2>&1 || { echo "::error::bun absent : signature du carry impossible"; return 1; }
+            [ -n "${ISA_STAMP_KEY:-}" ] || {
+              echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
+              return 1
+            }
+            local key_home="$RUNNER_TEMP/carry-sign"
+            mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
+            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+            if ! HOME="$key_home" bun "$sb" --isa "$dir/$IN_ISA" --step 4; then
+              echo "::error::signature du carry (build) échouée : run en échec, jamais faussement vert"
+              return 1
+            fi
+            local carry_rel
+            carry_rel="$(dirname "$IN_ISA")/fullrun-carry.json"
+            if [ -n "$(gclean -C "$dir" status --porcelain -- "$carry_rel" 2>/dev/null)" ]; then
+              gclean -C "$dir" add -- "$carry_rel"
+              gclean -C "$dir" -c user.name="Papa Diop" \
+                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                commit --no-verify -q -m "fullrun(${IN_JOB}): signature carry build [skip ci]"
+              echo "Carry signé (build) : $carry_rel"
+            else
+              echo "Carry déjà à jour (build) : $carry_rel"
+            fi
+          }
+
           while IFS=$'\t' read -r r dir base; do
             [ -n "$r" ] || continue
             [ -d "$dir/.git" ] || continue
@@ -1466,6 +1515,7 @@ jobs:
               continue
             fi
             wip_commit "$r" "$dir" "$IN_BRANCH"
+            sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
             h=$(gclean -C "$dir" rev-parse HEAD)
             head_sha="$h"
             count=$(gclean -C "$dir" rev-list --count "$base..$h")
