@@ -4262,3 +4262,599 @@ PY
 echo "PASS agent-run-concurrency-test"
 
 Le branch contient déjà un diff par rapport à `origin/main`. Examinons l'ensemble des changements et l'état actuel des tests.
+$ git diff origin/main...HEAD -- .github/workflows/_agent-run.yml && echo "=====COMMITS BRANCHE=====" && git log --oneline origin/main..HEAD | head -20
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index cf47d5d..7365a84 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -116,7 +116,7 @@ jobs:
+     permissions:
+       contents: read
+     concurrency:
+-      group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
++      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+       cancel-in-progress: false
+     outputs:
+       status: ${{ steps.oc.outputs.status }}
+@@ -376,7 +376,7 @@ jobs:
+           sudo chmod 0644 "$STATE_DIR/bases"
+           echo "État de départ figé (root) dans $STATE_DIR"
+ 
+-      # Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
++      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+       - name: Charger le cache des verdicts (verify)
+         id: verdictcache
+         if: inputs.read_only_target && inputs.isa_path != ''
+@@ -388,7 +388,9 @@ jobs:
+           rm -rf "$cache"; mkdir -p "$cache"
+           slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+           [ -n "$slug" ] || slug=isa
+-          state_branch="verify/$slug"
++          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++          [ -n "$fslug" ] || fslug=all
++          state_branch="verify/$slug/$fslug/$IN_AGENT"
+           auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+           echo "::add-mask::$auth"
+           if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+@@ -1432,14 +1434,16 @@ jobs:
+             pr_for "$r" "$IN_BRANCH"
+           done < "$STATE_DIR/bases"
+ 
+-          # Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
++          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+           # la branche de fonctionnalité de la cible.
+           if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+             cache="$RUNNER_TEMP/oc/verdict-cache"
+             if [ -d "$cache/verdicts" ]; then
+               slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+               [ -n "$slug" ] || slug=isa
+-              state_branch="verify/$slug"
++              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++              [ -n "$fslug" ] || fslug=all
++              state_branch="verify/$slug/$fslug/$IN_AGENT"
+               state_repo="$work/state"
+               git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
+               if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+=====COMMITS BRANCHE=====
+d982acf wip(autosave): arbre de travail
+
+Le branch contient déjà des modifications. Examinons le diff complet du workflow et l'état des commits.
+$ bash opencode/tests/agent-run-concurrency-test.sh; echo "EXIT=$?"
+OK   concurrence _agent-run : verify par job_name/feature, écriture par dépôt+branche
+PASS agent-run-concurrency-test
+EXIT=0
+
+$ git show --stat HEAD && echo "=====" && git show HEAD --format="%H %s%n%b" -s
+commit d982acfd360ed36d30209d76ca3b2726fad8471d
+Author: Nix <nix@galass.local>
+Date:   Wed Dec 2 05:14:19 2026 +0000
+
+    wip(autosave): arbre de travail
+
+ .github/workflows/_agent-run.yml             |  14 +-
+ opencode/tests/agent-run-concurrency-test.sh | 199 +++++++++++++++++++++++++++
+ opencode/tests/run-all.sh                    |   1 +
+ 3 files changed, 209 insertions(+), 5 deletions(-)
+=====
+d982acfd360ed36d30209d76ca3b2726fad8471d wip(autosave): arbre de travail
+
+$ grep -rn "concurrency" --include="*.yml" --include="*.yaml" . | grep -v "^./.git/" | head -40
+./.github/workflows/pipeline.yml:37:concurrency:
+./.github/workflows/ci.yml:15:concurrency:
+./.github/workflows/opencode-fullrun.yml:116:concurrency:
+./.github/workflows/_agent-run.yml:118:    concurrency:
+
+Le test de concurrence existe et passe. Vérifions le commit, et cherchons d'autres usages de `concurrency` dans le dépôt.
+$ for f in .github/workflows/pipeline.yml .github/workflows/ci.yml .github/workflows/opencode-fullrun.yml; do echo "=== $f ==="; grep -n -A 6 "^concurrency:" "$f"; done
+=== .github/workflows/pipeline.yml ===
+37:concurrency:
+38-  group: pipeline-${{ github.run_id }}
+39-  cancel-in-progress: false
+40-
+41-jobs:
+42-  run:
+43-    strategy:
+=== .github/workflows/ci.yml ===
+15:concurrency:
+16-  group: ci-${{ github.workflow }}-${{ github.ref }}
+17-  cancel-in-progress: true
+18-
+19-jobs:
+20-  scripts:
+21-    runs-on: ubuntu-latest
+=== .github/workflows/opencode-fullrun.yml ===
+116:concurrency:
+117-  group: opencode-fullrun-${{ inputs.branch }}
+118-  cancel-in-progress: false
+119-
+120-env:
+121-  OPENCODE_VERSION: "1.19.4"
+122-  BUN_VERSION: "1.4.4"
+
+$ grep -n "read_only_target\|READ_ONLY\|job_name\|IN_FEATURE\|IN_AGENT" .github/workflows/opencode-fullrun.yml | head -60
+2:run-name: FullRun ${{ inputs.job_name }} → antenly@${{ inputs.branch }}
+18:      job_name:
+158:      IN_JOB: ${{ inputs.job_name }}
+168:      IN_AGENT_IDLE_MIN: ${{ inputs.agent_idle_minutes }}
+195:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail "job_name invalide"
+215:          if [ -n "$IN_AGENT_IDLE_MIN" ]; then
+216:            [[ "$IN_AGENT_IDLE_MIN" =~ ^[A-Za-z][A-Za-z0-9_-]{0,39}=[0-9]{1,3}(,[A-Za-z][A-Za-z0-9_-]{0,39}=[0-9]{1,3}){0,9}$ ]] \
+220:            IFS=',' read -r -a _agent_entries <<<"$IN_AGENT_IDLE_MIN"
+1122:          OC_JOB: ${{ inputs.job_name }}
+1248:          IN_JOB: ${{ inputs.job_name }}
+1632:          IN_JOB: ${{ inputs.job_name }}
+1712:          IN_JOB: ${{ inputs.job_name }}
+1811:          name: fullrun-state-${{ inputs.job_name }}
+1864:          IN_JOB: ${{ inputs.job_name }}
+1868:          IN_AGENT_IDLE_MIN: ${{ inputs.agent_idle_minutes }}
+2076:               -f branch="$IN_BRANCH" -f prompt_path="$IN_PROMPT" -f job_name="$IN_JOB" \
+2081:               -f agent_idle_minutes="$IN_AGENT_IDLE_MIN" -f idle_minutes="$IN_IDLE_MIN" \
+2190:          IN_JOB: ${{ inputs.job_name }}
+
+$ cat .github/workflows/fr-verify-forge-audit.yml
+name: FullRun verify-forge-audit (lifeos-ci)
+run-name: FullRun verify-forge-audit ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Brique verify-forge-audit : agent Forge. Puis enchaînement _next.yml si status == ok.
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces (vide = aucun)"
+        type: string
+        required: false
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture vers LordThiouk/lifeos (branche + PR uniquement)"
+        type: boolean
+        required: false
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible, déjà poussée (jamais main/master)"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "15"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: "opencode/deepseek-v4.1-flash-free"
+      chain:
+        description: "Enchaîner le job _next.yml si le run est ok"
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: string
+        required: true
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces (vide = aucun)"
+        type: string
+        required: false
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture vers LordThiouk/lifeos (branche + PR uniquement)"
+        type: boolean
+        required: false
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible, déjà poussée (jamais main/master)"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "15"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: "opencode/deepseek-v4.1-flash-free"
+      chain:
+        description: "Enchaîner le job _next.yml si le run est ok"
+        type: boolean
+        required: false
+        default: false
+
+    outputs:
+      status:
+        description: "Statut opencode du run"
+        value: ${{ jobs.run.outputs.status }}
+      model:
+        description: "Modèle opencode utilisé"
+        value: ${{ jobs.run.outputs.model }}
+      head_sha:
+        description: "SHA poussé par le run"
+        value: ${{ jobs.run.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: forge-audit
+      target_agent: Forge
+      stop_after_step: "5"
+      chain_phase: verify
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      read_only_target: true
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+    secrets: inherit
+
+  next:
+    needs: run
+    if: inputs.chain && needs.run.outputs.status == 'ok'
+    uses: ./.github/workflows/_next.yml
+    with:
+      agent: forge-audit
+      status: ${{ needs.run.outputs.status }}
+      model: ${{ needs.run.outputs.model }}
+      head_sha: ${{ needs.run.outputs.head_sha }}
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      read_only_target: true
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: ${{ inputs.chain }}
+    secrets: inherit
+
+$ cat .github/workflows/task.yml
+name: Task (lifeos-ci)
+run-name: Task ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Tâche opencode simple : revues, correctifs, réglages. Aucun enchaînement.
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces (vide = aucun)"
+        type: string
+        required: false
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture vers LordThiouk/lifeos (branche + PR uniquement)"
+        type: boolean
+        required: false
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible, déjà poussée (jamais main/master)"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "45"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  task:
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: task
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+    secrets: inherit
+
+$ which actionlint yq jq python3 2>&1; python3 -c "import yaml; print('pyyaml ok')" 2>&1
+/usr/bin/yq
+/usr/bin/jq
+/usr/bin/python3
+pyyaml ok
+
+$ sed -n '1,60p' opencode/tests/verify-workflow-test.sh
+#!/usr/bin/env bash
+# Tests statiques du branchement « verify par feature » dans les workflows :
+# feature/read_only, contrôles mécaniques avant opencode, cache verify/*, quota
+# rouge et propagation _next. Aucun réseau.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+wf="$here/../.github/workflows"
+run="$wf/_agent-run.yml"
+next="$wf/_next.yml"
+for f in "$run" "$next" "$wf/fr-verify-forge-audit.yml" "$wf/fr-verify-silas.yml" "$wf/fr-verify-code-review.yml"; do
+  [ -f "$f" ] || { echo "FAIL fichier absent : $f" >&2; exit 1; }
+done
+
+python3 - "$run" "$next" "$wf" <<'PY'
+import sys, yaml
+
+run_path, next_path, wf = sys.argv[1:4]
+y = yaml.safe_load(open(run_path))
+inputs = y[True]["workflow_call"]["inputs"]
+assert "feature" in inputs, "_agent-run ne déclare pas feature"
+assert "read_only_target" in inputs, "_agent-run ne déclare pas read_only_target"
+assert inputs["read_only_target"]["type"] == "boolean"
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_pre = idx("Préflight du lien")
+i_mech = idx("Contrôles mécaniques")
+i_ffmpeg = idx("Installer ffmpeg")
+i_live = idx("Journal en direct")
+i_oc = idx("Exécuter opencode")
+i_cache = idx("Charger le cache des verdicts")
+i_prompt = idx("Préparer le prompt")
+i_gate = idx("Porte statut verify")
+i_persist = idx("Enregistrer le verdict")
+i_push = idx("Porte gitleaks")
+i_final = idx("Statut final")
+assert i_pre < i_mech < i_ffmpeg < i_live < i_oc, "mécanique doit être après préflight et avant ffmpeg/livelog/opencode"
+assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et opencode"
+assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
+assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
+
+gate = steps[i_gate].get("run", "")
+for needle in ("verify-status-gate.sh", "--status", "require-verdict", "OC_STATUS", "task-done"):
+    assert needle in gate, "porte quota incomplète : %r" % needle
+final = steps[i_final].get("run", "")
+assert "READ_ONLY_TARGET" in final and "quota = rouge" in final, "quota doit être rouge pour un verify"
+assert i_persist < i_push, "verdict doit être enregistré avant le push"
+
+val = steps[idx("Validation des entrées")].get("run", "")
+assert "feature invalide" in val and "read_only_target exige isa_path" in val
+assert "read_only_target est incompatible avec lifeos_write=true" in val
+
+prompt = steps[i_prompt].get("run", "")
+assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
+
+La structure est claire. Vérifions maintenant les outils de validation disponibles et lançons la suite de tests.
+$ bash opencode/tests/verify-workflow-test.sh; echo "EXIT=$?"
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next
+PASS verify-workflow-test : workflows verify par feature
+EXIT=0
+
+$ for f in .github/workflows/*.yml; do python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" "$f" 2>/dev/null || echo "YAML KO: $f"; done; echo "YAML_CHECK_DONE"
+YAML_CHECK_DONE
+
+Tests ciblés OK et YAML valide. Lançons maintenant la suite complète.
+Error: {
+  "name": "UnknownError",
+  "data": {
+    "message": "Unexpected server error. Check server logs for details.",
+    "ref": "err_c4e2e783"
+  }
+}
+
+> build · hy4-flash-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd && git status && git branch --show-current && git log --oneline -5
+/home/runner/work/lifeos-ci/lifeos-ci/target
+On branch fix/verify-concurrency-20261202
+Your branch is up to date with 'origin/fix/verify-concurrency-20261202'.
+
+nothing to commit, working tree clean
+fix/verify-concurrency-20261202
+d982acf wip(autosave): arbre de travail
+e8eb42c Merge pull request #54 from LordThiouk/feat/verify-par-feature-20261202
+a51b2a1 wip(autosave): arbre de travail
+2c687df wip(autosave): arbre de travail
+00ac566 wip(autosave): arbre de travail
+
+✱ Glob ".github/workflows/_agent-run.yml" in . · 0 matches
+
+$ ls -la && echo "---" && ls -la .github/workflows 2>/dev/null || echo "no .github/workflows" && echo "---" && ls -la opencode/tests 2>/dev/null || echo "no opencode/tests"
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec  2 08:32 .
+drwxr-xr-x 5 runner runner   4096 Dec  2 08:32 ..
+drwxr-xr-x 7 runner runner   4096 Dec  2 08:50 .git
+drwxr-xr-x 3 runner runner   4096 Dec  2 08:32 .github
+-rw-r--r-- 1 runner runner   3308 Dec  2 08:32 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec  2 08:32 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec  2 08:32 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec  2 08:32 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  10768 Dec  2 08:32 README.md
+-rw-r--r-- 1 runner runner 145083 Dec  2 08:32 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec  2 08:32 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec  2 08:32 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec  2 08:32 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec  2 08:32 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec  2 08:32 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec  2 08:32 TESTS-DIAG.md
+drwxr-xr-x 2 runner runner   4096 Dec  2 08:32 docs
+-rw-r--r-- 1 runner runner    760 Dec  2 08:32 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec  2 08:32 opencode
+drwxr-xr-x 2 runner runner   4096 Dec  2 08:32 prompts
+drwxr-xr-x 2 runner runner   4096 Dec  2 08:32 targets
+---
+total 364
+drwxr-xr-x 2 runner runner   4096 Dec  2 08:32 .
+drwxr-xr-x 3 runner runner   4096 Dec  2 08:32 ..
+-rw-r--r-- 1 runner runner  80016 Dec  2 08:32 _agent-run.yml
+-rw-r--r-- 1 runner runner   7922 Dec  2 08:32 _next.yml
+-rw-r--r-- 1 runner runner   8114 Dec  2 08:32 ci.yml
+-rw-r--r-- 1 runner runner   5786 Dec  2 08:32 fr-build-aditi-ui.yml
+-rw-r--r-- 1 runner runner   5792 Dec  2 08:32 fr-build-anvil.yml
+-rw-r--r-- 1 runner runner   5669 Dec  2 08:32 fr-build-engineer.yml
+-rw-r--r-- 1 runner runner   5861 Dec  2 08:32 fr-build-forge-code.yml
+-rw-r--r-- 1 runner runner   5831 Dec  2 08:32 fr-close-max.yml
+-rw-r--r-- 1 runner runner  22341 Dec  2 08:32 fr-fullrun.yml
+-rw-r--r-- 1 runner runner   5658 Dec  2 08:32 fr-plan-serena.yml
+-rw-r--r-- 1 runner runner   5564 Dec  2 08:32 fr-plan-vera.yml
+-rw-r--r-- 1 runner runner   6360 Dec  2 08:32 fr-verify-code-review.yml
+-rw-r--r-- 1 runner runner   6356 Dec  2 08:32 fr-verify-forge-audit.yml
+-rw-r--r-- 1 runner runner   6377 Dec  2 08:32 fr-verify-silas.yml
+-rw-r--r-- 1 runner runner 149228 Dec  2 08:32 opencode-fullrun.yml
+-rw-r--r-- 1 runner runner   1621 Dec  2 08:32 pipeline.yml
+-rw-r--r-- 1 runner runner   2663 Dec  2 08:32 task.yml
+---
+total 200
+drwxr-xr-x 4 runner runner  4096 Dec  2 08:32 .
+drwxr-xr-x 4 runner runner  4096 Dec  2 08:32 ..
+-rwxr-xr-x 1 runner runner  6481 Dec  2 08:32 agent-run-concurrency-test.sh
+-rwxr-xr-x 1 runner runner  3028 Dec  2 08:32 agent-run-livelog-test.sh
+-rwxr-xr-x 1 runner runner  1732 Dec  2 08:32 agent-run-preflight-test.sh
+-rwxr-xr-x 1 runner runner  2591 Dec  2 08:32 agent-run-silence-test.sh
+-rwxr-xr-x 1 runner runner  2278 Dec  2 08:32 agent-run-wippush-test.sh
+-rwxr-xr-x 1 runner runner  6335 Dec  2 08:32 agents-load-test.sh
+-rw-r--r-- 1 runner runner  4137 Dec  2 08:32 allowed-repos-lifeos-test.sh
+-rwxr-xr-x 1 runner runner  2862 Dec  2 08:32 allowed-repos-test.sh
+-rwxr-xr-x 1 runner runner 13222 Dec  2 08:32 autosave-test.sh
+-rw-r--r-- 1 runner runner  2167 Dec  2 08:32 critical-frozen-tools-test.sh
+-rw-r--r-- 1 runner runner  4620 Dec  2 08:32 critical-git-isolation-test.sh
+-rw-r--r-- 1 runner runner  3645 Dec  2 08:32 critical-state-isolation-test.sh
+drwxr-xr-x 2 runner runner  4096 Dec  2 08:32 fixtures
+-rwxr-xr-x 1 runner runner  2925 Dec  2 08:32 internals-test.sh
+-rwxr-xr-x 1 runner runner  8939 Dec  2 08:32 isa-features-test.sh
+-rw-r--r-- 1 runner runner  1185 Dec  2 08:32 lib.sh
+-rwxr-xr-x 1 runner runner  2811 Dec  2 08:32 lifeos-chain-test.sh
+-rwxr-xr-x 1 runner runner  2929 Dec  2 08:32 lifeos-guard-test.sh
+-rwxr-xr-x 1 runner runner  2648 Dec  2 08:32 memcap-livelog-test.sh
+-rwxr-xr-x 1 runner runner  3465 Dec  2 08:32 memcap-test.sh
+-rwxr-xr-x 1 runner runner  2509 Dec  2 08:32 notify-test.sh
+-rwxr-xr-x 1 runner runner  3679 Dec  2 08:32 quota-test.sh
+-rwxr-xr-x 1 runner runner  3637 Dec  2 08:32 redact-test.sh
+-rwxr-xr-x 1 runner runner  3016 Dec  2 08:32 run-all.sh
+-rwxr-xr-x 1 runner runner  1481 Dec  2 08:32 silence-watch-test.sh
+-rw-r--r-- 1 runner runner  4652 Dec  2 08:32 split-diff-test.sh
+-rwxr-xr-x 1 runner runner  4286 Dec  2 08:32 subagent-fail-test.sh
+drwxr-xr-x 2 runner runner  4096 Dec  2 08:32 upstream-fullrun
+-rwxr-xr-x 1 runner runner  6916 Dec  2 08:32 verify-mech-checks-test.sh
+-rwxr-xr-x 1 runner runner  3027 Dec  2 08:32 verify-status-gate-test.sh
+-rwxr-xr-x 1 runner runner  6318 Dec  2 08:32 verify-verdict-test.sh
+-rwxr-xr-x 1 runner runner  5639 Dec  2 08:32 verify-workflow-test.sh
+-rwxr-xr-x 1 runner runner  4768 Dec  2 08:32 watchdog-test.sh
+
+✱ Grep "concurrency|READ_ONLY_TARGET|group:|cancel-in-progress|job_name|feature" in .github/workflows/_agent-run.yml · 100 matches
