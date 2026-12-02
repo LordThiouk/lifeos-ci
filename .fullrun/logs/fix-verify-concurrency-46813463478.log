@@ -5609,3 +5609,92 @@ $ grep -n -i "concurrenc" REPORT.md README.md docs/* 2>/dev/null | head -30
 (no output)
 
 The working tree already has partial work. Let me check git history, stash, and any related docs, plus whether `python3`+`yaml` are available.
+$ ls opencode/ | head -50; grep -rn "actionlint\|yamllint\|yaml" opencode/tests/run-all.sh FIX-CI.md README.md 2>/dev/null | head -20
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+bench-capped
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+install-hook-profile.sh
+isa-features.sh
+leaklog.sh
+lifeos-guard.sh
+livelog.sh
+log-recipient.txt
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+preannot.sh
+progress.sh
+quota.sh
+redact-log.sh
+run-fullrun.sh
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+tests
+verify-mech-checks.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+FIX-CI.md:5:la sandbox) : analyse par lecture des workflows, `actionlint`, `shellcheck` et tests.
+FIX-CI.md:21:- Échec : `actionlint` rc=1 sur un `default` posé sur un input `workflow_call` requis.
+FIX-CI.md:27:- `actionlint 1.7.12 -ignore SC2129 .github/workflows/*.yml` : OK ; YAML parsé : OK.
+FIX-CI.md:45:- Relance `loop` réessayée 3× avec 30 s d'attente sur HTTP 5xx ; nouvel input `model` propagé jusqu'à opencode (repli `models.txt`) ; `actionlint` OK.
+README.md:145:actionlint .github/workflows/*.yml
+
+$ grep -rn "yaml" opencode/*.sh .github/workflows/ci.yml .github/workflows/pipeline.yml 2>/dev/null | head -20
+opencode/verify-mech-checks.sh:71:if [ -f "$work/pubspec.yaml" ]; then
+opencode/verify-mech-checks.sh:156:    tests_detail="type de dépôt non reconnu (ni pubspec.yaml ni composer.json)"
+
+PyYAML is available. Now let me check the YAML validation tooling in this repo (e.g. actionlint or a test) and inspect `_next.yml` briefly.
+$ command -v actionlint; actionlint -version 2>/dev/null; command -v shellcheck
+/usr/bin/shellcheck
+
+$ sed -n 120,160p README.md
+- **LifeOS sans `FullRunPreflight.ts`** (`lifeos_ref` ancien) : annotation d'**erreur** `PRÉFLIGHT NON ÉVALUÉ` (jamais silencieux), la porte jugera seule.
+- Sortie publique (journal et résumé du job, publics) : **compteurs et codes seulement** ; aucun identifiant de claim, aucun chemin. Les identifiants ne sortent qu'avec `--details`, en local.
+
+Périmètre : le gel a lieu à l'ouverture du run, dès l'étape 4. Un marqueur `[scope:…]` posé **pendant** le build ne sert qu'au run suivant. Le marquage doit donc être dans l'ISA, sur la branche, **avant** le lancement ; il est écrit par l'auteur de l'ISA, jamais par l'outil. Une claim qui reste dans le périmètre (comme ISC-35 dans l'incident) doit être cochée par le vérificateur avec preuve : le préflight ne coche rien et n'élargit rien.
+
+Paramètres du lien suivant : tant que le carry n'a pas de verdict build signé, `start_step=build`, `chain_phase=build`, `next` vide. Une fois le build passé (carry signé sur le commit courant), `start_step=verify`, `chain_phase=verify`, `next=<agent>` (ex. `code-reviewer`), `done_agents` inchangé. Les liens suivants du chaînage laissent `start_step` vide.
+
+## Verdict de fin de run : source unique
+
+Le verdict est lu par le CLI lifeos `LIFEOS/TOOLS/FullRunVerdict.ts` (source unique, même règle que le pipeline). En production `done_check.sh` n'exécute qu'UN couple : `/opt/fullrun-tools/FullRunVerdict.js` (bundle construit à l'étape de gel, échec dur s'il manque) par `/opt/fullrun-tools/bun` avec `/opt/fullrun-tools/bunfig.toml` (vide), dans ce dossier et avec un environnement minimal ; chaque fichier et chaque dossier parent y sont à root, sans lien symbolique ni droit d'écriture pour le groupe ou les autres. `OC_VERDICT_CLI`/`OC_BUN` ne valent que sous `OC_DONE_TEST_MODE=1` (scripts de test ; sous GITHUB_ACTIONS, seulement avec le marqueur root `/etc/fullrun-done-test-mode` posé par `ci.yml`), et chaque appelant (workflow, `run-fullrun.sh`, `checkpoint.sh`) les vide ; aucun repli `~/.claude`. Règle : `pass` = code 0 et sortie `pass`, `unknown` (code 3) = inconclusif, CLI inutilisable = `a:verdict-cli`, jamais PASS.
+
+## Sécurité
+
+- Jeton unique `CI_TOKEN` ; jamais passé à opencode ni affiché.
+- Auteur des commits : `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
+- Porte gitleaks avant tout push.
+- opencode ne peut ni `git push`, ni `git merge`, ni `gh`, ni `ssh`/`scp`, ni
+  toucher `git remote` ou `http.extraheader`.
+
+## Tests
+
+```bash
+bash opencode/tests/run-all.sh
+shellcheck -x opencode/*.sh targets/*.sh
+actionlint .github/workflows/*.yml
+```
+
+$ grep -n "actionlint" .github/workflows/*.yml | head
+.github/workflows/_agent-run.yml:1041:            # évite bash -c '…$1…' (SC2016 actionlint).
+.github/workflows/ci.yml:60:      - name: Installer actionlint (binaire officiel épinglé)
+.github/workflows/ci.yml:65:          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+.github/workflows/ci.yml:66:          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+.github/workflows/ci.yml:67:          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+.github/workflows/ci.yml:70:          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" actionlint
+.github/workflows/ci.yml:71:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+.github/workflows/ci.yml:72:          actionlint --version
+.github/workflows/ci.yml:77:          actionlint -ignore 'SC2129' .github/workflows/*.yml
+
