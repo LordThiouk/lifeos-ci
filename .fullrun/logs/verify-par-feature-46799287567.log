@@ -9511,3 +9511,260 @@ $ grep -n 'feature\|mécan\|cache\|quota\|assembl\|read.only\|read_only\|fr-veri
 41:- Tests du script et de la porte quota (un cas quota simulé → échec).
 42:- Commande exacte de dispatch pour le pilote : Forge sur Driver lot, une feature par run, branche `integration/driver-ms-lot-20261129`.
 
+$ sed -n '21,90p' /home/runner/work/_temp/oc/prompt.md
+# Chantier : verify par feature (lifeos-ci)
+
+Demande de Papa (2026-12-02 02:59 Dakar) : les verify (forge-audit, silas, code-review) expirent ou butent sur le quota des modèles gratuits parce qu'un seul run relit 20 à 157 ISC. Objectif : des verify rapides et fiables avec modèles gratuits, en découpant par feature d'ISA.
+
+Tu travailles sur la branche courante de lifeos-ci (jamais main). Tu peux committer ; pas de push sur main, pas de merge. Ne touche pas aux dépôts Galass. HF_TOKEN réservé Antenly : ne jamais le transmettre.
+
+## À livrer
+1. **Découpe par feature** : un script (bun/TS ou bash) qui lit un ISA (`## Features` → sections `### F<n> · ...` et leurs lignes ISC), et sort la liste des features avec leurs ISC. Les features de moins de 3 ISC sont regroupées avec leur voisine. Tester sur les ISA Galass existantes (Driver lot : 4 features F0–F3 ; backend lot : F0–F7 + F2.1).
+2. **Filtre diff** : ne retenir que les features dont les fichiers ou preuves ont changé par rapport à `main` du dépôt cible (ou au dernier verdict en cache).
+3. **Contrôles mécaniques sans modèle** (dans le workflow, avant opencode) : tests (flutter test / PHPUnit selon le dépôt, Flutter 3.44.8), analyse statique, goldens existants relancés (jamais régénérés), existence et ancrage des preuves au SHA, scan de secrets. Résultat injecté dans le prompt du modèle comme fait établi.
+4. **Paramètre `feature`** pour fr-verify-forge-audit, fr-verify-silas, fr-verify-code-review : le modèle ne relit que les ISC, fichiers et preuves de cette feature. Timeout par défaut 15 min.
+5. **Cache des verdicts** : verdict stocké par (ISA, feature, rôle, hash des fichiers de la feature). Si seuls l'ISA ou le carry changent, le PASS est réutilisé.
+6. **Quota = rouge** : un run dont le statut opencode est quota, timeout, vide ou erreur doit finir en échec (jamais vert sans `task_done.md` verdict PASS/BLOCK explicite).
+7. **Rassembleur par ISA** : workflow ou script qui combine les verdicts des features → PASS global seulement si toutes PASS ; sinon BLOCK avec la liste des features. C'est ce verdict que lira Max.
+8. **Ordre des modèles** : `deepseek-v4.1-flash-free` en premier pour les verify (c'est celui qui rend des verdicts), repli automatique sur le suivant de models.txt.
+9. Verify toujours en lecture seule sur la cible ; état sur `verify/*` uniquement.
+
+## Preuves attendues dans task_done.md
+- Liste des fichiers modifiés + commits.
+- Sortie du script de découpe sur l'ISA Driver lot et l'ISA backend lot.
+- Tests du script et de la porte quota (un cas quota simulé → échec).
+- Commande exacte de dispatch pour le pilote : Forge sur Driver lot, une feature par run, branche `integration/driver-ms-lot-20261129`.
+- Première ligne de task_done.md : `{"status":"pass"}` ou `{"status":"fail"}`.
+
+Ne mets aucun secret, URL de flux ou IP dans les fichiers.
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && head -10 models.txt && grep -n 'deepseek' models.txt
+# Modèles opencode gratuits (cost=0), par ordre de priorité.
+# Source : `opencode models opencode --refresh` (2026-11-26).
+# Toute ligne non vide et non commentée = opencode/*-free ou opencode/big-pickle.
+#
+# Probes (IP US Oregon, opencode 1.19.4) : OK sauf tidepool-alpha-free (unavailable).
+# Accès hors US / IP bloquée : secret GitHub OPENCODE_HTTPS_PROXY (http(s)|socks5).
+# Ne sert PAS à multiplier le quota free — uniquement à joindre l'API.
+opencode/deepseek-v4.1-flash-free
+opencode/mimo-v2.6-flash-free
+opencode/iceman-free
+8:opencode/deepseek-v4.1-flash-free
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '131,190p' .github/workflows/_agent-run.yml
+- name: Checkout lifeos-ci (outils)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+          fetch-depth: 0
+          persist-credentials: false
+
+      # C1 : on fige une copie root-owned des outils de confiance AVANT opencode.
+      # L'agent peut éditer ci/ ; les étapes post-opencode n'exécutent plus rien de ci/.
+      # Modèle repris de galass-ci/.github/workflows/opencode-fullrun.yml (step
+      # « Outils de contrôle figés (root, avant opencode) », lignes 756-830) et de
+      # antenly-ci/.github/workflows/opencode-fullrun.yml (même step).
+      - name: Outils de confiance figés (root, avant opencode)
+        run: |
+          set -euo pipefail
+          T="$TOOLS_DIR"
+          # /opt est 0777 sur les runners hébergés : sans cela l'agent (même UID) pourrait
+          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+          sudo chmod go-w /opt
+          [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
+            || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          sudo rm -rf "$T" "$STATE_DIR"
+          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          sudo cp -a ci/opencode "$T/opencode"
+          sudo cp -a ci/targets "$T/targets"
+          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+          # Journal en direct : copie root dans /opt/fullrun-tools, même modèle que
+          # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+          # TARGET_REPO du run) et non de opencode/ (liste Galass historique).
+          FT=/opt/fullrun-tools; FL=/opt/fullrun-live
+          sudo install -d -o root -g root -m 0755 "$FT" "$FL"
+          # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
+          # progress, checkpoint, done_check, emu-e2e — hors de portée de l'agent.
+          sudo install -o root -g root -m 0755 \
+            ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+            ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+            ci/opencode/bench-capped \
+            ci/targets/allowed-repos.sh "$FT/"
+          sudo install -o root -g root -m 0644 \
+            ci/opencode/log-recipient.txt ci/opencode/autosave-deny.txt "$FT/"
+          # Visible dans le PATH d'opencode (préambule : `bench-capped` sans chemin).
+          sudo install -o root -g root -m 0755 "$FT/bench-capped" /usr/local/bin/bench-capped
+          command -v bench-capped >/dev/null \
+            || { echo "::error::bench-capped absent du PATH"; exit 1; }
+          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo find "$T" -type f -exec chmod 0644 {} +
+          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+          # Preuve : aucun fichier de confiance n'appartient à l'utilisateur du runner.
+          [ -z "$(find "$T" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils figés appartiennent encore au runner"; exit 1; }
+          [ -z "$(find "$FT" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils du journal en direct appartiennent encore au runner"; exit 1; }
+          echo "Outils figés dans $T et $FT (root, non modifiables par opencode)"
+
+      - name: Validation des entrées
+        id: validate
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn '_agent-run.yml\|fr-verify\|timeout_minutes\|Préparer le socle ISA\|Installer ffmpeg' opencode/tests | head -80
+opencode/tests/agent-run-preflight-test.sh:2:# Vérifie que FullRunPreflight est branché dans _agent-run.yml AVANT ffmpeg/livelog/opencode.
+opencode/tests/agent-run-preflight-test.sh:9:wf="$here/../.github/workflows/_agent-run.yml"
+opencode/tests/agent-run-preflight-test.sh:28:i_socle = idx("Préparer le socle ISA")
+opencode/tests/agent-run-preflight-test.sh:29:i_ffmpeg = idx("Installer ffmpeg")
+opencode/tests/agent-run-preflight-test.sh:55:echo "PASS agent-run-preflight : FullRunPreflight branché dans _agent-run.yml"
+opencode/tests/agents-load-test.sh:103:wf="$here/../.github/workflows/_agent-run.yml"
+opencode/tests/agents-load-test.sh:118:prep = step("Préparer le socle ISA")
+opencode/tests/agent-run-wippush-test.sh:2:# Vérifie wippush + OOM + progress branchés dans _agent-run.yml (mini FullRun).
+opencode/tests/agent-run-wippush-test.sh:9:wf="$here/../.github/workflows/_agent-run.yml"
+opencode/tests/agent-run-wippush-test.sh:68:echo "PASS agent-run-wippush : démons wip/OOM/progress branchés dans _agent-run.yml"
+opencode/tests/agent-run-livelog-test.sh:2:# Vérifie le branchement du journal en direct (livelog.sh) dans _agent-run.yml :
+opencode/tests/agent-run-livelog-test.sh:12:wf="$here/../.github/workflows/_agent-run.yml"
+opencode/tests/agent-run-livelog-test.sh:75:echo "PASS agent-run-livelog : démon root branché dans _agent-run.yml"
+opencode/tests/critical-state-isolation-test.sh:12:wf="$here/../.github/workflows/_agent-run.yml"
+opencode/tests/critical-git-isolation-test.sh:12:wf="$here/../.github/workflows/_agent-run.yml"
+opencode/tests/agent-run-silence-test.sh:2:# Vérifie le garde-fou silence → bascule dans _agent-run.yml (mini FullRun).
+opencode/tests/agent-run-silence-test.sh:9:wf="$here/../.github/workflows/_agent-run.yml"
+opencode/tests/critical-frozen-tools-test.sh:11:wf="$here/../.github/workflows/_agent-run.yml"
+opencode/tests/lifeos-chain-test.sh:11:run="$wf/_agent-run.yml"
+opencode/tests/lifeos-chain-test.sh:50:for input in target_repo extra_repos branch prompt_path isa_path job_name lifeos_ref timeout_minutes; do
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && cat opencode/tests/agent-run-preflight-test.sh && echo '===== chain =====' && sed -n '1,120p' opencode/tests/lifeos-chain-test.sh
+#!/usr/bin/env bash
+# Vérifie que FullRunPreflight est branché dans _agent-run.yml AVANT ffmpeg/livelog/opencode.
+#   opencode/tests/agent-run-preflight-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+
+python3 - "$wf" <<'PY' || exit 1
+import sys
+import yaml
+
+y = yaml.safe_load(open(sys.argv[1]))
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+pre = next(s for s in steps if s.get("id") == "preflight")
+i_pre = steps.index(pre)
+i_socle = idx("Préparer le socle ISA")
+i_ffmpeg = idx("Installer ffmpeg")
+i_live = idx("Journal en direct")
+i_oc = idx("Exécuter opencode")
+
+assert i_socle < i_pre < i_ffmpeg < i_live < i_oc, \
+    "préflight doit être après socle ISA et avant ffmpeg/livelog/opencode"
+
+run = pre.get("run", "")
+for needle in (
+    "FullRunPreflight.ts",
+    "--isa",
+    "--start-step",
+    "préflight code",
+    "PRÉFLIGHT NON ÉVALUÉ",
+):
+    assert needle in run, "préflight incomplet : %r absent" % needle
+
+assert "secrets." not in str(pre).lower(), "préflight ne doit pas recevoir de secret"
+assert "GITHUB_ENV" not in run, "préflight ne doit pas écrire GITHUB_ENV"
+
+cond = str(pre.get("if", ""))
+assert "IN_ISA" in cond, "condition préflight sans IN_ISA"
+
+print("OK   préflight branché avant ffmpeg/livelog/opencode, lecture seule")
+PY
+
+echo "PASS agent-run-preflight : FullRunPreflight branché dans _agent-run.yml"
+===== chain =====
+#!/usr/bin/env bash
+# Tests statiques de la chaîne FullRun et de l'écriture LifeOS (sans réseau).
+#   opencode/tests/lifeos-chain-test.sh
+# shellcheck disable=SC2016
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+wf="$here/.github/workflows"
+fr="$wf/fr-plan-vera.yml"
+next="$wf/_next.yml"
+task="$wf/task.yml"
+run="$wf/_agent-run.yml"
+
+pass=0
+fail() {
+  echo "FAIL $1" >&2
+  exit 1
+}
+need_file() {
+  [ -f "$1" ] || fail "fichier absent : $1"
+  pass=$((pass + 1))
+}
+need_line() {
+  local file="$1" needle="$2" label="$3"
+  grep -qF -- "$needle" "$file" || fail "$label (attendu « $needle » dans $(basename "$file"))"
+  pass=$((pass + 1))
+}
+forbid_line() {
+  local file="$1" needle="$2" label="$3"
+  if grep -qF -- "$needle" "$file"; then
+    fail "$label (interdit « $needle » dans $(basename "$file"))"
+  fi
+  pass=$((pass + 1))
+}
+
+need_file "$fr"
+need_file "$next"
+need_file "$task"
+need_file "$run"
+
+# fr-plan-vera.yml déclare lifeos_write (booléen) et le transmet au run et au lien suivant.
+need_line "$fr" "lifeos_write:" "fr-plan-vera déclare lifeos_write"
+need_line "$fr" "type: boolean" "fr-plan-vera déclare un booléen"
+n=$(grep -cF -- 'lifeos_write: ${{ inputs.lifeos_write }}' "$fr")
+[ "$n" -ge 2 ] || fail "fr-plan-vera doit transmettre lifeos_write à _agent-run et _next (vu $n)"
+pass=$((pass + 1))
+
+# _next.yml transmet lifeos_write et tous les autres inputs au maillon suivant.
+need_line "$next" "lifeos_write:" "_next déclare lifeos_write"
+need_line "$next" '-F lifeos_write="$LIFEOS_WRITE"' "_next transmet lifeos_write (booléen) avec -F au maillon suivant"
+for input in target_repo extra_repos branch prompt_path isa_path job_name lifeos_ref timeout_minutes; do
+  need_line "$next" "-f ${input}=" "_next transmet ${input}"
+done
+
+# task.yml garde le défaut false.
+awk '
+function indent(s) { match(s, /^ */); return RLENGTH }
+/^[ ]*lifeos_write:/ { li = indent($0); inb = 1; next }
+inb {
+  if ($0 ~ /^[ ]*$/) next
+  if (indent($0) <= li && $0 ~ /^[ ]*[A-Za-z0-9_.-]+:/) inb = 0
+}
+inb && /^[ ]*default:[ ]*false/ { found = 1 }
+END { exit(found ? 0 : 1) }
+' "$task" || fail "task.yml : lifeos_write doit avoir default: false"
+pass=$((pass + 1))
+
+# Aucune destination main/master pour LifeOS : branche dédiée uniquement.
+need_line "$run" 'lifeos_branch="lifeos-ci/' "_agent-run crée une branche LifeOS dédiée"
+need_line "$run" 'HEAD:refs/heads/$lifeos_branch' "le push LifeOS vise la branche dédiée"
+need_line "$run" 'lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"' \
+  "le garde-fou est appliqué à la destination LifeOS"
+forbid_line "$run" 'HEAD:refs/heads/main' "aucun push LifeOS vers main"
+forbid_line "$run" 'HEAD:refs/heads/master' "aucun push LifeOS vers master"
+
+echo "PASS lifeos-chain-test : $pass cas"
+
