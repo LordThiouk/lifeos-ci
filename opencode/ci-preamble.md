@@ -1,5 +1,12 @@
 # Contexte CI (galass-ci, GitHub Actions) — à lire avant le prompt FullRun
 
+<!-- Ce fichier est lu tel quel par opencode-fullrun.yml (antenly). _agent-run.yml
+     (task/build/fix/close/verify des dépôts Galass) duplique la consigne « Exécution
+     directe » ci-dessous à la main dans son step « Préparer le prompt » (pas de lecture
+     de ce fichier : ses variables $OC_REPORT/$OC_MODEL_MAX/... n'y existent pas sous ces
+     noms). Toute modification de la consigne « Exécution directe » doit être répercutée
+     dans les deux fichiers. -->
+
 Tu tournes sur un runner GitHub Actions public, pas sur la box. Suis le FullRun.
 
 ## Exécution directe (obligatoire)
