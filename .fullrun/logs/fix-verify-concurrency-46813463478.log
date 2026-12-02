@@ -4467,3 +4467,86 @@ dr-xr-xr-x 16 runner runner 4096 Dec  2 04:56 lifeos
 drwxr-xr-x  8 runner runner 4096 Dec  2 04:56 target
 
 → Read .github/workflows/_agent-run.yml [limit=230]
+✱ Grep "verify/|state_branch|verdict-cache|slug|fslug" in .github/workflows/_agent-run.yml · 28 matches
+✱ Grep "verify/" in . · 23 matches
+→ Read .github/workflows/_agent-run.yml [offset=370, limit=70]
+→ Read .github/workflows/_agent-run.yml [offset=1230, limit=75]
+→ Read .github/workflows/_agent-run.yml [offset=1425, limit=75]
+→ Read opencode/tests/verify-workflow-test.sh
+
+> build · nemotron-3.5-lightning-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+• Explore repo structure Explore Agent
+✓ Explore repo structure Explore Agent
+✗ Read /home/runner/work/lifeos-ci/lifeos-ci/.github/workflows/_agent-run.yml failed [offset=110, limit=30]
+Error: File not found: /home/runner/work/lifeos-ci/lifeos-ci/.github/workflows/_agent-run.yml
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/run-all.sh
+Let me read the key files I need to modify.
+✱ Glob "**/opencode/tests/*agent-run*" in /home/runner/work/lifeos-ci/lifeos-ci · 9 matches
+✱ Glob "**/_agent-run.yml" in /home/runner/work/lifeos-ci/lifeos-ci · 0 matches
+✗ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/agent-run-concurrency-test.sh failed
+Error: File not found: /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/agent-run-concurrency-test.sh
+✱ Glob "**/*.yml" in /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows · 17 matches
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml [offset=110, limit=30]
+✱ Grep "concurrency|job_name|read_only_target" in /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows · 100 matches
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml
+@@ -115,9 +115,9 @@
+ timeout-minutes: 110
+ permissions:
+   contents: read
+ concurrency:
+-  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
++  group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+   cancel-in-progress: false
+ outputs:
+   status: ${{ steps.oc.outputs.status }}
+   model: ${{ steps.oc.outputs.model }}
+
+
+Now I understand the task. I need to:
+
+1. Modify `_agent-run.yml` to include `job_name` and `feature` in the concurrency group for read-only targets
+2. Create a bash test verifying the group expression
+3. Add the test to `run-all.sh`
+
+Let me first modify the concurrency group in `_agent-run.yml`:
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/agent-run-livelog-test.sh
+Now let me create the bash test file. First, let me check the existing test patterns:
+✗ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/tests/lib.sh failed
+Error: File not found: /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/tests/lib.sh
+✱ Glob "**/opencode/tests/lib.sh" in /home/runner/work/lifeos-ci/lifeos-ci · 2 matches
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/lib.sh
+
+← Write /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/agent-run-concurrency-test.sh
+Wrote file successfully.
+
+Now I'll create the concurrency test file:
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/run-all.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/run-all.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/run-all.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/run-all.sh
+@@ -11,8 +11,9 @@
+ agent-run-preflight-test.sh
+ agent-run-wippush-test.sh
+ agent-run-silence-test.sh
+ silence-watch-test.sh
++agent-run-concurrency-test.sh
+ agents-load-test.sh
+ allowed-repos-test.sh
+ allowed-repos-lifeos-test.sh
+ autosave-test.sh
+
+
+Now add the test to `run-all.sh`:
+Now let me run the test to verify it passes:
+$ bash /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/agent-run-concurrency-test.sh
+FAIL : read_only_target=false mais job_name présent dans le groupe concurrency (doit être absent)
+FAIL : read_only_target=false mais feature présent dans le groupe concurrency (doit être absent)
+
