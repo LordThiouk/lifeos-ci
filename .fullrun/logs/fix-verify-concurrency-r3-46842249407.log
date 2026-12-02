@@ -4858,3 +4858,374 @@ drwxr-xr-x 2 runner runner  4096 Dec  2 08:32 upstream-fullrun
 -rwxr-xr-x 1 runner runner  4768 Dec  2 08:32 watchdog-test.sh
 
 ✱ Grep "concurrency|READ_ONLY_TARGET|group:|cancel-in-progress|job_name|feature" in .github/workflows/_agent-run.yml · 100 matches
+→ Read .github/workflows/_agent-run.yml [offset=1, limit=250]
+→ Read opencode/tests/agent-run-concurrency-test.sh
+→ Read opencode/tests/run-all.sh
+
+$ git log --oneline --decorate -12 && echo "=== diff main..HEAD stat ===" && git diff --stat main...HEAD && echo "=== diff main..HEAD ===" && git diff main...HEAD -- .github/workflows/_agent-run.yml opencode/tests/agent-run-concurrency-test.sh opencode/tests/run-all.sh
+d982acf (HEAD -> fix/verify-concurrency-20261202, origin/fix/verify-concurrency-20261202) wip(autosave): arbre de travail
+e8eb42c (origin/main) Merge pull request #54 from LordThiouk/feat/verify-par-feature-20261202
+a51b2a1 (origin/feat/verify-par-feature-20261202) wip(autosave): arbre de travail
+2c687df wip(autosave): arbre de travail
+00ac566 wip(autosave): arbre de travail
+fc38db1 Merge pull request #53 from LordThiouk/fix/agent-run-verify-verdict-gate-20261201
+e9d8103 (origin/fix/agent-run-verify-verdict-gate-20261201) fix(workflow): étendre la porte verdict à close/Max + toujours surfacer task_done.md
+d1ecec1 fix(workflow): capturer task_done.md et bloquer les verify non-PASS (_agent-run.yml)
+ce52aa8 Merge pull request #52 from LordThiouk/fix/agent-run-isa-stamp-key-20261201
+83fe72b (origin/fix/agent-run-isa-stamp-key-20261201) fix(workflow): écrire .isa-stamp-key dans agent_home avant preflight (_agent-run.yml)
+8b17d2f (origin/ops/host-lifeos-buildguard-fix-20261201) fix(ci): silence 180s → bascule + catalogue free (#27)
+1a9540d (origin/cursor/silence-switch-e410) fix(ci): oc-wrap.sh fichier (YAML cassé par heredoc)
+=== diff main..HEAD stat ===
+fatal: ambiguous argument 'main...HEAD': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+
+$ echo "=== diff origin/main..HEAD stat ===" && git diff --stat origin/main...HEAD && echo "=== diff ===" && git diff origin/main...HEAD -- .github/workflows/_agent-run.yml opencode/tests/agent-run-concurrency-test.sh opencode/tests/run-all.sh
+=== diff origin/main..HEAD stat ===
+ .github/workflows/_agent-run.yml             |  14 +-
+ opencode/tests/agent-run-concurrency-test.sh | 199 +++++++++++++++++++++++++++
+ opencode/tests/run-all.sh                    |   1 +
+ 3 files changed, 209 insertions(+), 5 deletions(-)
+=== diff ===
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index cf47d5d..7365a84 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -116,7 +116,7 @@ jobs:
+     permissions:
+       contents: read
+     concurrency:
+-      group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
++      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+       cancel-in-progress: false
+     outputs:
+       status: ${{ steps.oc.outputs.status }}
+@@ -376,7 +376,7 @@ jobs:
+           sudo chmod 0644 "$STATE_DIR/bases"
+           echo "État de départ figé (root) dans $STATE_DIR"
+ 
+-      # Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
++      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+       - name: Charger le cache des verdicts (verify)
+         id: verdictcache
+         if: inputs.read_only_target && inputs.isa_path != ''
+@@ -388,7 +388,9 @@ jobs:
+           rm -rf "$cache"; mkdir -p "$cache"
+           slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+           [ -n "$slug" ] || slug=isa
+-          state_branch="verify/$slug"
++          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++          [ -n "$fslug" ] || fslug=all
++          state_branch="verify/$slug/$fslug/$IN_AGENT"
+           auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+           echo "::add-mask::$auth"
+           if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+@@ -1432,14 +1434,16 @@ jobs:
+             pr_for "$r" "$IN_BRANCH"
+           done < "$STATE_DIR/bases"
+ 
+-          # Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
++          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+           # la branche de fonctionnalité de la cible.
+           if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+             cache="$RUNNER_TEMP/oc/verdict-cache"
+             if [ -d "$cache/verdicts" ]; then
+               slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+               [ -n "$slug" ] || slug=isa
+-              state_branch="verify/$slug"
++              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++              [ -n "$fslug" ] || fslug=all
++              state_branch="verify/$slug/$fslug/$IN_AGENT"
+               state_repo="$work/state"
+               git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
+               if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+diff --git a/opencode/tests/agent-run-concurrency-test.sh b/opencode/tests/agent-run-concurrency-test.sh
+new file mode 100755
+index 0000000..3f485ce
+--- /dev/null
++++ b/opencode/tests/agent-run-concurrency-test.sh
+@@ -0,0 +1,199 @@
++#!/usr/bin/env bash
++# Vérifie le groupe de concurrence de _agent-run.yml : les verify en lecture seule
++# sont parallélisables par job_name/feature, les runs d'écriture restent sérialisés
++# par dépôt+branche. Évalue l'expression GitHub Actions sans réseau.
++set -euo pipefail
++here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
++run="$here/../.github/workflows/_agent-run.yml"
++[ -f "$run" ] || { echo "FAIL fichier absent : $run" >&2; exit 1; }
++
++python3 - "$run" <<'PY'
++import re
++import sys
++import yaml
++
++path = sys.argv[1]
++y = yaml.safe_load(open(path))
++group = y["jobs"]["run"]["concurrency"]["group"]
++assert isinstance(group, str), "concurrency.group absent"
++assert group.startswith("${{") and group.endswith("}}"), "groupe inattendu : %r" % group
++expr = group[3:-2].strip()
++
++TOKEN = re.compile(
++    r"\s*(?:(?P<str>'(?:[^']|'')*')"
++    r"|(?P<op>&&|\|\||==|!=|[(),!])"
++    r"|(?P<id>[A-Za-z_][A-Za-z0-9_.]*))"
++)
++
++def tokenize(s):
++    out = []
++    i = 0
++    while i < len(s):
++        if s[i].isspace():
++            i += 1
++            continue
++        m = TOKEN.match(s, i)
++        if not m:
++            raise AssertionError("token inattendu à %d : %r" % (i, s[i:]))
++        if m.group("str") is not None:
++            out.append(("str", m.group("str")[1:-1].replace("''", "'")))
++        elif m.group("op") is not None:
++            out.append((m.group("op"), m.group("op")))
++        else:
++            out.append(("id", m.group("id")))
++        i = m.end()
++    return out
++
++def truthy(v):
++    return not (v is False or v is None or v == "" or v == 0)
++
++def to_text(v):
++    if v is True:
++        return "true"
++    if v is False:
++        return "false"
++    return "" if v is None else str(v)
++
++def resolve(name, env):
++    if name == "true":
++        return True
++    if name == "false":
++        return False
++    cur = env
++    for part in name.split("."):
++        if not isinstance(cur, dict) or part not in cur:
++            raise AssertionError("identifiant inconnu : %s" % name)
++        cur = cur[part]
++    return cur
++
++class Parser:
++    def __init__(self, toks, env):
++        self.t = toks
++        self.i = 0
++        self.env = env
++
++    def peek(self):
++        return self.t[self.i][0] if self.i < len(self.t) else None
++
++    def take(self, kind=None):
++        if self.i >= len(self.t):
++            raise AssertionError("expression tronquée")
++        tok = self.t[self.i]
++        if kind is not None and tok[0] != kind:
++            raise AssertionError("attendu %s, trouvé %s" % (kind, tok[0]))
++        self.i += 1
++        return tok
++
++    def parse(self):
++        v = self.or_expr()
++        if self.i != len(self.t):
++            raise AssertionError("tokens restants : %r" % (self.t[self.i:],))
++        return v
++
++    def or_expr(self):
++        v = self.and_expr()
++        while self.peek() == "||":
++            self.take("||")
++            r = self.and_expr()
++            v = v if truthy(v) else r
++        return v
++
++    def and_expr(self):
++        v = self.unary()
++        while self.peek() == "&&":
++            self.take("&&")
++            r = self.unary()
++            v = r if truthy(v) else v
++        return v
++
++    def unary(self):
++        if self.peek() == "!":
++            self.take("!")
++            return not truthy(self.unary())
++        return self.primary()
++
++    def primary(self):
++        k = self.peek()
++        if k == "(":
++            self.take("(")
++            v = self.or_expr()
++            self.take(")")
++            return v
++        if k == "str":
++            return self.take("str")[1]
++        if k == "id":
++            name = self.take("id")[1]
++            if self.peek() == "(":
++                self.take("(")
++                args = []
++                if self.peek() != ")":
++                    args.append(self.or_expr())
++                    while self.peek() == ",":
++                        self.take(",")
++                        args.append(self.or_expr())
++                self.take(")")
++                if name != "format":
++                    raise AssertionError("fonction inconnue : %s" % name)
++                if not args:
++                    raise AssertionError("format sans argument")
++                return args[0].format(*[to_text(a) for a in args[1:]])
++            return resolve(name, self.env)
++        raise AssertionError("primaire inattendu : %r" % (k,))
++
++def render(read_only, job_name, feature):
++    env = {
++        "inputs": {
++            "read_only_target": read_only,
++            "target_repo": "antenly",
++            "branch": "feat/x",
++            "job_name": job_name,
++            "feature": feature,
++        }
++    }
++    return Parser(tokenize(expr), env).parse()
++
++v_forge_f2 = render(True, "forge-audit-f2", "F2")
++v_silas_f2 = render(True, "silas-f2", "F2")
++v_forge_f21 = render(True, "forge-audit-f21", "F2.1")
++for label, got in (
++    ("verify forge F2", v_forge_f2),
++    ("verify silas F2", v_silas_f2),
++    ("verify forge F2.1", v_forge_f21),
++):
++    assert "antenly" in got and "feat/x" in got, "%s : dépôt/branche absents : %r" % (label, got)
++assert "forge-audit-f2" in v_forge_f2 and "F2" in v_forge_f2
++assert "silas-f2" in v_silas_f2 and "F2" in v_silas_f2
++assert "forge-audit-f21" in v_forge_f21 and "F2.1" in v_forge_f21
++assert len({v_forge_f2, v_silas_f2, v_forge_f21}) == 3, \
++    "les verify parallèles partagent un groupe : %r" % [v_forge_f2, v_silas_f2, v_forge_f21]
++
++assert render(True, "audit-a", "") != render(True, "audit-b", ""), \
++    "feature vide ne doit pas fusionner les verify"
++
++w1 = render(False, "build-engineer", "F2")
++w2 = render(False, "task-fix", "")
++assert w1 == w2 == "agent-antenly-feat/x", \
++    "groupe d'écriture inattendu : %r / %r" % (w1, w2)
++for bad in ("build-engineer", "task-fix", "F2"):
++    assert bad not in w1, "le groupe d'écriture ne doit pas inclure %r" % bad
++
++steps = y["jobs"]["run"]["steps"]
++
++def step_run(needle):
++    for step in steps:
++        if needle in step.get("name", ""):
++            return step.get("run", "")
++    raise AssertionError("step introuvable : %s" % needle)
++
++for label, text in (
++    ("chargement", step_run("Charger le cache des verdicts")),
++    ("push", step_run("Porte gitleaks")),
++):
++    assert 'fslug=$(printf' in text, "%s : feature absente de la clé verify/*" % label
++    assert 'state_branch="verify/$slug/$fslug/$IN_AGENT"' in text, \
++        "%s : clé verify/* non unique par ISA+feature+rôle" % label
++
++print("OK   concurrence _agent-run : verify par job_name/feature, écriture par dépôt+branche")
++PY
++
++echo "PASS agent-run-concurrency-test"
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index deda1df..b2ee9bf 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -7,6 +7,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+ # Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+ TESTS=(
++  agent-run-concurrency-test.sh
+   agent-run-livelog-test.sh
+   agent-run-preflight-test.sh
+   agent-run-wippush-test.sh
+
+✱ Grep "verify/|read_only_target|state_branch|concurrency:|group:|IN_AGENT" in .github/workflows · 73 matches
+
+$ echo "=== HEAD commit ===" && git show --stat --oneline HEAD && echo "=== status ===" && git status --short && echo "=== python/yaml ===" && python3 -c 'import yaml; print(yaml.__version__)'
+=== HEAD commit ===
+d982acf wip(autosave): arbre de travail
+ .github/workflows/_agent-run.yml             |  14 +-
+ opencode/tests/agent-run-concurrency-test.sh | 199 +++++++++++++++++++++++++++
+ opencode/tests/run-all.sh                    |   1 +
+ 3 files changed, 209 insertions(+), 5 deletions(-)
+=== status ===
+=== python/yaml ===
+6.0.3
+
+→ Read .github/workflows/_agent-run.yml [offset=370, limit=60]
+→ Read .github/workflows/_agent-run.yml [offset=1228, limit=55]
+→ Read .github/workflows/_agent-run.yml [offset=1425, limit=65]
+→ Read .github/workflows/ci.yml [offset=1, limit=200]
+
+$ git log -1 --format='%H%n%ad%n%s' --date=iso-strict && echo "=== show stat ===" && git show --format=fuller --stat HEAD | head -40
+d982acfd360ed36d30209d76ca3b2726fad8471d
+2026-12-02T05:14:19Z
+wip(autosave): arbre de travail
+=== show stat ===
+commit d982acfd360ed36d30209d76ca3b2726fad8471d
+Author:     Nix <nix@galass.local>
+AuthorDate: Wed Dec 2 05:14:19 2026 +0000
+Commit:     Nix <nix@galass.local>
+CommitDate: Wed Dec 2 05:14:19 2026 +0000
+
+    wip(autosave): arbre de travail
+
+ .github/workflows/_agent-run.yml             |  14 +-
+ opencode/tests/agent-run-concurrency-test.sh | 199 +++++++++++++++++++++++++++
+ opencode/tests/run-all.sh                    |   1 +
+ 3 files changed, 209 insertions(+), 5 deletions(-)
+
+$ for f in fr-verify-forge-audit.yml fr-verify-silas.yml fr-verify-code-review.yml; do echo "=== $f ==="; rg -n 'job_name|feature|agent|isa_path|read_only_target|uses:|with:' ".github/workflows/$f" | head -60; done
+=== fr-verify-forge-audit.yml ===
+/usr/bin/bash: line 1: rg: command not found
+=== fr-verify-silas.yml ===
+/usr/bin/bash: line 1: rg: command not found
+=== fr-verify-code-review.yml ===
+/usr/bin/bash: line 1: rg: command not found
+
+✱ Grep "job_name|feature|agent:|isa_path|read_only_target|uses:|_agent-run" in .github/workflows/fr-verify-forge-audit.yml · 100 matches
+✱ Grep "job_name|feature|agent:|isa_path|read_only_target|uses:|_agent-run" in .github/workflows/fr-fullrun.yml · 100 matches
+→ Read .github/workflows/fr-verify-forge-audit.yml [offset=130, limit=65]
+→ Read .github/workflows/fr-fullrun.yml [offset=370, limit=60]
+→ Read .github/workflows/fr-fullrun.yml [offset=100, limit=220]
+
+$ for c in shellcheck actionlint rg ffmpeg ffprobe bun age python3 node; do printf '%s: ' "$c"; command -v "$c" || echo absent; done
+shellcheck: /usr/bin/shellcheck
+actionlint: absent
+rg: absent
+ffmpeg: /usr/bin/ffmpeg
+ffprobe: /usr/bin/ffprobe
+bun: absent
+age: /usr/local/bin/age
+python3: /usr/bin/python3
+node: /usr/local/bin/node
+
+Je vérifie d'abord l'état du dépôt, puis je lance les tests et la validation YAML.
+$ bash opencode/tests/agent-run-concurrency-test.sh
+OK   concurrence _agent-run : verify par job_name/feature, écriture par dépôt+branche
+PASS agent-run-concurrency-test
+
+
+> build · nemotron-3.5-lightning-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+• Explore codebase structure Explore Agent
+✓ Explore codebase structure Explore Agent
