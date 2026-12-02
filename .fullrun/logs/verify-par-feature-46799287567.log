@@ -19178,3 +19178,52 @@ ok 7 cache vide -> code 1
 ok 7b ISA absente -> code 2
 résumé : 28 ok, 0 ko
 
+→ Read opencode/tests/verify-mech-checks-test.sh
+→ Read .github/workflows/ci.yml
+All verify tests pass. Now let me check `verify-mech-checks-test.sh` and `quota.sh`, plus CI workflow to see how tests are run.
+
+$ for t in flutter php composer bun jq gitleaks shellcheck actionlint git sha256sum; do printf '%s: ' "$t"; command -v "$t" || echo ABSENT; done
+flutter: ABSENT
+php: /usr/bin/php
+composer: /usr/bin/composer
+bun: ABSENT
+jq: /usr/bin/jq
+gitleaks: /usr/local/bin/gitleaks
+shellcheck: /usr/bin/shellcheck
+actionlint: ABSENT
+git: /usr/bin/git
+sha256sum: /usr/bin/sha256sum
+
+All scaffolding tests pass. Now let me check which tools are available in this environment (flutter, php, composer, bun, gitleaks, jq, shellcheck, actionlint).
+→ Read .github/workflows/_next.yml
+✗ git remote -v failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ git log --oneline -3 -- opencode/tests/fixtures/ opencode/isa-features.sh
+2c687df wip(autosave): arbre de travail
+00ac566 wip(autosave): arbre de travail
+
+$ composer --version; php --version | head -1
+Composer version 2.11.2 2026-11-10 10:09:37
+PHP version 8.5.4 (/usr/bin/php8.5)
+Run the "diagnose" command to get more detailed diagnostics output.
+PHP 8.5.4 (cli) (built: Nov 19 2026 00:22:49) (NTS)
+
+$ mkdir -p /tmp/comptest && printf '{"name":"test"}\n' > /tmp/comptest/composer.json && cd /tmp/comptest && composer install --no-interaction --no-progress --prefer-dist --quiet; echo "rc=$?"; ls /tmp/comptest
+In Factory.php line 319:
+                                                                               
+  "./composer.json" does not match the expected JSON schema:                   
+   - name : Does not match the regex pattern ^[a-z0-9]([_.-]?[a-z0-9]+)*/[a-z  
+  0-9](([_.]|-{1,2})?[a-z0-9]+)*$                                              
+                                                                               
+
+install [--prefer-source] [--prefer-dist] [--prefer-install PREFER-INSTALL] [--dry-run] [--download-only] [--dev] [--no-suggest] [--no-dev] [--no-security-blocking] [--no-blocking] [--no-autoloader] [--no-progress] [--no-install] [--audit] [--audit-format AUDIT-FORMAT] [-v|vv|vvv|--verbose] [-o|--optimize-autoloader] [-a|--classmap-authoritative] [--strict-psr-autoloader] [--apcu-autoloader] [--apcu-autoloader-prefix APCU-AUTOLOADER-PREFIX] [--ignore-platform-req IGNORE-PLATFORM-REQ] [--ignore-platform-reqs] [--] [<packages>...]
+
+rc=1
+composer.json
+
+Everything passes. Requirement 3 explicitly requires PHPUnit; currently it runs only when `vendor/` exists. Let me check composer behavior in this sandbox to decide on adding a guarded `composer install`.
+Composer install can fail on minimal `composer.json`; a guarded call would be safe. First, let me run shellcheck and the full test suite to confirm a clean baseline.
+$ shellcheck -x opencode/*.sh targets/*.sh && echo SHELLCHECK_OK
+SHELLCHECK_OK
+
