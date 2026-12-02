@@ -113,6 +113,19 @@ h2=$(bash "$S" hash "$DRIVER" --feature F2 --repo "$repo")
 h3=$(bash "$S" hash "$BACKEND" --feature F2+F2.1 --repo "$repo")
 [ "$h1" != "$h3" ] && ok "8c hash diffère entre features" || ko "8c hash identique"
 
+# --- 8d-f. hash sensible à l'état coché des ISC de la feature (progress_by_id) ---
+cp "$DRIVER" "$T/driver-progress.md"
+h2b=$(bash "$S" hash "$T/driver-progress.md" --feature F2 --repo "$repo")
+eq "$h2" "$h2b" "8d hash inchangé : copie identique, fichiers identiques"
+sed -i 's/- \[x\] ISC-60:/- [ ] ISC-60:/' "$T/driver-progress.md"
+h2c=$(bash "$S" hash "$T/driver-progress.md" --feature F2 --repo "$repo")
+[ "$h2b" != "$h2c" ] && ok "8e case ISC-60 (F2) décochée -> hash change, fichiers inchangés" \
+  || ko "8e hash inchangé malgré case togglée"
+cp "$DRIVER" "$T/driver-progress2.md"
+sed -i 's/- \[x\] ISC-22:/- [ ] ISC-22:/' "$T/driver-progress2.md"
+h2d=$(bash "$S" hash "$T/driver-progress2.md" --feature F2 --repo "$repo")
+eq "$h2b" "$h2d" "8f case ISC-22 (F0, pas F2) sans effet sur le hash de F2"
+
 # --- 9. changed : vrai seulement si un fichier de la feature change ---
 repo2="$T/repo2"; mkdir -p "$repo2"
 git -C "$repo2" init -q
