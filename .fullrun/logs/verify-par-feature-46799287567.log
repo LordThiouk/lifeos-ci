@@ -10036,3 +10036,694 @@ print('phase1 ok')
 PY
 phase1 ok
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('.github/workflows/_agent-run.yml')
+s=p.read_text()
+
+cache_step='''      # Cache des verdicts : état uniquement sur verify/<isa>, jamais sur la branche cible.
+      - name: Charger le cache des verdicts (verify)
+        id: verdictcache
+        if: inputs.read_only_target && inputs.isa_path != ''
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          rm -rf "$cache"; mkdir -p "$cache"
+          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$slug" ] || slug=isa
+          state_branch="verify/$slug"
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \\
+               -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \\
+               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+            git -C target archive FETCH_HEAD | tar -x -C "$cache"
+            echo "Cache chargé depuis $state_branch"
+          else
+            echo "Pas de branche $state_branch : cache vide"
+          fi
+          printf 'state_branch=%s\\n' "$state_branch" >> "$GITHUB_OUTPUT"
+          printf 'cache=%s\\n' "$cache" >> "$GITHUB_OUTPUT"
+          if [ -n "$IN_FEATURE" ]; then
+            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \\
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \\
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \\
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+            if [ "$verdict" = PASS ]; then
+              printf '{"status":"pass"}\\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+              printf 'status=ok\\nmodel=cache\\nrc=0\\n' > "$RUNNER_TEMP/oc/cached-result"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+              printf 'cached=true\\n' >> "$GITHUB_OUTPUT"
+              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+            else
+              printf 'cached=false\\n' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            printf 'cached=false\\n' >> "$GITHUB_OUTPUT"
+          fi
+
+'''
+needle='      - name: Préparer le prompt (préambule + prompt + ISA)'
+assert needle in s
+s=s.replace(needle, cache_step+needle, 1)
+
+mech_steps='''      # Contrôles mécaniques sans modèle : exécutés sur une copie, avant opencode.
+      - name: Détecter le type de dépôt (verify)
+        id: detect
+        if: inputs.read_only_target
+        run: |
+          set -euo pipefail
+          if [ -f target/pubspec.yaml ]; then
+            printf 'flutter=true\\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'flutter=false\\n' >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f target/composer.json ] || [ -f target/artisan ]; then
+            printf 'php=true\\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'php=false\\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Installer Flutter 3.44.8 (verify)
+        if: inputs.read_only_target && steps.detect.outputs.flutter == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+
+      - name: Contrôles mécaniques (sans modèle)
+        if: inputs.read_only_target
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oc"
+          base=""
+          for b in origin/main origin/master; do
+            if git -C target rev-parse --verify --quiet "$b^{commit}" >/dev/null 2>&1; then
+              base="$b"; break
+            fi
+          done
+          [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
+          args=(--repo target --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --base "$base"
+                --out "$RUNNER_TEMP/oc/mech.md" --json "$RUNNER_TEMP/oc/mech.json")
+          if [ -n "$IN_FEATURE" ]; then
+            args+=(--feature "$IN_FEATURE")
+          fi
+          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+
+      - name: Injecter les contrôles mécaniques dans le prompt
+        if: inputs.read_only_target
+        run: |
+          set -euo pipefail
+          [ -s "$RUNNER_TEMP/oc/mech.md" ] || { echo "::error::rapport mécanique absent"; exit 1; }
+          {
+            printf '\\n\\n## Contrôles mécaniques (faits établis, sans modèle)\\n\\n'
+            cat "$RUNNER_TEMP/oc/mech.md"
+            printf '\\nJSON :\\n```json\\n'
+            cat "$RUNNER_TEMP/oc/mech.json"
+            printf '\\n```\\n'
+          } >> "$RUNNER_TEMP/oc/prompt.md"
+
+'''
+needle='      - name: Installer ffmpeg'
+assert needle in s
+s=s.replace(needle, mech_steps+needle, 1)
+
+# opencode if
+old='''      - name: Exécuter opencode (quota/erreur, bascule bornée)
+        # Le plafond interne'''
+new='''      - name: Exécuter opencode (quota/erreur, bascule bornée)
+        if: steps.verdictcache.outputs.cached != 'true'
+        # Le plafond interne'''
+assert old in s
+s=s.replace(old,new)
+
+# persist step before push
+persist='''      - name: Enregistrer le verdict dans le cache (verify)
+        if: always() && inputs.read_only_target && inputs.isa_path != ''
+        run: |
+          set -euo pipefail
+          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          mkdir -p "$cache"
+          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \\
+            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \\
+            --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \\
+            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \\
+            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" >/dev/null
+          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+
+'''
+needle='      # C1/C2 : garde-fou, quota, gitleaks, push et PR s’appuient sur les copies'
+# Note: actual comment uses straight apostrophe; use name instead
+needle='      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon'
+assert needle in s
+s=s.replace(needle, persist+needle, 1)
+
+p.write_text(s)
+print('phase2 ok')
+PY
+phase2 ok
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'Porte gitleaks\|EXTRA_NORM:\|while IFS=.*read -r r dir base\|wip_commit "$r"\|push_branch "$r"\|head_sha=' .github/workflows/_agent-run.yml | sed -n '1,40p'
+283:          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+351:          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+423:          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+626:          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+1097:            while IFS=$'\t' read -r r dir base; do
+1244:      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+1250:          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+1256:          head_sha=""
+1257:          [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
+1313:            wip_commit "$r" "$dir" "$branch"
+1382:          while IFS=$'\t' read -r r dir base; do
+1397:            wip_commit "$r" "$dir" "$IN_BRANCH"
+1399:            head_sha="$h"
+1405:            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+1429:          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1244,1260p' .github/workflows/_agent-run.yml && sed -n '1378,1432p' .github/workflows/_agent-run.yml
+- name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+        id: push
+        if: always() && !cancelled()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+        run: |
+          set -euo pipefail
+          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          head_sha=""
+          [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          work=$(mktemp -d "$RUNNER_TEMP/push.XXXXXX")
+              echo "$r : PR déjà ouverte pour $branch"
+            fi
+          }
+
+          while IFS=$'\t' read -r r dir base; do
+            [ -n "$r" ] || continue
+            [ -d "$dir/.git" ] || continue
+            if [ "$r" != "$TARGET_REPO" ]; then
+              # extra_repos en lecture seule : seul compte le fait qu'aucun push
+              # n'a eu lieu (référence distante inchangée). Le HEAD local est
+              # ignoré, l'agent peut changer de branche pour inspecter le dépôt.
+              remote=$(remote_sha "$dir" "$IN_BRANCH") \
+                || fail "$r : lecture de la référence distante $IN_BRANCH impossible"
+              if [ -n "$remote" ] && [ "$remote" != "$base" ]; then
+                fail "$r : référence distante $IN_BRANCH modifiée (extra en lecture seule)"
+              fi
+              echo "$r : extra en lecture seule, aucun push (HEAD local ignoré)"
+              continue
+            fi
+            wip_commit "$r" "$dir" "$IN_BRANCH"
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            count=$(gclean -C "$dir" rev-list --count "$base..$h")
+            if [ "$count" -eq 0 ]; then
+              echo "$r : aucun nouveau commit"
+              continue
+            fi
+            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+            pr_for "$r" "$IN_BRANCH"
+          done < "$STATE_DIR/bases"
+
+          # Écriture LifeOS : commit sur une branche dédiée, push par le workflow,
+          # puis PR brouillon. Jamais main/master comme destination.
+          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ] && [ -f "$STATE_DIR/lifeos-base" ]; then
+            lifeos_branch="lifeos-ci/$(printf '%s' "$IN_JOB" | tr -c 'A-Za-z0-9_-' '-')"
+            base=$(cat "$STATE_DIR/lifeos-base")
+            gclean -C lifeos checkout -B "$lifeos_branch" >/dev/null 2>&1
+            wip_commit "lifeos" "lifeos" "$lifeos_branch"
+            lh=$(gclean -C lifeos rev-parse HEAD)
+            lcount=$(gclean -C lifeos rev-list --count "$base..$lh")
+            if [ "$lcount" -eq 0 ]; then
+              echo "lifeos : aucun nouveau commit"
+            else
+              # shellcheck disable=SC2086
+              bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+                "HEAD:refs/heads/$lifeos_branch"
+              pr_for "lifeos" "$lifeos_branch"
+            fi
+          fi
+
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Statut final
+        if: always()
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('.github/workflows/_agent-run.yml')
+s=p.read_text()
+
+# env add READ_ONLY_TARGET for push step (unique context after push name)
+old='''      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+        id: push
+        if: always() && !cancelled()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}'''
+new='''      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+        id: push
+        if: always() && !cancelled()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}'''
+assert old in s
+s=s.replace(old,new)
+
+# loop target branch
+old='''            wip_commit "$r" "$dir" "$IN_BRANCH"
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            count=$(gclean -C "$dir" rev-list --count "$base..$h")
+            if [ "$count" -eq 0 ]; then
+              echo "$r : aucun nouveau commit"
+              continue
+            fi
+            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+            pr_for "$r" "$IN_BRANCH"
+          done < "$STATE_DIR/bases"
+'''
+new='''            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              echo "$r : verify en lecture seule, aucun push de la branche cible"
+              continue
+            fi
+            wip_commit "$r" "$dir" "$IN_BRANCH"
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            count=$(gclean -C "$dir" rev-list --count "$base..$h")
+            if [ "$count" -eq 0 ]; then
+              echo "$r : aucun nouveau commit"
+              continue
+            fi
+            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+            pr_for "$r" "$IN_BRANCH"
+          done < "$STATE_DIR/bases"
+
+          # Verify : l'état (verdicts) va uniquement sur verify/<isa>, jamais sur
+          # la branche de fonctionnalité de la cible.
+          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+            cache="$RUNNER_TEMP/oc/verdict-cache"
+            if [ -d "$cache/verdicts" ]; then
+              slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+              [ -n "$slug" ] || slug=isa
+              state_branch="verify/$slug"
+              state_repo="$work/state"
+              git clone -q --no-hardlinks "$GITHUB_WORKSPACE/target" "$state_repo"
+              if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \\
+                   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \\
+                   GIT_CONFIG_COUNT=1 \\
+                   GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \\
+                   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \\
+                   git -C "$state_repo" fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+                gclean -C "$state_repo" checkout -q -B "$state_branch" FETCH_HEAD
+              else
+                gclean -C "$state_repo" checkout -q --orphan "$state_branch"
+              fi
+              gclean -C "$state_repo" rm -rf . >/dev/null 2>&1 || true
+              mkdir -p "$state_repo"
+              cp -a "$cache/." "$state_repo/"
+              gclean -C "$state_repo" add -A
+              if ! gclean -C "$state_repo" diff --cached --quiet; then
+                gclean -C "$state_repo" -c user.name="Papa Diop" \\
+                  -c user.email="76528706+LordThiouk@users.noreply.github.com" \\
+                  commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+                env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \\
+                  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \\
+                  GIT_CONFIG_COUNT=2 \\
+                  GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \\
+                  GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \\
+                  GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \\
+                  git -C "$state_repo" push --no-verify --porcelain \\
+                  "https://github.com/LordThiouk/$TARGET_REPO.git" \\
+                  "HEAD:refs/heads/$state_branch" >/dev/null
+                echo "Push état verify OK : $TARGET_REPO@$state_branch"
+              else
+                echo "État verify inchangé"
+              fi
+            fi
+          fi
+'''
+assert old in s
+s=s.replace(old,new)
+
+p.write_text(s)
+print('phase3 ok')
+PY
+python3 -c "import yaml;yaml.safe_load(open('.github/workflows/_agent-run.yml'));print('YAML OK')"
+phase3 ok
+YAML OK
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'name: Journal en direct\|name: Push périodique des wip' .github/workflows/_agent-run.yml
+796:      - name: Journal en direct (démon root, jeton hors d'opencode)
+845:      - name: Push périodique des wip (démon root, jeton hors d'opencode)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('.github/workflows/_agent-run.yml')
+s=p.read_text()
+s=s.replace('''      - name: Journal en direct (démon root, jeton hors d'opencode)
+        id: live
+        continue-on-error: true''','''      - name: Journal en direct (démon root, jeton hors d'opencode)
+        id: live
+        if: inputs.read_only_target != true
+        continue-on-error: true''')
+s=s.replace('''      - name: Push périodique des wip (démon root, jeton hors d'opencode)
+        id: wip
+        continue-on-error: true''','''      - name: Push périodique des wip (démon root, jeton hors d'opencode)
+        id: wip
+        if: inputs.read_only_target != true
+        continue-on-error: true''')
+p.write_text(s)
+PY
+python3 -c "import yaml;yaml.safe_load(open('.github/workflows/_agent-run.yml'));print('YAML OK')"
+YAML OK
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'default: "10"\|default: ""\|model:' .github/workflows/fr-verify-*.yml | head -40
+.github/workflows/fr-verify-code-review.yml:27:        default: ""
+.github/workflows/fr-verify-code-review.yml:45:        default: ""
+.github/workflows/fr-verify-code-review.yml:59:        default: "10"
+.github/workflows/fr-verify-code-review.yml:60:      model:
+.github/workflows/fr-verify-code-review.yml:64:        default: ""
+.github/workflows/fr-verify-code-review.yml:80:        default: ""
+.github/workflows/fr-verify-code-review.yml:98:        default: ""
+.github/workflows/fr-verify-code-review.yml:112:        default: "10"
+.github/workflows/fr-verify-code-review.yml:113:      model:
+.github/workflows/fr-verify-code-review.yml:117:        default: ""
+.github/workflows/fr-verify-code-review.yml:128:      model:
+.github/workflows/fr-verify-code-review.yml:155:      model: ${{ inputs.model }}
+.github/workflows/fr-verify-code-review.yml:165:      model: ${{ needs.run.outputs.model }}
+.github/workflows/fr-verify-forge-audit.yml:27:        default: ""
+.github/workflows/fr-verify-forge-audit.yml:45:        default: ""
+.github/workflows/fr-verify-forge-audit.yml:59:        default: "10"
+.github/workflows/fr-verify-forge-audit.yml:60:      model:
+.github/workflows/fr-verify-forge-audit.yml:64:        default: ""
+.github/workflows/fr-verify-forge-audit.yml:80:        default: ""
+.github/workflows/fr-verify-forge-audit.yml:98:        default: ""
+.github/workflows/fr-verify-forge-audit.yml:112:        default: "10"
+.github/workflows/fr-verify-forge-audit.yml:113:      model:
+.github/workflows/fr-verify-forge-audit.yml:117:        default: ""
+.github/workflows/fr-verify-forge-audit.yml:128:      model:
+.github/workflows/fr-verify-forge-audit.yml:155:      model: ${{ inputs.model }}
+.github/workflows/fr-verify-forge-audit.yml:165:      model: ${{ needs.run.outputs.model }}
+.github/workflows/fr-verify-silas.yml:27:        default: ""
+.github/workflows/fr-verify-silas.yml:45:        default: ""
+.github/workflows/fr-verify-silas.yml:59:        default: "10"
+.github/workflows/fr-verify-silas.yml:60:      model:
+.github/workflows/fr-verify-silas.yml:64:        default: ""
+.github/workflows/fr-verify-silas.yml:80:        default: ""
+.github/workflows/fr-verify-silas.yml:98:        default: ""
+.github/workflows/fr-verify-silas.yml:112:        default: "10"
+.github/workflows/fr-verify-silas.yml:113:      model:
+.github/workflows/fr-verify-silas.yml:117:        default: ""
+.github/workflows/fr-verify-silas.yml:128:      model:
+.github/workflows/fr-verify-silas.yml:155:      model: ${{ inputs.model }}
+.github/workflows/fr-verify-silas.yml:165:      model: ${{ needs.run.outputs.model }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+files=['.github/workflows/fr-verify-forge-audit.yml','.github/workflows/fr-verify-silas.yml','.github/workflows/fr-verify-code-review.yml']
+for f in files:
+    p=Path(f); s=p.read_text()
+    old='''      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      job_name:'''
+    new='''      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        type: string
+        required: false
+        default: ""
+      job_name:'''
+    assert old in s, f
+    s=s.replace(old,new)
+    # timeout 15
+    assert s.count('default: "10"')==2, f
+    s=s.replace('default: "10"','default: "15"')
+    # model default deepseek (two occurrences)
+    old_model='''      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: ""'''
+    new_model='''      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: "opencode/deepseek-v4.1-flash-free"'''
+    assert s.count(old_model)==2, (f,s.count(old_model))
+    s=s.replace(old_model,new_model)
+    # run with feature + read_only_target after isa_path
+    old_run='''      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}'''
+    new_run='''      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      read_only_target: true
+      job_name: ${{ inputs.job_name }}'''
+    assert s.count(old_run)==1, f
+    s=s.replace(old_run,new_run)
+    # next with feature + read_only_target after isa_path
+    old_next='''      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}'''
+    # now already replaced first occurrence; the next block still has same text
+    assert s.count(old_next)==1, (f,s.count(old_next))
+    s=s.replace(old_next,'''      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      read_only_target: true
+      job_name: ${{ inputs.job_name }}''')
+    p.write_text(s)
+    print('updated',f)
+PY
+for f in .github/workflows/fr-verify-*.yml; do python3 -c "import yaml,sys;yaml.safe_load(open('$f'));print('YAML OK $f')"; done
+Traceback (most recent call last):
+  File "<stdin>", line 47, in <module>
+AssertionError: .github/workflows/fr-verify-forge-audit.yml
+YAML OK .github/workflows/fr-verify-code-review.yml
+YAML OK .github/workflows/fr-verify-forge-audit.yml
+YAML OK .github/workflows/fr-verify-silas.yml
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'isa_path:\|job_name:\|feature:\|read_only_target' .github/workflows/fr-verify-forge-audit.yml | tail -20
+41:      isa_path:
+46:      job_name:
+94:      isa_path:
+99:      job_name:
+151:      isa_path: ${{ inputs.isa_path }}
+152:      job_name: ${{ inputs.job_name }}
+172:      isa_path: ${{ inputs.isa_path }}
+173:      job_name: ${{ inputs.job_name }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+files=['.github/workflows/fr-verify-forge-audit.yml','.github/workflows/fr-verify-silas.yml','.github/workflows/fr-verify-code-review.yml']
+for f in files:
+    p=Path(f); s=p.read_text()
+    old='''      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      job_name:'''
+    new='''      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        type: string
+        required: false
+        default: ""
+      job_name:'''
+    assert s.count(old)==2, (f,s.count(old))
+    s=s.replace(old,new)
+    assert s.count('default: "10"')==2, f
+    s=s.replace('default: "10"','default: "15"')
+    old_model='''      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: ""'''
+    new_model='''      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: "opencode/deepseek-v4.1-flash-free"'''
+    assert s.count(old_model)==2, (f,s.count(old_model))
+    s=s.replace(old_model,new_model)
+    old_run='''      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}'''
+    new_run='''      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      read_only_target: true
+      job_name: ${{ inputs.job_name }}'''
+    assert s.count(old_run)==2, (f,s.count(old_run))
+    s=s.replace(old_run,new_run)
+    p.write_text(s)
+    print('updated',f)
+PY
+for f in .github/workflows/fr-verify-*.yml; do python3 -c "import yaml;yaml.safe_load(open('$f'));print('YAML OK $f')"; done
+grep -n 'feature:\|read_only_target\|default: "15"\|deepseek' .github/workflows/fr-verify-forge-audit.yml | head -20
+updated .github/workflows/fr-verify-forge-audit.yml
+updated .github/workflows/fr-verify-silas.yml
+updated .github/workflows/fr-verify-code-review.yml
+YAML OK .github/workflows/fr-verify-code-review.yml
+YAML OK .github/workflows/fr-verify-forge-audit.yml
+YAML OK .github/workflows/fr-verify-silas.yml
+46:      feature:
+64:        default: "15"
+69:        default: "opencode/deepseek-v4.1-flash-free"
+104:      feature:
+122:        default: "15"
+127:        default: "opencode/deepseek-v4.1-flash-free"
+162:      feature: ${{ inputs.feature }}
+163:      read_only_target: true
+185:      feature: ${{ inputs.feature }}
+186:      read_only_target: true
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('.github/workflows/_next.yml')
+s=p.read_text()
+old='''      isa_path:
+        required: false
+        type: string
+        default: ""
+      job_name:'''
+new='''      isa_path:
+        required: false
+        type: string
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (propagée aux liens verify)"
+        required: false
+        type: string
+        default: ""
+      read_only_target:
+        description: "Verify en lecture seule sur la cible (état sur verify/*)"
+        required: false
+        type: boolean
+        default: false
+      job_name:'''
+assert old in s
+s=s.replace(old,new)
+old='''          IN_ISA: ${{ inputs.isa_path }}
+          IN_JOB: ${{ inputs.job_name }}'''
+new='''          IN_ISA: ${{ inputs.isa_path }}
+          IN_FEATURE: ${{ inputs.feature }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+          IN_JOB: ${{ inputs.job_name }}'''
+assert old in s
+s=s.replace(old,new)
+old='''          declares_model=0
+          wf_declares model && declares_model=1
+          declares_chain=0
+          wf_declares chain && declares_chain=1
+          dispatch_args=('''
+new='''          declares_model=0
+          wf_declares model && declares_model=1
+          declares_chain=0
+          wf_declares chain && declares_chain=1
+          declares_feature=0
+          wf_declares feature && declares_feature=1
+          declares_readonly=0
+          wf_declares read_only_target && declares_readonly=1
+          dispatch_args=('''
+assert old in s
+s=s.replace(old,new)
+old='''          if [ "$declares_chain" -eq 1 ]; then
+            dispatch_args+=(-F chain=true)
+          else'''
+new='''          if [ "$declares_feature" -eq 1 ] && [ -n "$IN_FEATURE" ]; then
+            dispatch_args+=(-f feature="$IN_FEATURE")
+          fi
+          if [ "$declares_readonly" -eq 1 ]; then
+            dispatch_args+=(-F read_only_target="$READ_ONLY_TARGET")
+          fi
+          if [ "$declares_chain" -eq 1 ]; then
+            dispatch_args+=(-F chain=true)
+          else'''
+assert old in s
+s=s.replace(old,new)
+p.write_text(s)
+PY
+python3 -c "import yaml;yaml.safe_load(open('.github/workflows/_next.yml'));print('YAML OK')"
+YAML OK
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('.github/workflows/_agent-run.yml')
+s=p.read_text()
+old='''          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+            fail "read_only_target exige isa_path"
+          fi
+          [[ "$LIFEOS_REF"'''
+new='''          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+            fail "read_only_target exige isa_path"
+          fi
+          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+            fail "read_only_target est incompatible avec lifeos_write=true"
+          fi
+          [[ "$LIFEOS_REF"'''
+assert old in s
+s=s.replace(old,new)
+p.write_text(s)
+PY
+python3 -c "import yaml;yaml.safe_load(open('.github/workflows/_agent-run.yml'));print('YAML OK')"
+YAML OK
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && for t in agent-run-preflight-test.sh agent-run-livelog-test.sh agent-run-wippush-test.sh agents-load-test.sh lifeos-chain-test.sh critical-state-isolation-test.sh critical-git-isolation-test.sh critical-frozen-tools-test.sh; do echo "== $t"; bash opencode/tests/$t || exit 1; done
+== agent-run-preflight-test.sh
+OK   préflight branché avant ffmpeg/livelog/opencode, lecture seule
+PASS agent-run-preflight : FullRunPreflight branché dans _agent-run.yml
+== agent-run-livelog-test.sh
+OK   livelog branché avant opencode, cible TARGET_REPO, outils figés et journal stable
+PASS agent-run-livelog : démon root branché dans _agent-run.yml
+== agent-run-wippush-test.sh
+OK   wippush + OOM + progress branchés avant/pendant opencode
+PASS agent-run-wippush : démons wip/OOM/progress branchés dans _agent-run.yml
+== agents-load-test.sh
+OK   bloc agent fusionné, 10 agents FullRun en mode primary
+OK   Forge présent (alias ForgeContext, fiche Forge.md, mode primary)
+OK   permissions et clés CI conservées (seul .agent est fusionné)
+OK   check-agent.sh accepte les agents FullRun et affiche agent/fiche/mode
+OK   agent inconnu refusé (exit 1, ::error::)
+OK   fiche absente refusée (exit 1, ::error::)
+OK   workflow : fusion .agent conditionnée à IN_AGENT != task
+OK   chemin task : config sans .agent, aucune référence de fichier (pas de bad file reference)
+== lifeos-chain-test.sh
+PASS lifeos-chain-test : 23 cas
+== critical-state-isolation-test.sh
+OK   opencode isolé ; statut, modèle, SHA et dépôts recalculés hors de sa portée
+OK   env -i : GITHUB_ENV/GITHUB_OUTPUT/GITHUB_PATH/RUNNER_TEMP absents de l'enfant
+== critical-git-isolation-test.sh
+OK   workflow : push isolé depuis une copie nue, hooks/config neutralisés
+OK   isolation : hook pre-push et include.path locaux neutralisés
+OK   contrôle négatif : le hook bloque bien sans hooksPath=/dev/null
+== critical-frozen-tools-test.sh
+OK   freeze root avant opencode, post-opencode via $TOOLS_DIR uniquement
+
