@@ -6054,3 +6054,973 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   main "$@"
 fi
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/isa-features.sh')
+s=p.read_text()
+old='''      else
+        pending_id="$id"; pending_name="$name"; pending_iscs="$iscs"; pending_files="$files"; pending_count=$count
+      fi'''
+new='''      else
+        if [ -n "$pending_id" ]; then
+          pending_id="$pending_id+$id"
+          pending_name="$pending_name / $name"
+          pending_iscs=$(printf '%s\\n%s\\n' "$pending_iscs" "$iscs" | uniq_lines)
+          pending_files=$(printf '%s\\n%s\\n' "$pending_files" "$files" | uniq_lines)
+          pending_count=$((pending_count + count))
+        else
+          pending_id="$id"; pending_name="$name"; pending_iscs="$iscs"; pending_files="$files"; pending_count=$count
+        fi
+      fi'''
+assert old in s
+s=s.replace(old,new)
+p.write_text(s)
+PY
+bash -n opencode/isa-features.sh && cat > /tmp/small-isa.md <<'EOF'
+## Features
+### F0 · petit 0
+- [ ] ISC-1: a
+### F1 · petit 1
+- [ ] ISC-2: b
+### F2 · gros
+- [ ] ISC-3: c
+- [ ] ISC-4: d
+- [ ] ISC-5: e
+EOF
+bash opencode/isa-features.sh list /tmp/small-isa.md | cut -f1-3
+F0+F1+F2	petit 0 / petit 1 / gros	ISC-1,ISC-2,ISC-3,ISC-4,ISC-5
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && cat opencode/verify-verdict.sh
+#!/usr/bin/env bash
+# Cache et assemblage des verdicts verify, sans modèle.
+#
+#   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
+#   opencode/verify-verdict.sh get --cache-dir D --isa I --feature F --role R --files-hash H
+#   opencode/verify-verdict.sh put --cache-dir D --isa I --feature F --role R \
+#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S]
+#   opencode/verify-verdict.sh from-task-done <fichier>
+#   opencode/verify-verdict.sh assemble --cache-dir D --isa I [--role R] [--json]
+#
+# Clé : (ISA, feature, rôle, hash des fichiers de la feature). Un PASS n'est
+# réutilisé que si le hash est identique ; si seuls l'ISA ou le carry changent,
+# les fichiers n'ont pas bougé et le PASS reste valide. Un BLOCK n'est jamais
+# réutilisé comme PASS.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+
+slug() {
+  local s=${1-}
+  printf '%s' "$s" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//'
+}
+
+isa_slug() {
+  local p=${1-}
+  p=${p##*/}
+  p=${p%.md}
+  [ -n "$p" ] || p=isa
+  slug "$p"
+}
+
+key() {
+  printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$3" "$4" | sha256sum | awk '{print $1}'
+}
+
+verdict_path() {
+  local cache=$1 isa=$2 feature=$3 role=$4
+  printf '%s/verdicts/%s/%s/%s.json\n' "$cache" "$(isa_slug "$isa")" "$(slug "$feature")" "$(slug "$role")"
+}
+
+cmd_get() {
+  local cache="" isa="" feature="" role="" hash=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --files-hash) hash=$2; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] && [ -n "$hash" ] \
+    || die "get : arguments manquants"
+  local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  [ -f "$f" ] || return 1
+  command -v jq >/dev/null 2>&1 || die "jq requis pour lire le cache"
+  jq -e --arg h "$hash" '.files_hash == $h and .verdict == "PASS"' "$f" >/dev/null 2>&1 || return 1
+  jq -r '.verdict' "$f"
+}
+
+cmd_put() {
+  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --files-hash) hash=$2; shift 2 ;;
+      --verdict) verdict=$2; shift 2 ;;
+      --reason) reason=$2; shift 2 ;;
+      --sha) sha=$2; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] \
+    && [ -n "$hash" ] && [ -n "$verdict" ] || die "put : arguments manquants"
+  case "${verdict^^}" in
+    PASS) verdict=PASS ;;
+    BLOCK|FAIL) verdict=BLOCK ;;
+    *) die "verdict invalide : $verdict (PASS ou BLOCK)" ;;
+  esac
+  command -v jq >/dev/null 2>&1 || die "jq requis pour écrire le cache"
+  local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  mkdir -p "$(dirname "$f")"
+  jq -n \
+    --arg isa "$isa" \
+    --arg feature "$feature" \
+    --arg role "$role" \
+    --arg files_hash "$hash" \
+    --arg verdict "$verdict" \
+    --arg reason "$reason" \
+    --arg sha "$sha" \
+    --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+      reason:$reason,sha:$sha,updated_at:$updated_at}' > "$f"
+  printf '%s\n' "$f"
+}
+
+cmd_from_task_done() {
+  local file=${1-}
+  [ -n "$file" ] && [ -f "$file" ] || die "from-task-done : fichier introuvable"
+  local first
+  first=$(head -n1 "$file" | tr -d '\r')
+  case "$first" in
+    '{"status":"pass"}') printf 'PASS\n' ;;
+    '{"status":"block"}'|'{"status":"fail"}') printf 'BLOCK\n' ;;
+    *) printf 'BLOCK\n' ;;
+  esac
+}
+
+cmd_assemble() {
+  local cache="" isa="" role="" json=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --json) json=1; shift ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] || die "assemble : --cache-dir et --isa requis"
+  [ -f "$isa" ] || die "assemble : ISA introuvable"
+
+  local script_dir
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  local list_json
+  list_json=$("$script_dir/isa-features.sh" list "$isa" --json)
+  command -v jq >/dev/null 2>&1 || die "jq requis pour assembler"
+
+  local ids=() id verdict reason details=""
+  mapfile -t ids < <(printf '%s' "$list_json" | jq -r '.features[].id')
+  [ "${#ids[@]}" -gt 0 ] || die "assemble : aucune feature dans l'ISA"
+
+  local all_pass=1
+  local i
+  for id in "${ids[@]}"; do
+    local hash f v r
+    hash=$("$script_dir/isa-features.sh" hash "$isa" --feature "$id" --repo "${VERIFY_REPO:-$PWD}")
+    f=$(verdict_path "$cache" "$isa" "$id" "${role:-all}")
+    v=""
+    r=""
+    if [ -f "$f" ] && jq -e --arg h "$hash" '.files_hash == $h' "$f" >/dev/null 2>&1; then
+      v=$(jq -r '.verdict' "$f")
+      r=$(jq -r '.reason // ""' "$f")
+    else
+      v=BLOCK
+      r="verdict absent pour le hash courant"
+    fi
+    if [ "$v" != PASS ]; then
+      all_pass=0
+      details+="${id}:${r:-BLOCK};"
+    fi
+    if [ "$json" -eq 1 ]; then
+      :
+    fi
+  done
+
+  if [ "$all_pass" -eq 1 ]; then
+    if [ "$json" -eq 1 ]; then
+      printf '{"isa":"%s","verdict":"PASS","features":[' "$(json_escape "$isa")"
+      local first=1
+      for id in "${ids[@]}"; do
+        [ "$first" -eq 1 ] || printf ','
+        first=0
+        printf '{"id":"%s","verdict":"PASS"}' "$(json_escape "$id")"
+      done
+      printf ']}\n'
+    else
+      printf 'PASS %s : %s features\n' "$isa" "${#ids[@]}"
+    fi
+    return 0
+  fi
+
+  if [ "$json" -eq 1 ]; then
+    printf '{"isa":"%s","verdict":"BLOCK","blocked":"%s","features":[' \
+      "$(json_escape "$isa")" "$(json_escape "$details")"
+    local first=1
+    for id in "${ids[@]}"; do
+      [ "$first" -eq 1 ] || printf ','
+      first=0
+      local f v r
+      f=$(verdict_path "$cache" "$isa" "$id" "${role:-all}")
+      v=""; r=""
+      if [ -f "$f" ]; then
+        v=$(jq -r '.verdict // "BLOCK"' "$f" 2>/dev/null || echo BLOCK)
+        r=$(jq -r '.reason // ""' "$f" 2>/dev/null || true)
+      fi
+      [ -n "$v" ] || v=BLOCK
+      printf '{"id":"%s","verdict":"%s","reason":"%s"}' \
+        "$(json_escape "$id")" "$(json_escape "$v")" "$(json_escape "$r")"
+    done
+    printf ']}\n'
+  else
+    printf 'BLOCK %s : %s\n' "$isa" "$details"
+  fi
+  return 1
+}
+
+main() {
+  local cmd=${1-}
+  [ -n "$cmd" ] || usage
+  shift || true
+  case "$cmd" in
+    key) [ "$#" -eq 4 ] || die "key : 4 arguments"; key "$@" ;;
+    get) cmd_get "$@" ;;
+    put) cmd_put "$@" ;;
+    from-task-done) cmd_from_task_done "$@" ;;
+    assemble) cmd_assemble "$@" ;;
+    -h|--help|help) usage ;;
+    *) die "commande inconnue : $cmd" ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && cat opencode/verify-status-gate.sh && echo '===== MECH =====' && cat opencode/verify-mech-checks.sh
+#!/usr/bin/env bash
+# Porte de statut des verify : quota, timeout, vide, erreur = rouge.
+# Un run ne peut être vert que si le statut opencode est `ok` ET que
+# task_done.md commence par un verdict PASS/BLOCK explicite (PASS pour vert).
+#
+#   opencode/verify-status-gate.sh --status <ok|quota|timeout|vide|erreur|verdict_fail>
+#                                  [--task-done <fichier>] [--require-verdict]
+#
+# Sortie : `PASS` (code 0) ou `BLOCK <raison>` (code 1).
+set -euo pipefail
+
+status=""
+task_done=""
+require_verdict=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --status) status=${2-}; shift 2 ;;
+    --task-done) task_done=${2-}; shift 2 ;;
+    --require-verdict) require_verdict=1; shift ;;
+    -h|--help)
+      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) echo "verify-status-gate: option inconnue : $1" >&2; exit 2 ;;
+  esac
+done
+
+case "${status:-}" in
+  ok) ;;
+  quota) echo "BLOCK quota atteint (rouge, jamais vert)"; exit 1 ;;
+  timeout) echo "BLOCK timeout"; exit 1 ;;
+  vide) echo "BLOCK sortie vide"; exit 1 ;;
+  erreur) echo "BLOCK erreur opencode"; exit 1 ;;
+  verdict_fail) echo "BLOCK verdict non PASS"; exit 1 ;;
+  "") echo "BLOCK statut absent"; exit 1 ;;
+  *) echo "BLOCK statut inconnu : $status"; exit 1 ;;
+esac
+
+if [ "$require_verdict" -eq 1 ]; then
+  if [ -z "$task_done" ] || [ ! -f "$task_done" ]; then
+    echo "BLOCK task_done.md absent (aucun verdict PASS/BLOCK)"
+    exit 1
+  fi
+  first=$(head -n1 "$task_done" | tr -d '\r')
+  case "$first" in
+    '{"status":"pass"}') echo "PASS"; exit 0 ;;
+    '{"status":"block"}'|'{"status":"fail"}') echo "BLOCK verdict déclaré ${first}"; exit 1 ;;
+    *) echo "BLOCK 1re ligne non conforme : ${first:0:80}"; exit 1 ;;
+  esac
+fi
+
+echo "PASS"
+===== MECH =====
+#!/usr/bin/env bash
+# Contrôles mécaniques d'une feature, sans modèle, avant opencode.
+#
+#   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
+#       [--base main] --out <rapport.md> [--json <rapport.json>]
+#       [--work-dir <dir>] [--allow-fail] [--no-copy]
+#
+# Lance, sur une copie du dépôt (jamais dans la cible) :
+#   - les tests (Flutter 3.44.8 ou PHPUnit/php -l selon le dépôt) ;
+#   - l'analyse statique ;
+#   - les goldens existants (relancés, jamais régénérés) ;
+#   - l'existence et l'ancrage des preuves au SHA ;
+#   - le scan de secrets (gitleaks).
+# Le rapport est injecté dans le prompt comme fait établi. Code 1 si un
+# contrôle critique échoue (sauf --allow-fail), pour ne pas dépenser de quota.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo) repo=${2-}; shift 2 ;;
+    --isa) isa=${2-}; shift 2 ;;
+    --feature) feature=${2-}; shift 2 ;;
+    --base) base=${2-}; shift 2 ;;
+    --out) out=${2-}; shift 2 ;;
+    --json) json_out=${2-}; shift 2 ;;
+    --work-dir) work=${2-}; shift 2 ;;
+    --allow-fail) allow_fail=1; shift ;;
+    --no-copy) copy=0; shift ;;
+    -h|--help) usage ;;
+    *) die "option inconnue : $1" ;;
+  esac
+done
+[ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+[ -n "$isa" ] && [ -f "$isa" ] || die "--isa requis"
+[ -n "$out" ] || die "--out requis"
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+cleanup() {
+  rm -rf "$tmp"
+  if [ -n "${owned_work:-}" ] && [ -d "${owned_work:-}" ]; then rm -rf "$owned_work"; fi
+}
+trap cleanup EXIT
+
+critical=0
+declare -a lines=()
+add() { lines+=("$1"); }
+
+# ── Copie de travail (lecture seule sur la cible) ────────────────────────────
+if [ "$copy" -eq 1 ]; then
+  if [ -z "$work" ]; then
+    work=$(mktemp -d "$tmp/work.XXXXXX")
+    owned_work=$work
+  fi
+  cp -a "$repo/." "$work/" 2>/dev/null || true
+  rm -rf "$work/.git"
+else
+  work=$repo
+fi
+
+kind=unknown
+if [ -f "$work/pubspec.yaml" ]; then
+  kind=flutter
+elif [ -f "$work/composer.json" ] || [ -f "$work/artisan" ]; then
+  kind=php
+fi
+
+run_check() {
+  # run_check <nom> <répertoire> <commande...> : exécute, écrit la sortie, retourne le code.
+  local name=$1 dir=$2
+  shift 2
+  local log="$tmp/${name}.log" start end rc=0
+  start=$(date +%s)
+  ( cd "$dir" && timeout 900 "$@" ) >"$log" 2>&1 || rc=$?
+  end=$(date +%s)
+  printf '%s|%s|%s|%s\n' "$name" "$rc" "$((end - start))" "$log"
+  return 0
+}
+
+# ── Fichiers de la feature (ou du diff) ──────────────────────────────────────
+files=""
+if [ -n "$feature" ]; then
+  files=$("$script_dir/isa-features.sh" files "$isa" --feature "$feature" 2>/dev/null || true)
+else
+  files=$(git -C "$repo" diff --name-only "$base...HEAD" 2>/dev/null || true)
+fi
+
+# ── Tests ────────────────────────────────────────────────────────────────────
+tests_status=SKIP tests_detail=""
+case "$kind" in
+  flutter)
+    flutter_bin=${FLUTTER_BIN:-flutter}
+    if ! command -v "$flutter_bin" >/dev/null 2>&1; then
+      tests_status=FAIL
+      tests_detail="flutter introuvable (3.44.8 attendu)"
+      critical=1
+    else
+      pub=$(run_check flutter-pub "$work" "$flutter_bin" pub get)
+      IFS='|' read -r _ prc _ plog <<< "$pub"
+      if [ "$prc" -ne 0 ]; then
+        tests_status=FAIL
+        tests_detail="flutter pub get a échoué (voir journal)"
+        critical=1
+      else
+        res=$(run_check flutter-test "$work" "$flutter_bin" test)
+        IFS='|' read -r _ trc tsec tlog <<< "$res"
+        if [ "$trc" -eq 0 ]; then
+          tests_status=PASS
+          tests_detail="flutter test (${tsec}s)"
+        else
+          tests_status=FAIL
+          tests_detail="flutter test code $trc (${tsec}s)"
+          critical=1
+        fi
+      fi
+    fi
+    ;;
+  php)
+    if [ -f "$work/artisan" ] && [ -f "$work/vendor/autoload.php" ]; then
+      res=$(run_check phpunit "$work" php artisan test)
+    elif [ -f "$work/vendor/bin/phpunit" ]; then
+      res=$(run_check phpunit "$work" php vendor/bin/phpunit)
+    else
+      # Pas de dépendances installées : au minimum la syntaxe des fichiers PHP.
+      : > "$tmp/php-lint.log"
+      lrc=0
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        case "$f" in *.php) ;; *) continue ;; esac
+        [ -f "$work/$f" ] || continue
+        ( cd "$work" && php -l "$f" ) >> "$tmp/php-lint.log" 2>&1 || lrc=$?
+      done <<< "$files"
+      res="php-lint|$lrc|0|$tmp/php-lint.log"
+    fi
+    IFS='|' read -r _ trc tsec tlog <<< "$res"
+    if [ "$trc" -eq 0 ]; then
+      tests_status=PASS
+      tests_detail="tests PHP (${tsec}s)"
+    else
+      tests_status=FAIL
+      tests_detail="tests PHP code $trc (${tsec}s)"
+      critical=1
+    fi
+    ;;
+  *)
+    tests_status=SKIP
+    tests_detail="type de dépôt non reconnu (ni pubspec.yaml ni composer.json)"
+    ;;
+esac
+add "- Tests : **$tests_status**${tests_detail:+ — $tests_detail}"
+
+# ── Analyse statique ─────────────────────────────────────────────────────────
+static_status=SKIP static_detail=""
+case "$kind" in
+  flutter)
+    if command -v "${FLUTTER_BIN:-flutter}" >/dev/null 2>&1; then
+      res=$(run_check flutter-analyze "$work" "${FLUTTER_BIN:-flutter}" analyze --no-pub)
+      IFS='|' read -r _ arc asec alog <<< "$res"
+      if [ "$arc" -eq 0 ]; then
+        static_status=PASS; static_detail="flutter analyze --no-pub (${asec}s)"
+      else
+        static_status=FAIL; static_detail="flutter analyze code $arc (${asec}s)"; critical=1
+      fi
+    else
+      static_status=FAIL; static_detail="flutter introuvable"; critical=1
+    fi
+    ;;
+  php)
+    : > "$tmp/php-analyze.log"
+    arc=0
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      case "$f" in *.php) ;; *) continue ;; esac
+      [ -f "$work/$f" ] || continue
+      ( cd "$work" && php -l "$f" ) >> "$tmp/php-analyze.log" 2>&1 || arc=$?
+    done <<< "$files"
+    if [ "$arc" -eq 0 ]; then
+      static_status=PASS; static_detail="php -l sur les fichiers de la feature"
+    else
+      static_status=FAIL; static_detail="php -l code $arc"; critical=1
+    fi
+    ;;
+  *) static_status=SKIP; static_detail="non applicable" ;;
+esac
+add "- Analyse statique : **$static_status**${static_detail:+ — $static_detail}"
+
+# ── Goldens existants (jamais régénérés) ─────────────────────────────────────
+goldens_status=SKIP goldens_detail=""
+if [ "$kind" = flutter ]; then
+  if [ -d "$work/test/goldens" ]; then
+    res=$(run_check flutter-goldens "$work" "${FLUTTER_BIN:-flutter}" test test/goldens)
+    IFS='|' read -r _ grc gsec glog <<< "$res"
+    if [ "$grc" -eq 0 ]; then
+      goldens_status=PASS; goldens_detail="goldens relancés sans --update-goldens (${gsec}s)"
+    else
+      goldens_status=FAIL; goldens_detail="goldens code $grc (${gsec}s)"; critical=1
+    fi
+  else
+    goldens_status=SKIP; goldens_detail="aucun dossier test/goldens"
+  fi
+else
+  goldens_status=SKIP; goldens_detail="non applicable"
+fi
+add "- Goldens : **$goldens_status**${goldens_detail:+ — $goldens_detail}"
+
+# ── Preuves : existence + ancrage au SHA ─────────────────────────────────────
+ev_status=PASS ev_missing=0 ev_unanchored=0 ev_total=0
+if [ -n "$feature" ]; then
+  ev_paths=$("$script_dir/isa-features.sh" evidence "$isa" --feature "$feature" 2>/dev/null || true)
+  ev_text=$("$script_dir/isa-features.sh" extract "$isa" --feature "$feature" 2>/dev/null || true)
+else
+  ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '`[^`]+`|[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|js|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null | tr -d '`' | sort -u || true)
+  ev_text=$(cat "$isa")
+fi
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  ev_total=$((ev_total + 1))
+  if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
+    ev_missing=$((ev_missing + 1))
+    critical=1
+  fi
+done <<< "$ev_paths"
+
+# SHA cités : backtickés (7–40 hex) ou précédés de SHA/commit.
+while IFS= read -r sha; do
+  [ -n "$sha" ] || continue
+  sha=${sha//\`/}
+  sha=${sha#SHA}; sha=${sha#sha}; sha=${sha#commit}; sha=${sha#Commit}
+  sha=${sha#:}; sha=${sha# }
+  [ -n "$sha" ] || continue
+  if ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    ev_unanchored=$((ev_unanchored + 1))
+    critical=1
+  elif ! git -C "$repo" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+    ev_unanchored=$((ev_unanchored + 1))
+    critical=1
+  fi
+done < <(printf '%s\n' "$ev_text" | grep -oE '`[0-9a-f]{7,40}`|(SHA|sha|commit|Commit)[ :]+[0-9a-f]{7,40}' 2>/dev/null || true)
+
+if [ "$ev_missing" -gt 0 ] || [ "$ev_unanchored" -gt 0 ]; then
+  ev_status=FAIL
+  critical=1
+fi
+add "- Preuves : **$ev_status** — $ev_total fichier(s), $ev_missing absent(s), $ev_unanchored SHA non ancré(s)"
+
+# ── Secrets ──────────────────────────────────────────────────────────────────
+secrets_status=SKIP secrets_detail=""
+gitleaks_bin=${GITLEAKS_BIN:-}
+if [ -z "$gitleaks_bin" ]; then
+  gitleaks_bin=$(command -v gitleaks 2>/dev/null || true)
+fi
+if [ -n "$gitleaks_bin" ]; then
+  if git -C "$repo" rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 \
+     && [ "$(git -C "$repo" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)" -gt 0 ]; then
+    if "$gitleaks_bin" detect --source "$repo" --log-opts="$base..HEAD" --no-banner --redact >"$tmp/gitleaks.log" 2>&1; then
+      secrets_status=PASS; secrets_detail="gitleaks sur $base..HEAD"
+    else
+      secrets_status=FAIL; secrets_detail="gitleaks a détecté un secret"; critical=1
+    fi
+  else
+    if "$gitleaks_bin" detect --source "$repo" --no-git --no-banner --redact >"$tmp/gitleaks.log" 2>&1; then
+      secrets_status=PASS; secrets_detail="gitleaks sans historique"
+    else
+      secrets_status=FAIL; secrets_detail="gitleaks a détecté un secret"; critical=1
+    fi
+  fi
+else
+  secrets_status=SKIP; secrets_detail="gitleaks absent"
+fi
+add "- Secrets : **$secrets_status**${secrets_detail:+ — $secrets_detail}"
+
+# ── Rapport ──────────────────────────────────────────────────────────────────
+mkdir -p "$(dirname "$out")"
+{
+  printf '# Contrôles mécaniques — %s\n\n' "${feature:-ISA entière}"
+  printf 'Dépôt : %s\n\n' "$kind"
+  for l in "${lines[@]}"; do printf '%s\n' "$l"; done
+  printf '\nAucun golden n'\''a été régénéré (`--update-goldens` interdit).\n'
+} > "$out"
+
+if [ -n "$json_out" ]; then
+  mkdir -p "$(dirname "$json_out")"
+  jq -n \
+    --arg repo "$kind" --arg feature "$feature" \
+    --arg tests "$tests_status" --arg tests_detail "$tests_detail" \
+    --arg static "$static_status" --arg static_detail "$static_detail" \
+    --arg goldens "$goldens_status" --arg goldens_detail "$goldens_detail" \
+    --arg evidence "$ev_status" --argjson evidence_total "$ev_total" \
+    --argjson evidence_missing "$ev_missing" --argjson evidence_unanchored "$ev_unanchored" \
+    --arg secrets "$secrets_status" --arg secrets_detail "$secrets_detail" \
+    '{project:$repo,feature:$feature,
+      tests:{status:$tests,detail:$tests_detail},
+      static:{status:$static,detail:$static_detail},
+      goldens:{status:$goldens,detail:$goldens_detail},
+      evidence:{status:$evidence,total:$evidence_total,missing:$evidence_missing,unanchored:$evidence_unanchored},
+      secrets:{status:$secrets,detail:$secrets_detail}}' > "$json_out"
+fi
+
+cat "$out"
+if [ "$critical" -ne 0 ] && [ "$allow_fail" -eq 0 ]; then
+  exit 1
+fi
+exit 0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/verify-verdict.sh')
+s=p.read_text()
+s=s.replace('''cmd_assemble() {
+  local cache="" isa="" role="" json=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --json) json=1; shift ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] || die "assemble : --cache-dir et --isa requis"
+  [ -f "$isa" ] || die "assemble : ISA introuvable"''','''cmd_assemble() {
+  local cache="" isa="" role="" json=0 repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      --json) json=1; shift ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] || die "assemble : --cache-dir et --isa requis"
+  [ -f "$isa" ] || die "assemble : ISA introuvable"
+  [ -n "$repo" ] || repo=${VERIFY_REPO:-$PWD}
+  [ -d "$repo" ] || die "assemble : --repo introuvable"''')
+s=s.replace('''    hash=$("$script_dir/isa-features.sh" hash "$isa" --feature "$id" --repo "${VERIFY_REPO:-$PWD}")''','''    hash=$("$script_dir/isa-features.sh" hash "$isa" --feature "$id" --repo "$repo")''')
+s=s.replace('''    if [ "$json" -eq 1 ]; then
+      :
+    fi
+''','')
+p.write_text(s)
+PY
+bash -n opencode/verify-verdict.sh && echo OK
+OK
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,160p' opencode/tests/run-all.sh && echo '===== list =====' && ls -1 opencode/tests | head -50
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-wippush-test.sh
+  agent-run-silence-test.sh
+  silence-watch-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  split-diff-test.sh
+  subagent-fail-test.sh
+  watchdog-test.sh
+  upstream-fullrun/agent-idle-test.sh
+  upstream-fullrun/allowed-repos-cwd-test.sh
+  upstream-fullrun/chain-step-test.sh
+  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+  upstream-fullrun/done-check-test.sh
+  upstream-fullrun/extra-repos-test.sh
+  upstream-fullrun/ffmpeg-install-test.sh
+  upstream-fullrun/first-link-prompt-test.sh
+  upstream-fullrun/hmac-state-test.sh
+  upstream-fullrun/hook-profile-install-test.sh
+  upstream-fullrun/leaklog-test.sh
+  upstream-fullrun/livelog-test.sh
+  upstream-fullrun/merge-signed-carry-test.sh
+  upstream-fullrun/oc-deadline-test.sh
+  upstream-fullrun/preannot-test.sh
+  upstream-fullrun/preflight-test.sh
+  upstream-fullrun/prompt-contract-test.sh
+  upstream-fullrun/stall-resume-test.sh
+  upstream-fullrun/start-step-test.sh
+  upstream-fullrun/stop-after-step-test.sh
+  upstream-fullrun/stop-step-target-agent-test.sh
+  upstream-fullrun/turn-end-test.sh
+  upstream-fullrun/unit-contract-test.sh
+  upstream-fullrun/wippush-test.sh
+  upstream-fullrun/with-emulators-test.sh
+)
+
+failed=0
+ran=0
+for name in "${TESTS[@]}"; do
+  t="$here/$name"
+  if [ ! -f "$t" ]; then
+    echo "::error::test listé mais absent : $t"
+    failed=1
+    continue
+  fi
+  ran=$((ran + 1))
+  echo "==> $name"
+  if bash "$t"; then
+    echo "<== ok $name"
+  else
+    echo "::error::test échoué : $t"
+    failed=1
+  fi
+done
+
+# Complétude : tout fichier *-test.sh présent doit figurer dans TESTS.
+for t in "$here"/*-test.sh; do
+  [ -f "$t" ] || continue
+  base=$(basename "$t")
+  found=0
+  for name in "${TESTS[@]}"; do
+    [ "$name" = "$base" ] && { found=1; break; }
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "::error::test non listé dans run-all.sh : $base"
+    failed=1
+  fi
+done
+
+if [ "$ran" -eq 0 ]; then
+  echo "::error::aucun test trouvé dans $here"
+  exit 1
+fi
+if [ "$failed" -ne 0 ]; then
+  echo "ECHEC : au moins un test a échoué"
+  exit 1
+fi
+echo "PASS : $ran suite(s) de tests"
+===== list =====
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+internals-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+run-all.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+watchdog-test.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && cat opencode/tests/lib.sh && echo '===== example =====' && cat opencode/tests/split-diff-test.sh
+# shellcheck shell=bash
+# Outils communs aux tests locaux (sourcé). gitleaks : binaire du PATH, sinon version épinglée
+# téléchargée et vérifiée (sha256), comme dans le workflow.
+ok() { printf 'OK   %s\n' "$*"; }
+ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+# Faux jetons générés à l'exécution : jamais de valeur fixe dans le dépôt. Les clés AWS
+# « EXAMPLE » de la doc sont sur la liste blanche de gitleaks : inutilisables ici.
+rand_alnum() { head -c 256 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+fake_ghp() { printf 'ghp_%s' "$(rand_alnum 36)"; }
+fake_glpat() { printf 'glpat-%s' "$(rand_alnum 20)"; }
+find_gitleaks() {
+  local v="${GITLEAKS_VERSION:-8.30.1}" sum="${GITLEAKS_SHA256:-[REDACTED:hex64]}" d="$1"
+  if command -v gitleaks >/dev/null 2>&1; then command -v gitleaks; return; fi
+  curl -sSfL -o "$d/gitleaks.tgz" \
+    "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz" || return 1
+  echo "${sum}  $d/gitleaks.tgz" | sha256sum -c --quiet >/dev/null || return 1
+  tar -xzf "$d/gitleaks.tgz" -C "$d" gitleaks && printf '%s\n' "$d/gitleaks"
+}
+===== example =====
+#!/usr/bin/env bash
+# Tests de opencode/split-diff.sh : jamais un fichier coupé en deux morceaux, un fichier seul plus
+# gros que le seuil reste un morceau à lui seul, diff vide -> un seul morceau vide, manifest.txt
+# correct, codes de sortie (64 entrée invalide, 0 ok).
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+SD="$HERE/../split-diff.sh"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+pass=0; fail=0
+ok() { echo "ok $1"; pass=$((pass + 1)); }
+ko() { echo "ko $1"; fail=$((fail + 1)); }
+
+mkfile_diff() { # $1=nom $2=nb_lignes -> écrit un faux diff --git pour un fichier de N lignes de contenu
+  local name="$1" n="$2" i
+  printf 'diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -0,0 +1,%d @@\n' "$name" "$name" "$name" "$name" "$n"
+  for ((i = 0; i < n; i++)); do printf '+ligne %d\n' "$i"; done
+}
+
+# --- 1. entrée invalide (64) ---
+out=$(bash "$SD" --out-dir "$T/o1" --max-lines 5 </dev/null 2>&1); rc=$?
+[ "$rc" -eq 64 ] || true  # max-lines=5 < 10 -> invalide
+bash "$SD" --max-lines 800 </dev/null >/tmp/.sd1 2>&1; rc=$?
+[ "$rc" -eq 64 ] && ok "1a --out-dir manquant -> 64" || ko "1a rc=$rc"
+bash "$SD" --out-dir "$T/o1b" --max-lines 5 </dev/null >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 64 ] && ok "1b --max-lines trop petit -> 64" || ko "1b rc=$rc"
+
+# --- 2. diff vide -> un seul morceau vide, jamais zéro morceau ---
+rm -rf "$T/o2"
+: | bash "$SD" --out-dir "$T/o2" --max-lines 100 >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ -f "$T/o2/chunk-0001.diff" ] && [ ! -s "$T/o2/chunk-0001.diff" ] \
+  && [ ! -f "$T/o2/chunk-0002.diff" ] \
+  && ok "2 diff vide -> un seul morceau vide" || ko "2 [$(ls "$T/o2" 2>/dev/null)]"
+
+# --- 3. petit diff (un seul fichier, sous le seuil) -> un seul morceau ---
+rm -rf "$T/o3"
+mkfile_diff fichierA.txt 5 | bash "$SD" --out-dir "$T/o3" --max-lines 100 >/dev/null 2>&1
+[ -f "$T/o3/chunk-0001.diff" ] && [ ! -f "$T/o3/chunk-0002.diff" ] \
+  && grep -q "diff --git a/fichierA.txt" "$T/o3/chunk-0001.diff" \
+  && ok "3 petit diff -> un seul morceau, fichier intact" || ko "3 [$(ls "$T/o3" 2>/dev/null)]"
+
+# --- 4. gros diff multi-fichiers -> plusieurs morceaux, AUCUN fichier coupé en deux ---
+rm -rf "$T/o4"
+{ mkfile_diff gros1.txt 60; mkfile_diff gros2.txt 60; mkfile_diff gros3.txt 60; } \
+  | bash "$SD" --out-dir "$T/o4" --max-lines 100 >/dev/null 2>&1
+n_chunks=$(ls "$T/o4"/chunk-*.diff 2>/dev/null | wc -l)
+[ "$n_chunks" -ge 2 ] && ok "4a gros diff -> plusieurs morceaux ($n_chunks)" || ko "4a un seul morceau ($n_chunks) pour 3 fichiers de 60 lignes avec seuil 100"
+# Chaque fichier (son "diff --git") n'apparaît que dans UN SEUL morceau.
+split_ok=1
+for f in gros1.txt gros2.txt gros3.txt; do
+  count=$(grep -l "diff --git a/$f " "$T/o4"/chunk-*.diff 2>/dev/null | wc -l)
+  [ "$count" -eq 1 ] || { split_ok=0; ko "4b $f apparaît dans $count morceau(x) (attendu 1)"; }
+done
+[ "$split_ok" -eq 1 ] && ok "4b chaque fichier dans exactement un morceau, jamais coupé en deux"
+
+# --- 5. UN SEUL fichier plus gros que le seuil : reste un morceau à lui seul, jamais tronqué -------
+rm -rf "$T/o5"
+mkfile_diff enorme.txt 500 | bash "$SD" --out-dir "$T/o5" --max-lines 100 >/dev/null 2>&1
+n_chunks5=$(ls "$T/o5"/chunk-*.diff 2>/dev/null | wc -l)
+[ "$n_chunks5" -eq 1 ] && ok "5a un seul fichier > seuil -> reste un seul morceau (jamais tronqué)" || ko "5a $n_chunks5 morceaux"
+lines5=$(wc -l < "$T/o5/chunk-0001.diff")
+[ "$lines5" -gt 100 ] && ok "5b le morceau garde TOUT le fichier ($lines5 lignes, > seuil 100)" || ko "5b $lines5 lignes (fichier tronqué ?)"
+
+# --- 6. manifest.txt : une ligne par morceau, nombre de lignes et noms de fichiers cohérents ------
+rm -rf "$T/o6"
+{ mkfile_diff a.txt 10; mkfile_diff b.txt 10; } | bash "$SD" --out-dir "$T/o6" --max-lines 100 >/dev/null 2>&1
+[ -f "$T/o6/manifest.txt" ] && grep -q "chunk-0001.diff" "$T/o6/manifest.txt" \
+  && grep -q "a.txt" "$T/o6/manifest.txt" && grep -q "b.txt" "$T/o6/manifest.txt" \
+  && ok "6 manifest.txt présent et nomme les fichiers du morceau" || ko "6 [$(cat "$T/o6/manifest.txt" 2>/dev/null)]"
+
+# --- 7. --source fichier (pas seulement stdin) -------------------------------------------------
+rm -rf "$T/o7"
+mkfile_diff c.txt 5 > "$T/in7.diff"
+bash "$SD" --out-dir "$T/o7" --max-lines 100 --source "$T/in7.diff" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ -f "$T/o7/chunk-0001.diff" ] && grep -q "c.txt" "$T/o7/chunk-0001.diff" \
+  && ok "7 --source fichier fonctionne (pas seulement stdin)" || ko "7 rc=$rc"
+bash "$SD" --out-dir "$T/o7b" --max-lines 100 --source "$T/absent.diff" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 64 ] && ok "7b --source introuvable -> 64" || ko "7b rc=$rc"
+
+echo "résumé : $pass ok, $fail ko"
+[ "$fail" -eq 0 ]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/isa-features.sh')
+s=p.read_text()
+old='''    if blob=$(git -C "$repo" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+      printf '%s\\t%s\\n' "$p" "$blob" >> "$out"
+    elif [ -f "$repo/$p" ]; then
+      blob=$(git -C "$repo" hash-object "$repo/$p" 2>/dev/null || true)
+      [ -n "$blob" ] && printf '%s\\t%s\\n' "$p" "$blob" >> "$out"
+    fi'''
+new='''    if [ -f "$repo/$p" ]; then
+      blob=$(git -C "$repo" hash-object "$repo/$p" 2>/dev/null || true)
+      [ -n "$blob" ] && printf '%s\\t%s\\n' "$p" "$blob" >> "$out"
+    elif blob=$(git -C "$repo" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+      printf '%s\\t%s\\n' "$p" "$blob" >> "$out"
+    fi'''
+assert old in s
+s=s.replace(old,new)
+p.write_text(s)
+PY
+bash -n opencode/isa-features.sh && echo OK
+OK
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/isa-features.sh')
+s=p.read_text()
+old='''      gsub(/\\*\\*/, "", line)
+      if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {'''
+new='''      gsub(/\\*\\*/, "", line)
+      if (line ~ /RETIR[ÉE]|RETIR[ÉE]S|retir[ée]|OBSOL[ÈE]TE/) next
+      if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {'''
+assert old in s
+s=s.replace(old,new)
+p.write_text(s)
+PY
+bash -n opencode/isa-features.sh && bash opencode/isa-features.sh list opencode/tests/fixtures/isa-driver-lot.md | cut -f1-3
+F0	OTP / captures partagées	ISC-22,ISC-22.1,ISC-50,ISC-52,ISC-53
+F1	Inscription photo / caméra / always-location	ISC-20.1,ISC-21,ISC-21.1,ISC-21.2,ISC-21.3,ISC-21.4,ISC-23,ISC-23.1
+F2+F3	CFG + bugs UI D-3…D-15 / Dispatch / boot (D-1, D-9, D-12 run7)	ISC-60,ISC-61,ISC-66,ISC-67,ISC-68,ISC-69,ISC-70
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/isa-features.sh')
+s=p.read_text()
+s=s.replace('''      if (line ~ /RETIR[ÉE]|RETIR[ÉE]S|retir[ée]|OBSOL[ÈE]TE/) next
+''','''      if (line ~ /^(ISC|Bridge)-[A-Za-z0-9_.-]+:[[:space:]]*RETIR[ÉE]/) next
+''')
+p.write_text(s)
+PY
+bash -n opencode/isa-features.sh && bash opencode/isa-features.sh list opencode/tests/fixtures/isa-driver-lot.md | cut -f1-3
+F0	OTP / captures partagées	ISC-22,ISC-22.1,ISC-50,ISC-52,ISC-53
+F1	Inscription photo / caméra / always-location	ISC-20.1,ISC-21,ISC-21.1,ISC-21.2,ISC-21.3,ISC-21.4,ISC-23,ISC-23.1
+F2	CFG + bugs UI D-3…D-15	ISC-60,ISC-61,ISC-66,ISC-67,ISC-68,ISC-69,ISC-70
+F3	Dispatch / boot (D-1, D-9, D-12 run7)	ISC-80,ISC-80.1,ISC-81,ISC-81.1,ISC-82,ISC-82.1
+
