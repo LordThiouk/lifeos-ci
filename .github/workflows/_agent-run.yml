@@ -73,6 +73,7 @@ on:
       stop_after_step: {type: string, required: false, default: ""}
       target_agent: {type: string, required: false, default: ""}
       chain_phase: {type: string, required: false, default: ""}
+      start_step: {type: string, required: false, default: ""}
     secrets:
       CI_TOKEN:
         required: true
@@ -145,6 +146,7 @@ jobs:
       STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
       TARGET_AGENT: ${{ inputs.target_agent }}
       CHAIN_PHASE: ${{ inputs.chain_phase }}
+      START_STEP: ${{ inputs.start_step }}
     steps:
       - name: Checkout lifeos-ci (outils)
         uses: actions/checkout@v4
@@ -717,7 +719,7 @@ jobs:
 
       # Préflight du lien (lecture seule) : AVANT ffmpeg/livelog/opencode. Évite de brûler
       # 20–90 min quand la porte ne démarrera pas comme le brick le suppose (incident
-      # 22 nov. 2026 / opencode-fullrun). start_step effectif = chain_phase (build|verify|close).
+      # 22 nov. 2026 / opencode-fullrun). start_step effectif = start_step explicite, sinon chain_phase (build|verify|close).
       # Codes : 0 ok ; 2/3/4/5/64 → stop avant opencode ; CLI absent/panne → annotation, porte jugera.
       - name: Préflight du lien (porte de départ, agent imposé)
         id: preflight
@@ -732,7 +734,7 @@ jobs:
             { echo "### Préflight du lien"; echo "**NON ÉVALUÉ** : lifeos_ref sans FullRunPreflight.ts."; } >> "$GITHUB_STEP_SUMMARY" || true
             exit 0
           fi
-          eff_step="${CHAIN_PHASE:-$STOP_AFTER_STEP}"
+          eff_step="${START_STEP:-${CHAIN_PHASE:-$STOP_AFTER_STEP}}"
           if [ -z "$eff_step" ]; then
             echo "::warning::préflight : ni chain_phase ni stop_after_step — contrôle sauté"
             exit 0
