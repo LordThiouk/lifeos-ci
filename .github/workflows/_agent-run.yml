@@ -46,6 +46,11 @@ on:
         required: false
         type: boolean
         default: false
+      no_cache:
+        description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+        required: false
+        type: boolean
+        default: false
       job_name:
         description: "Nom court du job (lettres, chiffres, - _ .)"
         required: true
@@ -132,6 +137,7 @@ jobs:
       IN_ISA: ${{ inputs.isa_path }}
       IN_FEATURE: ${{ inputs.feature }}
       READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      NO_CACHE: ${{ inputs.no_cache }}
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
@@ -412,7 +418,10 @@ jobs:
           fi
           printf 'state_branch=%s\n' "$state_branch" >> "$GITHUB_OUTPUT"
           printf 'cache=%s\n' "$cache" >> "$GITHUB_OUTPUT"
-          if [ -n "$IN_FEATURE" ]; then
+          if [ "$NO_CACHE" = true ]; then
+            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+            echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
+          elif [ -n "$IN_FEATURE" ]; then
             hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
               "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
             verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
