@@ -188,3 +188,61 @@ if [ "$(id -u)" = 0 ] && command -v setpriv >/dev/null 2>&1; then
 else
   ok "F. ignoré (pas root ou setpriv absent)"
 fi
+
+# --- G. périmètre ISA strict : un run sur l'ISA lot ne modifie jamais le carry d'une autre ISA ---
+R="$tmp/g"; newrepo "$R"
+mkdir -p "$R/MEMORY/WORK/20261006-galass-rider-multistop" "$R/MEMORY/WORK/2026-11-22-galass-rider-lot-client"
+printf -- '---\nphase: climbing\n---\n' > "$R/MEMORY/WORK/20261006-galass-rider-multistop/ISA.md"
+printf -- '---\nphase: climbing\n---\n' > "$R/MEMORY/WORK/2026-11-22-galass-rider-lot-client/ISA.md"
+# Historique contradictoire sur le multistop (génération 23/11 {1,7} puis 02/12 {1,2,3}) :
+cat > "$R/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" <<'JSON'
+{"payload":{"v":1,"isa":"20261006-galass-rider-multistop","head":"b2e4cc82","steps":{"1":{"status":"skipped","at":"2026-11-23T06:25:18Z","fp":"4e1320b9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope_fp":"4e1320b9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sha":"b2e4cc82"},"7":{"status":"pass","at":"2026-11-23T06:25:18Z","fp":"4e1320b9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope_fp":"4e1320b9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sha":"b2e4cc82"}}},"sig":"old"}
+JSON
+git -C "$R" add MEMORY && git -C "$R" commit -qm "carry multistop 23/11"
+cat > "$R/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" <<'JSON'
+{"payload":{"v":1,"isa":"20261006-galass-rider-multistop","head":"adbb3d9d","steps":{"1":{"status":"pass","at":"2026-12-02T03:00:36Z","fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","scope_fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","sha":"adbb3d9d"},"2":{"status":"pass","at":"2026-12-02T03:00:36Z","fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","scope_fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","sha":"adbb3d9d"},"3":{"status":"pass","at":"2026-12-02T03:00:36Z","fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","scope_fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","sha":"adbb3d9d"}}},"sig":"legit"}
+JSON
+git -C "$R" add MEMORY && git -C "$R" commit -qm "chore(isa): carry multistop 02/12"
+ms_sha=$(sha256sum "$R/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')
+remote_g="$tmp/g-remote.git"; git init -q --bare "$remote_g"
+git -C "$R" push -q "$remote_g" HEAD:refs/heads/feat/test; git -C "$remote_g" symbolic-ref HEAD refs/heads/feat/test
+base_g=$(git -C "$R" rev-parse HEAD)
+
+# G1. Run sur l'ISA lot (via wippush.sh once) : seul le carry du lot est commité et poussé, multistop intact.
+cat > "$R/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" <<'JSON'
+{"payload":{"v":1,"isa":"2026-11-22-galass-rider-lot-client","head":"11111111","steps":{"1":{"status":"pass","at":"2026-12-03T08:00:00Z","fp":"99999999cccccccccccccccccccccccccccccccccccccccccccccccccccccccc","scope_fp":"99999999cccccccccccccccccccccccccccccccccccccccccccccccccccccccc","sha":"11111111"}}},"sig":"lot"}
+JSON
+rm -rf "$tmp/state-g"
+printf 'JETONFACTICE%s\n' "$(rand_alnum 20)" | WIP_TOKEN_STDIN=1 \
+  WIP_STATE="$tmp/state-g" WIP_REPO="$R" WIP_BRANCH=feat/test WIP_JOB=testjob WIP_RUN=99 \
+  WIP_REMOTE="file://$remote_g" WIP_GITLEAKS="$gl" WIP_BASE_SHA="$base_g" WIP_TRIES=1 WIP_TIMEOUT=10 \
+  WIP_AUTOSAVE_DENY="$here/autosave-deny.txt" \
+  WIP_ISA_PATH="MEMORY/WORK/2026-11-22-galass-rider-lot-client/ISA.md" WIP_ISA_SCOPED=1 \
+  "$here/wippush.sh" once > "$tmp/wip-g.out" 2>&1
+[ "$(sha256sum "$R/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$ms_sha" ] \
+  || ko "G1. le carry du multistop a été modifié dans l'arbre pendant un run sur l'ISA lot"
+got_g=$(git -C "$R" show --name-only --format= HEAD | tr '\n' ' ')
+[ "$got_g" = "MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json " ] \
+  || ko "G1. wip(carry) contient des fichiers hors ISA lot : $got_g"
+git -C "$remote_g" diff --name-only "$base_g..HEAD" | grep -qx "MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" \
+  && ko "G1. le carry du multistop a été touché dans les commits poussés"
+
+# G2. Même si le carry du multistop est modifié localement, autosave sur l'ISA lot ne le commite jamais
+# (ni dans wip(carry) ni dans wip(autosave)) et ne le réécrit pas.
+printf '{"payload":{"v":1,"isa":"20261006-galass-rider-multistop","head":"dirty","steps":{}},"sig":"dirty"}\n' \
+  > "$R/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json"
+dirty_sha=$(sha256sum "$R/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')
+h_before=$(git -C "$R" rev-parse HEAD)
+AS_ISA_PATH="MEMORY/WORK/2026-11-22-galass-rider-lot-client/ISA.md" AS_ISA_SCOPED=1 run_as "$R"
+[ "$(git -C "$R" rev-parse HEAD)" = "$h_before" ] \
+  || ko "G2. un carry hors ISA du run a été commité : $(git -C "$R" show --name-only --format= HEAD)"
+[ "$(sha256sum "$R/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$dirty_sha" ] \
+  || ko "G2. merge-signed-carry a réécrit le carry d'une autre ISA"
+grep -q 'carry hors ISA du run' "$tmp/out.txt" || ko "G2. exclusion hors ISA non signalée : $(cat "$tmp/out.txt")"
+
+# G3. Run CI sans ISA (AS_ISA_SCOPED=1, AS_ISA_PATH vide) : aucun carry n'est commité ni réécrit.
+AS_ISA_PATH="" AS_ISA_SCOPED=1 run_as "$R"
+[ "$(git -C "$R" rev-parse HEAD)" = "$h_before" ] || ko "G3. un carry a été commité sur un run sans ISA"
+[ "$(sha256sum "$R/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$dirty_sha" ] \
+  || ko "G3. un carry a été réécrit sur un run sans ISA"
+ok "G. périmètre ISA strict : un run sur l'ISA lot ne modifie ni ne commite jamais le carry du multistop (ni avec ISA vide)"

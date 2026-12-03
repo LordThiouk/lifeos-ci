@@ -4,9 +4,12 @@
 # Fusion : on réintroduit les steps pass/skipped munis d'une empreinte qui existent dans
 # l'historique du fichier ; on n'écrase pas un fichier plus complet par un sous-ensemble.
 #
-#   merge-signed-carry.sh <dépôt>
-#   merge-signed-carry.sh install-hook <dépôt>   # copie figée dans .git/hooks + pre-commit
+#   merge-signed-carry.sh [--isa <chemin-isa>] <dépôt>
+#   merge-signed-carry.sh install-hook [--isa <chemin-isa>] <dépôt>   # copie figée dans .git/hooks + pre-commit
 #
+# Si --isa (ou MERGE_CARRY_ISA) est fourni, seul le fullrun-carry.json du dossier de cette ISA
+# est lu et éventuellement réécrit ; aucun autre fichier du dépôt n'est touché.
+# Si MERGE_CARRY_SCOPED=1 avec ISA vide, aucun carry n'est modifié (fail-closed).
 # Codes : 0 ok (rien à faire ou fusion écrite), 2 usage.
 # Ne jamais afficher de secret, de signature ni de contenu d'enregistrement.
 set +x
@@ -14,15 +17,29 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-usage() { echo "usage: merge-signed-carry.sh <dépôt> | install-hook <dépôt>" >&2; exit 2; }
+usage() { echo "usage: merge-signed-carry.sh [--isa <chemin-isa>] <dépôt> | install-hook [--isa <chemin-isa>] <dépôt>" >&2; exit 2; }
 
 install_hook() {
-  local repo="${1:-}" hook
+  local isa_opt="" repo="" hook
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --isa) [ $# -ge 2 ] || usage; isa_opt="$2"; shift 2 ;;
+      --isa=*) isa_opt="${1#--isa=}"; shift ;;
+      -*) usage ;;
+      *) [ -z "$repo" ] || usage; repo="$1"; shift ;;
+    esac
+  done
   [ -n "$repo" ] && [ -d "$repo/.git" ] || usage
   hook="$repo/.git/hooks"
   mkdir -p "$hook"
   cp -f "$HERE/merge-signed-carry.sh" "$hook/merge-signed-carry.sh"
   chmod 0755 "$hook/merge-signed-carry.sh"
+  if [ -n "$isa_opt" ]; then
+    printf '%s\n' "$isa_opt" > "$hook/merge-signed-carry.isa"
+    chmod 0644 "$hook/merge-signed-carry.isa"
+  else
+    rm -f "$hook/merge-signed-carry.isa"
+  fi
   # pre-commit : rattrape un `git commit` de l'agent (hors --no-verify / hooksPath=/dev/null).
   cat > "$hook/pre-commit" <<'HOOK'
 #!/bin/sh
@@ -30,12 +47,32 @@ set +x
 script="$(dirname "$0")/merge-signed-carry.sh"
 [ -x "$script" ] || exit 0
 repo=$(git rev-parse --show-toplevel) || exit 0
-"$script" "$repo" || exit 1
-# Si le script a réécrit un carry, l'inclure dans CE commit.
-# Chemins seulement, jamais le contenu.
-for f in $(git diff --name-only -- 'MEMORY/WORK/*/fullrun-carry.json' 2>/dev/null); do
-  git add -- "$f" 2>/dev/null || true
-done
+isa="${MERGE_CARRY_ISA:-${OC_ISA_PATH:-${IN_ISA:-}}}"
+if [ -z "$isa" ] && [ -f "$(dirname "$0")/merge-signed-carry.isa" ]; then
+  isa=$(head -n 1 "$(dirname "$0")/merge-signed-carry.isa" 2>/dev/null || true)
+fi
+if [ -n "$isa" ]; then
+  "$script" --isa "$isa" "$repo" || exit 1
+  case "$isa" in
+    *..*|/*) exit 0 ;;
+  esac
+  isa_dir=$(dirname "$isa")
+  case "$isa" in
+    MEMORY/WORK/*/*) target="$isa_dir/fullrun-carry.json" ;;
+    MEMORY/WORK/*)   target="$isa/fullrun-carry.json" ;;
+    *)               exit 0 ;;
+  esac
+  if [ -n "$(git diff --name-only -- ":(literal)$target" 2>/dev/null)" ]; then
+    git add -- ":(literal)$target" 2>/dev/null || true
+  fi
+else
+  "$script" "$repo" || exit 1
+  # Si le script a réécrit un carry, l'inclure dans CE commit.
+  # Chemins seulement, jamais le contenu.
+  for f in $(git diff --name-only -- 'MEMORY/WORK/*/fullrun-carry.json' 2>/dev/null); do
+    git add -- ":(literal)$f" 2>/dev/null || true
+  done
+fi
 exit 0
 HOOK
   chmod 0755 "$hook/pre-commit"
@@ -44,10 +81,22 @@ HOOK
 }
 
 if [ "${1:-}" = "install-hook" ]; then
-  install_hook "${2:-}"
+  shift
+  install_hook "$@"
 fi
 
-REPO="${1:-}"
+ISA_ARG="${MERGE_CARRY_ISA:-}"
+SCOPED="${MERGE_CARRY_SCOPED:-0}"
+REPO=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --isa) [ $# -ge 2 ] || usage; ISA_ARG="$2"; SCOPED=1; shift 2 ;;
+    --isa=*) ISA_ARG="${1#--isa=}"; SCOPED=1; shift ;;
+    -*) usage ;;
+    *) [ -z "$REPO" ] || usage; REPO="$1"; shift ;;
+  esac
+done
+[ -n "$ISA_ARG" ] && SCOPED=1
 [ -n "$REPO" ] && [ -d "$REPO/.git" ] || usage
 git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || usage
 
@@ -74,13 +123,77 @@ fi
 
 export MERGE_CARRY_REPO="$REPO"
 export MERGE_CARRY_KEY="${key_file:-}"
+export MERGE_CARRY_ISA="${ISA_ARG:-}"
+export MERGE_CARRY_SCOPED="${SCOPED:-0}"
 
 python3 - <<'PY'
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 from pathlib import Path
 
 repo = os.environ["MERGE_CARRY_REPO"]
+repo_root = Path(repo).resolve()
 key_path = os.environ.get("MERGE_CARRY_KEY") or ""
+raw_isa = (os.environ.get("MERGE_CARRY_ISA") or "").strip()
+scoped = os.environ.get("MERGE_CARRY_SCOPED") == "1" or bool(raw_isa)
+
+ISA_RE = re.compile(r"^MEMORY/WORK/([A-Za-z0-9._-]+)(?:/(?:ISA\.md|fullrun-carry\.json))?$")
+
+def resolve_scoped_carry():
+    """Renvoie (chemin_relatif_carry, dossier_isa_résolu) ou (None, None) si hors périmètre."""
+    if not raw_isa:
+        return None, None
+    if "\n" in raw_isa or "\r" in raw_isa or "\0" in raw_isa:
+        return None, None
+    rel = raw_isa
+    if os.path.isabs(rel):
+        try:
+            rel = Path(rel).resolve().relative_to(repo_root).as_posix()
+        except ValueError:
+            return None, None
+    while rel.startswith("./"):
+        rel = rel[2:]
+    rel = rel.rstrip("/")
+    if ".." in rel.split("/") or rel.startswith("/"):
+        return None, None
+    m = ISA_RE.match(rel)
+    if not m:
+        return None, None
+    slug = m.group(1)
+    if slug in (".", ".."):
+        return None, None
+    carry_rel = f"MEMORY/WORK/{slug}/fullrun-carry.json"
+    isa_dir = (repo_root / "MEMORY" / "WORK" / slug).resolve()
+    work_root = (repo_root / "MEMORY" / "WORK").resolve()
+    if isa_dir.parent != work_root:
+        return None, None
+    return carry_rel, isa_dir
+
+allowed_carry, allowed_dir = (resolve_scoped_carry() if scoped else (None, None))
+if scoped and not allowed_carry:
+    if raw_isa:
+        print("merge-signed-carry : chemin ISA hors périmètre, aucune écriture")
+    sys.exit(0)
+
+def safe_write(path, data, binary=True):
+    if ".." in path.split("/") or path.startswith("/"):
+        return False
+    if scoped and path != allowed_carry:
+        return False
+    target = Path(repo, path)
+    if target.is_symlink():
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    parent_resolved = target.parent.resolve()
+    work_root = (repo_root / "MEMORY" / "WORK").resolve()
+    if parent_resolved.parent != work_root:
+        return False
+    if scoped and parent_resolved != allowed_dir:
+        return False
+    if binary:
+        target.write_bytes(data)
+    else:
+        target.write_text(data, encoding="utf-8")
+    return True
 
 def git(*args, raw=False):
     r = subprocess.run(["git", "-C", repo, *args], capture_output=True)
@@ -117,6 +230,8 @@ def valid_step(rec):
     return isinstance(fp, str) and len(fp) >= 16
 
 def list_paths():
+    if scoped:
+        return [allowed_carry] if allowed_carry else []
     paths = set()
     rc, out = git("ls-files", "-z", "--", "MEMORY/WORK/*/fullrun-carry.json")
     if rc == 0 and out:
@@ -175,6 +290,20 @@ def newest_at(parsed):
     vals = [rec_at(rec) for rec in parsed["payload"]["steps"].values() if valid_step(rec)]
     return max(vals) if vals else ""
 
+def is_stale_generation(candidate, current):
+    """Vrai si candidate appartient à une génération antérieure déjà remplacée par current."""
+    cand_newest = newest_at(candidate)
+    curr_newest = newest_at(current)
+    if not cand_newest or not curr_newest or cand_newest >= curr_newest:
+        return False
+    common = step_ids(candidate) & step_ids(current)
+    if not common:
+        return False
+    return all(
+        rec_at(candidate["payload"]["steps"][i]) < rec_at(current["payload"]["steps"][i])
+        for i in common
+    )
+
 changed = 0
 for path in list_paths():
     if ".." in path or path.startswith("/"):
@@ -186,9 +315,7 @@ for path in list_paths():
     if current is None:
         # Arbre illisible : reprendre la dernière version historique bien formée.
         older = next(((r, p, s) for r, p, s in versions[1:] if p is not None), None)
-        if older:
-            Path(repo, path).parent.mkdir(parents=True, exist_ok=True)
-            Path(repo, path).write_bytes(older[0])
+        if older and safe_write(path, older[0], binary=True):
             print(f"merge-signed-carry : {path} restauré (fichier illisible, version de la branche)")
             changed += 1
         continue
@@ -199,9 +326,14 @@ for path in list_paths():
     # Sans ce second cas, un carry complet mais périmé (ex. restauré depuis un vieux commit)
     # masque un carry plus récent amputé : les ids sont présents, donc aucune fusion n'était
     # déclenchée et la porte lisait des empreintes d'ISA périmées.
+    # À l'inverse, une génération antérieure déjà remplacée (horodatages strictement plus vieux
+    # sur tous les steps communs et globalement) n'est jamais reprise : cela évite l'oscillation
+    # ping-pong entre un vieux carry (ex. 23/11) et un carry re-signé plus récent.
     donor = None
     missing = set()
     for raw, parsed, src in versions[1:]:
+        if is_stale_generation(parsed, current):
+            continue
         ids = step_ids(parsed)
         lost = {i for i in ids if i not in current_ids}
         newer_state = newest_at(parsed) > current_newest
@@ -218,19 +350,17 @@ for path in list_paths():
     if not extra:
         if current_raw == donor_raw:
             continue
-        Path(repo, path).parent.mkdir(parents=True, exist_ok=True)
-        Path(repo, path).write_bytes(donor_raw)
-        print(f"merge-signed-carry : {path} restauré ({len(missing)} enregistrement(s) signé(s) repris de la branche)")
-        changed += 1
+        if safe_write(path, donor_raw, binary=True):
+            print(f"merge-signed-carry : {path} restauré ({len(missing)} enregistrement(s) signé(s) repris de la branche)")
+            changed += 1
         continue
     # Le courant a aussi des steps nouveaux : fusion + ré-signature si la clé est là.
     # Sans clé, on refuse d'écrire un fichier à signature cassée : on conserve
     # les enregistrements déjà signés (donneur) plutôt que les perdre.
     if not key_path or not Path(key_path).is_file():
-        Path(repo, path).parent.mkdir(parents=True, exist_ok=True)
-        Path(repo, path).write_bytes(donor_raw)
-        print(f"merge-signed-carry : {path} restauré (clé absente, enregistrements signés de la branche conservés)")
-        changed += 1
+        if safe_write(path, donor_raw, binary=True):
+            print(f"merge-signed-carry : {path} restauré (clé absente, enregistrements signés de la branche conservés)")
+            changed += 1
         continue
     try:
         import hmac, hashlib
@@ -255,15 +385,13 @@ for path in list_paths():
         compact = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         sig = hmac.new(key, compact.encode("utf-8"), hashlib.sha256).hexdigest()
         text = json.dumps({"payload": payload, "sig": sig}, ensure_ascii=False, indent=2) + "\n"
-        Path(repo, path).parent.mkdir(parents=True, exist_ok=True)
-        Path(repo, path).write_text(text, encoding="utf-8")
-        print(f"merge-signed-carry : {path} fusionné ({len(missing)} enregistrement(s) signé(s) repris de la branche)")
-        changed += 1
+        if safe_write(path, text, binary=False):
+            print(f"merge-signed-carry : {path} fusionné ({len(missing)} enregistrement(s) signé(s) repris de la branche)")
+            changed += 1
     except Exception:
-        Path(repo, path).parent.mkdir(parents=True, exist_ok=True)
-        Path(repo, path).write_bytes(donor_raw)
-        print(f"merge-signed-carry : {path} restauré (fusion impossible, version signée de la branche)")
-        changed += 1
+        if safe_write(path, donor_raw, binary=True):
+            print(f"merge-signed-carry : {path} restauré (fusion impossible, version signée de la branche)")
+            changed += 1
 
 sys.exit(0)
 PY

@@ -6,7 +6,8 @@
 #   autosave.sh once        un passage (commits locaux `wip(carry)` puis `wip(autosave)`)
 #
 # Deux groupes, deux commits :
-#  1. carry/checkpoint : MEMORY/WORK/<slug>/fullrun-carry.json et .fullrun/<job>_checkpoint.json
+#  1. carry/checkpoint : MEMORY/WORK/<slug>/fullrun-carry.json (limité à l'ISA du run quand
+#     AS_ISA_PATH ou AS_ISA_SCOPED=1 est défini) et .fullrun/<job>_checkpoint.json
 #     (de simples indices de reprise, JSON valide, taille bornée). Message `wip(carry)`.
 #  2. arbre de code : tout le reste modifié ou nouveau, SAUF la liste d'exclusion
 #     (opencode/autosave-deny.txt : .env, clés et keystores, google-services, comptes de service,
@@ -65,24 +66,67 @@ W=$(mktemp -d "$AS_TMP/autosave.XXXXXX") || exit 0
 chmod 0700 "$W"
 trap 'rm -rf "$W"' EXIT
 
-# Avant de commiter le carry : réintroduire les enregistrements signés déjà
-# présents sur la branche (export après retreat, persist amputé).
-# Copie figée $T en CI ; à côté du script en test local.
-for _msc in "${T:-/opt/fullrun-tools}/merge-signed-carry.sh" "$HERE/merge-signed-carry.sh"; do
-  if [ -x "$_msc" ]; then
-    "$_msc" "$AS_REPO" || true
-    break
+# Périmètre ISA : quand AS_ISA_PATH (ou AS_ISA_SCOPED=1) est fourni, la sauvegarde
+# de reprise ne lit et n'écrit QUE le fullrun-carry.json du dossier de cette ISA.
+AS_ISA_RAW="${AS_ISA_PATH:-}"
+AS_SCOPED="${AS_ISA_SCOPED:-0}"
+[ -n "$AS_ISA_RAW" ] && AS_SCOPED=1
+AS_CARRY_REL=""
+if [ -n "$AS_ISA_RAW" ]; then
+  _norm="${AS_ISA_RAW#./}"
+  _norm="${_norm%/}"
+  if [[ "$_norm" =~ ^MEMORY/WORK/([A-Za-z0-9._-]+)(/(ISA\.md|fullrun-carry\.json))?$ ]] \
+     && [[ "${BASH_REMATCH[1]}" != "." && "${BASH_REMATCH[1]}" != ".." ]]; then
+    AS_CARRY_REL="MEMORY/WORK/${BASH_REMATCH[1]}/fullrun-carry.json"
+  else
+    echo "autosave : AS_ISA_PATH hors périmètre, aucun carry sauvegardé"
   fi
-done
+fi
+
+# Avant de commiter le carry : réintroduire les enregistrements signés déjà
+# présents sur la branche (export après retreat, persist amputé), uniquement
+# pour le carry de l'ISA du run (et seulement s'il a été modifié dans l'arbre).
+# Copie figée $T en CI ; à côté du script en test local.
+_run_msc=0
+if [ "$AS_SCOPED" = "1" ]; then
+  if [ -n "$AS_CARRY_REL" ] && [ -n "$(as_git status --porcelain=v1 -z -uall -- ":(literal)$AS_CARRY_REL" 2>/dev/null | tr '\0' '\n')" ]; then
+    _run_msc=1
+  fi
+else
+  if [ -n "$(as_git status --porcelain=v1 -z -uall -- 'MEMORY/WORK/*/fullrun-carry.json' 2>/dev/null | tr '\0' '\n')" ]; then
+    _run_msc=1
+  fi
+fi
+if [ "$_run_msc" = "1" ]; then
+  for _msc in "${T:-/opt/fullrun-tools}/merge-signed-carry.sh" "$HERE/merge-signed-carry.sh"; do
+    if [ -x "$_msc" ]; then
+      if [ "$AS_SCOPED" = "1" ]; then
+        MERGE_CARRY_SCOPED=1 MERGE_CARRY_ISA="$AS_ISA_RAW" \
+          WIP_ISA_KEY_FILE="${AS_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+          "$_msc" --isa "$AS_ISA_RAW" "$AS_REPO" || true
+        if [ "$(id -u)" = 0 ] && [ "$OWNER_UID" != 0 ] && [ -f "$AS_REPO/$AS_CARRY_REL" ] && [ ! -L "$AS_REPO/$AS_CARRY_REL" ]; then
+          chown "$OWNER_UID:$OWNER_GID" "$AS_REPO/$AS_CARRY_REL" 2>/dev/null || true
+        fi
+      else
+        WIP_ISA_KEY_FILE="${AS_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+          "$_msc" "$AS_REPO" || true
+      fi
+      break
+    fi
+  done
+fi
 
 as_git status --porcelain=v1 -z -uall > "$W/status.z" 2>/dev/null || { echo "autosave : git status impossible, rien commité"; exit 0; }
 [ -s "$W/status.z" ] || exit 0
 
 # --- Politique : une seule source, en python (NUL-sûr) ----------------------------------------
-AS_REPO="$AS_REPO" AS_DENY="$DENY" AS_MAXB="$MAXB" AS_W="$W" python3 - <<'PY'
+AS_REPO="$AS_REPO" AS_DENY="$DENY" AS_MAXB="$MAXB" AS_W="$W" \
+AS_SCOPED="$AS_SCOPED" AS_CARRY_REL="$AS_CARRY_REL" python3 - <<'PY'
 import fnmatch, json, os, re, stat
 
 repo, deny_file, maxb, W = os.environ["AS_REPO"], os.environ["AS_DENY"], int(os.environ["AS_MAXB"]), os.environ["AS_W"]
+scoped = os.environ.get("AS_SCOPED") == "1"
+allowed_carry = os.environ.get("AS_CARRY_REL") or ""
 globs = []
 for line in open(deny_file, encoding="utf-8"):
     s = line.strip()
@@ -138,7 +182,19 @@ for xy, p in paths:
             skip.append(("lien symbolique", p)); continue
         if not stat.S_ISREG(st.st_mode):
             skip.append(("pas un fichier", p)); continue
-    if CARRY.match(p) or CHECK.match(p):
+    if CARRY.match(p):
+        if scoped and (not allowed_carry or p != allowed_carry):
+            skip.append(("carry hors ISA du run", p)); continue
+        if deleted:
+            continue
+        try:
+            if st.st_size > 65536:
+                skip.append(("point de reprise trop gros", p)); continue
+            json.load(open(full, encoding="utf-8"))
+        except Exception:
+            skip.append(("point de reprise illisible", p)); continue
+        carry.append(p); continue
+    if CHECK.match(p):
         if deleted:
             continue
         try:

@@ -141,10 +141,15 @@ push() {
 autosave() {
   [ "${WIP_AUTOSAVE:-1}" = 1 ] || return 0
   local as="${WIP_AUTOSAVE_BIN:-$(dirname "$self")/autosave.sh}" l rc
+  local -a as_env=()
   [ -f "$as" ] || { say "autosave absent : travail non sauvegardé automatiquement"; return 0; }
+  [ -n "${WIP_AUTOSAVE_DENY:-}" ] && as_env+=("AS_DENY_FILE=$WIP_AUTOSAVE_DENY")
+  [ -n "${WIP_ISA_PATH:-}" ] && as_env+=("AS_ISA_PATH=$WIP_ISA_PATH")
+  [ -n "${WIP_ISA_SCOPED:-}" ] && as_env+=("AS_ISA_SCOPED=$WIP_ISA_SCOPED")
+  [ -n "${WIP_ISA_KEY_FILE:-}" ] && as_env+=("AS_ISA_KEY_FILE=$WIP_ISA_KEY_FILE")
   timeout -k 5 "${WIP_AUTOSAVE_TIMEOUT:-60}" env -i PATH="${PATH}" HOME="$WIP_STATE" AS_REPO="$WIP_REPO" AS_BRANCH="$WIP_BRANCH" \
     AS_TMP="$WIP_STATE" AS_GITLEAKS="$GL" AS_GL_CONFIG="${WIP_GL_CONFIG:-}" AS_GL_IGNORE="${WIP_GL_IGNORE:-}" \
-    AS_CTL_TIMEOUT="$CTL_TMO" ${WIP_AUTOSAVE_DENY:+AS_DENY_FILE="$WIP_AUTOSAVE_DENY"} bash "$as" 2>"$WIP_STATE/autosave.err" \
+    AS_CTL_TIMEOUT="$CTL_TMO" "${as_env[@]}" bash "$as" 2>"$WIP_STATE/autosave.err" \
     | while IFS= read -r l; do say "$l"; done
   rc=${PIPESTATUS[0]}
   # Un échec de l'autosave ne bloque pas le push du reste, mais il est dit (jamais avalé en silence).

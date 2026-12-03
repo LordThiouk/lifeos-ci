@@ -227,10 +227,12 @@ check() {
     git merge-base --is-ancestor "$base" HEAD \
       || fail "$r : historique réécrit depuis le SHA de départ, push refusé"
     # Travail non commité : conservé dans un commit explicite pour la reprise.
-    # D'abord réintroduire les enregistrements signés du carry déjà présents sur la branche.
+    # D'abord réintroduire les enregistrements signés du carry déjà présents sur la branche,
+    # limité à l'ISA du run (jamais le carry d'une autre ISA).
+    _extra_isa="${OC_ISA_PATH:-${IN_ISA:-}}"
     for _msc in "${T:-/opt/fullrun-tools}/merge-signed-carry.sh" "$here/merge-signed-carry.sh"; do
       if [ -x "$_msc" ]; then
-        "$_msc" "$dir" || true
+        MERGE_CARRY_SCOPED=1 MERGE_CARRY_ISA="$_extra_isa" "$_msc" "$dir" || true
         break
       fi
     done
@@ -442,6 +444,7 @@ wip_once() {
       remote=$(repo_url "$r")
     fi
     # Jeton uniquement sur stdin de wippush ; retiré de l'environnement du fils.
+    local _wip_isa="${WIP_ISA_PATH:-${OC_ISA_PATH:-${IN_ISA:-}}}"
     if [ -n "${TOKEN:-}" ]; then
       printf '%s\n' "$TOKEN" | \
         WIP_TOKEN_STDIN=1 \
@@ -452,6 +455,7 @@ wip_once() {
         WIP_GL_CONFIG="${WIP_GL_CONFIG:-}" \
         WIP_GL_IGNORE="${WIP_GL_IGNORE:-}" \
         WIP_ISA_KEY_FILE="${EXTRA_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+        WIP_ISA_PATH="$_wip_isa" WIP_ISA_SCOPED=1 \
         env -u TOKEN -u EXTRA_TOKEN -u AUTH_HEADER -u GALASS_TOKEN -u PUSH_TOKEN \
         bash "$wipsh" once
     else
@@ -463,6 +467,7 @@ wip_once() {
         WIP_GL_CONFIG="${WIP_GL_CONFIG:-}" \
         WIP_GL_IGNORE="${WIP_GL_IGNORE:-}" \
         WIP_ISA_KEY_FILE="${EXTRA_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+        WIP_ISA_PATH="$_wip_isa" WIP_ISA_SCOPED=1 \
         bash "$wipsh" once </dev/null
     fi
   done

@@ -218,4 +218,63 @@ grep -q 'merge-signed-carry.sh' "$here/autosave.sh" || ko "autosave.sh n'appelle
 grep -q 'merge-signed-carry.sh' "$here/extra-repos.sh" || ko "extra-repos.sh n'appelle pas merge-signed-carry.sh"
 ok "autosave et extra-repos appellent merge-signed-carry.sh"
 
+# --- 10. Périmètre --isa : seule l'ISA du run est touchée, jamais une autre ISA ---
+R7="$tmp/r7"
+git_init "$R7"
+mkdir -p "$R7/MEMORY/WORK/20261006-galass-rider-multistop" "$R7/MEMORY/WORK/2026-11-22-galass-rider-lot-client"
+CARRY_PAYLOAD=$(payload12)
+write_carry "$R7/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+write_carry "$R7/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" "$KEY"
+(cd "$R7" && git add MEMORY && git commit -qm "carry 1+2 sur les deux ISA")
+# Amputer les DEUX carry dans le worktree, puis lancer merge-signed-carry uniquement sur l'ISA lot :
+CARRY_PAYLOAD=$(payload1)
+write_carry "$R7/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+write_carry "$R7/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" "$KEY"
+ms_before=$(sha256sum "$R7/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')
+env -u ISA_STAMP_KEY -u OC_ISA_KEY_FILE HOME="$tmp/empty-home" \
+  "$MSC" --isa "MEMORY/WORK/2026-11-22-galass-rider-lot-client/ISA.md" "$R7" >"$tmp/out10" || ko "merge --isa a échoué"
+[ "$(steps_of "$R7/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json")" = "1 2" ] \
+  || ko "ISA du run non restaurée avec --isa"
+[ "$(sha256sum "$R7/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$ms_before" ] \
+  || ko "une autre ISA a été modifiée malgré --isa"
+# Fail-closed : chemin hors périmètre ou MERGE_CARRY_SCOPED=1 sans ISA ne modifie rien.
+env -u ISA_STAMP_KEY -u OC_ISA_KEY_FILE HOME="$tmp/empty-home" \
+  MERGE_CARRY_SCOPED=1 MERGE_CARRY_ISA="" "$MSC" "$R7" >"$tmp/out10b" || ko "scoped vide a échoué"
+[ "$(sha256sum "$R7/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$ms_before" ] \
+  || ko "MERGE_CARRY_SCOPED=1 avec ISA vide a modifié un carry"
+env -u ISA_STAMP_KEY -u OC_ISA_KEY_FILE HOME="$tmp/empty-home" \
+  "$MSC" --isa "../hors-depot/ISA.md" "$R7" >"$tmp/out10c" || ko "chemin invalide a retourné une erreur inattendue"
+[ "$(sha256sum "$R7/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$ms_before" ] \
+  || ko "un chemin --isa invalide a modifié un carry"
+ok "périmètre --isa : seule l'ISA du run est touchée, fail-closed si vide ou hors périmètre"
+
+# --- 11. Anti-ping-pong : une génération périmée ({1,7} du 23/11) n'écrase jamais un carry re-signé ({1,2,3} du 02/12) ---
+R8="$tmp/r8"
+git_init "$R8"
+mkdir -p "$R8/MEMORY/WORK/20261006-galass-rider-multistop"
+old_nov23_1='{"status":"skipped","at":"2026-11-23T06:25:18Z","fp":"4e1320b9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope_fp":"4e1320b9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sha":"b2e4cc82c440ae482fa95497e3624b8f0557eb65"}'
+old_nov23_7='{"status":"pass","at":"2026-11-23T06:25:18Z","fp":"4e1320b9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope_fp":"4e1320b9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sha":"b2e4cc82c440ae482fa95497e3624b8f0557eb65"}'
+new_dec02_1='{"status":"pass","at":"2026-12-02T03:00:36Z","fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","scope_fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","sha":"adbb3d9dc440ae482fa95497e3624b8f0557eb65"}'
+new_dec02_2='{"status":"pass","at":"2026-12-02T03:00:36Z","fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","scope_fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","sha":"adbb3d9dc440ae482fa95497e3624b8f0557eb65"}'
+new_dec02_3='{"status":"pass","at":"2026-12-02T03:00:36Z","fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","scope_fp":"68c06fa2bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","sha":"adbb3d9dc440ae482fa95497e3624b8f0557eb65"}'
+CARRY_PAYLOAD=$(python3 -c 'import json,sys; print(json.dumps({"v":1,"isa":"20261006-galass-rider-multistop","head":"b2e4cc82","steps":{"1":json.loads(sys.argv[1]),"7":json.loads(sys.argv[2])}}))' "$old_nov23_1" "$old_nov23_7")
+write_carry "$R8/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+(cd "$R8" && git add MEMORY && git commit -qm "carry 1+7 (23/11)")
+CARRY_PAYLOAD=$(python3 -c 'import json,sys; print(json.dumps({"v":1,"isa":"20261006-galass-rider-multistop","head":"adbb3d9d","steps":{"1":json.loads(sys.argv[1]),"2":json.loads(sys.argv[2]),"3":json.loads(sys.argv[3])}}))' "$new_dec02_1" "$new_dec02_2" "$new_dec02_3")
+write_carry "$R8/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+(cd "$R8" && git add MEMORY && git commit -qm "carry 1+2+3 (02/12)")
+dec02_sha=$(sha256sum "$R8/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')
+for _pass in 1 2; do
+  env -u ISA_STAMP_KEY -u OC_ISA_KEY_FILE HOME="$tmp/empty-home" \
+    "$MSC" --isa "MEMORY/WORK/20261006-galass-rider-multistop/ISA.md" "$R8" >"$tmp/out11" || ko "anti-ping-pong pass $_pass a échoué"
+  [ "$(sha256sum "$R8/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$dec02_sha" ] \
+    || ko "ping-pong détecté (pass $_pass) : une génération périmée du 23/11 a écrasé le carry du 02/12"
+done
+# Vérifier aussi que R6 (test 7bis) reste stable sur une seconde exécution :
+env -u ISA_STAMP_KEY -u OC_ISA_KEY_FILE HOME="$tmp/empty-home" \
+  "$MSC" "$R6" >"$tmp/out11b" || ko "R6 relance a échoué"
+[ "$(sha256sum "$R6/MEMORY/WORK/s/fullrun-carry.json" | awk '{print $1}')" = "$newer" ] \
+  || ko "R6 a oscillé vers la version périmée du 18/11 sur la seconde passe"
+ok "anti-ping-pong : une génération périmée n'écrase jamais un carry re-signé plus récent"
+
 echo "OK   merge-signed-carry-test.sh"
