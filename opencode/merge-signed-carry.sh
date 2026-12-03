@@ -5,11 +5,11 @@
 # l'historique du fichier ; on n'écrase pas un fichier plus complet par un sous-ensemble.
 #
 #   merge-signed-carry.sh [--isa <chemin-isa>] <dépôt>
-#   merge-signed-carry.sh install-hook [--isa <chemin-isa>] <dépôt>   # copie figée dans .git/hooks + pre-commit
+#   merge-signed-carry.sh install-hook [--scoped] [--isa <chemin-isa>] <dépôt>   # copie figée dans .git/hooks + pre-commit
 #
 # Si --isa (ou MERGE_CARRY_ISA) est fourni, seul le fullrun-carry.json du dossier de cette ISA
 # est lu et éventuellement réécrit ; aucun autre fichier du dépôt n'est touché.
-# Si MERGE_CARRY_SCOPED=1 avec ISA vide, aucun carry n'est modifié (fail-closed).
+# Si MERGE_CARRY_SCOPED=1 (ou --scoped sur install-hook) avec ISA vide, aucun carry n'est modifié (fail-closed).
 # Codes : 0 ok (rien à faire ou fusion écrite), 2 usage.
 # Ne jamais afficher de secret, de signature ni de contenu d'enregistrement.
 set +x
@@ -17,18 +17,20 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-usage() { echo "usage: merge-signed-carry.sh [--isa <chemin-isa>] <dépôt> | install-hook [--isa <chemin-isa>] <dépôt>" >&2; exit 2; }
+usage() { echo "usage: merge-signed-carry.sh [--isa <chemin-isa>] <dépôt> | install-hook [--scoped] [--isa <chemin-isa>] <dépôt>" >&2; exit 2; }
 
 install_hook() {
-  local isa_opt="" repo="" hook
+  local isa_opt="${MERGE_CARRY_ISA:-}" scoped_opt="${MERGE_CARRY_SCOPED:-0}" repo="" hook
   while [ $# -gt 0 ]; do
     case "$1" in
-      --isa) [ $# -ge 2 ] || usage; isa_opt="$2"; shift 2 ;;
-      --isa=*) isa_opt="${1#--isa=}"; shift ;;
+      --isa) [ $# -ge 2 ] || usage; isa_opt="$2"; scoped_opt=1; shift 2 ;;
+      --isa=*) isa_opt="${1#--isa=}"; scoped_opt=1; shift ;;
+      --scoped) scoped_opt=1; shift ;;
       -*) usage ;;
       *) [ -z "$repo" ] || usage; repo="$1"; shift ;;
     esac
   done
+  [ -n "$isa_opt" ] && scoped_opt=1
   [ -n "$repo" ] && [ -d "$repo/.git" ] || usage
   hook="$repo/.git/hooks"
   mkdir -p "$hook"
@@ -40,31 +42,57 @@ install_hook() {
   else
     rm -f "$hook/merge-signed-carry.isa"
   fi
+  if [ "$scoped_opt" = "1" ]; then
+    printf '1\n' > "$hook/merge-signed-carry.scoped"
+    chmod 0644 "$hook/merge-signed-carry.scoped"
+  else
+    rm -f "$hook/merge-signed-carry.scoped"
+  fi
   # pre-commit : rattrape un `git commit` de l'agent (hors --no-verify / hooksPath=/dev/null).
   cat > "$hook/pre-commit" <<'HOOK'
 #!/bin/sh
 set +x
-script="$(dirname "$0")/merge-signed-carry.sh"
+hook_dir=$(dirname "$0")
+script="$hook_dir/merge-signed-carry.sh"
 [ -x "$script" ] || exit 0
 repo=$(git rev-parse --show-toplevel) || exit 0
-isa="${MERGE_CARRY_ISA:-${OC_ISA_PATH:-${IN_ISA:-}}}"
-if [ -z "$isa" ] && [ -f "$(dirname "$0")/merge-signed-carry.isa" ]; then
-  isa=$(head -n 1 "$(dirname "$0")/merge-signed-carry.isa" 2>/dev/null || true)
+scoped="${MERGE_CARRY_SCOPED:-0}"
+if [ "$scoped" != "1" ] && [ -f "$hook_dir/merge-signed-carry.scoped" ]; then
+  scoped=1
 fi
+if [ "$scoped" != "1" ] && { [ "${AS_ISA_SCOPED:-0}" = "1" ] || [ "${WIP_ISA_SCOPED:-0}" = "1" ]; }; then
+  scoped=1
+fi
+isa="${MERGE_CARRY_ISA:-${OC_ISA_PATH:-${IN_ISA:-}}}"
+if [ -z "$isa" ] && [ -f "$hook_dir/merge-signed-carry.isa" ]; then
+  isa=$(head -n 1 "$hook_dir/merge-signed-carry.isa" 2>/dev/null || true)
+fi
+isa=$(printf '%s' "$isa" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 if [ -n "$isa" ]; then
-  "$script" --isa "$isa" "$repo" || exit 1
-  case "$isa" in
-    *..*|/*) exit 0 ;;
+  MERGE_CARRY_SCOPED=1 "$script" --isa "$isa" "$repo" || exit 1
+  norm="$isa"
+  case "$norm" in
+    "$repo"/*) norm="${norm#"$repo"/}" ;;
   esac
-  isa_dir=$(dirname "$isa")
-  case "$isa" in
-    MEMORY/WORK/*/*) target="$isa_dir/fullrun-carry.json" ;;
-    MEMORY/WORK/*)   target="$isa/fullrun-carry.json" ;;
-    *)               exit 0 ;;
+  while [ "${norm#./}" != "$norm" ]; do norm="${norm#./}"; done
+  norm="${norm%/}"
+  case "$norm" in
+    *..*|/*) exit 0 ;;
+    MEMORY/WORK/*/*/*) exit 0 ;;
+    MEMORY/WORK/*/ISA.md|MEMORY/WORK/*/fullrun-carry.json)
+      target="$(dirname "$norm")/fullrun-carry.json" ;;
+    MEMORY/WORK/*)
+      case "$norm" in
+        MEMORY/WORK/*/*) exit 0 ;;
+        *) target="$norm/fullrun-carry.json" ;;
+      esac ;;
+    *) exit 0 ;;
   esac
   if [ -n "$(git diff --name-only -- ":(literal)$target" 2>/dev/null)" ]; then
     git add -- ":(literal)$target" 2>/dev/null || true
   fi
+elif [ "$scoped" = "1" ]; then
+  exit 0
 else
   "$script" "$repo" || exit 1
   # Si le script a réécrit un carry, l'inclure dans CE commit.

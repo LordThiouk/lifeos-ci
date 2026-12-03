@@ -277,4 +277,98 @@ env -u ISA_STAMP_KEY -u OC_ISA_KEY_FILE HOME="$tmp/empty-home" \
   || ko "R6 a oscillé vers la version périmée du 18/11 sur la seconde passe"
 ok "anti-ping-pong : une génération périmée n'écrase jamais un carry re-signé plus récent"
 
+# --- 12. pre-commit fail-closed quand le run est scopé sans ISA ---------------
+# 12a. install-hook --scoped sans ISA : aucun carry modifié ni ajouté au commit
+R9="$tmp/r9"
+git_init "$R9"
+mkdir -p "$R9/MEMORY/WORK/20261006-galass-rider-multistop" "$R9/MEMORY/WORK/2026-11-22-galass-rider-lot-client"
+CARRY_PAYLOAD=$(payload12)
+write_carry "$R9/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+write_carry "$R9/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" "$KEY"
+(cd "$R9" && git add MEMORY && git commit -qm "carry 1+2 sur deux ISA")
+env -u MERGE_CARRY_ISA -u MERGE_CARRY_SCOPED -u OC_ISA_PATH -u IN_ISA \
+  "$MSC" install-hook --scoped "$R9" >"$tmp/out12a" || ko "install-hook --scoped a échoué"
+[ -f "$R9/.git/hooks/merge-signed-carry.scoped" ] || ko "marqueur merge-signed-carry.scoped absent"
+CARRY_PAYLOAD=$(payload1)
+write_carry "$R9/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+write_carry "$R9/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" "$KEY"
+ms_9a=$(sha256sum "$R9/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')
+lot_9a=$(sha256sum "$R9/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" | awk '{print $1}')
+printf 'ok\n' > "$R9/note.txt"
+(cd "$R9" && env -u MERGE_CARRY_ISA -u MERGE_CARRY_SCOPED -u OC_ISA_PATH -u IN_ISA -u AS_ISA_SCOPED -u WIP_ISA_SCOPED \
+  git add note.txt && env -u MERGE_CARRY_ISA -u MERGE_CARRY_SCOPED -u OC_ISA_PATH -u IN_ISA -u AS_ISA_SCOPED -u WIP_ISA_SCOPED \
+  git commit -qm "note seule (scoped sans ISA)") || ko "12a : commit a échoué"
+[ "$(sha256sum "$R9/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$ms_9a" ] \
+  || ko "12a : pre-commit scopé sans ISA a modifié multistop"
+[ "$(sha256sum "$R9/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" | awk '{print $1}')" = "$lot_9a" ] \
+  || ko "12a : pre-commit scopé sans ISA a modifié lot-client"
+[ "$(git -C "$R9" show --name-only --pretty=format: HEAD | grep -c 'fullrun-carry.json' || true)" -eq 0 ] \
+  || ko "12a : pre-commit scopé sans ISA a commité un fullrun-carry.json"
+
+# 12b. hook installé sans --scoped mais MERGE_CARRY_SCOPED=1 posé au commit sans ISA : fail-closed
+R9b="$tmp/r9b"
+git_init "$R9b"
+mkdir -p "$R9b/MEMORY/WORK/20261006-galass-rider-multistop"
+CARRY_PAYLOAD=$(payload12)
+write_carry "$R9b/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+(cd "$R9b" && git add MEMORY && git commit -qm "carry 1+2 multistop")
+env -u MERGE_CARRY_ISA -u MERGE_CARRY_SCOPED -u OC_ISA_PATH -u IN_ISA \
+  "$MSC" install-hook "$R9b" >"$tmp/out12b" || ko "12b : install-hook a échoué"
+CARRY_PAYLOAD=$(payload1)
+write_carry "$R9b/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+ms_9b=$(sha256sum "$R9b/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')
+printf 'ok\n' > "$R9b/note.txt"
+(cd "$R9b" && git add note.txt && env -u MERGE_CARRY_ISA -u OC_ISA_PATH -u IN_ISA MERGE_CARRY_SCOPED=1 \
+  git commit -qm "note seule (env MERGE_CARRY_SCOPED=1 sans ISA)") || ko "12b : commit a échoué"
+[ "$(sha256sum "$R9b/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$ms_9b" ] \
+  || ko "12b : pre-commit avec MERGE_CARRY_SCOPED=1 sans ISA a modifié multistop"
+[ "$(git -C "$R9b" show --name-only --pretty=format: HEAD | grep -c 'fullrun-carry.json' || true)" -eq 0 ] \
+  || ko "12b : pre-commit avec MERGE_CARRY_SCOPED=1 sans ISA a ajouté un fullrun-carry.json"
+
+# 12c. install-hook --isa "" (drapeau --isa vide) : fail-closed
+R9c="$tmp/r9c"
+git_init "$R9c"
+mkdir -p "$R9c/MEMORY/WORK/20261006-galass-rider-multistop"
+CARRY_PAYLOAD=$(payload12)
+write_carry "$R9c/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+(cd "$R9c" && git add MEMORY && git commit -qm "carry 1+2 multistop")
+env -u MERGE_CARRY_ISA -u MERGE_CARRY_SCOPED -u OC_ISA_PATH -u IN_ISA \
+  "$MSC" install-hook --isa "" "$R9c" >"$tmp/out12c" || ko "12c : install-hook --isa vide a échoué"
+CARRY_PAYLOAD=$(payload1)
+write_carry "$R9c/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+ms_9c=$(sha256sum "$R9c/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')
+printf 'ok\n' > "$R9c/note.txt"
+(cd "$R9c" && git add note.txt && env -u MERGE_CARRY_ISA -u MERGE_CARRY_SCOPED -u OC_ISA_PATH -u IN_ISA -u AS_ISA_SCOPED -u WIP_ISA_SCOPED \
+  git commit -qm "note seule (--isa vide)") || ko "12c : commit a échoué"
+[ "$(sha256sum "$R9c/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$ms_9c" ] \
+  || ko "12c : pre-commit --isa vide a modifié multistop"
+[ "$(git -C "$R9c" show --name-only --pretty=format: HEAD | grep -c 'fullrun-carry.json' || true)" -eq 0 ] \
+  || ko "12c : pre-commit --isa vide a ajouté un fullrun-carry.json"
+
+# 12d. install-hook --scoped --isa lot : restaure lot, ne touche ni ne stage multistop
+R9d="$tmp/r9d"
+git_init "$R9d"
+mkdir -p "$R9d/MEMORY/WORK/20261006-galass-rider-multistop" "$R9d/MEMORY/WORK/2026-11-22-galass-rider-lot-client"
+CARRY_PAYLOAD=$(payload12)
+write_carry "$R9d/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+write_carry "$R9d/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" "$KEY"
+(cd "$R9d" && git add MEMORY && git commit -qm "carry 1+2 deux ISA")
+env -u MERGE_CARRY_ISA -u MERGE_CARRY_SCOPED -u OC_ISA_PATH -u IN_ISA \
+  "$MSC" install-hook --scoped --isa "MEMORY/WORK/2026-11-22-galass-rider-lot-client/ISA.md" "$R9d" >"$tmp/out12d" || ko "12d : install-hook --scoped --isa a échoué"
+CARRY_PAYLOAD=$(payload1)
+write_carry "$R9d/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" "$KEY"
+write_carry "$R9d/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json" "$KEY"
+ms_9d=$(sha256sum "$R9d/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')
+printf 'ok\n' > "$R9d/note.txt"
+(cd "$R9d" && git add note.txt MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json && \
+  env -u MERGE_CARRY_ISA -u MERGE_CARRY_SCOPED -u OC_ISA_PATH -u IN_ISA -u AS_ISA_SCOPED -u WIP_ISA_SCOPED \
+  git commit -qm "commit lot amputé") || ko "12d : commit a échoué"
+[ "$(steps_of "$R9d/MEMORY/WORK/2026-11-22-galass-rider-lot-client/fullrun-carry.json")" = "1 2" ] \
+  || ko "12d : pre-commit scopé n'a pas restauré l'ISA lot"
+[ "$(sha256sum "$R9d/MEMORY/WORK/20261006-galass-rider-multistop/fullrun-carry.json" | awk '{print $1}')" = "$ms_9d" ] \
+  || ko "12d : pre-commit scopé sur lot a modifié multistop"
+[ "$(git -C "$R9d" show --name-only --pretty=format: HEAD | grep -c '20261006-galass-rider-multistop' || true)" -eq 0 ] \
+  || ko "12d : pre-commit scopé sur lot a commité multistop"
+ok "pre-commit scopé : fail-closed sans ISA (--scoped, env, --isa vide) et périmètre strict avec ISA"
+
 echo "OK   merge-signed-carry-test.sh"
