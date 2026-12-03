@@ -1,0 +1,142 @@
+name: FullRun sign-verify (lifeos-ci)
+run-name: FullRun sign-verify ${{ inputs.feature }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Consolide les 3 verdicts PASS d'UNE feature (verify/<isa>/<feature>/{code-review,forge-audit,silas},
+# écrits par fr-verify-*) en une signature du carry, étape 5 (verify), sur la branche cible. Sans cette
+# étape, FullRunPreflight (close/Max) répond « porte verify : pas de verdict signé » (code 2) car aucun
+# autre workflow n'écrit l'étape 5 (voir _agent-run.yml sign_carry_step : build uniquement).
+#
+# Garde-fous : aucun appel de modèle ; refus si l'un des 3 verdicts n'est pas un PASS réel (ni cache) au
+# files_hash courant de la feature ; push fast-forward uniquement (jamais force, jamais main/master) ;
+# nécessite que le lifeos cloné sache signer UNE feature (--feature) avec ses agents (--agents), sinon
+# échec explicite (jamais une signature sur toute l'ISA).
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: Galass_backend
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin de l'ISA sur la branche cible"
+        type: string
+        required: true
+      feature:
+        description: "Feature à signer (F1, F2.1 ...)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné pour FullRunSignBuild.ts"
+        type: string
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Valider les entrées
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+          printf '%s' "$IN_FEATURE" | grep -Eq '^F[0-9]+(\.[0-9]+)?$' || { echo "::error::feature invalide"; exit 1; }
+          [ -n "$ISA_STAMP_KEY" ] || { echo "::error::ISA_STAMP_KEY absente : rien n'est signé"; exit 1; }
+
+      - name: Cloner la cible et lifeos
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          g clone --depth 1 --branch "$LIFEOS_REF" "https://github.com/LordThiouk/lifeos.git" lifeos >/dev/null
+          echo "base_sha=$(git -C target rev-parse HEAD)" >> "$GITHUB_ENV"
+          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          mkdir -p cache
+          for role in code-review forge-audit silas; do
+            b="verify/$slug/$fslug/$role"
+            g -C target fetch --no-tags origin "$b" >/dev/null 2>&1 \
+              || { echo "::error::branche $b absente : verdict $role manquant"; exit 1; }
+            git -C target archive FETCH_HEAD | tar -x -C cache
+          done
+
+      - name: Exiger 3 PASS réels au files_hash courant
+        run: |
+          set -euo pipefail
+          T="$GITHUB_WORKSPACE/tools/opencode"
+          hash=$(bash "$T/isa-features.sh" hash "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+          for role in code-review forge-audit silas; do
+            v=$(bash "$T/verify-verdict.sh" get --cache-dir cache --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+                  --feature "$IN_FEATURE" --role "$role" --files-hash "$hash" 2>/dev/null || true)
+            [ "$v" = PASS ] || { echo "::error::$role : pas de PASS au hash $hash (BLOCK ou périmé), rien n'est signé"; exit 1; }
+            echo "$role : PASS ($hash)"
+          done
+
+      - name: Signer l'étape 5 (verify) de la feature et pousser en fast-forward
+        run: |
+          set -euo pipefail
+          sb="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
+          [ -f "$sb" ] || { echo "::error::FullRunSignBuild.ts absent"; exit 1; }
+          if ! grep -q -- '--feature' "$sb" || ! grep -q -- '--agents' "$sb"; then
+            echo "::error::lifeos_ref ne sait pas signer par feature (--feature/--agents) : aucune signature sur toute l'ISA"
+            exit 1
+          fi
+          home="$RUNNER_TEMP/sign"
+          mkdir -p "$home/.claude/LIFEOS/MEMORY/STATE"
+          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+          HOME="$home" bun "$sb" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --step 5 \
+            --feature "$IN_FEATURE" --agents "code-reviewer,forge,silas"
+          carry="$(dirname "$IN_ISA")/fullrun-carry.json"
+          if [ -z "$(git -C target status --porcelain -- "$carry")" ]; then
+            echo "Carry déjà à jour"; exit 0
+          fi
+          git -C target add -- "$carry"
+          git -C target -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+            commit --no-verify -q -m "fullrun(sign-verify ${IN_FEATURE}): signature carry verify [skip ci]"
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -C target -c core.hooksPath=/dev/null \
+            -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+            push origin "HEAD:refs/heads/$IN_BRANCH"
