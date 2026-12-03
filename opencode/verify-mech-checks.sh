@@ -3,7 +3,7 @@
 #
 #   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
 #       [--base main] --out <rapport.md> [--json <rapport.json>]
-#       [--work-dir <dir>] [--allow-fail] [--no-copy]
+#       [--work-dir <dir>] [--allow-fail] [--no-copy] [--extra-repo <dir>]...
 #
 # Lance, sur une copie du dépôt (jamais dans la cible) :
 #   - les tests (Flutter 3.44.8 ou PHPUnit/php -l selon le dépôt) ;
@@ -11,6 +11,8 @@
 #   - les goldens existants (relancés, jamais régénérés) ;
 #   - l'existence et l'ancrage des preuves au SHA ;
 #   - le scan de secrets (gitleaks).
+# --extra-repo (répétable) : dépôt annexe (extra_repos du run) où chercher une
+# preuve introuvable dans la cible (fichier absent, SHA absent ou non ancré).
 # Le rapport est injecté dans le prompt comme fait établi. Code 1 si un
 # contrôle critique échoue (sauf --allow-fail), pour ne pas dépenser de quota.
 set -euo pipefail
@@ -18,11 +20,12 @@ set -euo pipefail
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1
+declare -a extra_repos=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --repo) repo=${2-}; shift 2 ;;
@@ -34,6 +37,7 @@ while [ "$#" -gt 0 ]; do
     --work-dir) work=${2-}; shift 2 ;;
     --allow-fail) allow_fail=1; shift ;;
     --no-copy) copy=0; shift ;;
+    --extra-repo) extra_repos+=("${2-}"); shift 2 ;;
     -h|--help) usage ;;
     *) die "option inconnue : $1" ;;
   esac
@@ -84,6 +88,45 @@ run_check() {
   end=$(date +%s)
   printf '%s|%s|%s|%s\n' "$name" "$rc" "$((end - start))" "$log"
   return 0
+}
+
+# ── Dépôts annexes : recherche d'une preuve absente de la cible ─────────────
+# Seuls les dépôts git existants sont retenus ; lecture seule (git -C ... lecture).
+declare -a extras=()
+for e in "${extra_repos[@]}"; do
+  [ -n "$e" ] && git -C "$e" rev-parse --git-dir >/dev/null 2>&1 && extras+=("$e")
+done
+
+# extra_find_path <chemin|nom> : affiche "<dépôt>:<chemin>" de la première correspondance
+extra_find_path() {
+  local p=$1 e m
+  for e in "${extras[@]}"; do
+    case "$p" in
+      */*)
+        if git -C "$e" cat-file -e "HEAD:$p" 2>/dev/null; then
+          printf '%s:%s\n' "$(basename "$e")" "$p"; return 0
+        fi ;;
+      *)
+        m=$(git -C "$e" ls-tree -r --name-only HEAD 2>/dev/null \
+          | awk -F/ -v f="$p" '{if ($NF==f) {print; exit}}')
+        if [ -n "$m" ]; then printf '%s:%s\n' "$(basename "$e")" "$m"; return 0; fi ;;
+    esac
+  done
+  return 1
+}
+
+# extra_anchor_sha <sha> : affiche le dépôt où le commit existe et est ancré (ancêtre de HEAD
+# ou contenu dans une branche distante origin/*)
+extra_anchor_sha() {
+  local sha=$1 e
+  for e in "${extras[@]}"; do
+    git -C "$e" cat-file -e "$sha^{commit}" 2>/dev/null || continue
+    if git -C "$e" merge-base --is-ancestor "$sha" HEAD 2>/dev/null \
+       || [ -n "$(git -C "$e" branch -r --contains "$sha" 2>/dev/null | head -n 1)" ]; then
+      basename "$e"; return 0
+    fi
+  done
+  return 1
 }
 
 # ── Fichiers de la feature (ou du diff) ──────────────────────────────────────
@@ -233,6 +276,7 @@ else
   ev_text=$(cat "$isa")
 fi
 declare -a ev_notes=()
+ev_hit=""
 # Index des fichiers versionnés (HEAD), pour la résolution des noms sans chemin.
 ev_all_files=$(git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null || true)
 while IFS= read -r p; do
@@ -242,9 +286,13 @@ while IFS= read -r p; do
     */*)
       # Chemin complet fourni : vérification exacte, inchangée.
       if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
-        ev_missing=$((ev_missing + 1))
-        critical=1
-        ev_notes+=("absent : $p")
+        if ev_hit=$(extra_find_path "$p"); then
+          ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
+        else
+          ev_missing=$((ev_missing + 1))
+          critical=1
+          ev_notes+=("absent : $p")
+        fi
       fi
       ;;
     *)
@@ -255,9 +303,13 @@ while IFS= read -r p; do
       if [ "$ev_nmatch" -eq 1 ]; then
         ev_notes+=("résolu : $p -> $ev_matches")
       elif [ "$ev_nmatch" -eq 0 ]; then
-        ev_missing=$((ev_missing + 1))
-        critical=1
-        ev_notes+=("absent : $p (aucune correspondance dans l'arbre)")
+        if ev_hit=$(extra_find_path "$p"); then
+          ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
+        else
+          ev_missing=$((ev_missing + 1))
+          critical=1
+          ev_notes+=("absent : $p (aucune correspondance dans l'arbre)")
+        fi
       else
         ev_missing=$((ev_missing + 1))
         critical=1
@@ -275,10 +327,12 @@ while IFS= read -r sha; do
   sha=${sha#SHA}; sha=${sha#sha}; sha=${sha#commit}; sha=${sha#Commit}
   sha=${sha#:}; sha=${sha# }
   [ -n "$sha" ] || continue
-  if ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then
-    ev_unanchored=$((ev_unanchored + 1))
-    critical=1
-  elif ! git -C "$repo" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+  if git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null \
+     && git -C "$repo" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+    :
+  elif ev_hit=$(extra_anchor_sha "$sha"); then
+    ev_notes+=("SHA $sha ancré dans le dépôt annexe $ev_hit")
+  else
     ev_unanchored=$((ev_unanchored + 1))
     critical=1
   fi
