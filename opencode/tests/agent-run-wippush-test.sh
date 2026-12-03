@@ -42,6 +42,8 @@ for needle in (
     'WIP_REPO="$GITHUB_WORKSPACE/target"',
     'TARGET_REPO="$TARGET_REPO"',
     "WIP_AUTOSAVE_DENY=",
+    'WIP_ISA_PATH="${IN_ISA:-}"',
+    "WIP_ISA_SCOPED=1",
     "IN_WIP_PUSH_MIN=15",
     "STATE_DIR/bases",
     "sudo -n env -i",
