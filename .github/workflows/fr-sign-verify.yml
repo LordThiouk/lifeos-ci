@@ -10,6 +10,8 @@ run-name: FullRun sign-verify ${{ inputs.feature }} → ${{ inputs.target_repo }
 # files_hash courant de la feature ; push fast-forward uniquement (jamais force, jamais main/master) ;
 # nécessite que le lifeos cloné sache signer UNE feature (--feature) avec ses agents (--agents), sinon
 # échec explicite (jamais une signature sur toute l'ISA).
+# La feature peut être un groupe F<n>[.<m>](+F<n>[.<m>])* (ex. F2+F8, branches verify/<isa>/F2_F8/*, même
+# slug que _agent-run.yml) ; le lifeos cloné doit alors savoir résoudre les ISC de chaque feature du groupe.
 
 on:
   workflow_dispatch:
@@ -38,7 +40,7 @@ on:
         type: string
         required: true
       feature:
-        description: "Feature à signer (F1, F2.1 ...)"
+        description: "Feature ou groupe à signer (F1, F2.1, F2+F8 ...)"
         type: string
         required: true
       lifeos_ref:
@@ -79,7 +81,7 @@ jobs:
           case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
           printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
           printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
-          printf '%s' "$IN_FEATURE" | grep -Eq '^F[0-9]+(\.[0-9]+)?$' || { echo "::error::feature invalide"; exit 1; }
+          printf '%s' "$IN_FEATURE" | grep -Eq '^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$' || { echo "::error::feature invalide (ex. F2, F2.1, F2+F8)"; exit 1; }
           [ -n "$ISA_STAMP_KEY" ] || { echo "::error::ISA_STAMP_KEY absente : rien n'est signé"; exit 1; }
 
       - name: Cloner la cible et lifeos
@@ -123,6 +125,12 @@ jobs:
             echo "::error::lifeos_ref ne sait pas signer par feature (--feature/--agents) : aucune signature sur toute l'ISA"
             exit 1
           fi
+          case "$IN_FEATURE" in
+            *+*) grep -q 'FEATURE_SPEC_RE' "$sb" || {
+                   echo "::error::lifeos_ref ne sait pas signer une feature groupe ($IN_FEATURE) : rien n'est signé"
+                   exit 1
+                 } ;;
+          esac
           home="$RUNNER_TEMP/sign"
           mkdir -p "$home/.claude/LIFEOS/MEMORY/STATE"
           ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
