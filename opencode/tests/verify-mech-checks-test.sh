@@ -259,5 +259,75 @@ eq "$rc" "0" "13a --allow-fail -> code 0"
 jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/exactpath-strict-report.json" >/dev/null \
   && ok "13b chemin exact absent -> FAIL (pas de repli basename)" || ko "13b chemin exact devrait rester strict"
 
+# --- 14. Preuves : fichier et SHA introuvables dans la cible, trouvés dans un dépôt annexe ---
+tgt="$T/multi-target"; mkdir -p "$tgt"; mkrepo "$tgt"
+printf 'backend\n' > "$tgt/README.md"
+git -C "$tgt" add -A && git -C "$tgt" commit -qm init
+origin="$T/multi-origin.git"; git init -q --bare -b main "$origin"
+src="$T/multi-src"; mkdir -p "$src/android" "$src/lib/core/route"; mkrepo "$src"
+printf 'org.gradle.jvmargs=-Xmx4g\n' > "$src/android/gradle.properties"
+printf 'void main() {}\n' > "$src/lib/core/route/route.dart"
+git -C "$src" add -A && git -C "$src" commit -qm base
+git -C "$src" remote add origin "$origin" && git -C "$src" push -q origin main
+git -C "$src" checkout -q -b integration/x
+printf 'x\n' > "$src/lib/feature.dart"
+git -C "$src" add -A && git -C "$src" commit -qm feature
+feat_sha=$(git -C "$src" rev-parse --short HEAD)
+git -C "$src" push -q origin integration/x
+extra="$T/multi-extra"; git clone -q "$origin" "$extra"
+cat > "$T/multi.md" <<EOF
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: lib/core/route/route.dart]
+- [ ] ISC-2: deux. [preuve: gradle.properties]
+- [ ] ISC-3: trois. tests verts au SHA $feat_sha [preuve: README.md]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$tgt" --isa "$T/multi.md" --feature F0 \
+  --base main --out "$T/multi-no-extra.md" --json "$T/multi-no-extra.json" --allow-fail >/dev/null
+jq -e '.evidence.status=="FAIL" and .evidence.missing==2 and .evidence.unanchored==1' "$T/multi-no-extra.json" >/dev/null \
+  && ok "14a sans --extra-repo : 2 fichiers absents + 1 SHA non ancré -> FAIL" || ko "14a sans extra devrait échouer"
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$tgt" --isa "$T/multi.md" --feature F0 \
+  --base main --out "$T/multi-extra.md" --json "$T/multi-extra.json" --extra-repo "$extra" >/dev/null; rc=$?
+eq "$rc" "0" "14b avec --extra-repo -> code 0"
+jq -e '.evidence.status=="PASS" and .evidence.missing==0 and .evidence.unanchored==0' "$T/multi-extra.json" >/dev/null \
+  && ok "14c preuves trouvées dans le dépôt annexe (chemin, nom seul, SHA d'une branche distante)" || ko "14c extra"
+grep -q 'résolu dans dépôt annexe : lib/core/route/route.dart -> multi-extra:lib/core/route/route.dart' "$T/multi-extra.md" \
+  && ok "14d rapport nomme le dépôt annexe" || ko "14d rapport"
+
+# --- 15. Preuves : absente aussi des dépôts annexes -> FAIL ---
+cat > "$T/multi-missing.md" <<EOF
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: lib/nope/missing.dart]
+- [ ] ISC-2: deux. au SHA deadbee1 [preuve: README.md]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$tgt" --isa "$T/multi-missing.md" --feature F0 \
+  --base main --out "$T/multi-missing-r.md" --json "$T/multi-missing-r.json" --extra-repo "$extra" --extra-repo "$T/inexistant" >/dev/null; rc=$?
+eq "$rc" "1" "15a introuvable partout -> code 1"
+jq -e '.evidence.status=="FAIL" and .evidence.missing==1 and .evidence.unanchored==1' "$T/multi-missing-r.json" >/dev/null \
+  && ok "15b fichier absent et SHA inconnu restent des FAIL" || ko "15b"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
