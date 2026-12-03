@@ -192,7 +192,12 @@ checkout() {
     printf '#!/bin/sh\necho "push interdit pendant le run opencode" >&2\nexit 1\n' > "$dir/.git/hooks/pre-push"
     chmod +x "$dir/.git/hooks/pre-push"
     if [ -x "$here/merge-signed-carry.sh" ]; then
-      "$here/merge-signed-carry.sh" install-hook "$dir" || true
+      _extra_isa="${OC_ISA_PATH:-${IN_ISA:-}}"
+      if [ -n "$_extra_isa" ]; then
+        "$here/merge-signed-carry.sh" install-hook --scoped --isa "$_extra_isa" "$dir" || true
+      else
+        "$here/merge-signed-carry.sh" install-hook --scoped "$dir" || true
+      fi
     fi
     head=$(git -C "$dir" rev-parse HEAD)
     write_state "$r" base "$head"
