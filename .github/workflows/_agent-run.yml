@@ -583,8 +583,8 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
           age --version
 
-      - name: Installer bun (agents FullRun)
-        if: ${{ inputs.agent != 'task' }}
+      - name: Installer bun (FullRun + ISATool pour task)
+        # Bun aussi pour agent=task : ISATool tick/verify (ex. D2).
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -641,8 +641,13 @@ jobs:
           fi
           echo "Socle ISA prêt : bun $(/usr/local/bin/bun --version), ~/.claude/LIFEOS/TOOLS"
 
-      - name: Clé d'empreinte ISA (carry/preflight)
-        if: ${{ inputs.agent != 'task' }}
+      - name: Clé d'empreinte ISA (ISATool tick/verify ; carry/preflight)
+        # Aligné sur opencode-fullrun.yml:493-500.
+        # Avant : if agent != task → task.yml héritait ISA_STAMP_KEY (secrets: inherit)
+        # mais n'écrivait jamais le fichier ; D2 voyait la clé « absente ».
+        # La clé n'est injectée QUE dans cette étape (env de step), écrite en fichier
+        # umask 077 / 0600, jamais en argument de commande, jamais affichée.
+        # « Exécuter opencode » ne reçoit pas ISA_STAMP_KEY (env -i).
         env:
           ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
         run: |
@@ -654,7 +659,12 @@ jobs:
           mkdir -p "$(dirname "$K")"
           ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$K" )
           [ "$(tr -d '\n' < "$K" | wc -c)" -ge 64 ] || { echo "::error::ISA_STAMP_KEY trop courte (64 hex attendus)"; exit 1; }
-          echo "Clé ISA écrite (0600)"
+          # Bun sous PATH restreint d'opencode (env -i PATH=/usr/local/bin:...).
+          if command -v bun >/dev/null 2>&1; then
+            bun_bin=$(readlink -f "$(command -v bun)")
+            sudo install -o root -g root -m 0755 "$bun_bin" /usr/local/bin/bun
+          fi
+          echo "Clé ISA écrite (0600) pour ISATool"
 
       - name: Configurer opencode et git
         env:
