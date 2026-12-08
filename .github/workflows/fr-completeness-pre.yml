@@ -1,0 +1,190 @@
+name: FullRun completeness_pre (lifeos-ci)
+run-name: FullRun completeness_pre ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Étape mécanique 1 du FullRun (_agent-run / règle Papa) : CheckCompleteness sur l'ISA,
+# puis signature HMAC de l'étape 1 dans fullrun-carry.json, push fast-forward de la branche
+# cible. Aucun modèle opencode. Ne remplace pas _agent-run.yml (inchangé).
+#
+# FullRunSignBuild.ts ne signe que les étapes 4–7 ; la signature de l'étape 1 passe par
+# opencode/sign-completeness-pre.mjs → FullRunCarry.exportCarry du lifeos cloné.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin de l'ISA sur la branche cible"
+        type: string
+        required: true
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné pour CheckCompleteness + FullRunCarry"
+        type: string
+        required: false
+        default: "main"
+  workflow_call:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: string
+        required: true
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin de l'ISA sur la branche cible"
+        type: string
+        required: true
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné pour CheckCompleteness + FullRunCarry"
+        type: string
+        required: false
+        default: "main"
+    outputs:
+      status:
+        description: "ok si CheckCompleteness + signature (ou carry déjà à jour)"
+        value: ${{ jobs.completeness.outputs.status }}
+      head_sha:
+        description: "SHA de la branche cible après push (ou HEAD local si rien à pousser)"
+        value: ${{ jobs.completeness.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
+  cancel-in-progress: false
+
+jobs:
+  completeness:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      status: ${{ steps.sign.outputs.status }}
+      head_sha: ${{ steps.sign.outputs.head_sha }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Valider les entrées
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+          case "${IN_BRANCH,,}" in
+            refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*)
+              echo "::error::branche interdite"; exit 1 ;;
+          esac
+          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+          printf '%s' "$IN_JOB" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' \
+            || { echo "::error::job_name invalide"; exit 1; }
+          [ -n "${CI_TOKEN:-}" ] || { echo "::error::CI_TOKEN absent"; exit 1; }
+          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::ISA_STAMP_KEY absente : rien n'est signé"; exit 1; }
+          bash "$GITHUB_WORKSPACE/tools/targets/allowed-repos.sh" check "$TARGET_REPO"
+
+      - name: Cloner la cible et lifeos (CI_TOKEN)
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          g clone --depth 1 --branch "$LIFEOS_REF" "https://github.com/LordThiouk/lifeos.git" lifeos >/dev/null
+          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : target/$IN_ISA"; exit 1; }
+          [ -f lifeos/LIFEOS/TOOLS/CheckCompleteness.ts ] \
+            || { echo "::error::CheckCompleteness.ts absent de lifeos/"; exit 1; }
+          [ -f lifeos/LIFEOS/TOOLS/FullRunCarry.ts ] \
+            || { echo "::error::FullRunCarry.ts absent de lifeos/"; exit 1; }
+          echo "base_sha=$(git -C target rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: CheckCompleteness (déterministe, sans modèle)
+        run: |
+          set -euo pipefail
+          set +e
+          bun "$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts" \
+            "$GITHUB_WORKSPACE/target/$IN_ISA"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "CheckCompleteness : pass"
+            exit 0
+          fi
+          if [ "$rc" -eq 2 ]; then
+            echo "::error::CheckCompleteness : fail (exit 2) — étape 1 non signée"
+            exit 1
+          fi
+          echo "::error::CheckCompleteness : usage/erreur (exit $rc) — étape 1 non signée"
+          exit 1
+
+      - name: Signer l'étape 1 et pousser en fast-forward
+        id: sign
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/sign"
+          mkdir -p "$home/.claude/LIFEOS/MEMORY/STATE"
+          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+          out=$(HOME="$home" LIFEOS_CARRY_TS="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunCarry.ts" \
+            bun "$GITHUB_WORKSPACE/tools/opencode/sign-completeness-pre.mjs" \
+            --isa "$GITHUB_WORKSPACE/target/$IN_ISA")
+          echo "$out"
+          echo "$out" | grep -q '"ok":true' || { echo "::error::signature étape 1 échouée"; exit 1; }
+          carry="$(dirname "$IN_ISA")/fullrun-carry.json"
+          head_sha=$(git -C target rev-parse HEAD)
+          if [ -z "$(git -C target status --porcelain -- "$carry")" ]; then
+            echo "Carry déjà à jour (pas de push)"
+            echo "status=ok" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -C target add -- "$carry"
+          git -C target -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+            commit --no-verify -q -m "fullrun(completeness_pre ${IN_JOB}): signature carry step 1 [skip ci]"
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -C target -c core.hooksPath=/dev/null \
+            -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+            push --no-verify origin "HEAD:refs/heads/$IN_BRANCH"
+          head_sha=$(git -C target rev-parse HEAD)
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          echo "Push OK : ${TARGET_REPO}@${IN_BRANCH} → ${head_sha:0:7}"
