@@ -1,21 +1,34 @@
-# Antenly fingerprint engine maison — Vera r2 (Nix 2026-12-08 14:53 Dakar)
+# Antenly fingerprint engine maison — Vera r3 (Nix 2026-12-08 19:56 Dakar)
 
-Dépôt antenly, branche fix/isc15-replay-speech-rule-2026-11-16 @ e1fb3c5.
-ISA : MEMORY/WORK/2026-11-15-fingerprint-engine-maison/ISA.md.
+Dépôt antenly, branche `fix/isc15-replay-speech-rule-2026-11-16` @ `e1fb3c5`.
+ISA : `MEMORY/WORK/2026-11-15-fingerprint-engine-maison/ISA.md`.
 
-Ton rôle : Vera seule, phase plan. Garde le travail déjà poussé. `phase: complete` n'est pas une preuve.
+Ton rôle : **Vera seule**, phase plan. Job `fp-maison-vera-r3`. Écriture ISA **uniquement via ISATool.ts**.
+Garde le travail déjà poussé (Plan ISC-20). `phase: complete` n'est pas une preuve.
 
-## Périmètre
-- ISC-20 reste ouvert (non coché) — ne coche pas, ne ferme pas, ne lance pas close/Max.
+## Interdits
+- Pas de merge, pas de push main, pas de force-push.
+- Pas de `model=`. Pas de `task.yml` sur une branche ISA.
+- Pas de close. Pas de Serena. Pas de code applicatif.
+- **Ne coche pas ISC-20. Ne builder pas ISC-20.**
 - Ne touche pas #41 ni #50.
-- Pas de code applicatif. Pas de merge.
 
-## OBLIGATOIRE — /tmp/task_done.md (sinon le run est un FAIL réel)
+## Décisions Papa à inscrire (ISC-20 — validées)
+Inscris-les dans l'ISA (Plan ISC-20 / Décisions), sans builder ni cocher ISC-20 :
 
-Le run précédent a oublié ce fichier. Tu DOIS l'écrire **une seule fois**, comme **dernier acte** avant de t'arrêter.
+1. **Jeu gelé : (a)** — 67 fichiers + 190 décisions (ISC-13/14/15).
+2. **Catalogue : (a)** si les 610 Deezer sont déjà le catalogue du banc ; sinon **(c)** catalogue gelé dédié. **Jamais (b)**.
+3. **Barème : (b)** — bonne classe ISC-13/14/15.
+4. **Variantes acr : (b)** — pics et simhash séparés.
+5. **Clean-room : (b)** — conteneur séparé.
+6. **Découpage : (a)** — ISC-20 groupé.
+7. **Choix final :** inchangé — Papa après les 12 valeurs (build publie, ne tranche pas).
+
+## OBLIGATOIRE — /tmp/task_done.md (sinon FAIL réel)
+
+Les runs r1/r2 ont oublié ou omis ce fichier. Tu DOIS l'écrire **une seule fois**, comme **dernier acte** :
 - Première ligne exactement : `{"status":"pass"}` ou `{"status":"fail"}`.
-- Ensuite résumé (SHA, ISC-20 toujours ouvert).
+- Puis résumé : SHA, choix ISC-20 inscrits, ISC-20 toujours `[ ]`, pas de build, pas de close.
 - Interdit : second `>` ; interdit de terminer sans ce fichier.
-- Une seule commande :
-  `printf '%s\n' '{"status":"pass"}' '' 'Job fp-maison-vera-r2…' > /tmp/task_done.md`
+- Exemple : `printf '%s\n' '{"status":"pass"}' '' 'Job fp-maison-vera-r3…' > /tmp/task_done.md`
 - Puis arrête-toi. Ne touche plus à `/tmp/task_done.md`.
