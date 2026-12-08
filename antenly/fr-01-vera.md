@@ -17,3 +17,12 @@ La relance précédente a oublié ce fichier. Tu DOIS l'écrire **une seule fois
 - Une seule commande, un seul `>` :
   `printf '%s\n' '{"status":"pass"}' '' 'Job fr01-vera-r3…' > /tmp/task_done.md`
 - Puis arrête-toi immédiatement. Ne touche plus à `/tmp/task_done.md`.
+
+## Consigne de fin — signature étape 2 (Nix 2026-12-08 22:28 Dakar)
+
+Après le travail ISA, si `bun ~/.claude/LIFEOS/TOOLS/ISAGate.ts <ISA> --json` donne `blocks: false`, lance l'advance de FullRunPipeline.ts pour l'étape 2, résultat pass, et committe `fullrun-carry.json` :
+`bun ~/.claude/LIFEOS/TOOLS/FullRunPipeline.ts advance --isa <ISA> --step 2 --result pass`
+Puis committe le `fullrun-carry.json` produit (même dépôt / même branche), auteur Papa Diop <76528706+LordThiouk@users.noreply.github.com>. Pas de git push.
+Ensuite seulement, écris `/tmp/task_done.md` une seule fois, première ligne exactement `{"status":"pass"}` ou `{"status":"fail"}`.
+Recopie cette première ligne dans le compte rendu du run (corps de `task_done.md` après la ligne de statut), pour qu'elle soit lisible.
+
