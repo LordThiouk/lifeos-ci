@@ -2,3 +2,555 @@
 > build · deepseek-v4.1-flash-free
 
 → Read /home/runner/work/_temp/oc/prompt.md
+
+$ git fetch origin cursor/fr-completeness-pre-618d main 2>&1 | tail -5; echo "---HEAD---"; git rev-parse HEAD; echo "---BRANCH---"; git branch --show-current; echo "---STAT---"; git diff --stat origin/main...HEAD
+From https://github.com/LordThiouk/lifeos-ci
+ * branch            cursor/fr-completeness-pre-618d -> FETCH_HEAD
+ * branch            main       -> FETCH_HEAD
+---HEAD---
+6e8b400f19b72d8572ca512646b86a909c3f5e76
+---BRANCH---
+cursor/fr-completeness-pre-618d
+---STAT---
+ .github/workflows/fr-completeness-pre.yml | 190 ++++++++++++++++++++++++++++++
+ opencode/sign-completeness-pre.mjs        | 114 ++++++++++++++++++
+ 2 files changed, 304 insertions(+)
+
+$ git diff origin/main...HEAD -- .github/workflows/fr-completeness-pre.yml opencode/sign-completeness-pre.mjs
+diff --git a/.github/workflows/fr-completeness-pre.yml b/.github/workflows/fr-completeness-pre.yml
+new file mode 100644
+index 0000000..3d5ad1f
+--- /dev/null
++++ b/.github/workflows/fr-completeness-pre.yml
+@@ -0,0 +1,190 @@
++name: FullRun completeness_pre (lifeos-ci)
++run-name: FullRun completeness_pre ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
++
++# Étape mécanique 1 du FullRun (_agent-run / règle Papa) : CheckCompleteness sur l'ISA,
++# puis signature HMAC de l'étape 1 dans fullrun-carry.json, push fast-forward de la branche
++# cible. Aucun modèle opencode. Ne remplace pas _agent-run.yml (inchangé).
++#
++# FullRunSignBuild.ts ne signe que les étapes 4–7 ; la signature de l'étape 1 passe par
++# opencode/sign-completeness-pre.mjs → FullRunCarry.exportCarry du lifeos cloné.
++
++on:
++  workflow_dispatch:
++    inputs:
++      target_repo:
++        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
++        type: choice
++        required: true
++        default: antenly
++        options:
++          - antenly
++          - antenly-ci
++          - galass-ci
++          - Galass_Rider
++          - Galass_Driver
++          - Galass_backend
++          - galass-emu-actions-pub
++          - lifeos
++          - lifeos-ci
++      branch:
++        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
++        type: string
++        required: true
++      isa_path:
++        description: "Chemin de l'ISA sur la branche cible"
++        type: string
++        required: true
++      job_name:
++        description: "Nom court du job (lettres, chiffres, - _ .)"
++        type: string
++        required: true
++      lifeos_ref:
++        description: "Réf lifeos cloné pour CheckCompleteness + FullRunCarry"
++        type: string
++        required: false
++        default: "main"
++  workflow_call:
++    inputs:
++      target_repo:
++        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
++        type: string
++        required: true
++      branch:
++        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
++        type: string
++        required: true
++      isa_path:
++        description: "Chemin de l'ISA sur la branche cible"
++        type: string
++        required: true
++      job_name:
++        description: "Nom court du job (lettres, chiffres, - _ .)"
++        type: string
++        required: true
++      lifeos_ref:
++        description: "Réf lifeos cloné pour CheckCompleteness + FullRunCarry"
++        type: string
++        required: false
++        default: "main"
++    outputs:
++      status:
++        description: "ok si CheckCompleteness + signature (ou carry déjà à jour)"
++        value: ${{ jobs.completeness.outputs.status }}
++      head_sha:
++        description: "SHA de la branche cible après push (ou HEAD local si rien à pousser)"
++        value: ${{ jobs.completeness.outputs.head_sha }}
++
++permissions:
++  contents: read
++
++concurrency:
++  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
++  cancel-in-progress: false
++
++jobs:
++  completeness:
++    if: github.actor == 'LordThiouk'
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    outputs:
++      status: ${{ steps.sign.outputs.status }}
++      head_sha: ${{ steps.sign.outputs.head_sha }}
++    env:
++      TARGET_REPO: ${{ inputs.target_repo }}
++      IN_BRANCH: ${{ inputs.branch }}
++      IN_ISA: ${{ inputs.isa_path }}
++      IN_JOB: ${{ inputs.job_name }}
++      LIFEOS_REF: ${{ inputs.lifeos_ref }}
++      CI_TOKEN: ${{ secrets.CI_TOKEN }}
++      ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          path: tools
++          persist-credentials: false
++
++      - uses: oven-sh/setup-bun@v2
++
++      - name: Valider les entrées
++        run: |
++          set -euo pipefail
++          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
++          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
++          case "${IN_BRANCH,,}" in
++            refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*)
++              echo "::error::branche interdite"; exit 1 ;;
++          esac
++          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
++          printf '%s' "$IN_JOB" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' \
++            || { echo "::error::job_name invalide"; exit 1; }
++          [ -n "${CI_TOKEN:-}" ] || { echo "::error::CI_TOKEN absent"; exit 1; }
++          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::ISA_STAMP_KEY absente : rien n'est signé"; exit 1; }
++          bash "$GITHUB_WORKSPACE/tools/targets/allowed-repos.sh" check "$TARGET_REPO"
++
++      - name: Cloner la cible et lifeos (CI_TOKEN)
++        run: |
++          set -euo pipefail
++          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
++          echo "::add-mask::$auth"
++          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
++                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
++          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
++          g clone --depth 1 --branch "$LIFEOS_REF" "https://github.com/LordThiouk/lifeos.git" lifeos >/dev/null
++          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : target/$IN_ISA"; exit 1; }
++          [ -f lifeos/LIFEOS/TOOLS/CheckCompleteness.ts ] \
++            || { echo "::error::CheckCompleteness.ts absent de lifeos/"; exit 1; }
++          [ -f lifeos/LIFEOS/TOOLS/FullRunCarry.ts ] \
++            || { echo "::error::FullRunCarry.ts absent de lifeos/"; exit 1; }
++          echo "base_sha=$(git -C target rev-parse HEAD)" >> "$GITHUB_ENV"
++
++      - name: CheckCompleteness (déterministe, sans modèle)
++        run: |
++          set -euo pipefail
++          set +e
++          bun "$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts" \
++            "$GITHUB_WORKSPACE/target/$IN_ISA"
++          rc=$?
++          set -e
++          if [ "$rc" -eq 0 ]; then
++            echo "CheckCompleteness : pass"
++            exit 0
++          fi
++          if [ "$rc" -eq 2 ]; then
++            echo "::error::CheckCompleteness : fail (exit 2) — étape 1 non signée"
++            exit 1
++          fi
++          echo "::error::CheckCompleteness : usage/erreur (exit $rc) — étape 1 non signée"
++          exit 1
++
++      - name: Signer l'étape 1 et pousser en fast-forward
++        id: sign
++        run: |
++          set -euo pipefail
++          home="$RUNNER_TEMP/sign"
++          mkdir -p "$home/.claude/LIFEOS/MEMORY/STATE"
++          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
++          out=$(HOME="$home" LIFEOS_CARRY_TS="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunCarry.ts" \
++            bun "$GITHUB_WORKSPACE/tools/opencode/sign-completeness-pre.mjs" \
++            --isa "$GITHUB_WORKSPACE/target/$IN_ISA")
++          echo "$out"
++          echo "$out" | grep -q '"ok":true' || { echo "::error::signature étape 1 échouée"; exit 1; }
++          carry="$(dirname "$IN_ISA")/fullrun-carry.json"
++          head_sha=$(git -C target rev-parse HEAD)
++          if [ -z "$(git -C target status --porcelain -- "$carry")" ]; then
++            echo "Carry déjà à jour (pas de push)"
++            echo "status=ok" >> "$GITHUB_OUTPUT"
++            echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
++            exit 0
++          fi
++          git -C target add -- "$carry"
++          git -C target -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" \
++            commit --no-verify -q -m "fullrun(completeness_pre ${IN_JOB}): signature carry step 1 [skip ci]"
++          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
++          echo "::add-mask::$auth"
++          git -C target -c core.hooksPath=/dev/null \
++            -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
++            push --no-verify origin "HEAD:refs/heads/$IN_BRANCH"
++          head_sha=$(git -C target rev-parse HEAD)
++          echo "status=ok" >> "$GITHUB_OUTPUT"
++          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
++          echo "Push OK : ${TARGET_REPO}@${IN_BRANCH} → ${head_sha:0:7}"
+diff --git a/opencode/sign-completeness-pre.mjs b/opencode/sign-completeness-pre.mjs
+new file mode 100644
+index 0000000..65b2353
+--- /dev/null
++++ b/opencode/sign-completeness-pre.mjs
+@@ -0,0 +1,114 @@
++#!/usr/bin/env bun
++/**
++ * Signe l'étape 1 (completeness_pre) du fullrun-carry.json via FullRunCarry.exportCarry
++ * du lifeos cloné. Aucun modèle. FullRunSignBuild.ts ne couvre que les étapes 4–7.
++ *
++ * Usage :
++ *   LIFEOS_CARRY_TS=<…/FullRunCarry.ts> bun opencode/sign-completeness-pre.mjs --isa <ISA.md>
++ *
++ * Prérequis : HOME pointe vers un répertoire contenant
++ *   .claude/LIFEOS/MEMORY/STATE/.isa-stamp-key (clé hex ≥32 octets).
++ *
++ * Sortie JSON {ok, wrote, step, sha, reason?} ; exit 0 si ok, sinon non nul.
++ */
++import { existsSync } from "node:fs";
++import { pathToFileURL } from "node:url";
++
++function parseCli(argv) {
++  const out = {};
++  for (let i = 0; i < argv.length; i++) {
++    const a = argv[i];
++    if (a !== "--isa") throw new Error(`argument inattendu : ${a}`);
++    const v = argv[i + 1];
++    if (v === undefined || v.startsWith("--")) throw new Error(`${a} sans valeur`);
++    out.isa = v;
++    i++;
++  }
++  return out;
++}
++
++const carryTs = process.env.LIFEOS_CARRY_TS ?? "";
++if (!carryTs || !existsSync(carryTs)) {
++  console.error("[sign-completeness-pre] LIFEOS_CARRY_TS manquant ou fichier absent");
++  process.exit(64);
++}
++
++const {
++  exportCarry,
++  fingerprintOfIsaFile,
++  readAllSignedSteps,
++  repoHead,
++} = await import(pathToFileURL(carryTs).href);
++
++let args;
++try {
++  args = parseCli(process.argv.slice(2));
++} catch (e) {
++  console.error(`[sign-completeness-pre] ${(e instanceof Error ? e.message : String(e))}`);
++  process.exit(64);
++}
++
++if (!args.isa) {
++  console.error("[sign-completeness-pre] --isa manquant");
++  process.exit(64);
++}
++if (!existsSync(args.isa)) {
++  console.error("[sign-completeness-pre] ISA introuvable");
++  process.exit(1);
++}
++
++const fp = fingerprintOfIsaFile(args.isa);
++if (!fp) {
++  console.log(JSON.stringify({ ok: false, wrote: false, step: 1, reason: "ISA sans critère : rien à signer" }));
++  process.exit(1);
++}
++
++const sha = repoHead(args.isa);
++if (sha === null) {
++  console.log(JSON.stringify({ ok: false, wrote: false, step: 1, reason: "git en erreur : dépôt illisible" }));
++  process.exit(1);
++}
++
++const prevSteps = readAllSignedSteps(args.isa) ?? {};
++const merged = {};
++for (const [id, r] of Object.entries(prevSteps)) {
++  merged[id] = {
++    status: r.status,
++    at: r.at,
++    fp: r.scope_fp ?? r.fp,
++    ...(r.progress_fp !== undefined ? { progressFp: r.progress_fp } : {}),
++    ...(r.progress_by_id !== undefined ? { progressById: r.progress_by_id } : {}),
++    ...(r.sha !== undefined ? { sha: r.sha } : {}),
++    ...(r.agents !== undefined ? { agents: r.agents } : {}),
++    ...(r.criteriaIds !== undefined ? { criteriaIds: r.criteriaIds } : {}),
++  };
++}
++
++merged["1"] = {
++  status: "pass",
++  at: new Date().toISOString(),
++  fp,
++  sha: sha || undefined,
++};
++
++const wrote = exportCarry(args.isa, merged);
++if (!wrote) {
++  // exportCarry renvoie false aussi si le fichier est déjà identique : distinguer via relecture.
++  const after = readAllSignedSteps(args.isa);
++  const step1 = after?.["1"];
++  if (step1 && (step1.status === "pass" || step1.status === "skipped") && (step1.scope_fp ?? step1.fp) === fp) {
++    console.log(JSON.stringify({ ok: true, wrote: false, step: 1, sha, reason: "carry déjà à jour" }));
++    process.exit(0);
++  }
++  console.log(
++    JSON.stringify({
++      ok: false,
++      wrote: false,
++      step: 1,
++      reason: "exportCarry n'a rien écrit (clé d'empreinte ISA absente, ou hors dépôt git)",
++    }),
++  );
++  process.exit(1);
++}
++
++console.log(JSON.stringify({ ok: true, wrote: true, step: 1, sha }));
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/target; echo ---; ls /home/runner/work/lifeos-ci/lifeos-ci/target/lifeos 2>/dev/null | head; echo ---; find /home/runner/work/lifeos-ci/lifeos-ci -maxdepth 3 -name FullRunCarry.ts 2>/dev/null
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+TESTS-DIAG.md
+docs
+models.txt
+opencode
+prompts
+targets
+---
+---
+
+$ find /home/runner/work -name FullRunCarry.ts 2>/dev/null; echo ---; find /home/runner/work -maxdepth 4 -type d -name lifeos 2>/dev/null
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+---
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos
+
+$ wc -l /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts; grep -n "export function\|export async function\|function proveStart\|function importCarry\|function recheckCompleteness\|function exportCarry\|function readAllSignedSteps\|function repoHead\|function fingerprintOfIsaFile\|step.*\"1\"\|CheckCompleteness" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+681 /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+24://  - completeness_pre (1) n'a pas d'empreinte : à la reprise comme à start_step >= 2, CheckCompleteness (déterministe)
+37:import { checkCompleteness } from "./CheckCompleteness";
+117:export function criteriaFingerprintDetail(isaText: string): CriteriaDetail {
+136:export function planFingerprint(isaText: string): string {
+145:export function legacyPlanFingerprint(isaText: string): string {
+163:export function progressFingerprint(isaText: string): string {
+180:export function progressFingerprintByIsc(isaText: string): Record<string, "0" | "1"> {
+196:export function diffCriteriaIds(prevIds: string[] | undefined, curIds: string[]): string[] {
+213:export function carryPathForIsa(isaPath: string): string {
+217:export function fingerprintOfIsaFile(isaPath: string): string {
+225:export function progressFingerprintOfIsaFile(isaPath: string): string {
+250:export function repoHead(isaPath: string): string | null {
+275:export function buildSignGuardError(isaPath: string): string | null {
+286:export function exportCarry(
+358:export function clearCarryIfEmpty(isaPath: string, steps: Record<string, { status: string; fp?: string }>): void {
+432:/** completeness_pre (1) n'est jamais reportée sur une empreinte : CheckCompleteness (déterministe, sans modèle, même
+434:function recheckCompleteness(isaPath: string): { ok: boolean; detail: string } {
+441:    return { ok: false, detail: `completeness_pre revérifiée : fail — CheckCompleteness illisible (${String(e).slice(0, 80)})` };
+468:export function featureVerifyRecord(
+514:export function readAllSignedSteps(isaPath: string): Record<string, CarryRecord> | null {
+520:export function importCarry(isaPath: string): CarryResult | null {
+572:export function proveStart(
+588:  // completeness_pre (1) n'a pas d'empreinte : CheckCompleteness est rejoué sur l'ISA actuelle (déterministe, sans
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts [offset=1, limit=120]
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts [limit=180, offset=210]
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts [limit=300, offset=390]
+
+$ grep -n "" .github/workflows/fr-completeness-pre.yml | sed -n '95,190p'
+95:      IN_ISA: ${{ inputs.isa_path }}
+96:      IN_JOB: ${{ inputs.job_name }}
+97:      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+98:      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+99:      ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+100:    steps:
+101:      - uses: actions/checkout@v4
+102:        with:
+103:          path: tools
+104:          persist-credentials: false
+105:
+106:      - uses: oven-sh/setup-bun@v2
+107:
+108:      - name: Valider les entrées
+109:        run: |
+110:          set -euo pipefail
+111:          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+112:          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+113:          case "${IN_BRANCH,,}" in
+114:            refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*)
+115:              echo "::error::branche interdite"; exit 1 ;;
+116:          esac
+117:          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+118:          printf '%s' "$IN_JOB" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' \
+119:            || { echo "::error::job_name invalide"; exit 1; }
+120:          [ -n "${CI_TOKEN:-}" ] || { echo "::error::CI_TOKEN absent"; exit 1; }
+121:          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::ISA_STAMP_KEY absente : rien n'est signé"; exit 1; }
+122:          bash "$GITHUB_WORKSPACE/tools/targets/allowed-repos.sh" check "$TARGET_REPO"
+123:
+124:      - name: Cloner la cible et lifeos (CI_TOKEN)
+125:        run: |
+126:          set -euo pipefail
+127:          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+128:          echo "::add-mask::$auth"
+129:          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+130:                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+131:          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+132:          g clone --depth 1 --branch "$LIFEOS_REF" "https://github.com/LordThiouk/lifeos.git" lifeos >/dev/null
+133:          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : target/$IN_ISA"; exit 1; }
+134:          [ -f lifeos/LIFEOS/TOOLS/CheckCompleteness.ts ] \
+135:            || { echo "::error::CheckCompleteness.ts absent de lifeos/"; exit 1; }
+136:          [ -f lifeos/LIFEOS/TOOLS/FullRunCarry.ts ] \
+137:            || { echo "::error::FullRunCarry.ts absent de lifeos/"; exit 1; }
+138:          echo "base_sha=$(git -C target rev-parse HEAD)" >> "$GITHUB_ENV"
+139:
+140:      - name: CheckCompleteness (déterministe, sans modèle)
+141:        run: |
+142:          set -euo pipefail
+143:          set +e
+144:          bun "$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts" \
+145:            "$GITHUB_WORKSPACE/target/$IN_ISA"
+146:          rc=$?
+147:          set -e
+148:          if [ "$rc" -eq 0 ]; then
+149:            echo "CheckCompleteness : pass"
+150:            exit 0
+151:          fi
+152:          if [ "$rc" -eq 2 ]; then
+153:            echo "::error::CheckCompleteness : fail (exit 2) — étape 1 non signée"
+154:            exit 1
+155:          fi
+156:          echo "::error::CheckCompleteness : usage/erreur (exit $rc) — étape 1 non signée"
+157:          exit 1
+158:
+159:      - name: Signer l'étape 1 et pousser en fast-forward
+160:        id: sign
+161:        run: |
+162:          set -euo pipefail
+163:          home="$RUNNER_TEMP/sign"
+164:          mkdir -p "$home/.claude/LIFEOS/MEMORY/STATE"
+165:          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+166:          out=$(HOME="$home" LIFEOS_CARRY_TS="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunCarry.ts" \
+167:            bun "$GITHUB_WORKSPACE/tools/opencode/sign-completeness-pre.mjs" \
+168:            --isa "$GITHUB_WORKSPACE/target/$IN_ISA")
+169:          echo "$out"
+170:          echo "$out" | grep -q '"ok":true' || { echo "::error::signature étape 1 échouée"; exit 1; }
+171:          carry="$(dirname "$IN_ISA")/fullrun-carry.json"
+172:          head_sha=$(git -C target rev-parse HEAD)
+173:          if [ -z "$(git -C target status --porcelain -- "$carry")" ]; then
+174:            echo "Carry déjà à jour (pas de push)"
+175:            echo "status=ok" >> "$GITHUB_OUTPUT"
+176:            echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+177:            exit 0
+178:          fi
+179:          git -C target add -- "$carry"
+180:          git -C target -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+181:            commit --no-verify -q -m "fullrun(completeness_pre ${IN_JOB}): signature carry step 1 [skip ci]"
+182:          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+183:          echo "::add-mask::$auth"
+184:          git -C target -c core.hooksPath=/dev/null \
+185:            -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+186:            push --no-verify origin "HEAD:refs/heads/$IN_BRANCH"
+187:          head_sha=$(git -C target rev-parse HEAD)
+188:          echo "status=ok" >> "$GITHUB_OUTPUT"
+189:          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+190:          echo "Push OK : ${TARGET_REPO}@${IN_BRANCH} → ${head_sha:0:7}"
+
+$ grep -n "" opencode/sign-completeness-pre.mjs | sed -n '60,114p'; echo ---; grep -n "checkCompleteness\|export function checkCompleteness\|status:" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts | head -20
+60:const fp = fingerprintOfIsaFile(args.isa);
+61:if (!fp) {
+62:  console.log(JSON.stringify({ ok: false, wrote: false, step: 1, reason: "ISA sans critère : rien à signer" }));
+63:  process.exit(1);
+64:}
+65:
+66:const sha = repoHead(args.isa);
+67:if (sha === null) {
+68:  console.log(JSON.stringify({ ok: false, wrote: false, step: 1, reason: "git en erreur : dépôt illisible" }));
+69:  process.exit(1);
+70:}
+71:
+72:const prevSteps = readAllSignedSteps(args.isa) ?? {};
+73:const merged = {};
+74:for (const [id, r] of Object.entries(prevSteps)) {
+75:  merged[id] = {
+76:    status: r.status,
+77:    at: r.at,
+78:    fp: r.scope_fp ?? r.fp,
+79:    ...(r.progress_fp !== undefined ? { progressFp: r.progress_fp } : {}),
+80:    ...(r.progress_by_id !== undefined ? { progressById: r.progress_by_id } : {}),
+81:    ...(r.sha !== undefined ? { sha: r.sha } : {}),
+82:    ...(r.agents !== undefined ? { agents: r.agents } : {}),
+83:    ...(r.criteriaIds !== undefined ? { criteriaIds: r.criteriaIds } : {}),
+84:  };
+85:}
+86:
+87:merged["1"] = {
+88:  status: "pass",
+89:  at: new Date().toISOString(),
+90:  fp,
+91:  sha: sha || undefined,
+92:};
+93:
+94:const wrote = exportCarry(args.isa, merged);
+95:if (!wrote) {
+96:  // exportCarry renvoie false aussi si le fichier est déjà identique : distinguer via relecture.
+97:  const after = readAllSignedSteps(args.isa);
+98:  const step1 = after?.["1"];
+99:  if (step1 && (step1.status === "pass" || step1.status === "skipped") && (step1.scope_fp ?? step1.fp) === fp) {
+100:    console.log(JSON.stringify({ ok: true, wrote: false, step: 1, sha, reason: "carry déjà à jour" }));
+101:    process.exit(0);
+102:  }
+103:  console.log(
+104:    JSON.stringify({
+105:      ok: false,
+106:      wrote: false,
+107:      step: 1,
+108:      reason: "exportCarry n'a rien écrit (clé d'empreinte ISA absente, ou hors dépôt git)",
+109:    }),
+110:  );
+111:  process.exit(1);
+112:}
+113:
+114:console.log(JSON.stringify({ ok: true, wrote: true, step: 1, sha }));
+---
+22:  status: "pass" | "fail";
+111:export function checkCompleteness(isaPath: string, strict = true): CompletenessReport {
+114:      status: "fail",
+170:    status: hardGaps.length ? "fail" : "pass",
+191:    `status: ${report.status}`,
+219:  const report = checkCompleteness(path, strict);
+223:    console.log(`status: ${report.status}`);
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts [limit=30, offset=210]
