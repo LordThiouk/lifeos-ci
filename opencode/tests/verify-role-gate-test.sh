@@ -69,5 +69,64 @@ out=$(bash "$G" --role forge-audit --task-done "$T/forge.md" 2>&1); rc=$?
 eq "$rc" "0" "6a forge → code 0"
 eq "$out" "PASS" "6b forge → PASS"
 
+# 7. silas : négation « aucun … critique … non corrigé » ne bloque pas
+cat > "$T/silas-neg.md" <<'EOF'
+{"status":"pass"}
+## Sécurité
+- secrets: aucun en dur
+- chemins: bornés
+- entrées: validées
+- dépendances: lockfile
+- API: aucune surface nouvelle
+**Sécurisé.** Aucun problème critique ou élevé non corrigé sur le périmètre.
+Verdict sécurité : le code est sécurisé.
+EOF
+out=$(bash "$G" --role silas --task-done "$T/silas-neg.md" 2>&1); rc=$?
+eq "$rc" "0" "7a silas négation → code 0"
+eq "$out" "PASS" "7b silas négation → PASS"
+
+# 8. silas : SÉCURISÉ en capitales (fold unicode) → PASS
+cat > "$T/silas-caps.md" <<'EOF'
+{"status":"pass"}
+## Sécurité
+- secrets: RAS
+- chemins: ok
+- entrées: ok
+- dépendances: ok
+- API: aucune
+## Verdict
+**SÉCURISÉ** — aucun problème critique ou élevé.
+EOF
+out=$(bash "$G" --role silas --task-done "$T/silas-caps.md" 2>&1); rc=$?
+eq "$rc" "0" "8a silas SÉCURISÉ → code 0"
+eq "$out" "PASS" "8b silas SÉCURISÉ → PASS"
+
+# 9. code-review : libellé [Important] / [Minor] compte comme gravité
+cat > "$T/cr-imp.md" <<'EOF'
+{"status":"pass"}
+## Code review
+1. **[Important — 85]** Source dupliquée — `api/src/antenly_api/annotation/models.py:468`
+2. **[Minor — 82]** dict mutable — `models.py:509`
+Verdict : le code est bien écrit.
+EOF
+out=$(bash "$G" --role code-review --task-done "$T/cr-imp.md" 2>&1); rc=$?
+eq "$rc" "0" "9a code-review Important/Minor → code 0"
+eq "$out" "PASS" "9b code-review Important/Minor → PASS"
+
+# 10. silas : finding critique réellement ouvert → BLOCK
+cat > "$T/silas-open.md" <<'EOF'
+{"status":"pass"}
+## Sécurité
+- secrets: RAS
+- chemins: ok
+- entrées: ok
+- dépendances: ok
+- API: ok
+Finding critique non corrigé : injection SQL encore ouverte dans handlers.py:12.
+Verdict sécurité : non sécurisé.
+EOF
+out=$(bash "$G" --role silas --task-done "$T/silas-open.md" 2>&1); rc=$?
+eq "$rc" "1" "10 silas critique ouvert → code 1"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

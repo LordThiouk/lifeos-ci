@@ -35,22 +35,28 @@ esac
 
 # Corps hors 1re ligne (le rapport).
 report=$(printf '%s\n' "$body" | tail -n +2)
-# Normalise pour greps robustes.
-norm=$(printf '%s\n' "$report" | tr '[:upper:]' '[:lower:]')
+# Normalise pour greps robustes (ASCII fold + accents ; tr seul laisse É).
+norm=$(printf '%s\n' "$report" | tr '[:upper:]' '[:lower:]' | sed \
+  -e 's/à/a/g;s/â/a/g;s/ä/a/g' \
+  -e 's/é/e/g;s/è/e/g;s/ê/e/g;s/ë/e/g;s/É/e/g' \
+  -e 's/î/i/g;s/ï/i/g' \
+  -e 's/ô/o/g;s/ö/o/g' \
+  -e 's/ù/u/g;s/û/u/g;s/ü/u/g' \
+  -e 's/ç/c/g')
 
 has() { printf '%s\n' "$norm" | grep -Eq "$1"; }
 
 # Un rapport qui ne montre que des tests verts, sans revue de code / sécurité.
 tests_only=0
 if has 'pytest|phpunit|flutter test|bun test|npm test|cargo test|[0-9]+ passed' \
-  && ! has '## (code review|qualité|audit|sécurité|security|forge)' \
-  && ! has 'fichier:|file:|severity|severityité|severityite|severityity|finding|défaut|defaut'; then
+  && ! has '## (code review|qualite|audit|securite|security|forge)' \
+  && ! has 'fichier:|file:|severity|criticite|criticality|finding|defaut'; then
   tests_only=1
 fi
 
 case "$role" in
   code-review)
-    if ! has '## code review|## qualité|## qualite'; then
+    if ! has '## code review|## qualite'; then
       echo "BLOCK code-review : section ## Code review (ou ## Qualité) manquante — un PASS tests-only est refusé"
       exit 1
     fi
@@ -58,50 +64,53 @@ case "$role" in
       echo "BLOCK code-review : aucun défaut ou preuve de lecture nommé avec fichier (et ligne si défaut)"
       exit 1
     fi
-    if ! has 'gravité|gravite|severity|severityité|severityite|severityity|critical|high|medium|low|blocker|majeur|mineur'; then
+    # Gravité FR/EN + libellés [Important]/[Minor] (forme agent fréquente).
+    if ! has 'gravite|severity|criticite|criticality|critical|high|medium|low|blocker|majeur|mineur|important|minor|info'; then
       echo "BLOCK code-review : gravité absente (chaque défaut doit porter une gravité)"
       exit 1
     fi
-    if ! has 'verdict qualité|verdict qualite|code (bien|mal) écrit|bien écrit|mal écrit'; then
+    if ! has 'verdict qualite|code (bien|mal) ecrit|bien ecrit|mal ecrit'; then
       echo "BLOCK code-review : verdict explicite manquant (le code est-il bien écrit ?)"
       exit 1
     fi
     ;;
   forge-audit)
-    if ! has '## (forge )?audit|## honnêteté|## honestete'; then
+    if ! has '## (forge )?audit|## honnetete'; then
       echo "BLOCK forge-audit : section ## Audit (ou ## Forge audit) manquante — un PASS tests-only est refusé"
       exit 1
     fi
-    if ! has 'fichier:|file:|preuve|isc-|case coch|honnêt|honest'; then
+    if ! has 'fichier:|file:|preuve|isc-|case coch|honnet|honest'; then
       echo "BLOCK forge-audit : aucune preuve d'audit du code / de l'ISA (fichier ou critère)"
       exit 1
     fi
-    if ! has 'verdict|code (bien|mal) écrit|bien écrit|mal écrit|isa (honnête|malhonnête|honnete)'; then
+    if ! has 'verdict|code (bien|mal) ecrit|bien ecrit|mal ecrit|isa (honnete|malhonnete)'; then
       echo "BLOCK forge-audit : verdict explicite manquant (le code / l'ISA est-il bien écrit ?)"
       exit 1
     fi
     ;;
   silas)
-    if ! has '## sécurité|## securite|## security'; then
+    if ! has '## securite|## security'; then
       echo "BLOCK silas : section ## Sécurité manquante — sans revue sécurité ce n'est pas un PASS"
       exit 1
     fi
-    if ! has 'secret|chemin|path|entrée|entree|input|dépendan|dependan|api|auth|injection|ssrf|xss'; then
+    if ! has 'secret|chemin|path|entree|input|dependan|api|auth|injection|ssrf|xss'; then
       echo "BLOCK silas : surfaces de sécurité non nommées (secrets, chemins, entrées, dépendances, API)"
       exit 1
     fi
-    if has 'sécurité non revue|securite non revue|security not reviewed|non revue'; then
+    if has 'securite non revue|security not reviewed'; then
       echo "BLOCK silas : sécurité non revue — ce n'est pas un PASS"
       exit 1
     fi
-    if has 'critique|critical|élevé|eleve|high' && has 'non corrig|non fix|open|ouvert|unfixed'; then
-      # Si le rapport dit qu'un finding critique/élevé reste ouvert → fail.
-      if has '(critique|critical|élevé|eleve|high).{0,80}(non corrig|non fix|ouvert|open|unfixed)|(non corrig|non fix|ouvert|open|unfixed).{0,80}(critique|critical|élevé|eleve|high)'; then
-        echo "BLOCK silas : problème critique ou élevé non corrigé"
-        exit 1
-      fi
+    # Finding critique/élevé encore ouvert — ignore les négations (« aucun … non corrigé »).
+    # Ne pas matcher le mot isolé « open » (openapi, open source).
+    if printf '%s\n' "$norm" \
+      | grep -E '(critique|critical|eleve|high).{0,80}(non corrig|non fix|toujours ouvert|still open|unfixed)|(non corrig|non fix|toujours ouvert|still open|unfixed).{0,80}(critique|critical|eleve|high)' \
+      | grep -Ev 'aucun|pas de |sans |0 (defaut|probleme|finding|issue)|no (critical|high|elevated)|zero ' \
+      | grep -q .; then
+      echo "BLOCK silas : problème critique ou élevé non corrigé"
+      exit 1
     fi
-    if ! has 'verdict sécurité|verdict securite|code (est |bien )?sécurisé|code (est |bien )?securise|sécurisé|securise|not secure|non sécurisé|non securise'; then
+    if ! has 'verdict securite|code (est |bien )?securise|securise|not secure|non securise'; then
       echo "BLOCK silas : verdict explicite manquant (le code est-il sécurisé ?)"
       exit 1
     fi
