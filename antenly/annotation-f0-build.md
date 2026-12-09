@@ -1,22 +1,26 @@
-# Antenly annotation — Build correctif F0 (Nix 2026-12-09 14:10 Dakar)
+# Antenly annotation — Build F0 tranche règle-87 + A3 (Nix 2026-12-09 16:40 Dakar)
 
-Dépôt antenly, branche `isa/annotation-close-2026-11-26` @ `9a774ca7a60c`.
+Dépôt antenly, branche `isa/annotation-close-2026-11-26` @ `9ad39f394377`.
 ISA : `MEMORY/WORK/2026-11-02-annotation-tool/ISA.md`.
 
-Ton rôle : **Forge**, correctif build sur **F0 · Cross-cutting** seulement.
+Ton rôle : **Forge**, **petite tranche F0 seulement**. Ce job est **seul** sur la branche.
 
-## Constats verify code-review (à corriger)
-1. **A3 faussement coché** — `ISA.md` A3 `[x]` alors que la règle des 87 segments n'est pas dans le dépôt (`agreement-v1` le dit) ; `scripts/annotation/agreement.py:153-181` stub `_compute_ranks_from_csv` → `{}` / strates perdues en silence. Gravité : critique/importante.
-2. **A1 ne scanne pas freeze-750** — `api/tests/annotation/test_correction_rates.py:571-586` ne couvre que `freeze-v1`. Gravité : importante.
-3. **A2 sonde faible** — `test_review_v1_manifest.py` tolère `original` absent. Gravité : importante.
+## Périmètre (uniquement)
+1. **Règle des 87** — aujourd'hui absente du dépôt (`agreement.py` le dit encore). Encode une règle rejouable (rang/strate) qui produit les 87 hors premiers 100 rangs, avec test.
+2. **A3** — coché à tort / ambigu (scope:human « règle des 87 absente » vs recensement 750). Après la règle des 87 (ou preuve honnête du recensement) : recocher A3 **seulement** si prouvé, via ISATool ; sinon laisser ouvert / corriger le record. Ne pas inventer une preuve.
 
-## À faire
-- Corriger le code (et les tests) pour que A1–A4 tiennent structurellement.
-- Recocher **seulement** les claims F0 touchées via `ISATool tick --evidence` après rejeu. Si A3 n'est pas satisfaite : **décocher** A3 (ISATool) plutôt que de mentir — ou livrer la règle rejouable puis recocher.
-- Ne touche pas F1–F9 hors F0. Ne recolle pas une date. N'écris pas le carry à la main.
-- Pas de verify, max, close, merge, push main, model=, task.yml ISA.
+## Hors périmètre (tranche suivante)
+- A1 qui ne scanne pas freeze-750
+- Gel FROZEN / F6
+- Autres features
 
+## Obligation
+Corriger le code, rejouer les contrôles de **cette** tranche, cocher **seulement** ce qui est prouvé. Ne recolle pas une date. N'écris pas le carry à la main.
+lifeos_ref attendu côté workflow : `cursor/buildguard-papa-stale-618d` (timeout git log corrigé).
+
+## Interdits
+Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, F0 entier, F6.
 Auteur : `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
 
 ## /tmp/task_done.md
-{"status":"pass"} ou {"status":"fail"} puis résumé (SHA, fichiers, ticks F0).
+{"status":"pass"} ou {"status":"fail"} puis résumé (SHA, règle des 87, statut A3, tests).
