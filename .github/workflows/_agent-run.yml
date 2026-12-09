@@ -536,6 +536,25 @@ jobs:
             printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
             printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
             printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+            printf -- '- Un PASS qui ne fait que lancer des tests et coller la sortie est REFUSÉ.\n' >> "$pfile"
+            case "$IN_AGENT" in
+              code-review)
+                printf -- '- Rôle code-review : lis le code de la feature ; juge s il est bien écrit.\n' >> "$pfile"
+                printf -- '- Rapporte les défauts de qualité, de pattern ou de régression avec fichier, ligne et gravité.\n' >> "$pfile"
+                printf -- '- Le rapport DOIT contenir une section "## Code review" et un verdict explicite (bien / mal écrit).\n' >> "$pfile"
+                ;;
+              forge-audit)
+                printf -- '- Rôle Forge audit : audite le code (et l honnêteté ISA), pas un compte de tests.\n' >> "$pfile"
+                printf -- '- Dis si le code est bien écrit, avec preuve (fichier / critère).\n' >> "$pfile"
+                printf -- '- Le rapport DOIT contenir "## Forge audit" (ou "## Audit") et un verdict explicite.\n' >> "$pfile"
+                ;;
+              silas)
+                printf -- '- Rôle Silas : sécurité seulement — secrets, chemins, entrées, dépendances, API.\n' >> "$pfile"
+                printf -- '- Dis si le code est sécurisé. Un problème critique ou élevé non corrigé = fail.\n' >> "$pfile"
+                printf -- '- Si la sécurité n est pas revue, ce n est PAS un PASS.\n' >> "$pfile"
+                printf -- '- Le rapport DOIT contenir "## Sécurité" et un verdict explicite (sécurisé / non).\n' >> "$pfile"
+                ;;
+            esac
           elif [ -n "$IN_ISA" ]; then
             printf '\n\n## ISA\n\n' >> "$pfile"
             git -C target show "HEAD:$IN_ISA" >> "$pfile" \
@@ -1329,6 +1348,14 @@ jobs:
           sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
           bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
             --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+          # Papa / Nix : code-review et Forge jugent la qualité du code ; Silas la sécurité.
+          # Un PASS collé sur la seule sortie des tests ne signe plus l'étape 5.
+          case "${IN_AGENT:-}" in
+            code-review|forge-audit|silas)
+              bash "$TOOLS_DIR/opencode/verify-role-gate.sh" \
+                --role "$IN_AGENT" --task-done "$td"
+              ;;
+          esac
 
       # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
       # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
