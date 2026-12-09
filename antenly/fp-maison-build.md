@@ -1,21 +1,21 @@
-# Antenly fingerprint maison — Build 1.4 (Nix 2026-12-09 17:20 Dakar)
+# Antenly fingerprint maison — Build 2.1 (Nix 2026-12-09 17:40 Dakar)
 
-Dépôt antenly, branche `fix/isc15-replay-speech-rule-2026-11-16` @ `36275894f9f5`.
+Dépôt antenly, branche `fix/isc15-replay-speech-rule-2026-11-16` @ `84010da45572`.
 ISA : `MEMORY/WORK/2026-11-15-fingerprint-engine-maison/ISA.md`.
 
 Ton rôle : **Forge**, phase build. Une seule tranche.
 
 ## Tranche
-**1.4 Taille d'empreinte** — octets/heure et octets/contenu depuis le cache `out/fp2/*.npz`.
-Ancres : `scripts/corpus/preannot/fprint.py:290` (`get_prints`), `:41` (`FP_VERSION`) ; `replay.py:689` (`_engine_params`).
-Preuve : script de somme d'octets normalisée par durée ; valeur brute consignée, unité explicite.
+**2.1 Conteneur clean-room acr** — monter un conteneur séparé monté sur le même jeu gelé ; exécuter pics et simhash en lignes séparées (décision Papa 4 `(b)`).
+Ancres : `CLEANROOM.md:2` ; ISA décisions clean-room.
+Preuve : artefact neutre JSON/Markdown à six champs, hors dépôt ; aucune dépendance acr dans antenly.
 
-Si le code/tests sont déjà sur la branche et verts : dis-le, ne recode pas pour la forme, rejoue la preuve et coche **seulement** ce qui est prouvé pour 1.4.
+Si le code est déjà sur la branche : dis-le, rejoue la preuve, coche seulement ce qui est prouvé pour 2.1.
 **Ne coche pas ISC-20.** Ne recolle pas un SHA. Une preuve périmée se rejoue. N'écris pas le carry à la main.
 
 ## Interdits
-Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, 2.x+.
+Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, 2.2+.
 Auteur : `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
 
 ## /tmp/task_done.md
-{"status":"pass"} ou {"status":"fail"} puis résumé (SHA, code ajouté ou déjà présent, ticks).
+{"status":"pass"} ou {"status":"fail"} puis résumé (SHA, code, ticks).

@@ -1,26 +1,27 @@
-# Antenly annotation — Build F0 tranche règle-87 + A3 (Nix 2026-12-09 16:40 Dakar)
+# Antenly annotation — Rejeu preuves F0 (A1–A4) (Nix 2026-12-09 17:40 Dakar)
 
 Dépôt antenly, branche `isa/annotation-close-2026-11-26` @ `9ad39f394377`.
 ISA : `MEMORY/WORK/2026-11-02-annotation-tool/ISA.md`.
 
-Ton rôle : **Forge**, **petite tranche F0 seulement**. Ce job est **seul** sur la branche.
+Ton rôle : **Forge**. **Un seul job** : rejouer les contrôles de **F0** seulement.
 
-## Périmètre (uniquement)
-1. **Règle des 87** — aujourd'hui absente du dépôt (`agreement.py` le dit encore). Encode une règle rejouable (rang/strate) qui produit les 87 hors premiers 100 rangs, avec test.
-2. **A3** — coché à tort / ambigu (scope:human « règle des 87 absente » vs recensement 750). Après la règle des 87 (ou preuve honnête du recensement) : recocher A3 **seulement** si prouvé, via ISATool ; sinon laisser ouvert / corriger le record. Ne pas inventer une preuve.
-
-## Hors périmètre (tranche suivante)
-- A1 qui ne scanne pas freeze-750
-- Gel FROZEN / F6
-- Autres features
+## Cases F0
+- **A1** — aucune mesure kappa / inter-annotateurs. Preuve : `uv run pytest api/tests/annotation/test_correction_rates.py -k no_kappa` (et scan source si besoin).
+- **A2** — corrections gardent la valeur d'origine. Preuve : `uv run pytest api/tests/annotation/test_review_v1_manifest.py -k a2` et/ou `test_correction_trace.py -k keeps_original`.
+- **A3** — tirage PRNG ou recensement complet (pas de choix manuel). Preuve actuelle : recensement `review-750-frozen` (750 reviewed) **ou** règle des 87 si tu la codes ici — mais ce job est **rejeu de preuve**, pas la tranche règle-87 (tranche suivante). Rejoue le contrôle qui prouve A3 sur la tête courante.
+- **A4** — `Corpus.measured` = REVIEWED seulement. Preuve : tests de taux / `measured` (ex. `test_correction_rates` / périmètre mesuré).
 
 ## Obligation
-Corriger le code, rejouer les contrôles de **cette** tranche, cocher **seulement** ce qui est prouvé. Ne recolle pas une date. N'écris pas le carry à la main.
-lifeos_ref attendu côté workflow : `cursor/buildguard-papa-stale-618d` (timeout git log corrigé).
+Pour chaque case : **rejoue réellement** le contrôle sur la tête courante.
+- Si PASS → recocher via **ISATool tick --evidence** (SHA de la tête où ça a tourné). **Ne recolle pas** un SHA sans rejouer.
+- Si FAIL → **décocher** via ISATool et expliquer pourquoi dans task_done.
+Ne touche pas F1+, freeze-750, F6. N'écris pas le carry à la main.
 
 ## Interdits
-Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, F0 entier, F6.
+Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close.
 Auteur : `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
+lifeos_ref : `cursor/buildguard-papa-stale-618d`.
 
 ## /tmp/task_done.md
-{"status":"pass"} ou {"status":"fail"} puis résumé (SHA, règle des 87, statut A3, tests).
+{"status":"pass"} ou {"status":"fail"}
+Puis tableau : case → pass/fail → commande → SHA si recochée.
