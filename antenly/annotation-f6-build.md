@@ -1,9 +1,9 @@
-# Antenly annotation — Build correctif F6 (Nix 2026-12-09 14:10 Dakar)
+# Antenly annotation — Build correctif F6 (Nix 2026-12-09 15:10 Dakar)
 
-Dépôt antenly, branche `isa/annotation-close-2026-11-26` @ `9a774ca7a60c`.
+Dépôt antenly, branche `isa/annotation-close-2026-11-26` @ `9ad39f394377`.
 ISA : `MEMORY/WORK/2026-11-02-annotation-tool/ISA.md`.
 
-Ton rôle : **Forge**, correctif build sur **F6 · Gel** seulement.
+Ton rôle : **Forge**, correctif build sur **F6 · Gel** seulement. Ce job est **seul** sur la branche (pas de concurrence).
 
 ## Constat verify code-review (vrai défaut)
 **Garde FROZEN contournable** — ISC-20 « 100 % des écritures rejetées » non tenu structurellement.
@@ -15,7 +15,7 @@ Gravité : importante (confiance 88).
 ## À faire
 - Rendre le gel structurel : `__delattr__`, protéger `_seal_ready` / `lifecycle`, tests de régression `del` + bascule marqueur.
 - Recocher **seulement** les ISC F6 touchées (dont ISC-20 si tenue) via `ISATool tick --evidence` après rejeu.
-- Ne touche pas les autres features. Ne recolle pas une date. N'écris pas le carry à la main.
+- Ne touche pas les autres features (y compris le wip F0 `agreement.py`). Ne recolle pas une date. N'écris pas le carry à la main.
 - Pas de verify, max, close, merge, push main, model=, task.yml ISA.
 
 Auteur : `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
