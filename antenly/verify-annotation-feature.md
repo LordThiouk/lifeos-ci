@@ -1,34 +1,28 @@
-# Antenly annotation-tool — verify Forge audit F1 (Nix 2026-12-10 17:45 Dakar)
+# Antenly annotation-tool — verify feature (Nix 2026-12-10 18:40 Dakar)
 
 Dépôt antenly, branche `isa/annotation-close-2026-11-26` @ `f8c64df3`.
 ISA : `MEMORY/WORK/2026-11-02-annotation-tool/ISA.md`.
-Rôle : **Forge audit** uniquement, **feature F1**. Ne corrige rien.
-`no_cache=true` : rejeu réel, ignore tout verdict en cache.
+Rôle = celui du workflow (**code-review** / **Forge audit** / **Silas**). Feature = celle passée au workflow.
+`no_cache=true`. Ne corrige rien. Lecture seule. Tu n'écris que `/tmp/task_done.md`.
 
 ## Contexte
-code-review F1 : **bien écrit, PASS**. Pas de retour au build de F1.
-Quatre points moyens Silas **gardés pour avant F9** (ne les corrige pas, ne les rouvre pas ici) :
-1. `reviewed_ids` et `model_only`
-2. porte d'auteur au gel
-3. graine non liée au tirage
-4. troncature avant `O_NOFOLLOW`
+F0 déjà revu (CR, Forge, Silas). F1 : code-review PASS, Forge PASS.
+Points **gardés pour avant F9** (ne pas corriger, ne pas rouvrir comme BLOCK ici) :
+- Silas F0 moyens : reviewed_ids/model_only ; porte d'auteur au gel ; graine non liée ; troncature avant O_NOFOLLOW
+- Forge F1 : W-1 (durées négatives / n=0), W-2 (commandes Verification)
 
-## Interdit
-Aucun commit, aucune modification, aucun tick, aucun push, aucun merge.
-Tu n'écris que `/tmp/task_done.md`.
-Ne touche pas l'ISA ni `.fullrun`.
-Ne lis pas `evidence/`, ni aucun secret.
-Timeout ou quota : écris ce qui est fait et STOP.
-ISC-6/10 phase 2 ; ISC-32/43/47 validation Papa : pas des échecs ici.
-Ne signe pas l'étape 5. Pas de Max F9. Pas de code-review/Silas dans ce job.
+ISC-6/10 phase 2 ; ISC-32/43/47 Papa : pas des échecs ici.
+Ne signe pas l'étape 5. Pas de Max F9.
 
-## Consigne — Forge audit F1 seulement
-`phase: complete` n'est pas une preuve.
-1. Note `git rev-parse HEAD` et la branche.
-2. Lis l'ISA pour F1 (ISC-1, ISC-2, ISC-3, ISC-38 et code lié).
-3. **Audite le code** (honnêteté ISA / preuves), **pas un compte de tests**. Dis si le code est bien écrit, avec preuve (fichier / critère). PASS tests-only refusé.
-4. Section `## Forge audit` + verdict explicite.
+## Consigne
+1. Note HEAD et branche.
+2. Lis l'ISA pour la feature demandée.
+3. Selon le rôle :
+   - **code-review** : qualité du code ; section `## Code review` + verdict bien/mal écrit. PASS tests-only refusé.
+   - **Forge audit** : honnêteté ISA/preuves ; section `## Forge audit` + verdict. PASS tests-only refusé.
+   - **Silas** : sécurité seulement ; section `## Sécurité` (ou audit Silas) + verdict. Critique/élevé non corrigé = fail.
+4. Contenu **complet** de la revue dans `/tmp/task_done.md`.
 
-## Rapport (/tmp/task_done.md)
+## /tmp/task_done.md
 Première ligne : {"status":"pass"} ou {"status":"fail"}.
-Puis `## Forge audit` : **contenu complet** (HEAD, findings fichier:ligne, verdict).
+Puis la section de rôle avec le contenu complet.

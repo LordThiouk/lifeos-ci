@@ -1,26 +1,21 @@
-# Antenly fr-01 — Build S5.3 (Nix 2026-12-10 17:45 Dakar)
+# Antenly fr-01 — Build ISC-19 seul (Nix 2026-12-10 18:40 Dakar)
 
-Dépôt antenly, branche `isa/fr-01-vera-2026-11-26` @ `4469d1b348ac`.
+Branche `cursor/fr01-isc19-1840-618d` @ `3e947d0ff037` (ne pousse PAS sur isa/fr-01-vera-2026-11-26).
 ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
 
-Ton rôle : **Aditi Sharma (UI)**, phase build. S5.2 est faite et **signée étape 4**. **Une seule tranche** : **S5.3**.
+Ton rôle : **Forge**, phase build. **Une seule case** : **ISC-19** (anti-débruitage spectral).
 
-## Tranche S5.3
-Ancre : `docs/PRD.md:395` (modèle Channel) et `docs/PRD.md:221` (fiche chaîne).
-Éditeur de cadence et affichage de la provenance dans la fiche.
-
-- Code si le code manque ; preuve : `uv run pytest api/tests/ingest/test_cadence_validation.py` (ISC-14) et provenance_audit (ISC-21).
-- Commit tôt (dans les ~5 premières minutes) dès qu'il y a du code/tests.
-- Coche **uniquement** les features propres à S5.3 après preuve réelle (`ISATool tick --evidence`). **Ne coche pas ISC-2.**
-- ISC-14 et ISC-21 déjà `[x]` : ne les décoche pas ; rattache la preuve UI si besoin sans rejouer le soak.
-- Si tu modifies un fichier cité par une autre preuve : **garde** la modification, documente-la, et **ne la rejoue pas ici** — job séparé.
-
-Ne lance pas verify. Ne recolle pas un SHA. N'écris pas le carry à la main.
+## Faire
+- Preuve : `uv run pytest api/tests/ingest/test_no_spectral_denoise.py` (depuis `api/` : `uv run pytest tests/ingest/test_no_spectral_denoise.py`).
+- Code si le code/test manque ; commit tôt.
+- Coche **seulement ISC-19** après preuve réelle (`ISATool tick --evidence`).
+- **Ne coche pas** ISC-1, ISC-2, ISC-5, ISC-6, ISC-8, ISC-20.
+- Ne lance aucun soak 24 h / 7 j / 30 j.
+- Ne lance pas verify.
 
 ## Interdits
-Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, S6+, ISC-2.
+Pas de merge, push main, force-push, model=, task.yml ISA, SHA recollé, carry à la main.
 Auteur : `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
-lifeos_ref : `cursor/buildguard-papa-stale-618d`.
 
 ## /tmp/task_done.md
-{"status":"pass"} ou {"status":"fail"} puis résumé (fichiers, features cochées, ISC-2 `[ ]`, liste courte des ISC encore `[ ]`).
+{"status":"pass"} ou {"status":"fail"} puis : ISC-19 coché ou non, commande, ISC-1/2/5/6/8/20 restent `[ ]`.
