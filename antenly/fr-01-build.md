@@ -1,25 +1,25 @@
-# Antenly fr-01 — Build S4.4 (Nix 2026-12-10 16:15 Dakar)
+# Antenly fr-01 — Build S5.1 (Nix 2026-12-10 16:55 Dakar)
 
-Dépôt antenly, branche `isa/fr-01-vera-2026-11-26`.
+Dépôt antenly, branche `isa/fr-01-vera-2026-11-26` @ `f82197c3`.
 ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
 
-Ton rôle : **Engineer**, phase build. S4.3 est faite et signée (étape 4). ISC-7 et ISC-11 ont été rejoués avec leurs vrais contrôles (ffprobe + pytest). **Une seule tranche** : **S4.4**.
+Ton rôle : **Aditi Sharma (UI)**, phase build. S4.4 est faite et **signée étape 4**. **Une seule tranche** : **S5.1**.
 
-## Tranche S4.4
-Ancre : `tools/inventory/pool.py:475` (PoolWorker.cycle) et `migrations/postgres/001_init.sql:32` (channel.region).
-Assigner chaque chaîne à un serveur d'ingestion par région (`ingest_region`, `ingest_server`) et basculer automatiquement ses chaînes vers une machine de secours (`failover_of`) quand le serveur tombe, sans interrompre les autres régions.
+## Tranche S5.1
+Ancre : `docs/PRD.md:90` (Vue live) et `api/src/antenly_api/security/app.py:649` (routes).
+Mur des chaînes radio et TV en vert et rouge, fiche chaîne, états et couverture horaire.
 
-- Code si le code manque ; preuve : `uv run pytest api/tests/ingest/test_region_failover.py` (ISC-23).
+- Code si le code manque ; preuve : contrat de route vérifié par test API **plus** ISC-13 (déjà `[x]` — ne la décoche pas ; rattache la preuve UI sans rejouer le soak).
 - Commit tôt (dans les ~5 premières minutes) dès qu'il y a du code/tests.
-- Coche **uniquement** ISC-23 après preuve réelle (`ISATool tick --evidence`).
+- Coche **uniquement** les features propres à S5.1 après preuve réelle (`ISATool tick --evidence`) — typiquement la feature Remaining Work / UI mur si présente. **Ne coche pas ISC-2.**
 - Si tu modifies un fichier cité par une autre preuve : **garde** la modification, documente-la, et **ne la rejoue pas ici** — job séparé.
 
-**Ne coche pas ISC-2.** Ne lance pas verify. Ne recolle pas un SHA. N'écris pas le carry à la main.
+Ne lance pas verify. Ne recolle pas un SHA. N'écris pas le carry à la main.
 
 ## Interdits
-Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, S5+.
+Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, S5.2+, ISC-2.
 Auteur : `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
 lifeos_ref : `cursor/buildguard-papa-stale-618d`.
 
 ## /tmp/task_done.md
-{"status":"pass"} ou {"status":"fail"} puis résumé (fichiers, ISC-23, fichiers touchant d'autres preuves, ISC-2 `[ ]`).
+{"status":"pass"} ou {"status":"fail"} puis résumé (fichiers, features cochées, ISC-2 `[ ]`).
