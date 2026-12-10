@@ -1,22 +1,22 @@
-# Antenly fr-01 — Build S4.2 (Nix 2026-12-10 14:25 Dakar)
+# Antenly fr-01 — Build S4.3 (Nix 2026-12-10 15:20 Dakar)
 
-Dépôt antenly, branche `isa/fr-01-vera-2026-11-26` @ `6876c2225f8749e7c68f300150aaf9780ccca4f0`.
+Dépôt antenly, branche `isa/fr-01-vera-2026-11-26` @ `1ac955ba128ecb60bd9e8936f90a4b8a4982c7ec`.
 ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
 
-Ton rôle : **Forge**, phase build. Étape 4 déjà signée (S4.1). Une seule tranche Serena : **S4.2**.
+Ton rôle : **Forge**, phase build. S4.1 et S4.2 sont faites. **Une seule tranche** : **S4.3**.
 
-## Tranche S4.2
-Ancre : `scripts/capture.sh` (manifest) — compléter `scripts/ingest/` (`audit_gaps`, `soak_report`, `uptime`, `inventory_check`, `cost_report`, et si besoin `collect_manifest`) sur le manifeste réel.
-- Code si le code manque ; preuves selon Test Strategy pour les ISC **prouvables sans soak 24 h**.
-- **Préfère ne pas modifier `scripts/capture.sh`** si les scripts d’ingest se prouvent sans (évite de périmer ISC-7). Si tu dois le modifier : **garde** la modification, puis **rejoue ISC-7** dans ce même run (ffprobe tap + `pytest api/tests/ingest/test_capture_tap.py`) et coche ISC-7 via `ISATool tick --evidence` **après** la preuve verte — sinon la signature carry refuse le push (BuildGuard stale ISC-7). Le rejeu ISC-7 n’est pas une case S4.2 : c’est uniquement la condition de livraison si `capture.sh` change.
-- Coche **uniquement** les ISC de S4.2 que tu prouves vraiment (`ISATool tick --evidence` après preuves). Ne touche plus aux fichiers après les ticks.
+## Tranche S4.3
+Ancre : `api/tests/capture/conftest.py:1` — tests de capture et de flux (reconnect, isolation, HLS, pool, manifeste, cadence, type, échec local).
+- Code si le code manque ; preuves selon Test Strategy.
+- Coche **uniquement** les ISC de S4.3 que tu prouves vraiment (`ISATool tick --evidence` après preuves). ISC listés au plan : ISC-3, ISC-4, ISC-7, ISC-9, ISC-11, ISC-12, ISC-14, ISC-15, ISC-16, ISC-17 (et ISC-2 seulement si tu le prouves vraiment — **mais Nix : ne coche pas ISC-2**).
+- Si tu modifies un fichier cité par une autre preuve déjà cochée : **garde** la modification, documente-la dans `task_done`, et **ne rejoue pas** cette autre preuve ici — un job séparé le fera.
 
-**Ne coche pas ISC-2** (24 h). Ne lance pas verify. Ne recolle pas un SHA. N’écris pas le carry à la main.
+**Ne coche pas ISC-2.** Ne lance pas verify. Ne recolle pas un SHA. N’écris pas le carry à la main.
 
 ## Interdits
-Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, S4.3+, S5+.
+Pas de merge, push main, force-push, model=, task.yml ISA, verify, max, close, S4.4+, S5+.
 Auteur : `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
 lifeos_ref : `cursor/buildguard-papa-stale-618d`.
 
 ## /tmp/task_done.md
-{"status":"pass"} ou {"status":"fail"} puis résumé (SHA, scripts, capture.sh modifié oui/non, ISC-7 rejoué oui/non, ISC cochés, ISC-2 `[ ]`).
+{"status":"pass"} ou {"status":"fail"} puis résumé (SHA, fichiers, ISC cochés, fichiers touchant d’autres preuves, ISC-2 `[ ]`).
