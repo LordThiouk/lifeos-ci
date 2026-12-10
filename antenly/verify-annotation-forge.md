@@ -1,31 +1,32 @@
-# Antenly annotation-tool — verify forge-audit, lecture seule
+# Antenly annotation-tool — verify forge-audit F0 (Nix 2026-12-10 16:15 Dakar)
 
-Dépôt antenly, branche isa/annotation-close-2026-11-26, tête attendue aee5e76.
-ISA : MEMORY/WORK/2026-11-02-annotation-tool/ISA.md.
-Rôle : forge-audit uniquement. Ne corrige rien.
+Dépôt antenly, branche `isa/annotation-close-2026-11-26`.
+ISA : `MEMORY/WORK/2026-11-02-annotation-tool/ISA.md`.
+Rôle : forge-audit uniquement, **feature F0**. Ne corrige rien.
+`no_cache=true` : rejeu réel, ignore tout verdict en cache.
+
+## Contexte tip
+La sonde honnête A3 (union disjointe review-750 = review-v1 ∪ complément topup hors tirage) est sur la branche.
+ISC-7 a été rejoué après ce changement. **Ne coche pas A3 et ne la décoche pas** avant cette revue.
 
 ## Interdit
-Aucun commit, aucune modification de fichier, aucun tick, aucun push, aucun merge.
-Tu n'écris que /tmp/task_done.md.
-Ne touche pas l'ISA ni .fullrun.
-Ne lis pas evidence/, ni aucun secret.
+Aucun commit, aucune modification, aucun tick, aucun push, aucun merge.
+Tu n'écris que `/tmp/task_done.md`.
+Ne touche pas l'ISA ni `.fullrun`.
+Ne lis pas `evidence/`, ni aucun secret.
 Timeout ou quota : écris ce qui est fait et STOP.
+ISC-6/10 phase 2 ; ISC-32/43/47 validation Papa : pas des échecs ici.
+Ne signe pas l'étape 5. Pas de Max F9. Pas de Silas.
 
 ## Consigne
-La ligne « phase: complete » de l'ISA n'est pas une preuve.
-Les preuves signées s'arrêtent au build. Verify et max n'ont pas été faits.
-Ne conclus pas que l'ISA est complète parce que la phase le dit.
-
-1. Note git rev-parse HEAD et la branche.
-2. Lis l'ISA en entier : Goal, Criteria, Features, Verification, Decisions.
-3. Pour chaque critère coché [x], ouvre la preuve citée et dis si elle existe et si elle soutient le critère.
-4. Dis si des cases sont cochées sans preuve, si des critères ont été vidés ou dédoublonnés sans trace, et si phase/progress sont incohérents avec les preuves.
-5. Lance vraiment les tests annotation :
-   uv run --project api pytest api/tests/annotation -q
-   Colle la sortie. Si les tests ne tournent pas, écris « tests non rejoués ». Jamais un vert non mesuré.
-6. Tout BLOCK = fail. Doute non levé = fail.
+`phase: complete` n'est pas une preuve.
+1. Note `git rev-parse HEAD` et la branche.
+2. Lis l'ISA pour F0 (A1–A4 et ISC liés).
+3. Pour chaque critère F0 coché `[x]`, ouvre la preuve citée et dis si elle soutient le critère.
+4. **Audite le code** (qualité, patterns, honnêteté), y compris la sonde A3 dans `api/tests/annotation/test_sampling.py`. Un compte de tests ne suffit pas. PASS tests-only refusé.
+5. Dis explicitement si **A3 tient avec la sonde honnête** (complément ≠ tirage).
+6. Tout BLOCK = fail.
 
 ## Rapport (/tmp/task_done.md)
-Première ligne exactement, JSON strict : {"status":"pass"} ou {"status":"fail"}.
-Puis : SHA relu, rôle, tableau des critères contrôlés (ID, preuve, OK/KO), findings, blockers.
-Sépare PROUVÉ (sortie d'outil ou ligne de fichier) et INTERPRÉTÉ.
+Première ligne : {"status":"pass"} ou {"status":"fail"}.
+Puis `## Forge audit` : **contenu complet** (HEAD, tableau F0, findings fichier:ligne, verdict « code bien écrit ? », verdict A3+sonde).
