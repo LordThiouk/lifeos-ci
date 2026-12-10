@@ -32,6 +32,7 @@ TESTS=(
   isa-features-test.sh
   verify-verdict-test.sh
   verify-status-gate-test.sh
+  verify-role-gate-test.sh
   verify-mech-checks-test.sh
   verify-workflow-test.sh
   split-diff-test.sh
