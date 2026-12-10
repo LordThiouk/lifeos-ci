@@ -96,7 +96,14 @@ for needle in ("IN_FEATURE", "READ_ONLY_TARGET", "declares_feature", "declares_r
                '-f feature="$IN_FEATURE"', '-F read_only_target="$READ_ONLY_TARGET"'):
     assert needle in nrun, "_next ne propage pas %r" % needle
 
-for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code-review.yml"):
+# forge-audit : défaut model vide → ordre models.txt (Nix : sans model=).
+# silas / code-review : défaut deepseek inchangé.
+_model_defaults = {
+    "fr-verify-forge-audit.yml": "",
+    "fr-verify-silas.yml": "opencode/deepseek-v4.1-flash-free",
+    "fr-verify-code-review.yml": "opencode/deepseek-v4.1-flash-free",
+}
+for name, want_model in _model_defaults.items():
     p = wf + "/" + name
     w = yaml.safe_load(open(p))
     on = w[True]
@@ -104,7 +111,7 @@ for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code
         ins = on[section]["inputs"]
         assert "feature" in ins, "%s/%s sans feature" % (name, section)
         assert ins["timeout_minutes"]["default"] == "15", "%s/%s timeout != 15" % (name, section)
-        assert ins["model"]["default"] == "opencode/deepseek-v4.1-flash-free", "%s/%s modèle != deepseek" % (name, section)
+        assert ins["model"]["default"] == want_model, "%s/%s modèle != %r" % (name, section, want_model)
     with_run = w["jobs"]["run"]["with"]
     assert with_run["read_only_target"] is True
     assert with_run["feature"] == "${{ inputs.feature }}"
