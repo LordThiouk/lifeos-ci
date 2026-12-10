@@ -44,7 +44,7 @@ Références d’existant `fichier:ligne` = `LordThiouk/lifeos-ci` sauf mention 
 | Résidu | Correction plan |
 | --- | --- |
 | D3 API ISC-par-ISC absente (`FullRunSignBuild` = `--feature/--agents`) | **B** signe après merge-back en **bouclant les ISC de chaque feature** via l’API existante `--feature` (une signature step build/verify par feature regroupée), **ou** lot LifeOS préalable si Papa exige une empreinte littéralement ISC-par-ISC hors feature. Critère B : pas de sign sur `build/…` intermédiaires. |
-| D4 vera sans chemin cache aujourd’hui | Porte **défensive** : `fr-plan-vera` propage `no_cache=true` + rejet `model=cache` **si** un hit apparaît ; aujourd’hui aucun hit possible sans `read_only_target`+`feature` (`_agent-run.yml:424-440`). Verify et max : porte **effective**. |
+| D4 vera sans chemin cache aujourd’hui | `no_cache` seul est **inerte** sur vera (cache chargé seulement si `read_only_target && isa_path`, `_agent-run.yml:399`). Porte utile = flag explicite `reject_cache_hit` (échec si `model=cache` dans `oc-result`), branché sur vera/verify/max. Verify/max : `no_cache=true` **et** `reject_cache_hit`. |
 | R2 `fr-fullrun` sans entrée `feature` | Lot **C** ajoute `feature` (string, défaut vide) à `fr-fullrun.yml` et un mode `only_feature` / dispatch `start_phase=build` + `feature=F…` pour le retry ; le `loop` global actuel (`:361+`) est remplacé ou court-circuité quand `feature` est posé. |
 | R8 Max // sérialisé par concurrency `agent-{repo}-{branch}` | Jobs Max/**feature** : `read_only_target=true` (ou concurrency élargie type verify `:125`) + **persistance** du verdict (branche `verify/<isa>/<feature>/max` ou artifact + commentaire). Max **global** : seul job non-read-only / signature close, **après** la matrice. |
 | `fr-sign-verify` = `workflow_dispatch` seul | Lot **C** : ajouter `workflow_call` miroir des inputs pour invocation depuis la matrice. |
@@ -128,9 +128,10 @@ Sur une ISA démo Antenly (branche feature + PR ouverte) : poster `/human-tick I
 
 - `.github/workflows/fr-build-parallel.yml`
 - `opencode/feature-overlap.sh`
-- Ajustements `fr-build-*.yml` / `fr-fullrun.yml` (appel grille, pas de sign mid-flight)
-- Helper signature post-merge ISC-par-ISC (LifeOS `FullRunSignBuild` / équivalent — vérifier API `--isc` ou boucle)
-- Tests overlap, conflit merge, max-parallel, pas de sign avant regroupement
+- `fr-build-*.yml` : propager entrée `feature` vers `_agent-run` ; `fr-fullrun.yml` appelle la grille
+- Pendant jobs `build/…` : **pas** de `sign_carry_step` **et** **pas** de `pr_for` (évite une draft PR par branche intermédiaire — `_agent-run.yml:1477-1491`) ; sign + PR uniquement sur la branche produit après regroupement
+- Helper signature post-merge : boucle `--feature` (API actuelle) sauf si Papa exige un lot LifeOS ISC-strict
+- Tests overlap, conflit merge, max-parallel, pas de sign/`pr_for` avant regroupement
 
 ### Risques
 
@@ -217,7 +218,7 @@ Deux features : forcer BLOCK sur F1 (un rôle) → seul F1 repart en build ; F2 
 1. Grille **1 Max / feature** en parallèle (SHA post-verify) ; `no_cache` forcé + rejet `model=cache`.
 2. Pour permettre le vrai // : `read_only_target=true` (groupe concurrency élargi comme verify) **et** écriture du verdict sous `verify/<isa>/<feature>/max` (même schéma que les rôles verify).
 3. Chaque job : revue complète en commentaire PR **produit** ; **pas** de signature carry globale.
-4. Puis **un** job **Max global court** (séquentiel, après `needs:` de toute la matrice) : lit les verdicts `…/max`, cohérence d’ensemble, carry/close ; rouge si une feature Max est BLOCK/absente.
+4. Puis **un** job **Max global court** (séquentiel, après `needs:` de toute la matrice) : lit les verdicts `…/max`, cohérence d’ensemble ; rouge si une feature Max est BLOCK/absente. **Clarification** : `_agent-run` ne signe le carry qu’en `CHAIN_PHASE=build` (`sign_carry_step`, `:1503`) — le Max global **ne réutilise pas** cette signature ; il enchaîne preflight/close LifeOS (ou brique dédiée) sans inventer un `sign_carry` close inexistant.
 5. Commentaire récap tableau features + ligne Max global.
 
 ### Fichiers (lot D)
