@@ -12,6 +12,24 @@ Socle CI d'automatisation opencode pour les dépôts `LordThiouk`.
 - `_next.yml` : table `vera → serena → engineer → anvil → forge-code → aditi-ui →
   forge-audit → silas → code-review → max`. Rien n'est déclenché si le statut
   n'est pas `ok` (notamment `quota`) ou si le workflow suivant n'existe pas.
+- `isa-human-tick.yml` : coche humaine `/human-tick` (ISATool `human-tick` /
+  `human-verify`), réutilisable par les dépôts produit.
+
+## `/human-tick` (lot A)
+
+Coche une exigence ISA marquée `[scope:human — …]` sur la **PR produit**, avec
+signature `ISA_STAMP_KEY` (env only). Jamais d'auto-marquage `[scope:human]`.
+
+- **Chemin principal** : commentaire PR produit  
+  `/human-tick [chemin/ISA.md] ISC-…` → caller produit (`docs/templates/product-isa-human-tick-caller.yml`)  
+  → `workflow_call` `isa-human-tick.yml`.
+- **Secours** : `workflow_dispatch` sur lifeos-ci (mêmes entrées).
+- **Garde** : auteur = `LordThiouk` ; clé absente/invalide ou case non human →
+  refus + commentaire, ISA inchangée.
+- **Preuve** : commentaire PR produit (case, SHA, lien run) ; push FF de la
+  branche (jamais `main`/`master`) ; pas de commentaires `extra_repos`.
+- Helper : `opencode/human-tick-pr.sh` ; tests : `opencode/tests/human-tick-pr-test.sh`.
+- Galass `isa-human-tick.yml` **non modifié** (migration ultérieure).
 
 ## Inputs communs
 

@@ -1,0 +1,93 @@
+# Modèle d'appel produit — à copier dans <dépôt-produit>/.github/workflows/isa-human-tick-caller.yml
+#
+# Chemin principal (décision Papa) :
+#   commentaire PR produit `/human-tick [isa_path.md] ISC-…`
+#   → ce workflow (issue_comment) → workflow_call LordThiouk/lifeos-ci isa-human-tick.yml
+#
+# Prérequis secrets sur le dépôt produit (passés au réutilisable) :
+#   CI_TOKEN, ISA_STAMP_KEY  (+ LIFEOS_READ_TOKEN optionnel)
+#
+# Remplacer DEFAULT_ISA_PATH si le commentaire n'inclut pas de chemin .md.
+# Ne commente / ne pousse que le dépôt produit (pas extra_repos).
+
+name: /human-tick (caller → lifeos-ci)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  call-human-tick:
+    if: |
+      github.event.issue.pull_request
+      && startsWith(github.event.comment.body, '/human-tick')
+      && github.event.comment.user.login == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      branch: ${{ steps.ctx.outputs.branch }}
+      pr_number: ${{ steps.ctx.outputs.pr_number }}
+      isa_path: ${{ steps.ctx.outputs.isa_path }}
+      isc_ids: ${{ steps.ctx.outputs.isc_ids }}
+    steps:
+      - name: Résoudre PR + parse /human-tick
+        id: ctx
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.comment.body }}
+          # Chemin ISA par défaut si absent du commentaire (démo Antenly lot A) :
+          DEFAULT_ISA_PATH: MEMORY/WORK/2026-12-10-human-tick-demo/ISA.md
+        run: |
+          set -euo pipefail
+          pr="${{ github.event.issue.number }}"
+          meta=$(gh pr view "$pr" --repo "${{ github.repository }}" --json headRefName,state -q .)
+          branch=$(printf '%s' "$meta" | jq -r .headRefName)
+          state=$(printf '%s' "$meta" | jq -r .state)
+          [ "$state" = "OPEN" ] || { echo "::error::PR #$pr non ouverte"; exit 1; }
+          low="${branch,,}"
+          [[ "$low" != "main" && "$low" != "master" ]] || { echo "::error::branche PR refusée"; exit 1; }
+
+          # Parse local minimal (même regex que lifeos-ci human-tick-pr.sh)
+          line=$(printf '%s' "$BODY" | tr -d '\r' | awk 'NF{print; exit}')
+          [[ "$line" =~ ^/human-tick([[:space:]]|$) ]] || { echo "::error::corps sans /human-tick"; exit 1; }
+          rest="${line#/human-tick}"
+          rest="${rest#"${rest%%[![:space:]]*}"}"
+          isa=""
+          iscs=()
+          for tok in $rest; do
+            if [[ "$tok" =~ ^[A-Za-z0-9._/-]+\.md$ && "$tok" != *..* && "$tok" != /* ]]; then
+              isa="$tok"
+              continue
+            fi
+            [[ "$tok" =~ ^ISC-[A-Za-z0-9._-]{1,64}$ ]] || { echo "::error::jeton invalide : $tok"; exit 1; }
+            iscs+=("$tok")
+          done
+          [ "${#iscs[@]}" -ge 1 ] || { echo "::error::aucune ISC"; exit 1; }
+          [ -n "$isa" ] || isa="$DEFAULT_ISA_PATH"
+
+          {
+            echo "branch=$branch"
+            echo "pr_number=$pr"
+            echo "isa_path=$isa"
+            echo "isc_ids=${iscs[*]}"
+          } >> "$GITHUB_OUTPUT"
+
+  human-tick:
+    needs: call-human-tick
+    uses: LordThiouk/lifeos-ci/.github/workflows/isa-human-tick.yml@main
+    with:
+      target_repo: ${{ github.event.repository.name }}
+      branch: ${{ needs.call-human-tick.outputs.branch }}
+      isa_path: ${{ needs.call-human-tick.outputs.isa_path }}
+      isc_ids: ${{ needs.call-human-tick.outputs.isc_ids }}
+      pr_number: ${{ needs.call-human-tick.outputs.pr_number }}
+      actor: ${{ github.event.comment.user.login }}
+      lifeos_ref: main
+    secrets:
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+      LIFEOS_READ_TOKEN: ${{ secrets.LIFEOS_READ_TOKEN }}

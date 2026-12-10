@@ -1,0 +1,323 @@
+name: ISA human-tick
+run-name: human-tick → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Coche une ou plusieurs exigences [scope:human] via ISATool.ts human-tick / human-verify
+# (LordThiouk/lifeos), signées ISA_STAMP_KEY, puis commit+push FF sur la branche produit
+# (jamais main/master) et commentaire sur la PR produit.
+#
+# Déclencheurs :
+#   - workflow_call : chemin principal (commentaire PR produit → caller → ici)
+#   - workflow_dispatch : secours manuel
+#
+# Ne modifie JAMAIS galass-ci isa-human-tick.yml. N'écrit jamais [scope:human].
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt produit (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      branch:
+        description: "Branche produit (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin ISA relatif (.md) sur la branche produit"
+        type: string
+        required: true
+      isc_ids:
+        description: "ISC à cocher, séparées par espaces (ex. ISC-HT-1)"
+        type: string
+        required: true
+      pr_number:
+        description: "Numéro de la PR produit (commentaire de preuve)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos pour ISATool.ts"
+        type: string
+        required: false
+        default: "main"
+  workflow_call:
+    inputs:
+      target_repo:
+        description: "Dépôt produit (liste blanche)"
+        type: string
+        required: true
+      branch:
+        description: "Branche produit (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin ISA relatif (.md)"
+        type: string
+        required: true
+      isc_ids:
+        description: "ISC à cocher, séparées par espaces"
+        type: string
+        required: true
+      pr_number:
+        description: "Numéro PR produit"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos pour ISATool.ts"
+        type: string
+        required: false
+        default: "main"
+      actor:
+        description: "Auteur du commentaire / déclencheur (doit être LordThiouk)"
+        type: string
+        required: true
+    secrets:
+      CI_TOKEN:
+        required: true
+      ISA_STAMP_KEY:
+        required: true
+      LIFEOS_READ_TOKEN:
+        required: false
+    outputs:
+      status:
+        description: "ok | refuse | error"
+        value: ${{ jobs.human-tick.outputs.status }}
+      head_sha:
+        description: "SHA après push (ou HEAD si rien à pousser)"
+        value: ${{ jobs.human-tick.outputs.head_sha }}
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: isa-human-tick-${{ inputs.target_repo }}-${{ inputs.branch }}
+  cancel-in-progress: false
+
+env:
+  BUN_VERSION: "1.4.4"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  human-tick:
+    # Garde acteur : workflow_dispatch → github.actor ; workflow_call → inputs.actor
+    # (+ triggering_actor en dispatch). Jamais un autre compte.
+    if: |
+      (github.event_name == 'workflow_dispatch' && github.actor == 'LordThiouk' && github.triggering_actor == 'LordThiouk')
+      || (github.event_name == 'workflow_call' && inputs.actor == 'LordThiouk')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      status: ${{ steps.tick.outputs.status }}
+      head_sha: ${{ steps.tick.outputs.head_sha }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Entrées
+        id: in
+        env:
+          IN_TARGET_REPO: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA_PATH: ${{ inputs.isa_path }}
+          IN_ISC_IDS: ${{ inputs.isc_ids }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_ACTOR: ${{ inputs.actor || github.actor }}
+        run: |
+          fail() { echo "::error::$1" >&2; exit 64; }
+          low="${IN_BRANCH,,}"
+          [[ "$low" != "main" && "$low" != "master" ]] \
+            || fail "branch refusée : jamais main/master"
+          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ && "$IN_BRANCH" != *..* ]] \
+            || fail "branch invalide"
+          [[ "$IN_ISA_PATH" =~ ^[A-Za-z0-9._/-]+\.md$ && "$IN_ISA_PATH" != /* && "$IN_ISA_PATH" != *..* ]] \
+            || fail "isa_path invalide"
+          [[ "$IN_PR" =~ ^[0-9]+$ ]] || fail "pr_number invalide"
+          # Chaque ISC : regex plan R5
+          for tok in $IN_ISC_IDS; do
+            [[ "$tok" =~ ^ISC-[A-Za-z0-9._-]{1,64}$ ]] || fail "isc_id invalide : $tok"
+          done
+          [ -n "${IN_ISC_IDS// /}" ] || fail "isc_ids vide"
+          echo "ok : $IN_TARGET_REPO@$IN_BRANCH isa=$IN_ISA_PATH iscs=$IN_ISC_IDS pr=#$IN_PR actor=$IN_ACTOR"
+
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          path: ci
+          persist-credentials: false
+
+      - name: Valider target_repo (liste blanche)
+        env:
+          IN_TARGET_REPO: ${{ inputs.target_repo }}
+        run: |
+          bash "$GITHUB_WORKSPACE/ci/targets/allowed-repos.sh" check "$IN_TARGET_REPO"
+
+      - name: Checkout dépôt produit
+        uses: actions/checkout@v4
+        with:
+          repository: LordThiouk/${{ inputs.target_repo }}
+          ref: ${{ inputs.branch }}
+          token: ${{ secrets.CI_TOKEN }}
+          path: target
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout LifeOS (lecture seule, ISATool.ts)
+        uses: actions/checkout@v4
+        with:
+          repository: LordThiouk/lifeos
+          ref: ${{ inputs.lifeos_ref || 'main' }}
+          # CI_TOKEN suffit (même schéma que fr-completeness-pre / ci.yml). LIFEOS_READ_TOKEN
+          # reste déclaré en secret workflow_call optionnel pour les callers qui l'isolent.
+          token: ${{ secrets.CI_TOKEN }}
+          path: lifeos
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: human-tick + preuve PR
+        id: tick
+        env:
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_TARGET_REPO: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA_PATH: ${{ inputs.isa_path }}
+          IN_ISC_IDS: ${{ inputs.isc_ids }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_ACTOR: ${{ inputs.actor || github.actor }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          HT="$GITHUB_WORKSPACE/ci/opencode/human-tick-pr.sh"
+          ABS="$GITHUB_WORKSPACE/target/$IN_ISA_PATH"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          export PATH="$HOME/.bun/bin:$PATH"
+          export LIFEOS_ISATOOL="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/ISATool.ts"
+
+          status="ok"
+          detail=""
+          sha=$(git -C "$GITHUB_WORKSPACE/target" rev-parse HEAD)
+
+          # Auteur (défense en profondeur ; le if: job filtre déjà)
+          if ! bash "$HT" authorize "$IN_ACTOR"; then
+            status="refuse"
+            detail="Auteur non autorisé (\`$IN_ACTOR\`). ISA inchangée."
+            body=$(bash "$HT" comment-body --status refuse --isc "-" --sha "$sha" --run-url "$RUN_URL" --detail "$detail")
+            gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+            echo "status=refuse" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          [ -f "$ABS" ] || { echo "::error::ISA introuvable : $IN_ISA_PATH"; exit 1; }
+
+          cands=$(bash "$HT" candidates "$ABS" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+          echo "Candidats [scope:human] ouverts : ${cands:-<(aucun)>}"
+
+          if [ -z "${ISA_STAMP_KEY:-}" ]; then
+            status="refuse"
+            detail="Clé \`ISA_STAMP_KEY\` absente — aucune coche."
+            body=$(bash "$HT" comment-body --status refuse --isc "-" --sha "$sha" --run-url "$RUN_URL" \
+              --detail "$detail" --candidates "$cands")
+            gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+            echo "status=refuse" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::$ISA_STAMP_KEY"
+          # Format clé (≥ 64 hex = 32 octets) — refuse sans cocher
+          if ! [[ "$ISA_STAMP_KEY" =~ ^([0-9a-fA-F]{2}){32,}$ ]]; then
+            status="refuse"
+            detail="Clé \`ISA_STAMP_KEY\` invalide (hex ≥ 32 octets) — aucune coche."
+            body=$(bash "$HT" comment-body --status refuse --isc "-" --sha "$sha" --run-url "$RUN_URL" \
+              --detail "$detail" --candidates "$cands")
+            gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+            echo "status=refuse" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          ev=$(bash "$HT" evidence --pr "$IN_PR" --sha "$sha" --run-url "$RUN_URL" \
+            --extra "human-tick CI lifeos-ci")
+
+          ticked=()
+          for isc in $IN_ISC_IDS; do
+            set +e
+            out=$(bash "$HT" tick --isa "$ABS" --isc "$isc" --evidence "$ev" 2>&1)
+            rc=$?
+            set -e
+            echo "$out"
+            case "$rc" in
+              0)
+                ticked+=("$isc")
+                body=$(bash "$HT" comment-body --status ok --isc "$isc" --sha "$sha" --run-url "$RUN_URL" \
+                  --detail "Preuve : \`$ev\`" --candidates "$cands")
+                gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+                ;;
+              3)
+                status="refuse"
+                detail="Clé absente/invalide pour \`$isc\` (ISATool exit 3). ISA inchangée pour cette case."
+                body=$(bash "$HT" comment-body --status refuse --isc "$isc" --sha "$sha" --run-url "$RUN_URL" \
+                  --detail "$detail" --candidates "$cands")
+                gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+                ;;
+              4)
+                status="refuse"
+                detail="Case \`$isc\` non marquée \`[scope:human]\` (ISATool exit 4). Jamais d'auto-marquage."
+                body=$(bash "$HT" comment-body --status refuse --isc "$isc" --sha "$sha" --run-url "$RUN_URL" \
+                  --detail "$detail" --candidates "$cands")
+                gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+                ;;
+              *)
+                status="refuse"
+                detail="Refus \`$isc\` (exit $rc). Sortie : \`\`\`$(printf '%s' "$out" | tr '\n' ' ' | head -c 400)\`\`\`"
+                body=$(bash "$HT" comment-body --status refuse --isc "$isc" --sha "$sha" --run-url "$RUN_URL" \
+                  --detail "$detail" --candidates "$cands")
+                gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+                ;;
+            esac
+          done
+
+          # gitleaks sur le diff du tick (épinglé)
+          f="$RUNNER_TEMP/gitleaks.tgz"
+          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $f" | sha256sum -c --quiet
+          tar -xzf "$f" -C "$RUNNER_TEMP" gitleaks
+          (cd "$GITHUB_WORKSPACE/target" && "$RUNNER_TEMP/gitleaks" detect --source . --no-banner --redact) \
+            || { echo "::error::gitleaks a trouvé un secret"; exit 1; }
+
+          # Commit + push FF si l'ISA a changé
+          cd "$GITHUB_WORKSPACE/target"
+          if ! git diff --quiet -- "$IN_ISA_PATH"; then
+            git config user.name "isa-human-tick-bot"
+            git config user.email "isa-human-tick-bot@users.noreply.github.com"
+            git add "$IN_ISA_PATH"
+            msg="chore(isa): human-tick ${ticked[*]:-manual} [skip ci]"
+            git commit -m "$msg"
+            echo "::add-mask::$CI_TOKEN"
+            git push "https://x-access-token:${CI_TOKEN}@github.com/LordThiouk/${IN_TARGET_REPO}.git" \
+              "HEAD:refs/heads/${IN_BRANCH}"
+          else
+            echo "Rien à committer (ISA inchangée)."
+          fi
+          sha=$(git rev-parse HEAD)
+          # Si au moins une ISC a été cochée → status ok (même si d'autres ont été refusées).
+          if [ "${#ticked[@]}" -gt 0 ]; then
+            status="ok"
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
+          # Refus contrôlés (auteur/clé/scope) : job vert après commentaire. Erreurs dures déjà exit 1.
