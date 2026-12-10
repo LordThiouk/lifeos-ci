@@ -1,9 +1,43 @@
 # Plan — parallélisation FullRun (`_agent-run`)
 
 **Statut :** plan seulement (aucun workflow modifié dans cette PR).  
-**Objectif :** accélérer les FullRun ISA (étapes vera → serena → build → verify → max → close) sans affaiblir les garde-fous (acteur LordThiouk, `ISA_STAMP_KEY`, jamais `main`/`master`, pas de fusion auto).
+**Révision :** décisions Papa (2026-12-10) + traitement revue opencode « PLAN À REVOIR » (PR #84).  
+**Objectif :** accélérer les FullRun ISA (vera → serena → build → verify → max → close) sans affaiblir les garde-fous (acteur LordThiouk, `ISA_STAMP_KEY`, jamais `main`/`master`, pas de fusion auto).
 
-Références d’existant citées `fichier:ligne` = dépôt `LordThiouk/lifeos-ci` sauf mention contraire (`galass-ci`, `lifeos`).
+Références d’existant `fichier:ligne` = `LordThiouk/lifeos-ci` sauf mention contraire (`galass-ci`, `lifeos`).
+
+---
+
+## Décisions Papa (figées)
+
+| # | Décision |
+| --- | --- |
+| 1 | **Un seul** workflow `/human-tick` dans **lifeos-ci**, réutilisable par les dépôts produit. Galass `isa-human-tick` **reste** jusqu’à preuve sur Antenly ; migration ultérieure, **sans y toucher maintenant**. |
+| 2 | Build **par feature** : **mêmes agents de build qu’aujourd’hui** (aditi-ui, engineer, anvil, forge-code) ; `max-parallel=3` par défaut, entrée réglable. |
+| 3 | Signature carry **seulement après regroupement**, sur le **SHA final** de la branche PR, **ISC par ISC**. |
+| 4 | `no_cache` **forcé** pour **vera**, **verify** et **max** ; tout verdict `model=cache` y est **rejeté**. Cache **autorisé** pour les autres étapes (serena, builds, …). |
+| 5 | Revues et récaps en commentaire sur la **PR du dépôt produit** concerné. |
+| 6 | Max : **1 job/feature en parallèle**, puis un **Max global court** pour la cohérence d’ensemble. |
+| 7 | Boucle **par feature** : un BLOCK verify renvoie **seulement cette feature au build** (jamais vera/serena). Les autres features **gardent leur PASS** si leurs ISC n’ont pas changé. État verify : toujours sur sa branche `verify/*`. |
+
+---
+
+## Traitement point par point — revue opencode « PLAN À REVOIR »
+
+| # | Point revue | Correction dans ce plan |
+| --- | --- | --- |
+| R1 | Branche d’état verify codée en dur `verify/$slug/$fslug/$IN_AGENT` ; conflit si `…/role-<run_id>` | **Réutiliser les noms existants** (`_agent-run.yml:410`, `:1607`). La grille parallèle est feature×rôle : chaque cellule a un `(fslug, role)` unique. Concurrency `_agent-run.yml:125` (repo+branch+job+feature) + un job name distinct par rôle empêchent deux écritures sur la même ref. **Pas** de suffixe `run_id` sur `verify/*` ; `fr-sign-verify.yml:100-104` continue de lire les noms fixes. |
+| R2 | `gate`/`loop` globaux non adaptés (1 échec → relance tout depuis build) | Décision **7** : boucle **par feature** uniquement vers **build** ; vera/serena hors boucle. Adapter `fr-fullrun.yml:320-359` (gate) et `:361+` (loop) dans le lot C/B : un BLOCK verify d’une feature ne relance pas les features encore PASS (hash ISC inchangé). |
+| R3 | Multi-dépôts (`extra_repos`) : « la branche PR » au singulier | Décision **5** : commentaires sur la PR du **dépôt produit** (`target_repo`). Build : branches `build/…` et merge-back **par dépôt** listé (cible + extras autorisés). Helper résout la PR ouverte `--head <branch>` sur ce dépôt (`gh pr list`, pattern `_agent-run.yml:1480-1481`). |
+| R4 | `fr-completeness-pre.yml` absente | Hors grille parallèle. **Une** exécution de complétude/signature pré-chaîne reste unique (inchangée). Les lots ne la dupliquent pas. |
+| R5 | `issue_comment` tourne sur la branche par défaut ; permissions ; injection ISC | Workflow lifeos-ci : `workflow_call` + `workflow_dispatch` + déclencheur commentaire **ou** `repository_dispatch` depuis le dépôt produit. Permissions explicites : `pull-requests: write`, `contents: write` (cible via `CI_TOKEN`). Parse ISC : regex `^ISC-[A-Za-z0-9._-]{1,64}$` uniquement ; corps ancré `^/human-tick\b`. |
+| R6 | `human-verify`, checkout cible, mapping ISC→feature non précisés | Après chaque tick : `ISATool.ts human-verify`. Checkout head SHA de la PR produit. Mapping ISC→feature via `isa-features.sh` (liste ISC par feature) pour le résumé preuve ; le tick reste **par ISC**, pas par feature. |
+| R7 | Verify-only : PR produit peut ne pas exister | Avant tout `gh pr comment` : exiger une PR ouverte pour `head=branch` sur le dépôt produit ; sinon échec explicite (« crée/ouvre la PR d’abord ») — pas de commentaire orphelin. Aligné sur création draft au build (`:1477-1491`). |
+| R8 | N Max concurrents peuvent écraser le carry / step close | Décision **6** : jobs Max **par feature** = revue seule (commentaire + verdict feature), **sans** signature carry globale. Puis **un** Max global court (séquentiel) signe / clôt la cohérence sur le SHA final. |
+| R9 | Overlap fichiers ISA partiel ; TTL branches | Critère B : overlap sur union `isa-features.sh files` + chemins Test Strategy ; documenter limite. TTL : branches `build/<isa>/…-<run_id>` effaçables après merge-back OK ou après N jours (job doc / manuel) — pas de force-delete de la branche PR. |
+| R10 | Tests CI `shellcheck` / `actionlint` / `run-all.sh` | Chaque lot ajoute tests shell + YAML valides ; critères d’acceptation exigent vert sur `ci.yml` (jobs scripts + gitleaks). |
+
+**Verdict post-révision attendu :** les deux bloquants R1/R2 sont tranchés ; le plan n’est plus « À REVOIR » sur ces points.
 
 ---
 
@@ -13,46 +47,45 @@ Références d’existant citées `fichier:ligne` = dépôt `LordThiouk/lifeos-c
 
 | Élément | Où |
 | --- | --- |
-| Garde acteur `LordThiouk` sur tout run `_agent-run` | `.github/workflows/_agent-run.yml:119` |
-| Secret `ISA_STAMP_KEY` (optionnel côté call, exigé pour tick/sign) | `_agent-run.yml:80-81`, étape clé `:644-667` (mask, fichier `0600`, ≥ 64 hex) |
-| Micro-workflow **galass-ci** `isa-human-tick.yml` : `workflow_dispatch` (pas commentaire PR), une ISC, `github.actor` + `triggering_actor == LordThiouk`, `bun ISATool.ts human-tick` puis `human-verify`, gitleaks épinglé, push branche cible | `galass-ci/.github/workflows/isa-human-tick.yml` (entier) — **absent** de lifeos-ci (`INVENTAIRE.md:393-396`) |
-| Outil LifeOS : `human-tick` / `human-verify`, clé **uniquement** via env `ISA_STAMP_KEY`, refuse si absente/invalide (exit 3), refuse si non `[scope:human]` (exit 4) | `lifeos/LIFEOS/TOOLS/ISATool.ts` (bloc `human-tick`/`human-verify`) + `HumanTick.ts` |
-| Marqueur `[scope:human — …]` dans fixtures ISA | `opencode/tests/fixtures/isa-driver-lot.md:55` |
-| Commentaires PR : **création** de PR brouillon seulement (`gh pr create --draft`) ; **aucun** `gh pr comment` / preuve tick | `_agent-run.yml:1477-1491` ; notification webhook séparée `opencode/notify.sh` |
-| Inventaire : human-tick à porter depuis galass si lifeos-ci le garde | `INVENTAIRE.md:380-396`, `:430` |
+| Garde acteur `LordThiouk` | `_agent-run.yml:119` |
+| `ISA_STAMP_KEY` (mask, fichier `0600`, ≥ 64 hex) | `_agent-run.yml:80-81`, `:644-667` |
+| Galass `isa-human-tick.yml` (`workflow_dispatch`, une ISC) | `galass-ci/.github/workflows/isa-human-tick.yml` — **conservé tel quel** (décision 1) |
+| LifeOS `human-tick` / `human-verify` (exit 3 sans clé, 4 si non `[scope:human]`) | `lifeos/…/ISATool.ts`, `HumanTick.ts` |
+| Fixture `[scope:human]` | `opencode/tests/fixtures/isa-driver-lot.md:55` |
+| Aucun `gh pr comment` aujourd’hui | `_agent-run.yml:1477-1491` ; `notify.sh` = webhook |
 
-### Conception proposée
+### Conception (décisions 1, 5)
 
-1. **Nouveau workflow** lifeos-ci (ex. `isa-human-tick.yml` ou `fr-human-tick.yml`) déclenché par `issue_comment` sur PR (types `created`/`edited`), filtre :
-   - corps commence par `/human-tick` suivi d’un ou plusieurs `ISC-…` ;
-   - auteur du commentaire = `LordThiouk` (sinon ignore / refuse sans écrire l’ISA) ;
-   - PR ouverte, head ≠ `main`/`master`.
-2. **Découverte (sans cocher)** : avant tick, lister les cases candidates `[scope:human]` encore ouvertes dans l’ISA de la PR (commentaire « candidats »). **Interdit** d’ajouter `[scope:human]` automatiquement — le workflow ne fait que lire et lister.
-3. **Exécution** : pour chaque ISC demandée qui est bien `[scope:human]` et non cochée → `bun lifeos/LIFEOS/TOOLS/ISATool.ts human-tick …` avec `ISA_STAMP_KEY` en env (mask), puis `human-verify` ; evidence = référence PR + SHA head + run id (phrase ≥ 20 car., une ligne).
-4. **Refus** si secret absent/invalide, ISC hors scope human, déjà cochée, ou auteur ≠ LordThiouk — commentaire d’échec, pas de push.
-5. **Preuve** : commentaire PR listant chaque case cochée, SHA, URL du run ; gitleaks sur le diff ISA ; push fast-forward sur la branche head (concurrency `isa-human-tick-<repo>-<branch>` comme galass).
+1. **Un workflow** `.github/workflows/isa-human-tick.yml` dans **lifeos-ci**, exposé en `workflow_call` (réutilisable depuis Antenly / Rider / …) + `workflow_dispatch` + entrée commentaire PR (`/human-tick ISC-x …`) sur le dépôt qui l’appelle ou via dispatch vers lifeos-ci.
+2. Auteur / `triggering_actor` = `LordThiouk` sinon no-op.
+3. Lister les candidats `[scope:human]` ouverts (**jamais** écrire ce marqueur).
+4. Pour chaque ISC demandée valide : `human-tick` puis `human-verify` avec `ISA_STAMP_KEY` env-only ; evidence gabarit (PR#, SHA, run) ≥ 20 car.
+5. Preuve + échecs en **commentaire sur la PR produit** ; gitleaks ; push FF head ; concurrency `isa-human-tick-<repo>-<branch>`.
+6. **Ne pas modifier** galass `isa-human-tick.yml` ; migration documentée en lot ultérieur après preuve Antenly.
 
-### Fichiers à toucher (implémentation ultérieure)
+### Fichiers (lot A)
 
-- Nouveau : `.github/workflows/isa-human-tick.yml` (lifeos-ci ; `CI_TOKEN` + `LIFEOS_READ_TOKEN`, pas `GALASS_TOKEN`).
-- Éventuel helper : `opencode/human-tick-pr.sh` (parse commentaire, liste candidats, corps de preuve).
-- Docs : `README.md` (commande `/human-tick`), tests shell miroir `opencode/tests/…`.
-- Réutiliser LifeOS `ISATool.ts` / `HumanTick.ts` (pas de duplication de crypto).
+- `.github/workflows/isa-human-tick.yml` (nouveau, lifeos-ci)
+- `opencode/human-tick-pr.sh` (parse, candidats, preuve)
+- `opencode/tests/human-tick-pr-test.sh`
+- `README.md` (section `/human-tick`)
 
 ### Risques
 
-- Faux positifs sur commentaires contenant `/human-tick` hors intention → ancrer le motif en début de ligne + allowlist auteur.
-- Fuite de clé si mal maskée → même modèle que `_agent-run.yml:655-660` / galass human-tick.
-- Course avec un build qui pousse la même branche → concurrency group partagé ou rebase+retry.
-- Evidence trop courte refusée par ISATool (`weakNote`) → gabarit fixe côté CI.
+- Course avec build sur la même branche → concurrency + rebase.
+- Déclencheur depuis défaut GitHub → privilégier `workflow_call` depuis le produit + commentaire local qui dispatch.
 
 ### Critères d’acceptation
 
-- Un commentaire `/human-tick ISC-x` d’un non-LordThiouk ne modifie jamais l’ISA.
-- Sans `ISA_STAMP_KEY` (ou clé invalide) : run en échec + commentaire refus ; aucune coche.
-- Seules les ISC déjà marquées `[scope:human]` sont acceptées ; une ISC build est refusée (exit 4).
-- Le workflow **n’écrit jamais** un marqueur `[scope:human]` ; un job « list » montre les candidats.
-- Après succès : commentaire preuve (ISC, SHA, run) + `human-verify` vert + gitleaks clean.
+- Non-LordThiouk : ISA inchangée.
+- Clé absente/invalide : refus + commentaire, aucune coche.
+- Seules ISC `[scope:human]` ; jamais d’auto-marquage scope.
+- Preuve (ISC, SHA, run) sur la PR **produit** ; `human-verify` OK ; gitleaks clean.
+- Galass `isa-human-tick.yml` **byte-identique** (aucune touche).
+
+### E2E Antenly (lot A)
+
+Sur une ISA démo Antenly (branche feature + PR ouverte) : poster `/human-tick ISC-…` (case human) → coche + preuve ; tenter une ISC non-human → refus ; compte non autorisé → no-op.
 
 ---
 
@@ -62,164 +95,177 @@ Références d’existant citées `fichier:ligne` = dépôt `LordThiouk/lifeos-c
 
 | Élément | Où |
 | --- | --- |
-| Assemblage FullRun : 4 builds **en parallèle par rôle** (aditi-ui, engineer, anvil, forge-code), **une seule** branche `inputs.branch` | `fr-fullrun.yml:134-212` |
-| Wrappers build → `_agent-run` (`chain_phase: build`, etc.) | `fr-build-*.yml` |
-| Concurrency **par dépôt+branche** (pas de 2 push concurrents sur la même branche) | `_agent-run.yml:124-126` (`agent-{repo}-{branch}`) |
-| Timeout opencode configurable 10–90 min (défaut build wrappers souvent 15) | `_agent-run.yml:63-67` ; ex. `fr-build-engineer.yml:55-58` |
-| Push FF + rebase avant push ; conflit = échec | `_agent-run.yml:1419-1445`, `:1477-1491` |
-| Découpe features / fichiers / hash (outil bash, sans modèle) | `opencode/isa-features.sh` (`list`, `files`, `hash`, `filter`) |
-| Matrix `max-parallel: 1` seulement dans `pipeline.yml` (tâches sérialisées) | `pipeline.yml:42-47` |
-| **Absent** : branches `build/<isa>/<feature>-<run_id>`, grille par feature, sérialisation par chevauchement de fichiers, job de fusion vers la branche PR |
+| 4 builds // par rôle, une branche | `fr-fullrun.yml:134-212` |
+| Concurrency `agent-{repo}-{branch}` | `_agent-run.yml:124-126` |
+| Push FF + rebase ; conflit = échec | `:1419-1445` |
+| `isa-features.sh` list/files/hash | `opencode/isa-features.sh` |
+| Signature carry build actuelle | `_agent-run.yml:1501+` (`sign_carry_step`) |
 
-### Conception proposée
+### Conception (décisions 2, 3, 7)
 
-1. **Job planificateur** (lecture ISA) : `isa-features.sh list` + `files` → matrice de features ; construire un graphe d’arêtes « partagent ≥ 1 chemin » → composants / ordre topologique (features disjointes en parallèle, overlapping en série).
-2. **Grille** : un job `_agent-run` (ou brick build choisie) par feature sur branche  
-   `build/<isa-slug>/<feature>-<run_id>` coupée au **même SHA** de la branche PR au démarrage.
-3. **Paramètres** : `timeout_minutes=28` (borné) ; `max-parallel` input réglable (défaut prudent, ex. 2–3).
-4. **Concurrency** : `group: agent-<repo>-<branch-de-job>` pour que deux jobs ne poussent jamais la même ref (déjà le pattern `_agent-run`).
-5. **Job regroupement** : merge/rebase ordonné des `build/…` dans la branche PR ; **stop + signal** (commentaire / summary) au premier conflit ; jamais `--force` ni merge sur `main`/`master`.
-6. **Signature carry** : rester compatible avec `sign_carry_step` (`_agent-run.yml:1501+`) — décider si la signature build se fait après fusion (recommandé) pour un seul SHA ancré.
+1. Planificateur : features + graphe d’overlap fichiers → ordre (disjoints //, overlap série).
+2. Par feature : enchaîner les **mêmes agents build qu’aujourd’hui** (aditi-ui, engineer, anvil, forge-code — comme `fr-fullrun`) sur  
+   `build/<isa-slug>/<feature>-<run_id>` coupée au **même SHA** initial de la branche PR.
+3. `timeout_minutes=28` ; `max-parallel` **défaut 3**, input réglable.
+4. Concurrency par branche de job (pattern existant).
+5. **Regroupement** ordonné vers la branche PR ; conflit → stop + commentaire PR produit ; jamais `--force` / `main`.
+6. **Après** merge-back réussi uniquement : signature carry sur le **SHA final**, **ISC par ISC** (pas sur les branches `build/…` intermédiaires). Désactiver / contourner `sign_carry_step` pendant les jobs feature.
+7. Si une feature revient du verify (décision 7) : **re-build cette feature seule** (nouvelle coupe au SHA courant de la PR), sans vera/serena.
 
-### Fichiers à toucher
+### Fichiers (lot B)
 
-- Nouveau orchestrateur : ex. `.github/workflows/fr-build-parallel.yml` (+ évent. script `opencode/feature-overlap.sh`).
-- Adaptation légère des briques `fr-build-*.yml` / `fr-fullrun.yml` pour appeler la grille (sans casser le chemin séquentiel actuel).
-- Tests : overlap déterministe, refus double-push, conflit de merge signalé.
+- `.github/workflows/fr-build-parallel.yml`
+- `opencode/feature-overlap.sh`
+- Ajustements `fr-build-*.yml` / `fr-fullrun.yml` (appel grille, pas de sign mid-flight)
+- Helper signature post-merge ISC-par-ISC (LifeOS `FullRunSignBuild` / équivalent — vérifier API `--isc` ou boucle)
+- Tests overlap, conflit merge, max-parallel, pas de sign avant regroupement
 
 ### Risques
 
-- Features mal annotées (fichiers manquants dans l’ISA) → faux parallèle et conflits tardifs.
-- Explosion de branches orphelines → nettoyage / TTL documenté.
-- Carry / buildGuard ancré sur un SHA intermédiaire vs SHA fusionné → signature après merge obligatoire.
-- Quota / runners : `max-parallel` trop haut → file d’attente ou quotas modèles.
+- API signature ISC-par-ISC absente de `lifeos_ref` → échec explicite (comme `fr-sign-verify.yml:124-126`).
+- Annotations fichiers ISA incomplètes → faux //.
 
 ### Critères d’acceptation
 
-- Toutes les branches `build/…` d’un run partent du **même** SHA parent.
-- Deux features partageant un fichier listé ne tournent jamais en parallèle (preuve via ordonnancement du planificateur).
-- `timeout_minutes` effectif = 28 ; `max-parallel` respecté.
-- Concurrency : un seul job actif par nom de branche poussée.
-- Conflit au regroupement → job rouge + message explicite (features en cause) ; branche PR non force-pushée.
-- Chemin FullRun non parallèle reste disponible (pas de régression `fr-fullrun` actuel).
+- Même SHA parent pour toutes les `build/…` d’un run.
+- Overlap fichiers → jamais //.
+- `max-parallel` défaut 3, respecté ; timeout 28.
+- Aucune signature carry avant regroupement ; après : SHA = HEAD PR, ISC par ISC.
+- Conflit merge-back → rouge + commentaire produit ; pas de force-push.
+- Chemin FullRun séquentiel actuel non régressé (flag / `only`).
+
+### E2E Antenly (lot B)
+
+ISA démo ≥ 2 features (1 overlap fichiers, 1 disjointe) : grille → merge-back → une seule signature sur SHA final ; relance d’une feature ne rejoue pas vera.
 
 ---
 
-## C. Verify en parallèle (feature × {code-reviewer, Silas, Forge})
+## C. Verify en parallèle + boucle par feature
 
 ### Existant
 
 | Élément | Où |
 | --- | --- |
-| 3 briques verify, `read_only_target: true`, input `feature`, `no_cache` | `fr-verify-code-review.yml:46-79`, `:173-178` (idem silas / forge-audit) |
-| Cache verdicts sur `verify/<isa>/<feature>/<role>` ; hit PASS → `model=cache` | `_agent-run.yml:396-444` (`no_cache` ignore le hit `:423-425` ; hit `:432-438`) |
-| Écriture état verify (jamais la branche feature) | `_agent-run.yml:1598-1671` |
-| Concurrency verify élargie (repo+branch+job+feature) | `_agent-run.yml:125` |
-| `isa-features.sh` + `verify-verdict.sh` (get/put/assemble) ; seul PASS même hash réutilisé | `opencode/verify-verdict.sh:11-14`, `:56-76` |
-| `fr-sign-verify.yml` : exige 3 PASS au hash courant puis signe carry étape 5 | `fr-sign-verify.yml:1-14`, `:107-117`, `:119-150` |
-| Assemblage FullRun : verify **séquentiel** code-review → forge-audit → silas (pas de grille) | `fr-fullrun.yml:214-287` |
-| Doc « Verify par feature » (lancement manuel unitaire) | `README.md:24-70` |
-| **Absent** : matrice feature×rôle parallèle ; rejet forcé d’un PASS `model=cache` ; commentaires PR revue complète + tableau récap |
+| 3 briques, `feature`, `no_cache`, `read_only_target` | `fr-verify-*.yml` |
+| Cache → `model=cache` ; `no_cache` ignore hit | `_agent-run.yml:396-444` |
+| État `verify/<isa>/<feature>/<role>` | `:410`, `:1598-1671` |
+| `fr-sign-verify` 3 PASS → sign step 5 | `fr-sign-verify.yml` |
+| Verify séquentiel dans FullRun | `fr-fullrun.yml:214-287` |
 
-### Conception proposée
+### Conception (décisions 4, 5, 7 + R1)
 
-1. **Planificateur** : liste des features à vérifier → matrice `feature × {code-review, silas, forge-audit}` (rôles = agents des 3 briques).
-2. Chaque cellule : checkout branche `verify/<isa>/<feature>/<role>-<run_id>` (ou réutiliser `verify/<isa>/<feature>/<role>` existant) coupée au **même SHA** de la branche PR ; `read_only_target=true` ; **`no_cache=true` forcé**.
-3. **Porte anti-cache** : si le résultat affiche `model=cache` (ou statut dérivé d’un hit), le job **échoue** même si verdict PASS — un verify parallèle doit être un rejeu réel.
-4. **Commentaire PR par cellule** : corps entier de la revue (feature, rôle, SHA, verdict, points bloquants) via `gh pr comment` (nouveau ; aujourd’hui inexistant dans `_agent-run`).
-5. **Commentaire récap** (job final) : tableau markdown feature × 3 rôles ; une feature n’est PASS que si les 3 rôles sont PASS.
-6. Enchaîner `fr-sign-verify` (ou équivalent) **uniquement** pour les features 3×PASS au hash courant.
+1. Matrice `feature × {code-review, silas, forge-audit}` ; SHA figé ; `read_only_target=true`.
+2. **Réutiliser** `verify/<isa>/<feature>/<role>` (pas de `run_id`).
+3. **`no_cache=true` forcé** ; si output `model=cache` → **échec** (porte dédiée dans `_agent-run` ou wrapper).
+4. Commentaire **complet** par cellule + **récap tableau** sur la PR **produit** (PR doit exister).
+5. Feature PASS ⇔ 3 rôles PASS au hash courant → alors `fr-sign-verify` pour cette feature.
+6. **Boucle** : BLOCK → dispatch build **de cette feature seule** ; features dont le hash ISC/files est inchangé **conservent** leur PASS (relecture `verify-verdict.sh get`) ; **jamais** retour vera/serena.
+7. Vera (lot transversal / prérequis) : même règle `no_cache` + rejet `model=cache` (décision 4) — patch minimal `_agent-run` / `fr-plan-vera` dans le lot qui touche vera ou un lot « portes cache » partagé.
 
-### Fichiers à toucher
+### Fichiers (lot C)
 
-- Nouveau : `.github/workflows/fr-verify-parallel.yml` (matrix + jobs post/récap).
-- `_agent-run.yml` : option/garde « refuse model=cache » (ou détection dans le job wrapper) — **hors de cette PR plan**.
-- Helper post-commentaire : `opencode/pr-review-comment.sh`.
-- Branchement optionnel depuis `fr-fullrun.yml` (`start_phase=verify`).
-- Tests : forcer no_cache ; simuler `model=cache` → échec ; assemble 2/3 PASS → feature non PASS.
+- `.github/workflows/fr-verify-parallel.yml`
+- `_agent-run.yml` : garde rejet `model=cache` quand `no_cache` ou flag `reject_cache_hit` (vera/verify/max)
+- `opencode/pr-review-comment.sh`
+- Adaptation `gate`/`loop` dans `fr-fullrun.yml` (retry par feature)
+- Tests : cache hit → rouge ; 2/3 PASS → feature BLOCK ; loop ne touche pas vera
 
 ### Risques
 
-- Volume de commentaires GitHub (N features × 3) → pagination / taille max ; tronquer avec lien artifact si besoin.
-- Coût runners / quotas modèles × 3N.
-- Désalignement SHA si la branche PR bouge pendant la grille → figer `head_sha` en output du planificateur et le propager.
-- Confusion rôles (`code-review` vs `code-reviewer`, forge-audit vs Forge) — aligner sur `fr-sign-verify.yml:138` (`code-reviewer,forge,silas`).
+- Volume commentaires → tronquer + artifact si > limite GitHub.
+- SHA PR bouge pendant grille → planificateur fige `head_sha`.
 
 ### Critères d’acceptation
 
-- Toutes les cellules partent du même SHA ; `no_cache` toujours true.
-- Un run qui produirait `model=cache` est **rouge** (preuve dans les logs).
-- Chaque cellule poste un commentaire (feature, rôle, SHA, verdict, bloquants).
-- Récap : feature PASS ⇔ 3 rôles PASS ; sinon BLOCK explicite.
-- `fr-sign-verify` ne signe que les features 3×PASS au hash courant.
-- Aucun push sur la branche de fonctionnalité (seulement `verify/*` + commentaires).
+- Même SHA ; `no_cache` toujours true sur verify (et vera/max).
+- `model=cache` → job rouge.
+- Commentaires + récap sur PR produit ; feature PASS ⇔ 3×PASS.
+- BLOCK feature F → rebuild F seulement ; G avec ISC inchangées reste PASS.
+- État toujours sur `verify/*` dédié ; pas de push branche feature.
+
+### E2E Antenly (lot C)
+
+Deux features : forcer BLOCK sur F1 (un rôle) → seul F1 repart en build ; F2 PASS conservé ; commentaires visibles sur la PR Antenly ; aucun `model=cache` accepté.
 
 ---
 
-## D. Max parallèle (un job par feature)
+## D. Max parallèle + Max global court
 
 ### Existant
 
 | Élément | Où |
 | --- | --- |
-| Brique `fr-close-max.yml` : agent `max`, `start_step: max`, input `feature` relayé au préflight | `fr-close-max.yml:46-50`, `:149-168` |
-| FullRun : **un** job `max` après toute la chaîne verify | `fr-fullrun.yml:289-314` |
-| Porte : Max PASS obligatoire en fin de chaîne (doc) | `README.md:95` |
-| Commentaires PR revue Max : **absents** (même lacune que verify) | — |
+| `fr-close-max.yml` + `feature` | `fr-close-max.yml:46-50`, `:149-168` |
+| Un seul max en FullRun | `fr-fullrun.yml:289-314` |
 
-### Conception proposée
+### Conception (décisions 4, 5, 6)
 
-1. Même principe que C : **un job Max par feature** (matrice), sur le SHA figé post-verify / post-sign.
-2. Chaque job lit uniquement le périmètre feature (via `feature=` déjà supporté) ; timeout dédié (à caler, ex. ≤ 15–28).
-3. **Revue complète en commentaire PR** (feature, SHA, verdict, écarts) + récap tableau.
-4. Close global : PASS seulement si **toutes** les features requises ont Max PASS (et carry cohérent).
+1. Grille **1 Max / feature** en parallèle (SHA post-verify) ; `no_cache` forcé + rejet `model=cache`.
+2. Chaque job : revue complète en commentaire PR **produit** ; **pas** de signature carry globale.
+3. Puis **un** job **Max global court** (séquentiel) : cohérence d’ensemble, carry/close ; rouge si une feature Max est BLOCK/absente.
+4. Commentaire récap tableau features + ligne Max global.
 
-### Fichiers à toucher
+### Fichiers (lot D)
 
-- Nouveau : `.github/workflows/fr-max-parallel.yml` ou extension de `fr-close-max` + orchestrateur.
-- `fr-fullrun.yml` : brancher la grille Max après verify parallèle.
-- Helper commentaires (partagé avec C).
-
-### Risques
-
-- Max « global » vs Max « feature » : risque de verdict local trop optimiste — exiger quand même une passe d’assemblage / preflight close.
-- Dépendance stricte aux signatures verify par feature (`fr-sign-verify`) avant Max.
-- Même pression commentaires / quotas que C.
+- `.github/workflows/fr-max-parallel.yml` (matrice + job global)
+- Branchement `fr-fullrun.yml` / `fr-close-max.yml`
+- Réutilise `pr-review-comment.sh`
+- Tests : feature BLOCK → global rouge ; global ne tourne pas en // avec les features
 
 ### Critères d’acceptation
 
-- N features → N jobs Max, même SHA de départ.
-- Chaque job poste la revue complète en commentaire.
-- Close/global rouge si une feature Max est BLOCK ou absente.
-- Pas de push `main`/`master` ; pas de merge automatique.
+- N features → N Max // puis 1 Max global.
+- `no_cache` + rejet cache sur tous.
+- Revues sur PR produit ; close OK seulement si toutes features Max PASS **et** Max global PASS.
+- Pas de merge auto / pas de push `main`.
+
+### E2E Antenly (lot D)
+
+Après verify vert sur l’ISA démo : N commentaires Max feature + 1 Max global ; simuler BLOCK feature → global ne passe pas.
 
 ---
 
-## Synthèse écarts (existe → manque)
+## Lots indépendants — ordre et périmètre
 
-| Volet | Déjà là | Manque |
+| Lot | Contenu | Dépendances | Ordre |
+| --- | --- | --- | --- |
+| **A** | `/human-tick` lifeos-ci réutilisable ; preuve PR produit ; tests ; doc | Aucune (LifeOS tools déjà là) | **1** |
+| **Porte cache** (sous-lot A′ ou début C) | `no_cache` forcé + rejet `model=cache` pour vera / verify / max | Peut merger avant C | **1b** (avec A ou juste avant C) |
+| **C** | Grille verify feature×3 ; commentaires ; boucle feature→build ; gate/loop | Porte cache ; `verify/*` existant | **2** |
+| **D** | Max/feature // + Max global court | C (signatures verify feature) | **3** |
+| **B** | Grille build/feature ; merge-back ; sign ISC-par-ISC post-merge | Boucle C utile mais B testable seul | **4** (le plus risqué) |
+| **M** (plus tard) | Migrer / retirer galass `isa-human-tick` | Preuve A sur Antenly | **Après** |
+
+Chaque lot : PR séparée possible ; critères + E2E Antenly ci-dessus ; `shellcheck` / `actionlint` / tests ajoutés verts.
+
+---
+
+## Synthèse écarts (après décisions)
+
+| Volet | Déjà là | Manque (lots) |
 | --- | --- | --- |
-| A Human | ISATool human-tick/verify + secret + garde LordThiouk ; galass `workflow_dispatch` | Workflow lifeos-ci ; déclencheur commentaire `/human-tick` multi-ISC ; liste candidats sans auto-`[scope:human]` ; commentaire preuve |
-| B Build | Builds parallèles **par rôle** ; concurrency par branche ; `isa-features.sh` | Grille **par feature** ; branches `build/…` ; sérialisation overlap fichiers ; merge-back + signal conflit ; timeout 28 / max-parallel réglable |
-| C Verify | Feature + read-only + cache `verify/*` + `no_cache` + sign-verify 3 PASS | Matrix feature×3 rôles ; no_cache forcé + rejet `model=cache` ; commentaires revue + récap ; SHA figé |
-| D Max | Brique max + input feature | Grille par feature ; commentaires revue ; agrégation close |
+| A | ISATool human-* ; galass dispatch (conservé) | Workflow lifeos-ci réutilisable + `/human-tick` + preuve PR produit |
+| B | Builds par rôle ; concurrency ; isa-features | Grille feature ; `build/…` ; overlap ; merge-back ; sign **après** ; max-parallel=3 |
+| C | feature, read-only, verify/*, no_cache optionnel, sign-verify | Matrix // ; no_cache+rejet cache ; commentaires ; boucle par feature |
+| D | max + feature input | Matrix Max ; Max global court ; no_cache+rejet ; commentaires |
+| Transversal | — | Porte `model=cache` vera/verify/max ; commentaires dépôt produit |
 
 ---
 
-## Questions pour Papa (décisions bloquantes)
+## Ce qui reste à décider (non bloquant pour le plan)
 
-1. **Human-tick** : porter le modèle galass (`workflow_dispatch`) **et** le commentaire `/human-tick`, ou uniquement le commentaire PR ?
-2. **Build parallèle** : quels agents build tournent par feature (engineer seul ? les 4 rôles ?) et valeur par défaut de `max-parallel` ?
-3. **Signature carry build** : uniquement après le job de regroupement (recommandé), ou aussi sur chaque branche `build/…` ?
-4. **Verify** : conserver le cache `verify/*` pour les runs manuels non-parallèles, tout en forçant `no_cache` + rejet `model=cache` sur la grille parallèle ?
-5. **Commentaires PR** : sur le dépôt **cible** (PR de la feature) ou sur lifeos-ci ? Limite de taille (tronquer vers artifact) ?
-6. **Max** : une feature Max PASS suffit-elle pour avancer le carry feature-par-feature, ou faut-il un Max global final en plus de la grille ?
+1. **ISA Antenly de démonstration** : chemin exact (`isa_path`) et repo (`antenly` vs autre) pour les E2E des lots.
+2. **API signature ISC-par-ISC** : confirmer que le `lifeos_ref` cible expose bien la boucle / flags nécessaires ; sinon petit lot LifeOS avant B.
+3. **TTL** concret des branches `build/…` (7 j ? 30 j ?) et qui les efface.
+4. **Troncature** commentaires : seuil caractères avant lien artifact (ex. 60 k).
+5. **Déclencheur human-tick** préféré en prod Antenly : commentaire local `workflow_call` vs `repository_dispatch` vers lifeos-ci.
 
 ---
 
-## Hors scope de cette PR
+## Hors scope de cette PR (document seul)
 
 - Aucune modification de workflow YAML exécutable.
 - Aucun merge, aucun push sur `main`.
-- Aucun paramètre `model` imposé (défaut conservé).
+- Aucun paramètre `model` imposé.
 - Aucun secret affiché.
+- Aucune modification de `galass-ci` `isa-human-tick.yml`.
