@@ -37,7 +37,19 @@ Références d’existant `fichier:ligne` = `LordThiouk/lifeos-ci` sauf mention 
 | R9 | Overlap fichiers ISA partiel ; TTL branches | Critère B : overlap sur union `isa-features.sh files` + chemins Test Strategy ; documenter limite. TTL : branches `build/<isa>/…-<run_id>` effaçables après merge-back OK ou après N jours (job doc / manuel) — pas de force-delete de la branche PR. |
 | R10 | Tests CI `shellcheck` / `actionlint` / `run-all.sh` | Chaque lot ajoute tests shell + YAML valides ; critères d’acceptation exigent vert sur `ci.yml` (jobs scripts + gitleaks). |
 
-**Verdict post-révision attendu :** les deux bloquants R1/R2 sont tranchés ; le plan n’est plus « À REVOIR » sur ces points.
+**Verdict post-révision (R1–R10) :** R1 tranché (réemploi `verify/*`) ; R2 tranché en **intention** (boucle par feature) — le **mécanisme** est détaillé ci-dessous et dans le lot C (entrée `feature` sur `fr-fullrun`, plus un dispatch mono-feature).
+
+### Compléments suite 2ᵉ revue opencode (résidus)
+
+| Résidu | Correction plan |
+| --- | --- |
+| D3 API ISC-par-ISC absente (`FullRunSignBuild` = `--feature/--agents`) | **B** signe après merge-back en **bouclant les ISC de chaque feature** via l’API existante `--feature` (une signature step build/verify par feature regroupée), **ou** lot LifeOS préalable si Papa exige une empreinte littéralement ISC-par-ISC hors feature. Critère B : pas de sign sur `build/…` intermédiaires. |
+| D4 vera sans chemin cache aujourd’hui | Porte **défensive** : `fr-plan-vera` propage `no_cache=true` + rejet `model=cache` **si** un hit apparaît ; aujourd’hui aucun hit possible sans `read_only_target`+`feature` (`_agent-run.yml:424-440`). Verify et max : porte **effective**. |
+| R2 `fr-fullrun` sans entrée `feature` | Lot **C** ajoute `feature` (string, défaut vide) à `fr-fullrun.yml` et un mode `only_feature` / dispatch `start_phase=build` + `feature=F…` pour le retry ; le `loop` global actuel (`:361+`) est remplacé ou court-circuité quand `feature` est posé. |
+| R8 Max // sérialisé par concurrency `agent-{repo}-{branch}` | Jobs Max/**feature** : `read_only_target=true` (ou concurrency élargie type verify `:125`) + **persistance** du verdict (branche `verify/<isa>/<feature>/max` ou artifact + commentaire). Max **global** : seul job non-read-only / signature close, **après** la matrice. |
+| `fr-sign-verify` = `workflow_dispatch` seul | Lot **C** : ajouter `workflow_call` miroir des inputs pour invocation depuis la matrice. |
+| Commentaires `extra_repos` | Décision 5 = PR du dépôt **dont le diff est revu**. Build multi-repo : une PR (ou commentaire) **par dépôt** poussé ; verify/max ciblent `target_repo` sauf revue explicitement scoped à un extra. |
+| R4 completeness | Confirmer : `fr-completeness-pre` reste un workflow **manuel/séparé**, non branché dans `fr-fullrun` ; les lots ne l’inventent pas dans la grille. |
 
 ---
 
@@ -167,8 +179,10 @@ ISA démo ≥ 2 features (1 overlap fichiers, 1 disjointe) : grille → merge-ba
 - `.github/workflows/fr-verify-parallel.yml`
 - `_agent-run.yml` : garde rejet `model=cache` quand `no_cache` ou flag `reject_cache_hit` (vera/verify/max)
 - `opencode/pr-review-comment.sh`
-- Adaptation `gate`/`loop` dans `fr-fullrun.yml` (retry par feature)
-- Tests : cache hit → rouge ; 2/3 PASS → feature BLOCK ; loop ne touche pas vera
+- `fr-fullrun.yml` : entrée `feature` + remplacement/court-circuit du `loop` global par retry **mono-feature** → build
+- `fr-sign-verify.yml` : ajouter `workflow_call` (aujourd’hui dispatch seul)
+- `fr-plan-vera.yml` : propager `no_cache=true` (porte défensive D4)
+- Tests : cache hit → rouge ; 2/3 PASS → feature BLOCK ; loop ne touche pas vera ; dispatch `feature=F1` ne relance pas F2
 
 ### Risques
 
@@ -201,20 +215,23 @@ Deux features : forcer BLOCK sur F1 (un rôle) → seul F1 repart en build ; F2 
 ### Conception (décisions 4, 5, 6)
 
 1. Grille **1 Max / feature** en parallèle (SHA post-verify) ; `no_cache` forcé + rejet `model=cache`.
-2. Chaque job : revue complète en commentaire PR **produit** ; **pas** de signature carry globale.
-3. Puis **un** job **Max global court** (séquentiel) : cohérence d’ensemble, carry/close ; rouge si une feature Max est BLOCK/absente.
-4. Commentaire récap tableau features + ligne Max global.
+2. Pour permettre le vrai // : `read_only_target=true` (groupe concurrency élargi comme verify) **et** écriture du verdict sous `verify/<isa>/<feature>/max` (même schéma que les rôles verify).
+3. Chaque job : revue complète en commentaire PR **produit** ; **pas** de signature carry globale.
+4. Puis **un** job **Max global court** (séquentiel, après `needs:` de toute la matrice) : lit les verdicts `…/max`, cohérence d’ensemble, carry/close ; rouge si une feature Max est BLOCK/absente.
+5. Commentaire récap tableau features + ligne Max global.
 
 ### Fichiers (lot D)
 
-- `.github/workflows/fr-max-parallel.yml` (matrice + job global)
-- Branchement `fr-fullrun.yml` / `fr-close-max.yml`
-- Réutilise `pr-review-comment.sh`
-- Tests : feature BLOCK → global rouge ; global ne tourne pas en // avec les features
+- `.github/workflows/fr-max-parallel.yml` (matrice read-only + job global)
+- `fr-close-max.yml` : support `read_only_target` / `no_cache` pour le mode feature
+- Branchement `fr-fullrun.yml`
+- Réutilise `pr-review-comment.sh` + `verify-verdict.sh` pour persister/lire Max/feature
+- Tests : feature BLOCK → global rouge ; deux Max/feature // (concurrency) ; global après matrice seulement
 
 ### Critères d’acceptation
 
-- N features → N Max // puis 1 Max global.
+- N features → N Max // (pas sérialisés sur `agent-{repo}-{branch}` seul) puis 1 Max global.
+- Verdicts Max/feature persistés et lisibles par le global.
 - `no_cache` + rejet cache sur tous.
 - Revues sur PR produit ; close OK seulement si toutes features Max PASS **et** Max global PASS.
 - Pas de merge auto / pas de push `main`.
@@ -252,13 +269,14 @@ Chaque lot : PR séparée possible ; critères + E2E Antenly ci-dessus ; `shellc
 
 ---
 
-## Ce qui reste à décider (non bloquant pour le plan)
+## Ce qui reste à décider
 
-1. **ISA Antenly de démonstration** : chemin exact (`isa_path`) et repo (`antenly` vs autre) pour les E2E des lots.
-2. **API signature ISC-par-ISC** : confirmer que le `lifeos_ref` cible expose bien la boucle / flags nécessaires ; sinon petit lot LifeOS avant B.
-3. **TTL** concret des branches `build/…` (7 j ? 30 j ?) et qui les efface.
-4. **Troncature** commentaires : seuil caractères avant lien artifact (ex. 60 k).
-5. **Déclencheur human-tick** préféré en prod Antenly : commentaire local `workflow_call` vs `repository_dispatch` vers lifeos-ci.
+1. **ISA Antenly de démonstration** : chemin exact (`isa_path`) et repo pour les E2E des lots.
+2. **D3 strict** : suffît-il de signer **par feature** (API actuelle `--feature/--agents`) après merge-back, ou faut-il un lot LifeOS « une empreinte par ISC » avant B ?
+3. **TTL** branches `build/…` (7 j ? 30 j ?) et qui les efface.
+4. **Troncature** commentaires : seuil avant artifact (ex. 60 k).
+5. **Déclencheur human-tick** Antenly : `workflow_call` local vs `repository_dispatch` → lifeos-ci.
+6. **extra_repos** : en verify/max, commente-t-on seulement `target_repo`, ou aussi chaque extra modifié ?
 
 ---
 
