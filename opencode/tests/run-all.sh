@@ -34,6 +34,7 @@ TESTS=(
   verify-status-gate-test.sh
   verify-mech-checks-test.sh
   verify-workflow-test.sh
+  reject-cache-hit-test.sh
   split-diff-test.sh
   subagent-fail-test.sh
   watchdog-test.sh
