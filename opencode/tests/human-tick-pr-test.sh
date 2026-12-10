@@ -125,12 +125,11 @@ echo "$body" | grep -q 'Refus' || ko "comment refuse sans Refus"
 ok "evidence + comment-body"
 
 # --- 5. tick : clé absente / invalide / case non human / accept + sig invalide
+# Fixture hermétique du dépôt (pas le lifeos CI) : même sémantique human-tick/verify,
+# sans dépendre de hooks/lib ni d'un checkout lifeos partiel qui ferait exit 1 au load.
 ISATOOL=""
 if command -v bun >/dev/null 2>&1; then
-  # 1) lifeos cloné à côté (CI ci.yml)  2) fixture minimale du dépôt
-  if [ -f "$root/lifeos/LIFEOS/TOOLS/ISATool.ts" ]; then
-    ISATOOL="$root/lifeos/LIFEOS/TOOLS/ISATool.ts"
-  elif [ -f "$here/fixtures/human-tick-isatool/ISATool.ts" ]; then
+  if [ -f "$here/fixtures/human-tick-isatool/ISATool.ts" ]; then
     ISATOOL="$here/fixtures/human-tick-isatool/ISATool.ts"
   fi
 fi
