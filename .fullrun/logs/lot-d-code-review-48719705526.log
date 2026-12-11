@@ -620,3 +620,32 @@ PASS max-parallel-plan-test
 $ shellcheck -S warning opencode/max-parallel-plan.sh opencode/pr-review-comment.sh opencode/tests/max-parallel-plan-test.sh; echo "rc=$?"
 rc=0
 
+$ ls /usr/local/bin | grep -i action; find / -name 'actionlint*' -type f 2>/dev/null | head; echo ---; bash opencode/tests/reject-cache-hit-test.sh >/dev/null 2>&1; echo reject=$?; bash opencode/tests/verify-verdict-test.sh >/dev/null 2>&1; echo vv=$?
+(no output)
+
+<shell_metadata>
+shell tool terminated command after exceeding timeout 120000 ms. If this command is expected to take longer and is not waiting for interactive input, retry with a larger timeout value in milliseconds.
+</shell_metadata>
+
+$ grep -n 'put)\|get)\|from-task-done\|cmd_put\|cmd_get\|files_hash\|cached' opencode/verify-verdict.sh | head -60
+4:#   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
+8:#   opencode/verify-verdict.sh from-task-done <fichier>
+56:cmd_get() {
+74:  jq -e --arg h "$hash" '.files_hash == $h and .verdict == "PASS"' "$f" >/dev/null 2>&1 || return 1
+78:cmd_put() {
+109:    --arg files_hash "$hash" \
+115:    '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+122:  [ -n "$file" ] && [ -f "$file" ] || die "from-task-done : fichier introuvable"
+166:    if [ -f "$f" ] && jq -e --arg h "$hash" '.files_hash == $h' "$f" >/dev/null 2>&1; then
+226:    get) cmd_get "$@" ;;
+227:    put) cmd_put "$@" ;;
+228:    from-task-done) cmd_from_task_done "$@" ;;
+
+$ ls opencode/tests | grep -E 'max|reject|verify-verdict'; echo ---; timeout 60 bash opencode/tests/reject-cache-hit-test.sh >/dev/null 2>&1; echo reject=$?; timeout 60 bash opencode/tests/verify-verdict-test.sh >/dev/null 2>&1; echo vv=$?
+max-parallel-plan-test.sh
+reject-cache-hit-test.sh
+verify-verdict-test.sh
+---
+reject=0
+vv=0
+
