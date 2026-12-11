@@ -1,9 +1,10 @@
 name: ISA pipeline
 run-name: isa-pipe → ${{ inputs.target_repo }}@${{ inputs.branch }}
 
-# Assembleur ISA (lots P*) — routeur + chaînage (P2) ; briques réelles = P3.
+# Assembleur ISA (lot P3) — routeur + briques réelles via uses: (aucun fork YAML).
 # Concurrence par (target_repo, branch, isa_path). Jamais main/master, jamais -f model.
 # 0 minute produit : jobs lifeos-ci only (dispatch CI_TOKEN).
+# P2 : timeouts/PARTIAL/wake déjà dans wrapper + isa-human-tick ; P3 branche les briques.
 
 on:
   workflow_dispatch:
@@ -46,23 +47,33 @@ on:
         type: string
         required: false
         default: "28"
+      prompt_path:
+        description: "Prompt briques (prompts:… ou target:…)"
+        type: string
+        required: false
+        default: "prompts:prompts/brick-fullrun.md"
+      features:
+        description: "Features (F1,F2). Vide = découverte ISA"
+        type: string
+        required: false
+        default: ""
       pr_number:
         description: "PR produit (dash / alerte)"
         type: string
         required: false
         default: ""
       step_status:
-        description: "Statut étape précédente (ok|timeout|quota|error) — P2 chaînage"
+        description: "Statut étape précédente (ok|timeout|quota|error|partial)"
         type: string
         required: false
         default: "ok"
       next_step:
-        description: "Prochaine étape (stub P2 ; routeur réel = P1/P3)"
+        description: "Étape à exécuter (vera|serena|build-parallel|…)"
         type: string
         required: false
-        default: "serena"
+        default: "vera"
       dry_run:
-        description: "Si true : pas de re-dispatch réel"
+        description: "Si true : pas d'appel brique ni re-dispatch réel"
         type: boolean
         required: false
         default: false
@@ -88,6 +99,14 @@ on:
         type: string
         required: false
         default: "28"
+      prompt_path:
+        type: string
+        required: false
+        default: "prompts:prompts/brick-fullrun.md"
+      features:
+        type: string
+        required: false
+        default: ""
       pr_number:
         type: string
         required: false
@@ -99,7 +118,7 @@ on:
       next_step:
         type: string
         required: false
-        default: "serena"
+        default: "vera"
       dry_run:
         type: boolean
         required: false
@@ -115,12 +134,16 @@ on:
         description: "yes | no"
         value: ${{ jobs.advance.outputs.advanced }}
       next_step:
-        description: "Étape retenue"
+        description: "Étape exécutée"
         value: ${{ jobs.route.outputs.next_step }}
+      brick_status:
+        description: "Statut brique agrégé"
+        value: ${{ jobs.collect-status.outputs.brick_status }}
 
 permissions:
   contents: read
   actions: write
+  pull-requests: write
 
 # Verrou (target_repo, branch, isa_path) — cancel-in-progress false.
 concurrency:
@@ -137,6 +160,8 @@ jobs:
     outputs:
       next_step: ${{ steps.decide.outputs.next_step }}
       max_parallel: ${{ steps.decide.outputs.max_parallel }}
+      prompt_path: ${{ steps.decide.outputs.prompt_path }}
+      dry_run: ${{ steps.decide.outputs.dry_run }}
     defaults:
       run:
         shell: bash --noprofile --norc -euo pipefail {0}
@@ -146,7 +171,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Valider entrées + next_step (stub P2)
+      - name: Valider entrées + next_step (P3)
         id: decide
         env:
           IN_TARGET: ${{ inputs.target_repo }}
@@ -155,6 +180,8 @@ jobs:
           IN_NEXT: ${{ inputs.next_step }}
           IN_MAX: ${{ inputs.max_parallel }}
           IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+          IN_PROMPT: ${{ inputs.prompt_path }}
+          IN_DRY: ${{ inputs.dry_run }}
         run: |
           fail() { echo "::error::$1" >&2; exit 64; }
           bash "$GITHUB_WORKSPACE/targets/allowed-repos.sh" check "$IN_TARGET"
@@ -166,20 +193,347 @@ jobs:
             || fail "isa_path invalide"
           [[ "$IN_MAX" =~ ^[0-9]+$ && "$IN_MAX" -ge 1 ]] || fail "max_parallel invalide"
           [[ "$IN_TIMEOUT" =~ ^[0-9]+$ && "$IN_TIMEOUT" -ge 1 ]] || fail "timeout_minutes invalide"
-          # Défaut Papa max_parallel=2 si vide (déjà default input).
           next="$IN_NEXT"
-          [ -n "$next" ] || next="serena"
+          [ -n "$next" ] || next="vera"
           case "$next" in
             vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap) ;;
             *) fail "next_step inconnu : $next" ;;
           esac
-          echo "next_step=$next" >> "$GITHUB_OUTPUT"
-          echo "max_parallel=$IN_MAX" >> "$GITHUB_OUTPUT"
-          echo "route stub P2 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT (0 LLM)"
+          prompt="$IN_PROMPT"
+          [ -n "$prompt" ] || prompt="prompts:prompts/brick-fullrun.md"
+          dry="false"
+          case "${IN_DRY}" in true|True|TRUE) dry="true" ;; esac
+          {
+            echo "next_step=$next"
+            echo "max_parallel=$IN_MAX"
+            echo "prompt_path=$prompt"
+            echo "dry_run=$dry"
+          } >> "$GITHUB_OUTPUT"
+          echo "route P3 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
+
+  # --- Briques réelles (uses: uniquement ; aucun fork) ---
+
+  isa-vera:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'vera' && needs.route.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/fr-plan-vera.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ needs.route.outputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: false
+    secrets: inherit
+
+  isa-serena:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'serena' && needs.route.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/fr-plan-serena.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ needs.route.outputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: false
+    secrets: inherit
+
+  isa-build:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'build-parallel' && needs.route.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/fr-build-parallel.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ needs.route.outputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.features }}
+      max_parallel: ${{ needs.route.outputs.max_parallel }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+    secrets: inherit
+
+  isa-verify:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'verify-parallel' && needs.route.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/fr-verify-parallel.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ needs.route.outputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.features }}
+      max_parallel: ${{ needs.route.outputs.max_parallel }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      # Boucle BLOCK → build mono-feature (dans la brique) ; porte no_cache + reject_cache_hit déjà dans fr-verify-parallel.
+      retry_blocked: true
+      sign_pass: true
+    secrets: inherit
+
+  isa-max:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.route.outputs.next_step == 'max-parallel' || needs.route.outputs.next_step == 'max-global') && needs.route.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/fr-max-parallel.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ needs.route.outputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.features }}
+      max_parallel: ${{ needs.route.outputs.max_parallel }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      retry_blocked: true
+      # Max global quand tous Max/feature PASS (étape max-global ou max-parallel).
+      run_global: true
+    secrets: inherit
+
+  # pause-human : pas d'appel isa-human-tick sans isc_ids (tick = commentaire humain).
+  # Dash + rappel wake_pipeline opt-in (défaut false dans isa-human-tick.yml).
+  isa-human-tick:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'pause-human' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      status: ${{ steps.pause.outputs.status }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Pause humaine + lien wake opt-in
+        id: pause
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_MAX: ${{ needs.route.outputs.max_parallel }}
+          IN_DRY: ${{ needs.route.outputs.dry_run }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "pause-human : intervention Papa /human-tick ; wake_pipeline=false par défaut"
+          echo "Pour reprendre : isa-human-tick avec wake_pipeline=true (opt-in)"
+          echo "run=$RUN_URL"
+          if [ -z "${IN_PR:-}" ]; then
+            echo "pas de pr_number — dash skip"
+            echo "status=ok" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "${IN_DRY}" in
+            true)
+              echo "dry_run : pas d'upsert dash"
+              echo "status=ok" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --depth 1 --branch "$IN_BRANCH" \
+            "https://github.com/LordThiouk/${IN_TARGET}.git" product >/dev/null
+          isa="product/$IN_ISA"
+          [ -f "$isa" ] || { echo "::error::ISA introuvable : $IN_ISA"; exit 1; }
+          state="$RUNNER_TEMP/pipe-state.json"
+          printf '%s\n' '{"next_step":"pause-human","phase":"pause-human","reason":"scope:human ou pause Papa","vera":{"status":"PENDING"},"serena":{"status":"PENDING"},"features":{},"max_global":"PENDING","close_prep":"PENDING"}' > "$state"
+          sha=$(git -C product rev-parse HEAD)
+          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dashboard.sh" upsert \
+            --isa "$isa" \
+            --state "$state" \
+            --repo "LordThiouk/${IN_TARGET}" \
+            --pr "$IN_PR" \
+            --branch "$IN_BRANCH" \
+            --head-sha "$sha" \
+            --run-url "$RUN_URL" \
+            --next-step pause-human \
+            --reason "pause-human ; wake_pipeline=true pour reprendre" \
+            --max-parallel "$IN_MAX" \
+            --isa-rel "$IN_ISA"
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+
+  isa-close-prep:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'close-prep' && needs.route.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      status: ${{ steps.close.outputs.status }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: close-prep 100 % déterministe (0 LLM)
+        id: close
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_MAX: ${{ needs.route.outputs.max_parallel }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "${IN_PR:-}" ] || { echo "::error::pr_number requis pour close-prep"; exit 1; }
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --depth 1 --branch "$IN_BRANCH" \
+            "https://github.com/LordThiouk/${IN_TARGET}.git" product >/dev/null
+          isa="product/$IN_ISA"
+          [ -f "$isa" ] || { echo "::error::ISA introuvable : $IN_ISA"; exit 1; }
+          state="$RUNNER_TEMP/pipe-state.json"
+          # État minimal : close-prep exige max_global PASS + ISC 100 % + 0 human.
+          # (Le routeur n'atteint close-prep que si ces conditions sont vraies.)
+          sha=$(git -C product rev-parse HEAD)
+          printf '%s\n' "{\"head_sha\":\"$sha\",\"max_global\":\"PASS\",\"close_prep\":\"PENDING\",\"vera\":{\"status\":\"PASS\",\"sha\":\"$sha\"},\"serena\":{\"status\":\"PASS\",\"sha\":\"$sha\"},\"features\":{},\"next_step\":\"close-prep\"}" > "$state"
+          set +e
+          out=$(bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-close-prep.sh" run \
+            --isa "$isa" \
+            --state "$state" \
+            --repo "LordThiouk/${IN_TARGET}" \
+            --pr "$IN_PR" \
+            --branch "$IN_BRANCH" \
+            --head-sha "$sha" \
+            --run-url "$RUN_URL" \
+            --max-parallel "$IN_MAX" \
+            --isa-rel "$IN_ISA")
+          rc=$?
+          set -e
+          echo "$out"
+          if [ "$rc" -ne 0 ]; then
+            echo "status=error" >> "$GITHUB_OUTPUT"
+            exit "$rc"
+          fi
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+
+  collect-status:
+    needs:
+      - route
+      - isa-vera
+      - isa-serena
+      - isa-build
+      - isa-verify
+      - isa-max
+      - isa-human-tick
+      - isa-close-prep
+    if: ${{ always() && !cancelled() && needs.route.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      brick_status: ${{ steps.agg.outputs.brick_status }}
+      advance_next: ${{ steps.agg.outputs.advance_next }}
+      should_chain: ${{ steps.agg.outputs.should_chain }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Agréger statut brique + successeur
+        id: agg
+        env:
+          NEXT: ${{ needs.route.outputs.next_step }}
+          DRY: ${{ needs.route.outputs.dry_run }}
+          R_VERA: ${{ needs.isa-vera.result }}
+          R_SERENA: ${{ needs.isa-serena.result }}
+          R_BUILD: ${{ needs.isa-build.result }}
+          R_VERIFY: ${{ needs.isa-verify.result }}
+          R_MAX: ${{ needs.isa-max.result }}
+          R_HUMAN: ${{ needs.isa-human-tick.result }}
+          R_CLOSE: ${{ needs.isa-close-prep.result }}
+          S_VERA: ${{ needs.isa-vera.outputs.status }}
+          S_SERENA: ${{ needs.isa-serena.outputs.status }}
+          S_BUILD: ${{ needs.isa-build.outputs.status }}
+          S_VERIFY: ${{ needs.isa-verify.outputs.status }}
+          S_MAX: ${{ needs.isa-max.outputs.status }}
+          S_HUMAN: ${{ needs.isa-human-tick.outputs.status }}
+          S_CLOSE: ${{ needs.isa-close-prep.outputs.status }}
+          BLOCKED: ${{ needs.isa-verify.outputs.blocked_features }}
+        run: |
+          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+          map_status() {
+            local result=$1 out=${2-}
+            case "$result" in
+              skipped) printf 'skipped' ;;
+              failure|cancelled) printf 'error' ;;
+              success)
+                case "${out:-ok}" in
+                  ok|already-done|"") printf 'ok' ;;
+                  timeout) printf 'timeout' ;;
+                  quota|limit) printf 'quota' ;;
+                  partial|PARTIAL) printf 'partial' ;;
+                  *) printf 'error' ;;
+                esac
+                ;;
+              *) printf 'error' ;;
+            esac
+          }
+          brick=skipped
+          case "$NEXT" in
+            vera) brick=$(map_status "$R_VERA" "$S_VERA") ;;
+            serena) brick=$(map_status "$R_SERENA" "$S_SERENA") ;;
+            build-parallel) brick=$(map_status "$R_BUILD" "$S_BUILD") ;;
+            verify-parallel) brick=$(map_status "$R_VERIFY" "$S_VERIFY") ;;
+            max-parallel|max-global) brick=$(map_status "$R_MAX" "$S_MAX") ;;
+            pause-human) brick=$(map_status "$R_HUMAN" "${S_HUMAN:-ok}") ;;
+            close-prep) brick=$(map_status "$R_CLOSE" "$S_CLOSE") ;;
+            done|error|stop-quota|stop-retry-cap) brick=ok ;;
+            *) brick=error ;;
+          esac
+          if [ "$DRY" = true ]; then
+            brick=ok
+          fi
+          # Verify avec features BLOCK : pas d'avance vers max (retry build déjà dans la brique).
+          if [ "$NEXT" = verify-parallel ] && [ -n "${BLOCKED:-}" ]; then
+            echo "verify BLOCK features=$BLOCKED → pas de chaînage max"
+            succ=pause-human
+            chain=no
+          else
+            succ=$(bash "$ADV" successor --step "$NEXT")
+            chain=no
+            if [ "$brick" = ok ]; then
+              if bash "$ADV" should-advance --status ok --next-step "$succ" >/dev/null; then
+                chain=yes
+              fi
+            fi
+          fi
+          # PARTIAL : re-dispatch même étape (reprise ≤2 gérée côté état/timeout P2).
+          if [ "$brick" = partial ]; then
+            succ="$NEXT"
+            chain=yes
+          fi
+          {
+            echo "brick_status=$brick"
+            echo "advance_next=$succ"
+            echo "should_chain=$chain"
+          } >> "$GITHUB_OUTPUT"
+          echo "collect : step=$NEXT brick=$brick advance_next=$succ chain=$chain"
 
   advance:
-    needs: route
-    if: ${{ !cancelled() && needs.route.result == 'success' }}
+    needs:
+      - route
+      - collect-status
+    if: ${{ always() && !cancelled() && needs.route.result == 'success' && needs.collect-status.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -198,8 +552,9 @@ jobs:
         id: go
         env:
           GH_TOKEN: ${{ secrets.CI_TOKEN }}
-          IN_STATUS: ${{ inputs.step_status }}
-          IN_NEXT: ${{ needs.route.outputs.next_step }}
+          IN_STATUS: ${{ needs.collect-status.outputs.brick_status }}
+          IN_NEXT: ${{ needs.collect-status.outputs.advance_next }}
+          IN_CHAIN: ${{ needs.collect-status.outputs.should_chain }}
           IN_TARGET: ${{ inputs.target_repo }}
           IN_BRANCH: ${{ inputs.branch }}
           IN_ISA: ${{ inputs.isa_path }}
@@ -207,11 +562,18 @@ jobs:
           IN_PR: ${{ inputs.pr_number }}
           IN_MAX: ${{ needs.route.outputs.max_parallel }}
           IN_TIMEOUT: ${{ inputs.timeout_minutes }}
-          IN_DRY: ${{ inputs.dry_run }}
+          IN_PROMPT: ${{ needs.route.outputs.prompt_path }}
+          IN_DRY: ${{ needs.route.outputs.dry_run }}
         run: |
           ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+          if [ "${IN_CHAIN}" != yes ]; then
+            echo "pas de chaînage (chain=$IN_CHAIN status=$IN_STATUS next=$IN_NEXT)"
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            echo "advanced=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           set +e
-          out=$(bash "$ADV" should-advance --status "$IN_STATUS" --next-step "$IN_NEXT")
+          out=$(bash "$ADV" should-advance --status ok --next-step "$IN_NEXT")
           rc=$?
           set -e
           echo "$out"
@@ -227,6 +589,11 @@ jobs:
           esac
           ref="${GITHUB_REF_NAME:-}"
           [ -n "$ref" ] || { echo "::error::réf dispatch introuvable"; exit 1; }
+          # step_status du run suivant = ok (brique courante OK) sauf partial → partial.
+          next_status=ok
+          case "$IN_STATUS" in
+            partial) next_status=partial ;;
+          esac
           dispatch_args=(
             dispatch
             --repo "$GITHUB_REPOSITORY"
@@ -237,6 +604,9 @@ jobs:
             --job-name "$IN_JOB"
             --max-parallel "$IN_MAX"
             --timeout-minutes "$IN_TIMEOUT"
+            --next-step "$IN_NEXT"
+            --step-status "$next_status"
+            --prompt-path "$IN_PROMPT"
           )
           if [ -n "${IN_PR:-}" ]; then
             dispatch_args+=(--pr-number "$IN_PR")

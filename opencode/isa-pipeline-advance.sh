@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# Chaînage auto assembleur ISA (lot P2) — re-dispatch isa-pipeline.yml via CI_TOKEN.
+# Chaînage auto assembleur ISA (lots P2–P3) — re-dispatch isa-pipeline.yml via CI_TOKEN.
 #
 #   isa-pipeline-advance.sh should-advance --status S --next-step N
+#   isa-pipeline-advance.sh successor --step S
 #   isa-pipeline-advance.sh retry-cap --state FILE --feature F [--max N] [--record]
 #   isa-pipeline-advance.sh dispatch \
 #     --repo OWNER/NAME --ref REF \
 #     --target-repo R --branch B --isa-path I --job-name J \
-#     [--pr-number N] [--max-parallel N] [--timeout-minutes N] [--dry-run]
+#     [--pr-number N] [--max-parallel N] [--timeout-minutes N] \
+#     [--next-step N] [--step-status S] [--prompt-path P] [--dry-run]
 #
 # Règles :
 #   - avance seulement si status=ok et next_step ∉ {pause-human,done,error,stop-*}
 #   - jamais -f model
 #   - retry BLOCK / feature : max 2 (défaut) puis pause
 #   - 0 min produit : tout tourne dans lifeos-ci (ce script ne clone pas le produit)
+#   - successor : carte nominale vera→…→close-prep (routeur réel peut surcharger)
 #
 # GH_BIN (défaut gh) injecte un mock en tests. Aucun secret affiché.
 set -euo pipefail
@@ -24,7 +27,7 @@ DEFAULT_TIMEOUT_MINUTES=28
 
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -116,9 +119,36 @@ cmd_retry_cap() {
   return 0
 }
 
+# Carte nominale P3 (vera→…→close-prep). Le routeur peut surcharger au run suivant.
+cmd_successor() {
+  local step=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --step) step=${2-}; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "successor : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$step" ] || die "successor : --step requis"
+  case "$step" in
+    vera) printf 'serena\n' ;;
+    serena) printf 'build-parallel\n' ;;
+    build-parallel) printf 'verify-parallel\n' ;;
+    verify-parallel) printf 'max-parallel\n' ;;
+    max-parallel) printf 'max-global\n' ;;
+    max-global) printf 'close-prep\n' ;;
+    close-prep) printf 'done\n' ;;
+    pause-human|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom)
+      printf '%s\n' "$step"
+      ;;
+    *) die "successor : étape inconnue : $step" ;;
+  esac
+}
+
 cmd_dispatch() {
   local repo="" ref="" target="" branch="" isa="" job="" pr=""
   local max_parallel=$DEFAULT_MAX_PARALLEL timeout_min=$DEFAULT_TIMEOUT_MINUTES
+  local next_step="" step_status="" prompt_path=""
   local dry=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -131,6 +161,9 @@ cmd_dispatch() {
       --pr-number) pr=${2-}; shift 2 ;;
       --max-parallel) max_parallel=${2-}; shift 2 ;;
       --timeout-minutes) timeout_min=${2-}; shift 2 ;;
+      --next-step) next_step=${2-}; shift 2 ;;
+      --step-status) step_status=${2-}; shift 2 ;;
+      --prompt-path) prompt_path=${2-}; shift 2 ;;
       --dry-run) dry=1; shift ;;
       -h|--help) usage ;;
       *) die "dispatch : option inconnue : $1" ;;
@@ -162,6 +195,15 @@ cmd_dispatch() {
   )
   if [ -n "$pr" ]; then
     args+=(-f "pr_number=$pr")
+  fi
+  if [ -n "$next_step" ]; then
+    args+=(-f "next_step=$next_step")
+  fi
+  if [ -n "$step_status" ]; then
+    args+=(-f "step_status=$step_status")
+  fi
+  if [ -n "$prompt_path" ]; then
+    args+=(-f "prompt_path=$prompt_path")
   fi
 
   if [ "$dry" -eq 1 ]; then
@@ -198,8 +240,9 @@ cmd=${1-}
 shift
 case "$cmd" in
   should-advance) cmd_should_advance "$@" ;;
+  successor) cmd_successor "$@" ;;
   retry-cap) cmd_retry_cap "$@" ;;
   dispatch) cmd_dispatch "$@" ;;
   -h|--help) usage ;;
-  *) die "commande inconnue : $cmd (should-advance|retry-cap|dispatch)" ;;
+  *) die "commande inconnue : $cmd (should-advance|successor|retry-cap|dispatch)" ;;
 esac
