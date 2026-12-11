@@ -240,9 +240,9 @@ cmd_recap_table() {
     v=${line%%|*}; fo=$v
     fv=BLOCK
     [ "$cr" = PASS ] && [ "$si" = PASS ] && [ "$fo" = PASS ] && fv=PASS
-    printf '| `%s` | %s | %s | %s | **%s** |\n' "$feat" "$cr" "$si" "$fo" "$fv"
+    printf '| %s | %s | %s | %s | **%s** |\n' "\`$feat\`" "$cr" "$si" "$fo" "$fv"
   done
-  printf '\nSHA grille : `%s`\n' "$sha"
+  printf '\nSHA grille : %s\n' "\`$sha\`"
 }
 
 cmd_blocked_features() {

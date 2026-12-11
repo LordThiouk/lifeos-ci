@@ -82,10 +82,10 @@ build_cell_body() {
   {
     printf '## Verify parallèle — %s × %s\n\n' "$feature" "$role"
     printf '| Champ | Valeur |\n| --- | --- |\n'
-    printf '| Fonctionnalité | `%s` |\n' "$feature"
-    printf '| Rôle | `%s` |\n' "$role"
-    printf '| SHA | `%s` |\n' "$sha"
-    printf '| Model | `%s` |\n' "${model:-—(non fourni)}"
+    printf '| Fonctionnalité | %s |\n' "\`$feature\`"
+    printf '| Rôle | %s |\n' "\`$role\`"
+    printf '| SHA | %s |\n' "\`$sha\`"
+    printf '| Model | %s |\n' "\`${model:-—(non fourni)}\`"
     printf '| Verdict | **%s** |\n' "$verdict"
     printf '\n### Points bloquants\n\n'
     if [ -n "$blocking" ]; then
@@ -166,7 +166,7 @@ cmd_post_recap() {
   body=$(
     {
       printf '## Verify parallèle — récapitulatif\n\n'
-      printf 'SHA figé : `%s`\n\n' "$sha"
+      printf 'SHA figé : %s\n\n' "\`$sha\`"
       printf 'Une fonctionnalité est **PASS** seulement si ses **3** rôles (code-reviewer, Silas, Forge) sont PASS au hash ISC courant.\n\n'
       cat "$table_file"
       printf '\n\n---\n_Commentaire automatisé lifeos-ci (lot C) — dépôt produit uniquement._\n'
