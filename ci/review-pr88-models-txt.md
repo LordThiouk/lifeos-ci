@@ -41,7 +41,7 @@ Si le temps manque : verdict partiel explicite. **Ne committe rien.**
    Confirmer que `beam-free`, `flint-40b-free`, `tidepool-alpha-free` ne figurent plus comme entrées actives.
 
 4. **big-pickle admis ?**
-   Dans `opencode-fullrun.yml` / scripts associés, prouver que `big-pickle` (sans suffixe `-free`) reste accepté là où la validation l'exige.
+   Prouver l'exception `opencode/big-pickle` dans **les trois** validations : `opencode-fullrun.yml` (garde workflow), `opencode/quota.sh`, et `opencode/run-fullrun.sh` (chaîne `OC_MODEL_CHAIN`, plus seulement `*-free`). FAIL si `run-fullrun.sh` refuse encore big-pickle (exit 90).
 
 5. **Sonde inventaire ?**
    Confirmer que `inventory-opencode-free-models.yml` est cohérent avec le rafraîchissement (pas de régression évidente vs main).
