@@ -649,3 +649,626 @@ verify-verdict-test.sh
 reject=0
 vv=0
 
+$ grep -n "feature\|'+'\|+\|group" opencode/isa-features.sh | head -60
+2:# Découpe un ISA en features vérifiables, sans modèle.
+4:#   opencode/isa-features.sh list <isa> [--json]
+5:#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+6:#   opencode/isa-features.sh files <isa> --feature <id>
+7:#   opencode/isa-features.sh evidence <isa> --feature <id>
+8:#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+9:#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+10:#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+16:# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+25:new_tmpdir() { local d; d=$(mktemp -d); TMP_DIRS+=("$d"); printf '%s\n' "$d"; }
+26:new_tmpfile() { local f; f=$(mktemp); TMP_FILES+=("$f"); printf '%s\n' "$f"; }
+64:uniq_lines() { awk 'NF && !seen[$0]++'; }
+67:normalize_feature() {
+78:feature_set() {
+79:  # "F2+F2.1" -> lignes F2, F2.1 ; "F2" -> F2
+82:  IFS='+' read -r -a parts <<< "$raw"
+85:    normalize_feature "$part" || die "feature invalide : $part"
+89:# Extrait les features sources dans un dossier temporaire. Écrit index.tsv
+90:# (id<TAB>nom) et <id>.body. Retourne 0 même si aucune feature : l'appelant
+92:parse_features() {
+98:    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+99:    inf && /^##[ \t]+/ { inf = 0; cur = ""; next }
+100:    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+102:      if (!match(line, /F[0-9]+(\.[0-9]+)?/)) next
+105:      sub(/^###[ \t]+/, "", rest)
+106:      sub(/^F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—][ \t]*/, "", rest)
+119:    /^##[ \t]+(Claims|Criteria|ISC Criteria)[ \t]*$/ { inc = 1; next }
+120:    inc && /^##[ \t]+/ { inc = 0 }
+138:      if (line ~ /^(ISC|Bridge)-[A-Za-z0-9_.-]+:[[:space:]]*RETIR[ÉE]/) next
+139:      if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+149:  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+151:    | sed -E 's/[),;:]+$//' \
+152:    | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
+157:feature_files() {
+161:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+166:  parse_features "$isa" "$tmp/feat"
+172:    ids+=("$id"); names+=("$name")
+199:# Empreinte de l'état coché/décoché des ISC de la feature (indépendante des
+202:# la feature a changé, même quand aucun fichier de code n'a bougé.
+203:feature_isc_states() {
+207:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+212:  parse_features "$isa" "$tmp/feat"
+218:    ids+=("$id"); names+=("$name")
+236:          if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+246:feature_evidence() {
+250:  parse_features "$isa" "$tmp/feat"
+258:    done < <(feature_set "$wanted")
+262:# Construit les groupes (fusion des features < 3 ISC) et expose :
+264:build_groups() {
+268:  parse_features "$isa" "$tmp/feat"
+274:    ids+=("$id"); names+=("$name")
+284:    count=$(printf '%s\n' "$iscs" | awk 'NF{n++} END{print n+0}')
+287:    # Test Strategy : les lignes de cette feature portent souvent le chemin du test.
+297:        id="$pending_id+$id"
+303:      G_IDS+=("$id"); G_NAMES+=("$name"); G_ISCS+=("$iscs"); G_FILES+=("$files")
+307:        G_IDS[j]="${G_IDS[j]}+$id"
+313:          pending_id="$pending_id+$id"
+317:          pending_count=$((pending_count + count))
+327:      G_IDS[j]="${G_IDS[j]}+$pending_id"
+332:      G_IDS+=("$pending_id"); G_NAMES+=("$pending_name"); G_ISCS+=("$pending_iscs"); G_FILES+=("$pending_files")
+
+$ grep -n 'model:' .github/workflows/_agent-run.yml | head; sed -n '1,120p' .github/workflows/_agent-run.yml
+73:      model:
+100:      model:
+134:      model: ${{ steps.oc.outputs.model }}
+name: Agent run (lifeos-ci)
+
+# Workflow réutilisable : toute la logique commune d'un run opencode lifeos-ci.
+# Appelé par task.yml (agent: task) et par les workflows fr-*.yml (agents FullRun).
+on:
+  workflow_call:
+    inputs:
+      agent:
+        description: "Agent logique (task, vera, serena, ...)"
+        required: true
+        type: string
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        required: true
+        type: string
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces"
+        required: false
+        type: string
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture (branche + PR) vers LordThiouk/lifeos"
+        required: false
+        type: boolean
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        required: true
+        type: string
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        required: true
+        type: string
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        required: false
+        type: string
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        required: false
+        type: string
+        default: ""
+      read_only_target:
+        description: "Lecture seule : aucun push de la branche cible ; état verify/* ou max/<isa>/<feature>"
+        required: false
+        type: boolean
+        default: false
+      no_cache:
+        description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+        required: false
+        type: boolean
+        default: false
+      reject_cache_hit:
+        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+        required: false
+        type: boolean
+        default: false
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        required: true
+        type: string
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence (lecture seule si lifeos_write=false)"
+        required: false
+        type: string
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        required: false
+        type: string
+        default: "45"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        required: false
+        type: string
+        default: ""
+      stop_after_step: {type: string, required: false, default: ""}
+      target_agent: {type: string, required: false, default: ""}
+      chain_phase: {type: string, required: false, default: ""}
+      start_step: {type: string, required: false, default: ""}
+    secrets:
+      CI_TOKEN:
+        required: true
+      ISA_STAMP_KEY:
+        required: false
+      OC_NOTIFY_URL:
+        required: false
+      OC_NOTIFY_KEY:
+        required: false
+      HF_TOKEN:
+        required: false
+      # Proxy optionnel (http(s)|socks5) si l'IP du runner est géo-bloquée pour opencode.ai.
+      OPENCODE_HTTPS_PROXY:
+        required: false
+    outputs:
+      status:
+        description: "ok, quota, timeout, vide ou erreur"
+        value: ${{ jobs.run.outputs.status }}
+      model:
+        description: "Modèle opencode utilisé"
+        value: ${{ jobs.run.outputs.model }}
+      head_sha:
+        description: "SHA poussé (ou HEAD local si aucun push)"
+        value: ${{ jobs.run.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+env:
+  OPENCODE_VERSION: "1.19.6"
+  BUN_VERSION: "1.4.4"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "[REDACTED:hex64]"
+  AGE_VERSION: "1.2.1"
+  AGE_SHA256: "[REDACTED:hex64]"
+  # Copies root-owned, hors de l'espace de travail de l'agent (C1).
+  TOOLS_DIR: /opt/lifeos-ci-tools
+  # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
+  STATE_DIR: /opt/lifeos-ci-state
+
+→ Read .github/workflows/_agent-run.yml [limit=150, offset=120]
+
+$ grep -n 'cmd_list\|list)\|build_groups\|G_IDS\|--groups\|groups' opencode/isa-features.sh | head -40; echo ---; sed -n '360,470p' opencode/isa-features.sh
+263:#   G_IDS, G_NAMES, G_ISCS, G_FILES (tableaux globaux)
+264:build_groups() {
+277:  G_IDS=(); G_NAMES=(); G_ISCS=(); G_FILES=()
+303:      G_IDS+=("$id"); G_NAMES+=("$name"); G_ISCS+=("$iscs"); G_FILES+=("$files")
+305:      if [ "${#G_IDS[@]}" -gt 0 ]; then
+306:        local j=$((${#G_IDS[@]} - 1))
+307:        G_IDS[j]="${G_IDS[j]}+$id"
+325:    if [ "${#G_IDS[@]}" -gt 0 ]; then
+326:      local j=$((${#G_IDS[@]} - 1))
+327:      G_IDS[j]="${G_IDS[j]}+$pending_id"
+332:      G_IDS+=("$pending_id"); G_NAMES+=("$pending_name"); G_ISCS+=("$pending_iscs"); G_FILES+=("$pending_files")
+338:  while [ "$changed" -eq 1 ] && [ "${#G_IDS[@]}" -gt 1 ]; do
+340:    for i in "${!G_IDS[@]}"; do
+348:      G_IDS[j]="${G_IDS[j]}+${G_IDS[i]}"
+352:      unset 'G_IDS[i]' 'G_NAMES[i]' 'G_ISCS[i]' 'G_FILES[i]'
+353:      G_IDS=("${G_IDS[@]}"); G_NAMES=("${G_NAMES[@]}"); G_ISCS=("${G_ISCS[@]}"); G_FILES=("${G_FILES[@]}")
+362:  for i in "${!G_IDS[@]}"; do
+365:    printf '%s\t%s\t%s\t%s\n' "${G_IDS[i]}" "${G_NAMES[i]}" "$iscs" "$files"
+372:  for i in "${!G_IDS[@]}"; do
+376:      "$(json_escape "${G_IDS[i]}")" "$(json_escape "${G_NAMES[i]}")"
+385:cmd_list() {
+395:  build_groups "$isa"
+586:  build_groups "$isa"
+590:  for i in "${!G_IDS[@]}"; do
+591:    hash=$(cmd_hash "$isa" --feature "${G_IDS[i]}" --repo "$repo")
+595:        --isa "$isa" --feature "${G_IDS[i]}" --role "$role" --files-hash "$hash" 2>/dev/null || true)
+598:      cached_ids+=("${G_IDS[i]}")
+601:    if cmd_changed "$isa" --feature "${G_IDS[i]}" --repo "$repo" --base "$base"; then
+602:      sel_ids+=("${G_IDS[i]}"); sel_names+=("${G_NAMES[i]}")
+645:    list) cmd_list "$@" ;;
+---
+print_list_text() {
+  local i iscs files
+  for i in "${!G_IDS[@]}"; do
+    iscs=$(printf '%s\n' "${G_ISCS[i]}" | paste -sd, -)
+    files=$(printf '%s\n' "${G_FILES[i]}" | paste -sd, -)
+    printf '%s\t%s\t%s\t%s\n' "${G_IDS[i]}" "${G_NAMES[i]}" "$iscs" "$files"
+  done
+}
+
+print_list_json() {
+  local isa=$1 i first=1
+  printf '{"isa":"%s","features":[' "$(json_escape "$isa")"
+  for i in "${!G_IDS[@]}"; do
+    [ "$first" -eq 1 ] || printf ','
+    first=0
+    printf '{"id":"%s","name":"%s","iscs":' \
+      "$(json_escape "${G_IDS[i]}")" "$(json_escape "${G_NAMES[i]}")"
+    printf '%s\n' "${G_ISCS[i]}" | json_array
+    printf ',"files":'
+    printf '%s\n' "${G_FILES[i]}" | json_array
+    printf ',"isc_count":%s}' "$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')"
+  done
+  printf ']}\n'
+}
+
+cmd_list() {
+  local isa="" json=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  build_groups "$isa"
+  if [ "$json" -eq 1 ]; then print_list_json "$isa"; else print_list_text; fi
+}
+
+cmd_extract() {
+  local isa="" feature="" format=text
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --format) [ "$#" -ge 2 ] || die "--format sans valeur"; format=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local -a wanted=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && wanted+=("$s"); done < <(feature_set "$feature")
+  local id name found=0
+  local -a out_ids=() out_names=() out_iscs=() out_files=()
+  while IFS=$'\t' read -r id name; do
+    for s in "${wanted[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      out_ids+=("$id"); out_names+=("$name")
+      out_iscs+=("$(extract_iscs "$tmp/feat/$id.body")")
+      out_files+=("$(feature_files "$isa" "$id")")
+    done
+  done < "$tmp/feat/index.tsv"
+  [ "$found" -eq 1 ] || die "feature absente de l'ISA : $feature"
+
+  if [ "$format" = json ]; then
+    printf '{'
+    printf '"feature":"%s","blocks":[' "$(json_escape "$feature")"
+    local i first=1
+    for i in "${!out_ids[@]}"; do
+      [ "$first" -eq 1 ] || printf ','
+      first=0
+      printf '{"id":"%s","name":"%s","iscs":' \
+        "$(json_escape "${out_ids[$i]}")" "$(json_escape "${out_names[$i]}")"
+      printf '%s\n' "${out_iscs[$i]}" | json_array
+      printf ',"files":'
+      printf '%s\n' "${out_files[$i]}" | json_array
+      printf ',"body":"%s"}' "$(json_escape "$(cat "$tmp/feat/${out_ids[$i]}.body")")"
+    done
+    printf ']}\n'
+    return 0
+  fi
+
+  local i
+  for i in "${!out_ids[@]}"; do
+    printf '### %s · %s\n' "${out_ids[$i]}" "${out_names[$i]}"
+    cat "$tmp/feat/${out_ids[$i]}.body"
+    printf '\n'
+  done
+}
+
+cmd_files() {
+  local isa="" feature=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  feature_files "$isa" "$feature"
+
+$ sed -n '78,200p' opencode/verify-verdict.sh
+cmd_put() {
+  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --files-hash) hash=$2; shift 2 ;;
+      --verdict) verdict=$2; shift 2 ;;
+      --reason) reason=$2; shift 2 ;;
+      --sha) sha=$2; shift 2 ;;
+      --model) model=$2; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] \
+    && [ -n "$hash" ] && [ -n "$verdict" ] || die "put : arguments manquants"
+  case "${verdict^^}" in
+    PASS) verdict=PASS ;;
+    BLOCK|FAIL) verdict=BLOCK ;;
+    *) die "verdict invalide : $verdict (PASS ou BLOCK)" ;;
+  esac
+  command -v jq >/dev/null 2>&1 || die "jq requis pour écrire le cache"
+  local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  mkdir -p "$(dirname "$f")"
+  jq -n \
+    --arg isa "$isa" \
+    --arg feature "$feature" \
+    --arg role "$role" \
+    --arg files_hash "$hash" \
+    --arg verdict "$verdict" \
+    --arg reason "$reason" \
+    --arg sha "$sha" \
+    --arg model "$model" \
+    --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+  printf '%s\n' "$f"
+}
+
+cmd_from_task_done() {
+  local file=${1-}
+  [ -n "$file" ] && [ -f "$file" ] || die "from-task-done : fichier introuvable"
+  local first
+  first=$(head -n1 "$file" | tr -d '\r')
+  case "$first" in
+    '{"status":"pass"}') printf 'PASS\n' ;;
+    '{"status":"block"}'|'{"status":"fail"}') printf 'BLOCK\n' ;;
+    *) printf 'BLOCK\n' ;;
+  esac
+}
+
+cmd_assemble() {
+  local cache="" isa="" role="" json=0 repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      --json) json=1; shift ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] || die "assemble : --cache-dir et --isa requis"
+  [ -f "$isa" ] || die "assemble : ISA introuvable"
+  [ -n "$repo" ] || repo=${VERIFY_REPO:-$PWD}
+  [ -d "$repo" ] || die "assemble : --repo introuvable"
+
+  local script_dir
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  local list_json
+  list_json=$("$script_dir/isa-features.sh" list "$isa" --json)
+  command -v jq >/dev/null 2>&1 || die "jq requis pour assembler"
+
+  local ids=() id verdict reason details=""
+  mapfile -t ids < <(printf '%s' "$list_json" | jq -r '.features[].id')
+  [ "${#ids[@]}" -gt 0 ] || die "assemble : aucune feature dans l'ISA"
+
+  local all_pass=1
+  for id in "${ids[@]}"; do
+    local hash f v r
+    hash=$("$script_dir/isa-features.sh" hash "$isa" --feature "$id" --repo "$repo")
+    f=$(verdict_path "$cache" "$isa" "$id" "${role:-all}")
+    v=""
+    r=""
+    if [ -f "$f" ] && jq -e --arg h "$hash" '.files_hash == $h' "$f" >/dev/null 2>&1; then
+      v=$(jq -r '.verdict' "$f")
+      r=$(jq -r '.reason // ""' "$f")
+    else
+      v=BLOCK
+      r="verdict absent pour le hash courant"
+    fi
+    if [ "$v" != PASS ]; then
+      all_pass=0
+      details+="${id}:${r:-BLOCK};"
+    fi
+  done
+
+  if [ "$all_pass" -eq 1 ]; then
+    if [ "$json" -eq 1 ]; then
+      printf '{"isa":"%s","verdict":"PASS","features":[' "$(json_escape "$isa")"
+      local first=1
+      for id in "${ids[@]}"; do
+        [ "$first" -eq 1 ] || printf ','
+        first=0
+        printf '{"id":"%s","verdict":"PASS"}' "$(json_escape "$id")"
+      done
+      printf ']}\n'
+    else
+      printf 'PASS %s : %s features\n' "$isa" "${#ids[@]}"
+    fi
+    return 0
+  fi
+
+  if [ "$json" -eq 1 ]; then
+    printf '{"isa":"%s","verdict":"BLOCK","blocked":"%s","features":[' \
+      "$(json_escape "$isa")" "$(json_escape "$details")"
+    local first=1
+    for id in "${ids[@]}"; do
+      [ "$first" -eq 1 ] || printf ','
+
+$ command -v go; command -v curl; timeout 25 bash -c 'curl -fsSL -o /tmp/actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz && tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint && /tmp/actionlint --version' 2>&1 | tail -5
+/usr/bin/go
+/usr/bin/curl
+1.7.7
+installed by downloading from release page
+built with go1.23.4 compiler for linux/amd64
+
+$ /tmp/actionlint .github/workflows/fr-max-parallel.yml .github/workflows/fr-close-max.yml .github/workflows/fr-fullrun.yml .github/workflows/_agent-run.yml .github/workflows/opencode-fullrun.yml 2>&1; echo "rc=$?"
+.github/workflows/fr-max-parallel.yml:10:3: maximum number of inputs for "workflow_dispatch" event is 10 but 13 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+   |
+10 |   workflow_dispatch:
+   |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/fr-close-max.yml:6:3: maximum number of inputs for "workflow_dispatch" event is 10 but 13 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+6 |   workflow_dispatch:
+  |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/fr-fullrun.yml:5:3: maximum number of inputs for "workflow_dispatch" event is 10 but 15 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+5 |   workflow_dispatch:
+  |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/_agent-run.yml:463:9: shellcheck reported issue in this script: SC2129:style:86:3: Consider using { cmd1; cmd2; } >> file instead of individual redirects [shellcheck]
+    |
+463 |         run: |
+    |         ^~~~
+.github/workflows/_agent-run.yml:1271:9: shellcheck reported issue in this script: SC2129:style:47:1: Consider using { cmd1; cmd2; } >> file instead of individual redirects [shellcheck]
+     |
+1271 |         run: |
+     |         ^~~~
+.github/workflows/opencode-fullrun.yml:8:3: maximum number of inputs for "workflow_dispatch" event is 10 but 24 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+8 |   workflow_dispatch:
+  |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/opencode-fullrun.yml:1151:32: expected scalar node for string value but found alias node with "" tag [syntax-check]
+     |
+1151 |           OC_STEP_TIMEOUT_MIN: *oc_step_timeout_min
+     |                                ^~~~~~~~~~~~~~~~~~~~
+.github/workflows/opencode-fullrun.yml:1154:31: expected scalar node for string value but found alias node with "" tag [syntax-check]
+     |
+1154 |           OC_JOB_TIMEOUT_MIN: *fullrun_job_timeout_min
+     |                               ^~~~~~~~~~~~~~~~~~~~~~~~
+.github/workflows/opencode-fullrun.yml:2117:9: shellcheck reported issue in this script: SC2129:style:26:1: Consider using { cmd1; cmd2; } >> file instead of individual redirects [shellcheck]
+     |
+2117 |         run: |
+     |         ^~~~
+rc=1
+
+$ find . -maxdepth 3 -iname '*actionlint*' -o -iname '.shellcheckrc' 2>/dev/null; echo ---; grep -rn 'actionlint' .github opencode 2>/dev/null | head -20
+---
+.github/workflows/_agent-run.yml:1137:            # évite bash -c '…$1…' (SC2016 actionlint).
+.github/workflows/ci.yml:60:      - name: Installer actionlint (binaire officiel épinglé)
+.github/workflows/ci.yml:65:          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+.github/workflows/ci.yml:66:          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+.github/workflows/ci.yml:67:          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+.github/workflows/ci.yml:70:          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" actionlint
+.github/workflows/ci.yml:71:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+.github/workflows/ci.yml:72:          actionlint --version
+.github/workflows/ci.yml:77:          actionlint -ignore 'SC2129' .github/workflows/*.yml
+
+$ sed -n '1,90p' .github/workflows/ci.yml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AGE_VERSION: "1.2.1"
+  AGE_SHA256: "[REDACTED:hex64]"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # done_check.sh lit le verdict via le CLI lifeos (source unique, LIFEOS/TOOLS/FullRunVerdict.ts) :
+      # les tests qui font tourner le vrai done_check.sh en ont besoin. Dépôt privé : CI_TOKEN, lecture seule.
+      - name: Checkout LifeOS (lecture seule, CLI de verdict)
+        uses: actions/checkout@v4
+        with:
+          repository: LordThiouk/lifeos
+          # Épinglé : lifeos#24 mergée (4fac2d5 : préflight + CLI de verdict de #23). Un `main` mouvant changerait le verdict sous nos pieds.
+          ref: 4fac2d59de94bf6a5fa6c68c7f09874a2f9cd634
+          token: ${{ secrets.CI_TOKEN }}
+          path: lifeos
+          persist-credentials: false
+
+      - name: Installer ShellCheck si absent
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+          shellcheck --version | head -2
+
+      - name: ShellCheck
+        run: |
+          set -euo pipefail
+          shellcheck -x opencode/*.sh targets/*.sh
+
+      # ripgrep n'est plus fourni par l'image ubuntu-latest : les tests shell l'appellent (rg -q), et le step
+      # extrait par preflight-test.sh tourne avec PATH=/usr/bin:/bin, d'où apt (binaire dans /usr/bin).
+      - name: Installer ripgrep (tests shell)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep && rg --version | head -1
+
+      - name: Installer actionlint (binaire officiel épinglé)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+        run: |
+          set -euo pipefail
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          curl -sSfL -o "$RUNNER_TEMP/${archive}" "${base}/${archive}"
+          (cd "$RUNNER_TEMP" && grep " ${archive}\$" checksums.txt | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" actionlint
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+          actionlint --version
+
+      - name: Actionlint
+        run: |
+          set -euo pipefail
+          actionlint -ignore 'SC2129' .github/workflows/*.yml
+
+      - name: Setup bun (épinglé par SHA)
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      # Chiffrement du journal opencode quand les contrôles refusent le push : sans age, le
+      # journal disparaît avec le runner et personne ne sait ce que l'agent a fait.
+      - name: Installer age (épinglé, sha256 vérifié)
+        run: |
+          f="$RUNNER_TEMP/age.tgz"
+          curl -sSfL -o "$f" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $f" | sha256sum -c --quiet
+
+$ timeout 30 bash -c 'curl -fsSL -o /tmp/al12.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz && tar -xzf /tmp/al12.tar.gz -C /tmp actionlint && mv /tmp/actionlint /tmp/actionlint12 && /tmp/actionlint12 --version' 2>&1 | tail -3
+1.7.12
+installed by downloading from release page
+built with go1.26.1 compiler for linux/amd64
+
+$ /tmp/actionlint12 -ignore 'SC2129' .github/workflows/*.yml 2>&1; echo "rc=$?"
+rc=0
+
+$ shellcheck -x opencode/*.sh targets/*.sh; echo "rc=$?"
+rc=0
+
+$ tmp=$(mktemp -d); printf '## Features\n\n### F1 · A\n- [ ] ISC-1: x [app: y]\n' > "$tmp/ISA.md"; bash opencode/max-parallel-plan.sh recap-table --cache-dir "$tmp/c" --isa "$tmp/ISA.md" --repo "$tmp" --features F1 --sha abc --global PENDING; echo "rc=$?"; rm -rf "$tmp"
+max-parallel-plan.sh: recap-table : --global invalide (PASS|BLOCK|SKIP)
+rc=2
+
