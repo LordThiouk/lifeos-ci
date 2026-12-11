@@ -953,3 +953,213 @@ cmd_assemble() {
       --repo) repo=$2; shift 2 ;;
       --json) json=1; shift ;;
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1600,1682p' .github/workflows/_agent-run.yml
+# k3-*-lot-build-sign-carry.md), soit il ne signe rien. On vérifie donc ICI, avant d'appeler
+            # FullRunSignBuild.ts, que la garde passerait déjà — sinon on échoue au lieu de signer un carry
+            # trompeur.
+            local bg="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts"
+            if [ -f "$bg" ]; then
+              local gd="$RUNNER_TEMP/buildguard-check"
+              mkdir -p "$gd"
+              cat > "$gd/check.mjs" <<'NODE'
+              import { readFileSync } from "node:fs";
+              const { buildGuard, checkedIscIds } = await import(process.env.LIFEOS_BUILDGUARD_PATH);
+              const isaPath = process.env.LIFEOS_ISA_ABS;
+              const text = readFileSync(isaPath, "utf8");
+              const r = buildGuard(isaPath, text, checkedIscIds(text));
+              console.log(JSON.stringify(r));
+              process.exit(r.ok ? 0 : 1);
+          NODE
+              local guard_out guard_rc=0
+              guard_out=$(LIFEOS_BUILDGUARD_PATH="$bg" LIFEOS_ISA_ABS="$dir/$IN_ISA" bun "$gd/check.mjs" 2>&1) || guard_rc=$?
+              if [ "$guard_rc" -ne 0 ]; then
+                echo "::error::garde du build : preuves périmées avant signature, carry NON signé (re-ancre via ISATool tick --evidence puis relance) — $guard_out"
+                return 1
+              fi
+            else
+              echo "::warning::FullRunBuildGuard.ts absent de lifeos/ : garde du build non vérifiée avant signature (lifeos_ref trop ancien ?)"
+            fi
+            local key_home="$RUNNER_TEMP/carry-sign"
+            mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
+            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+            if ! HOME="$key_home" bun "$sb" --isa "$dir/$IN_ISA" --step 4; then
+              echo "::error::signature du carry (build) échouée : run en échec, jamais faussement vert"
+              return 1
+            fi
+            local carry_rel
+            carry_rel="$(dirname "$IN_ISA")/fullrun-carry.json"
+            if [ -n "$(gclean -C "$dir" status --porcelain -- "$carry_rel" 2>/dev/null)" ]; then
+              gclean -C "$dir" add -- "$carry_rel"
+              gclean -C "$dir" -c user.name="Papa Diop" \
+                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                commit --no-verify -q -m "fullrun(${IN_JOB}): signature carry build [skip ci]"
+              echo "Carry signé (build) : $carry_rel"
+            else
+              echo "Carry déjà à jour (build) : $carry_rel"
+            fi
+          }
+
+          while IFS=$'\t' read -r r dir base; do
+            [ -n "$r" ] || continue
+            [ -d "$dir/.git" ] || continue
+            if [ "$r" != "$TARGET_REPO" ]; then
+              # extra_repos en lecture seule : seul compte le fait qu'aucun push
+              # n'a eu lieu (référence distante inchangée). Le HEAD local est
+              # ignoré, l'agent peut changer de branche pour inspecter le dépôt.
+              remote=$(remote_sha "$dir" "$IN_BRANCH") \
+                || fail "$r : lecture de la référence distante $IN_BRANCH impossible"
+              if [ -n "$remote" ] && [ "$remote" != "$base" ]; then
+                fail "$r : référence distante $IN_BRANCH modifiée (extra en lecture seule)"
+              fi
+              echo "$r : extra en lecture seule, aucun push (HEAD local ignoré)"
+              continue
+            fi
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              echo "$r : verify en lecture seule, aucun push de la branche cible"
+              continue
+            fi
+            wip_commit "$r" "$dir" "$IN_BRANCH"
+            sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            count=$(gclean -C "$dir" rev-list --count "$base..$h")
+            if [ "$count" -eq 0 ]; then
+              echo "$r : aucun nouveau commit"
+              continue
+            fi
+            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+            pr_for "$r" "$IN_BRANCH"
+          done < "$STATE_DIR/bases"
+
+          # Verify/Max : état sur verify/<isa>/<feature>/<role> ou max/<isa>/<feature>, jamais
+          # sur la branche de fonctionnalité de la cible.
+          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+            cache="$RUNNER_TEMP/oc/verdict-cache"
+
+→ Read opencode/verify-status-gate.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1230,1350p' .github/workflows/_agent-run.yml
+-C "$dir" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+            done < "$STATE_DIR/bases"
+            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+              if [ -n "$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -C lifeos status --porcelain 2>/dev/null)" ]; then
+                new_commits=$((new_commits + 1))
+              fi
+            fi
+            if [ "$new_commits" -gt 0 ] || [ -f /tmp/task_done.md ]; then
+              status="ok"
+            elif [ ! -s "$log" ]; then
+              status="vide"
+            else
+              status="erreur"
+            fi
+            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+            # ne survit pas à la fin du job). On ne persiste que le fichier redacté, sous
+            # contrôle root ; la porte de statut ne lit que sa 1re ligne JSON stricte.
+            if [ -f /tmp/task_done.md ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+              fi
+            fi
+            break
+          done
+          # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
+          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          case "$status" in
+            ok) stop_prog=ok ;;
+            timeout) stop_prog=plafond ;;
+            *) stop_prog=erreur ;;
+          esac
+          kill "$progress_mon" 2>/dev/null || true
+          wait "$progress_mon" 2>/dev/null || true
+          /opt/fullrun-tools/progress.sh once fin "$stop_prog" || true
+          if [ -s "$agent_tmp/oc-tail" ]; then
+            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+          else
+            sudo rm -f "$STATE_DIR/oc-tail"
+          fi
+          res="$RUNNER_TEMP/oc-result.$$"
+          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+          rm -f "$res"
+          echo "opencode : status=$status model=$used rc=${rc:-}"
+
+      - name: Statut opencode (publié hors de portée de l'agent)
+        id: oc
+        if: always()
+        run: |
+          set -euo pipefail
+          status="erreur"
+          model=""
+          rc=""
+          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+            s=$(printf '%s\n' "$res" | sed -n 's/^status=//p' | tail -1)
+            model=$(printf '%s\n' "$res" | sed -n 's/^model=//p' | tail -1)
+            rc=$(printf '%s\n' "$res" | sed -n 's/^rc=//p' | tail -1)
+            case "$s" in
+              ok|quota|timeout|vide|erreur) status="$s" ;;
+            esac
+          fi
+          # Verdict read-only (étape verify du pipeline FullRun : code-reviewer, Silas,
+          # Forge audit — prompts/galass/f6-verify-fullrun.md — et étape close/Max, qui
+          # suit le même protocole, ex. prompts/galass/max-driver-ms-fullrun.md). Un
+          # statut harnais "ok" (commit ou task_done.md présent) ne veut pas dire PASS :
+          # on lit la 1re ligne JSON stricte de task_done.md, jamais le corps, jamais un
+          # repli silencieux.
+          gate_applies=false
+          if [ "${CHAIN_PHASE:-}" = "verify" ]; then
+            gate_applies=true
+          elif [ "${CHAIN_PHASE:-}" = "close" ] && [ "${TARGET_AGENT:-}" = "Max" ]; then
+            gate_applies=true
+          fi
+          verdict=""
+          verdict_reason=""
+          if [ "$status" = "ok" ] && [ "$gate_applies" = true ]; then
+            if td=$(sudo cat "$STATE_DIR/task-done" 2>/dev/null); then
+              first_line=$(printf '%s\n' "$td" | head -n1)
+              case "$first_line" in
+                '{"status":"pass"}') verdict="pass" ;;
+                '{"status":"fail"}') verdict="fail"; verdict_reason="verdict déclaré fail" ;;
+                *) verdict_reason="1re ligne non conforme : ${first_line:0:80}" ;;
+              esac
+            else
+              verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
+            fi
+            if [ "$verdict" != "pass" ]; then
+              status="verdict_fail"
+              echo "::error::verdict non PASS (${verdict_reason:-raison inconnue}) — un statut harnais \"ok\" ne vaut pas PASS"
+            fi
+            { echo "### Verdict ($CHAIN_PHASE, $TARGET_AGENT)"
+              echo "- Statut harnais : ok (task_done.md ou commit présent)"
+              echo "- Verdict réel (1re ligne de task_done.md) : ${verdict:-absent/invalide}${verdict_reason:+ — $verdict_reason}"
+            } >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
+          printf 'model=%s\n' "$model" >> "$GITHUB_OUTPUT"
+          printf 'rc=%s\n' "$rc" >> "$GITHUB_OUTPUT"
+          printf 'verdict=%s\n' "$verdict" >> "$GITHUB_OUTPUT"
+          echo "Statut recalculé depuis l'état root : status=$status model=$model rc=${rc:-?}"
+          if [ "$status" = "erreur" ]; then
+            if [ -s "$STATE_DIR/oc-tail" ]; then
+              echo "::group::Dernières lignes opencode (masquées)"
+              sudo cat "$STATE_DIR/oc-tail" || true
+              echo "::endgroup::"
+            else
+              echo "::warning::Aucune sortie opencode conservée pour ce run"
+            fi
+          fi
+          # Rapport task_done.md : toujours surfacé quand la porte verdict s'applique,
+          # PASS compris, pour qu'un reviewer puisse relire le rapport complet même sur
+          # un run vert (il n'est sinon persisté nulle part d'autre). Surfacé aussi pour
+          # l'agent générique "task" (chain_phase vide via task.yml, gate_applies=false) :
+          # sinon le verdict réel n'est jamais visible dans le log, même sur un run vert.
+          if { [ "$gate_applies" = true ] || [ "${IN_AGENT:-}" = task ]; } && [ -s "$STATE_DIR/task-done" ]; then
+
