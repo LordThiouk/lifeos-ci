@@ -3,7 +3,7 @@
 ## Cible
 - PR : https://github.com/LordThiouk/lifeos-ci/pull/88
 - Branche : `cursor/models-txt-refresh-140c`
-- Tête attendue : `a74f12b` (`a74f12b8ab77e02075d4fbeae0fe9f0895dfc43e`)
+- Tête attendue : `51178b4` (`51178b4a9ce52242070f5a1823ab34a047dedc89`)
 - Fichiers sous revue :
   - `models.txt`
   - `.github/workflows/opencode-fullrun.yml`
@@ -21,7 +21,7 @@
 
 ## Livrable
 Affiche uniquement dans la sortie du job (stdout) un compte-rendu Markdown avec :
-1. En-tête : PR, branche, SHA tête (confirmation = a74f12b)
+1. En-tête : PR, branche, SHA tête (confirmation = 51178b4)
 2. Réponses **PROUVÉ / FAIL / PARTIEL** aux questions ci-dessous, avec preuve (fichier:ligne)
 3. Ligne finale seule :
    `VERDICT #88: PASS`
@@ -51,6 +51,6 @@ Si le temps manque : verdict partiel explicite. **Ne committe rien.**
 ## Préparation
 ```bash
 git fetch origin cursor/models-txt-refresh-140c main
-git rev-parse HEAD   # doit être a74f12b…
+git rev-parse HEAD   # doit être 51178b4…
 git diff origin/main...HEAD -- models.txt .github/workflows/opencode-fullrun.yml .github/workflows/inventory-opencode-free-models.yml opencode/run-fullrun.sh opencode/tests/agent-run-silence-test.sh
 ```
