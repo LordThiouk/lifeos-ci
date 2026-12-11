@@ -1,0 +1,542 @@
+name: FullRun max-parallel (lifeos-ci)
+run-name: FullRun max-parallel ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Grille 1 Max / feature (lecture seule, branches max/<isa>/<feature>), max-parallel
+# réglable (défaut 3). Porte cache #86 (no_cache + reject_cache_hit).
+# Puis Max global court (cohérence) seulement si tous Max feature PASS.
+# Commentaires complets + récap tableau uniquement sur la PR produit.
+# BLOCK feature → dispatch build mono-feature (jamais vera) ; autres gardent PASS si ISC inchangés.
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin de l'ISA sur la branche cible"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      features:
+        description: "Liste features (F1,F2,F3). Vide = découverte isa-features (groupes)."
+        type: string
+        required: false
+        default: ""
+      max_parallel:
+        description: "Nombre max de Max feature simultanés (défaut 3)"
+        type: string
+        required: false
+        default: "3"
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max opencode par Max feature (défaut 28)"
+        type: string
+        required: false
+        default: "28"
+      global_timeout_minutes:
+        description: "Durée max Max global court (défaut 10)"
+        type: string
+        required: false
+        default: "10"
+      global_prompt_path:
+        description: "Prompt Max global (vide = même que prompt_path)"
+        type: string
+        required: false
+        default: ""
+      retry_blocked:
+        description: "Si true, dispatch fr-fullrun start_phase=build pour chaque Max feature BLOCK"
+        type: boolean
+        required: false
+        default: true
+      run_global:
+        description: "Si true, lance Max global quand tous Max feature PASS"
+        type: boolean
+        required: false
+        default: true
+  workflow_call:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: string
+        required: true
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin de l'ISA sur la branche cible"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      features:
+        description: "Liste features (F1,F2,F3). Vide = découverte isa-features (groupes)."
+        type: string
+        required: false
+        default: ""
+      max_parallel:
+        description: "Nombre max de Max feature simultanés (défaut 3)"
+        type: string
+        required: false
+        default: "3"
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max opencode par Max feature (défaut 28)"
+        type: string
+        required: false
+        default: "28"
+      global_timeout_minutes:
+        description: "Durée max Max global court (défaut 10)"
+        type: string
+        required: false
+        default: "10"
+      global_prompt_path:
+        description: "Prompt Max global (vide = même que prompt_path)"
+        type: string
+        required: false
+        default: ""
+      retry_blocked:
+        description: "Si true, dispatch fr-fullrun start_phase=build pour chaque Max feature BLOCK"
+        type: boolean
+        required: false
+        default: true
+      run_global:
+        description: "Si true, lance Max global quand tous Max feature PASS"
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      status:
+        description: "ok si plan+collect ont réussi (pour fr-fullrun gate)"
+        value: ${{ jobs.collect.outputs.status }}
+      head_sha:
+        description: "SHA figé de la grille"
+        value: ${{ jobs.plan.outputs.head_sha }}
+      pr_number:
+        description: "Numéro de la PR produit"
+        value: ${{ jobs.plan.outputs.pr_number }}
+      blocked_features:
+        description: "Features Max BLOCK (espace-séparées)"
+        value: ${{ jobs.collect.outputs.blocked_features }}
+      all_pass:
+        description: "true si tous Max feature PASS"
+        value: ${{ jobs.collect.outputs.all_pass }}
+      global_status:
+        description: "ok|skipped|fail du Max global"
+        value: ${{ jobs.global_gate.outputs.global_status }}
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  plan:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      features: ${{ steps.build.outputs.features }}
+      head_sha: ${{ steps.build.outputs.head_sha }}
+      pr_number: ${{ steps.build.outputs.pr_number }}
+      max_parallel: ${{ steps.build.outputs.max_parallel }}
+      product_repo: ${{ steps.build.outputs.product_repo }}
+      global_prompt: ${{ steps.build.outputs.global_prompt }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURES: ${{ inputs.features }}
+      IN_MAX: ${{ inputs.max_parallel }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_GLOBAL_PROMPT: ${{ inputs.global_prompt_path }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Valider et figer SHA + PR produit
+        id: build
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+          max="$IN_MAX"
+          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+          [ "$max" -le 16 ] || max=16
+          global_prompt="$IN_GLOBAL_PROMPT"
+          [ -n "$global_prompt" ] || global_prompt="$IN_PROMPT"
+
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : $IN_ISA"; exit 1; }
+          head_sha=$(git -C target rev-parse HEAD)
+
+          product_repo="LordThiouk/${TARGET_REPO}"
+          pr=$(bash tools/opencode/pr-review-comment.sh find-pr \
+            --repo "$product_repo" --head "$IN_BRANCH")
+
+          plan=$(bash tools/opencode/max-parallel-plan.sh matrix \
+            --isa "target/$IN_ISA" --features "$IN_FEATURES" --json)
+          matrix=$(printf '%s' "$plan" | jq -c '.matrix')
+          features=$(printf '%s' "$plan" | jq -r '.features | join(",")')
+          count=$(printf '%s' "$matrix" | jq 'length')
+          [ "$count" -gt 0 ] || { echo "::error::matrice vide"; exit 1; }
+
+          echo "SHA figé=$head_sha PR=#$pr features=$features Max/feature=$count max-parallel=$max"
+          {
+            printf 'matrix=%s\n' "$matrix"
+            printf 'features=%s\n' "$features"
+            printf 'head_sha=%s\n' "$head_sha"
+            printf 'pr_number=%s\n' "$pr"
+            printf 'max_parallel=%s\n' "$max"
+            printf 'product_repo=%s\n' "$product_repo"
+            printf 'global_prompt=%s\n' "$global_prompt"
+          } >> "$GITHUB_OUTPUT"
+
+  max_feature:
+    needs: plan
+    if: github.actor == 'LordThiouk' && needs.plan.result == 'success'
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: ${{ matrix.agent }}
+      target_agent: ${{ matrix.target_agent }}
+      stop_after_step: "6"
+      chain_phase: verify
+      start_step: max
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ""
+      lifeos_write: false
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      read_only_target: true
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      no_cache: true
+      reject_cache_hit: true
+    secrets: inherit
+
+  collect:
+    needs:
+      - plan
+      - max_feature
+    if: always() && !cancelled() && needs.plan.result == 'success' && github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      status: ${{ steps.summary.outputs.status }}
+      blocked_features: ${{ steps.summary.outputs.blocked_features }}
+      pass_features: ${{ steps.summary.outputs.pass_features }}
+      all_pass: ${{ steps.summary.outputs.all_pass }}
+      global_hint: ${{ steps.summary.outputs.global_hint }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURES: ${{ needs.plan.outputs.features }}
+      HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+      PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
+      PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Charger verdicts max/* et commenter la PR produit
+        id: summary
+        run: |
+          set -euo pipefail
+          T=tools/opencode
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          cur=$(git -C target rev-parse HEAD)
+          if [ "$cur" != "$HEAD_SHA" ]; then
+            echo "::warning::HEAD a bougé pendant la grille ($HEAD_SHA → $cur) ; hash ISC décide encore du PASS"
+          fi
+
+          cache="$RUNNER_TEMP/verdict-cache"
+          mkdir -p "$cache/verdicts"
+          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+
+          IFS=',' read -r -a feats <<< "$IN_FEATURES"
+          for feat in "${feats[@]}"; do
+            [ -n "$feat" ] || continue
+            fslug=$(printf '%s' "$feat" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+            b="max/$slug/$fslug"
+            if g -C target fetch --no-tags origin "$b" >/dev/null 2>&1; then
+              mkdir -p "$cache/fetch-$feat"
+              git -C target archive FETCH_HEAD | tar -x -C "$cache/fetch-$feat"
+              if [ -d "$cache/fetch-$feat/verdicts" ]; then
+                cp -a "$cache/fetch-$feat/verdicts/." "$cache/verdicts/"
+              fi
+            else
+              echo "Branche $b absente"
+            fi
+          done
+
+          for feat in "${feats[@]}"; do
+            [ -n "$feat" ] || continue
+            fields="$RUNNER_TEMP/cell-$feat.env"
+            bash "$T/max-parallel-plan.sh" cell-fields \
+              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" \
+              --repo target > "$fields"
+            cell_verdict=$(sed -n 's/^verdict=//p' "$fields" | head -1)
+            cell_reason=$(sed -n 's/^reason=//p' "$fields" | head -1)
+            cell_sha=$(sed -n 's/^sha=//p' "$fields" | head -1)
+            cell_model=$(sed -n 's/^model=//p' "$fields" | head -1)
+            blocking=""
+            [ "$cell_verdict" = PASS ] || blocking="${cell_reason:-BLOCK}"
+            if [ "$cell_sha" = "_" ] || [ -z "$cell_sha" ]; then
+              cell_sha="$HEAD_SHA"
+            fi
+            [ "$cell_model" = "_" ] && cell_model=""
+            bash "$T/pr-review-comment.sh" post-cell \
+              --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
+              --feature "$feat" --role Max \
+              --sha "$cell_sha" --model "$cell_model" \
+              --verdict "$cell_verdict" --blocking "$blocking" \
+              --kind max
+          done
+
+          all=$(bash "$T/max-parallel-plan.sh" all-pass \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+            --features "$IN_FEATURES")
+          if [ "$all" = yes ]; then
+            global_hint=PENDING
+            all_pass=true
+          else
+            global_hint=SKIP
+            all_pass=false
+          fi
+
+          bash "$T/max-parallel-plan.sh" recap-table \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+            --features "$IN_FEATURES" --sha "$HEAD_SHA" \
+            --global "$global_hint" > "$RUNNER_TEMP/recap.md"
+          bash "$T/pr-review-comment.sh" post-recap \
+            --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
+            --sha "$HEAD_SHA" --table-file "$RUNNER_TEMP/recap.md" \
+            --kind max
+
+          mapfile -t blocked_arr < <(bash "$T/max-parallel-plan.sh" blocked-features \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+            --features "$IN_FEATURES")
+          pass_arr=()
+          for feat in "${feats[@]}"; do
+            [ -n "$feat" ] || continue
+            fv=$(bash "$T/max-parallel-plan.sh" feature-verdict \
+              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" --repo target)
+            if [ "$fv" = PASS ]; then
+              pass_arr+=("$feat")
+            fi
+          done
+          blocked=$(printf '%s ' "${blocked_arr[@]+"${blocked_arr[@]}"}" | sed 's/[[:space:]]*$//')
+          pass=$(printf '%s ' "${pass_arr[@]+"${pass_arr[@]}"}" | sed 's/[[:space:]]*$//')
+          {
+            printf 'status=ok\n'
+            printf 'blocked_features=%s\n' "$blocked"
+            printf 'pass_features=%s\n' "$pass"
+            printf 'all_pass=%s\n' "$all_pass"
+            printf 'global_hint=%s\n' "$global_hint"
+          } >> "$GITHUB_OUTPUT"
+          echo "Récap Max :"
+          cat "$RUNNER_TEMP/recap.md"
+          mkdir -p artifacts
+          cp "$RUNNER_TEMP/recap.md" artifacts/max-parallel-recap.md
+          printf '%s\n' "$blocked" > artifacts/blocked-features.txt
+          printf '%s\n' "$pass" > artifacts/pass-features.txt
+          printf '%s\n' "$all_pass" > artifacts/all-pass.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: max-parallel-recap
+          path: artifacts/
+          if-no-files-found: ignore
+
+  max_global:
+    needs:
+      - plan
+      - collect
+    if: |
+      always() && !cancelled()
+      && github.actor == 'LordThiouk'
+      && needs.plan.result == 'success'
+      && needs.collect.result == 'success'
+      && inputs.run_global
+      && needs.collect.outputs.all_pass == 'true'
+    uses: ./.github/workflows/fr-close-max.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ""
+      lifeos_write: false
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ needs.plan.outputs.global_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ""
+      job_name: ${{ format('{0}-global', inputs.job_name) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.global_timeout_minutes }}
+      chain: false
+      read_only_target: true
+    secrets: inherit
+
+  global_gate:
+    needs:
+      - plan
+      - collect
+      - max_global
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.collect.result == 'success' && github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      global_status: ${{ steps.gate.outputs.global_status }}
+    env:
+      ALL_PASS: ${{ needs.collect.outputs.all_pass }}
+      RUN_GLOBAL: ${{ inputs.run_global }}
+      GLOBAL_RESULT: ${{ needs.max_global.result }}
+      GLOBAL_STATUS: ${{ needs.max_global.outputs.status }}
+      PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
+      PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
+      HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Verdict Max global + commentaire final
+        id: gate
+        run: |
+          set -euo pipefail
+          if [ "$ALL_PASS" != true ]; then
+            echo "Max global SKIP (Max feature BLOCK/absent)"
+            printf 'global_status=skipped\n' >> "$GITHUB_OUTPUT"
+            body=$(printf '## Max parallèle — Max global\n\n**SKIP** : au moins un Max feature est BLOCK/absent. Pas de cohérence d'\''ensemble.\n\nSHA : %s\n\n---\n_Commentaire automatisé lifeos-ci (lot D) — dépôt produit uniquement._\n' "\`$HEAD_SHA\`")
+            printf '%s' "$body" | gh api -X POST "repos/${PRODUCT_REPO}/issues/${PR_NUMBER}/comments" -F body=@- >/dev/null
+            exit 0
+          fi
+          if [ "$RUN_GLOBAL" != true ]; then
+            echo "Max global désactivé (run_global=false)"
+            printf 'global_status=skipped\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GLOBAL_RESULT" = success ] && [ "${GLOBAL_STATUS:-}" = ok ]; then
+            printf 'global_status=ok\n' >> "$GITHUB_OUTPUT"
+            body=$(printf '## Max parallèle — Max global\n\n**PASS** (cohérence d'\''ensemble).\n\nSHA : %s\nStatus job : %s\n\n---\n_Commentaire automatisé lifeos-ci (lot D) — dépôt produit uniquement._\n' "\`$HEAD_SHA\`" "\`${GLOBAL_STATUS}\`")
+            printf '%s' "$body" | gh api -X POST "repos/${PRODUCT_REPO}/issues/${PR_NUMBER}/comments" -F body=@- >/dev/null
+            exit 0
+          fi
+          echo "::error::Max global BLOCK/échec (result=$GLOBAL_RESULT status=${GLOBAL_STATUS:-})"
+          printf 'global_status=fail\n' >> "$GITHUB_OUTPUT"
+          body=$(printf '## Max parallèle — Max global\n\n**BLOCK** (cohérence d'\''ensemble).\n\nSHA : %s\nResult : %s · status : %s\n\n---\n_Commentaire automatisé lifeos-ci (lot D) — dépôt produit uniquement._\n' "\`$HEAD_SHA\`" "\`$GLOBAL_RESULT\`" "\`${GLOBAL_STATUS:-}\`")
+          printf '%s' "$body" | gh api -X POST "repos/${PRODUCT_REPO}/issues/${PR_NUMBER}/comments" -F body=@- >/dev/null
+          exit 1
+
+  retry_blocked:
+    needs:
+      - plan
+      - collect
+    if: |
+      always() && !cancelled()
+      && github.actor == 'LordThiouk'
+      && needs.plan.result == 'success'
+      && needs.collect.result == 'success'
+      && inputs.retry_blocked
+      && needs.collect.outputs.blocked_features != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+      IN_TARGET: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+      BLOCKED: ${{ needs.collect.outputs.blocked_features }}
+    steps:
+      - name: Relancer build mono-feature (jamais vera/serena)
+        run: |
+          set -euo pipefail
+          for feat in $BLOCKED; do
+            [ -n "$feat" ] || continue
+            echo "Max BLOCK $feat → fr-fullrun start_phase=build feature=$feat"
+            feat_slug=$(printf '%s' "$feat" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' \
+              | sed 's/^_*//; s/_*$//; s/__*/_/g')
+            gh workflow run fr-fullrun.yml \
+              --repo "$GITHUB_REPOSITORY" \
+              --ref "$GITHUB_REF_NAME" \
+              -f target_repo="$IN_TARGET" \
+              -f branch="$IN_BRANCH" \
+              -f prompt_path="$IN_PROMPT" \
+              -f isa_path="$IN_ISA" \
+              -f job_name="${IN_JOB}-retry-${feat_slug}" \
+              -f lifeos_ref="$LIFEOS_REF" \
+              -f timeout_minutes="$IN_TIMEOUT" \
+              -f start_phase=build \
+              -f feature="$feat" \
+              -f attempt=1 \
+              -f max_attempts=3
+            # Intentionnel : pas de -f model (ordre NIX).
+          done
