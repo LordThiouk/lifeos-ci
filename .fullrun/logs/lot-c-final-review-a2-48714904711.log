@@ -252,3 +252,356 @@ nothing to commit, working tree clean
 cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
 6f49221 fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
 
+✗ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff --stat origin/main...HEAD && echo "=== MERGE BASE ===" && git merge-base origin/main HEAD failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git log --oneline origin/main..HEAD
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+6f49221 fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+ba175b9 feat(agent-run): grille verify parallèle feature×3 (lot C)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff --stat origin/main...HEAD
+.github/workflows/_agent-run.yml            |   7 +-
+ .github/workflows/fr-build-aditi-ui.yml     |  12 +
+ .github/workflows/fr-build-anvil.yml        |  12 +
+ .github/workflows/fr-build-engineer.yml     |  12 +
+ .github/workflows/fr-build-forge-code.yml   |  12 +
+ .github/workflows/fr-fullrun.yml            |  56 +++-
+ .github/workflows/fr-sign-verify.yml        |  27 +-
+ .github/workflows/fr-verify-parallel.yml    | 457 ++++++++++++++++++++++++++++
+ REVIEW-LOT-C-B.md                           | 126 ++++++++
+ opencode/pr-review-comment.sh               | 197 ++++++++++++
+ opencode/tests/run-all.sh                   |   1 +
+ opencode/tests/verify-parallel-plan-test.sh | 147 +++++++++
+ opencode/verify-parallel-plan.sh            | 311 +++++++++++++++++++
+ opencode/verify-verdict.sh                  |   8 +-
+ 14 files changed, 1375 insertions(+), 10 deletions(-)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff origin/main...HEAD -- opencode/verify-verdict.sh opencode/tests/run-all.sh
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index 9b6366d..9be37af 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -35,6 +35,7 @@ TESTS=(
+   verify-mech-checks-test.sh
+   verify-workflow-test.sh
+   reject-cache-hit-test.sh
++  verify-parallel-plan-test.sh
+   split-diff-test.sh
+   subagent-fail-test.sh
+   watchdog-test.sh
+diff --git a/opencode/verify-verdict.sh b/opencode/verify-verdict.sh
+index 251058c..96d35a5 100755
+--- a/opencode/verify-verdict.sh
++++ b/opencode/verify-verdict.sh
+@@ -4,7 +4,7 @@
+ #   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
+ #   opencode/verify-verdict.sh get --cache-dir D --isa I --feature F --role R --files-hash H
+ #   opencode/verify-verdict.sh put --cache-dir D --isa I --feature F --role R \
+-#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S]
++#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+ #   opencode/verify-verdict.sh from-task-done <fichier>
+ #   opencode/verify-verdict.sh assemble --cache-dir D --isa I [--role R] [--json]
+ #
+@@ -76,7 +76,7 @@ cmd_get() {
+ }
+ 
+ cmd_put() {
+-  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha=""
++  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+   while [ "$#" -gt 0 ]; do
+     case "$1" in
+       --cache-dir) cache=$2; shift 2 ;;
+@@ -87,6 +87,7 @@ cmd_put() {
+       --verdict) verdict=$2; shift 2 ;;
+       --reason) reason=$2; shift 2 ;;
+       --sha) sha=$2; shift 2 ;;
++      --model) model=$2; shift 2 ;;
+       *) die "option inconnue : $1" ;;
+     esac
+   done
+@@ -109,9 +110,10 @@ cmd_put() {
+     --arg verdict "$verdict" \
+     --arg reason "$reason" \
+     --arg sha "$sha" \
++    --arg model "$model" \
+     --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+     '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+-      reason:$reason,sha:$sha,updated_at:$updated_at}' > "$f"
++      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+   printf '%s\n' "$f"
+ }
+
+→ Read opencode/verify-parallel-plan.sh
+→ Read opencode/pr-review-comment.sh
+→ Read opencode/tests/verify-parallel-plan-test.sh
+→ Read opencode/verify-verdict.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn "job_suffix" --include=*.yml --include=*.sh . | head -50
+./opencode/tests/verify-parallel-plan-test.sh:52:# Groupes F1+F2 : job_suffix sans « + » (valide pour job_name GHA)
+./opencode/tests/verify-parallel-plan-test.sh:54:gsuf=$(printf '%s' "$gjson" | jq -r '.matrix[] | select(.feature=="F1+F2") | .job_suffix' | head -1)
+./opencode/tests/verify-parallel-plan-test.sh:55:printf '%s' "$gsuf" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' || fail "job_suffix invalide: $gsuf"
+./opencode/tests/verify-parallel-plan-test.sh:56:printf '%s' "$gsuf" | grep -q '+' && fail "job_suffix contient encore +: $gsuf"
+./opencode/tests/verify-parallel-plan-test.sh:63:bad=$(printf '%s' "$djson" | jq -r '.matrix[].job_suffix' | grep -c '+' || true)
+./opencode/tests/verify-parallel-plan-test.sh:64:[ "$bad" = 0 ] || fail "défaut: job_suffix avec + ($bad)"
+./opencode/verify-parallel-plan.sh:139:        printf '{"feature":"%s","agent":"%s","target_agent":"%s","role_label":"%s","job_suffix":"%s-%s"}' \
+./.github/workflows/fr-verify-parallel.yml:230:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn "A-Za-z0-9._-" --include=*.yml --include=*.sh . | head -50
+./targets/allowed-repos.sh:28:  [[ "$r" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+./opencode/verify-verdict.sh:36:  printf '%s' "$s" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//'
+./opencode/lifeos-guard.sh:79:  [[ "$target" =~ ^[A-Za-z0-9._-]+$ && "$target" != *..* ]] \
+./opencode/lifeos-guard.sh:89:      [[ "$token" =~ ^[A-Za-z0-9._-]+$ && "$token" != *..* ]] \
+./opencode/leaklog.sh:25:[[ "$job" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "job invalide" >&2; exit 2; }
+./opencode/tests/verify-parallel-plan-test.sh:55:printf '%s' "$gsuf" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' || fail "job_suffix invalide: $gsuf"
+./opencode/verify-parallel-plan.sh:55:# job_name GHA : ^[A-Za-z0-9._-]{1,64}$ — le « + » des groupes F1+F2 est interdit.
+./opencode/verify-parallel-plan.sh:57:  printf '%s' "${1-}" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//; s/__*/_/g'
+./opencode/verify-parallel-plan.sh:192:  slug=$(basename "$isa" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./opencode/verify-parallel-plan.sh:194:  fslug=$(printf '%s' "$feature" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./opencode/verify-parallel-plan.sh:195:  rslug=$(printf '%s' "$role" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./opencode/progress.sh:29:  local re='^MEMORY/WORK/[A-Za-z0-9._-]+/ISA\.md$' c
+./opencode/progress.sh:34:  c=$(grep -aoE 'MEMORY/WORK/[A-Za-z0-9._-]+/ISA\.md' "${OC_PROMPT_FILE:-/dev/null}" 2>/dev/null | sort -u)
+./opencode/progress.sh:110:    [[ "${OC_LIVE_BRANCH:-}" =~ ^fullrun-logs/[A-Za-z0-9._-]{1,90}$ ]] && LIVE_NOTE=" · journal en direct : ${OC_LIVE_BRANCH}"
+./opencode/merge-signed-carry.sh:167:ISA_RE = re.compile(r"^MEMORY/WORK/([A-Za-z0-9._-]+)(?:/(?:ISA\.md|fullrun-carry\.json))?$")
+./opencode/checkpoint.sh:46:[[ "$JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die 2 "job invalide"
+./opencode/livelog.sh:53:[[ "$LIVE_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "job invalide" >&2; exit 2; }
+./opencode/autosave.sh:78:  if [[ "$_norm" =~ ^MEMORY/WORK/([A-Za-z0-9._-]+)(/(ISA\.md|fullrun-carry\.json))?$ ]] \
+./opencode/autosave.sh:137:CHECK = re.compile(r"^\.fullrun/[A-Za-z0-9][A-Za-z0-9._-]{0,63}_checkpoint\.json$")
+./opencode/wippush.sh:62:[[ "$WIP_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "job invalide" >&2; exit 2; }
+./.github/workflows/fr-completeness-pre.yml:118:          printf '%s' "$IN_JOB" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' \
+./.github/workflows/fr-verify-parallel.yml:281:          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./.github/workflows/fr-verify-parallel.yml:286:            fslug=$(printf '%s' "$feat" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./.github/workflows/fr-verify-parallel.yml:440:            feat_slug=$(printf '%s' "$feat" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' \
+./.github/workflows/fr-sign-verify.yml:122:          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./.github/workflows/fr-sign-verify.yml:123:          fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./.github/workflows/opencode-fullrun.yml:195:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail "job_name invalide"
+./.github/workflows/opencode-fullrun.yml:199:            [[ "$OC_ISA_PATH" =~ ^MEMORY/WORK/[A-Za-z0-9._-]+/ISA\.md$ && "$OC_ISA_PATH" != *..* ]] \
+./.github/workflows/opencode-fullrun.yml:309:            [[ "$IN_NEXT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || fail "next invalide (ID de tâche ou nom d'agent, 128 caractères max)"
+./.github/workflows/opencode-fullrun.yml:1028:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] \
+./.github/workflows/opencode-fullrun.yml:1067:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] \
+./.github/workflows/opencode-fullrun.yml:1654:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] || { echo "::error::job ou run invalide : push refusé"; exit 1; }
+./.github/workflows/opencode-fullrun.yml:1991:          [[ "$OC_ISA_PATH" =~ ^MEMORY/WORK/[A-Za-z0-9._-]+/ISA\.md$ && "$OC_ISA_PATH" != *..* ]] \
+./.github/workflows/opencode-fullrun.yml:2025:          tgt_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+./.github/workflows/opencode-fullrun.yml:2243:          if ! [[ "$LOG_BRANCH" =~ ^fullrun-logs/[A-Za-z0-9._-]{1,90}$ ]]; then
+./.github/workflows/opencode-fullrun.yml:2245:            if [[ "${LIVE_BRANCH:-}" =~ ^fullrun-logs/[A-Za-z0-9._-]{1,90}$ ]]; then LOG_BRANCH="${LIVE_BRANCH} (direct seulement)"
+./.github/workflows/opencode-fullrun.yml:2248:          [[ "$LOG_ARTIFACT" =~ ^fullrun-log-[A-Za-z0-9._-]{1,80}\.age$ ]] || LOG_ARTIFACT="aucun"
+./.github/workflows/_agent-run.yml:230:          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+./.github/workflows/_agent-run.yml:412:          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./.github/workflows/_agent-run.yml:414:          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./.github/workflows/_agent-run.yml:876:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] \
+./.github/workflows/_agent-run.yml:924:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] \
+./.github/workflows/_agent-run.yml:1501:            b="$work/$(printf '%s' "$r" | tr -c 'A-Za-z0-9._-' '_').git"
+./.github/workflows/_agent-run.yml:1650:              slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+./.github/workflows/_agent-run.yml:1652:              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+
+$ command -v shellcheck && shellcheck --version | head -3; command -v jq && jq --version
+/usr/bin/shellcheck
+ShellCheck - shell script analysis tool
+version: 0.11.0
+license: GNU General Public License, version 3
+/usr/bin/jq
+jq-1.8.1
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/verify-parallel-plan-test.sh; echo "EXIT=$?"
+PASS verify-parallel-plan-test
+EXIT=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && shellcheck opencode/verify-parallel-plan.sh opencode/pr-review-comment.sh opencode/verify-verdict.sh opencode/tests/verify-parallel-plan-test.sh opencode/tests/run-all.sh; echo "SC_EXIT=$?"
+In opencode/tests/verify-parallel-plan-test.sh line 103:
+printf '%s\n' "$table" | grep -q '| `F1` | PASS | PASS | BLOCK | \*\*BLOCK\*\*' \
+                                 ^-- SC2016 (info): Expressions don't expand in single quotes, use double quotes for that.
+
+
+In opencode/tests/verify-parallel-plan-test.sh line 105:
+printf '%s\n' "$table" | grep -q '| `F2` | PASS | PASS | PASS | \*\*PASS\*\*' \
+                                 ^-- SC2016 (info): Expressions don't expand in single quotes, use double quotes for that.
+
+
+In opencode/tests/verify-parallel-plan-test.sh line 137:
+grep -q 'feature="$IN_FEATURE"' "$wf/fr-fullrun.yml" || fail "loop sans feature"
+        ^---------------------^ SC2016 (info): Expressions don't expand in single quotes, use double quotes for that.
+
+
+In opencode/tests/verify-parallel-plan-test.sh line 138:
+grep -q 'feature: ${{ inputs.feature }}' "$wf/fr-build-engineer.yml" \
+        ^-- SC2016 (info): Expressions don't expand in single quotes, use double quotes for that.
+
+For more information:
+  https://www.shellcheck.net/wiki/SC2016 -- Expressions don't expand in singl...
+SC_EXIT=1
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,120p' opencode/tests/run-all.sh
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-concurrency-test.sh
+  agent-autostop-test.sh
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-wippush-test.sh
+  agent-run-silence-test.sh
+  silence-watch-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  isa-features-test.sh
+  verify-verdict-test.sh
+  verify-status-gate-test.sh
+  verify-mech-checks-test.sh
+  verify-workflow-test.sh
+  reject-cache-hit-test.sh
+  verify-parallel-plan-test.sh
+  split-diff-test.sh
+  subagent-fail-test.sh
+  watchdog-test.sh
+  upstream-fullrun/agent-idle-test.sh
+  upstream-fullrun/allowed-repos-cwd-test.sh
+  upstream-fullrun/chain-step-test.sh
+  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+  upstream-fullrun/done-check-test.sh
+  upstream-fullrun/extra-repos-test.sh
+  upstream-fullrun/ffmpeg-install-test.sh
+  upstream-fullrun/first-link-prompt-test.sh
+  upstream-fullrun/hmac-state-test.sh
+  upstream-fullrun/hook-profile-install-test.sh
+  upstream-fullrun/leaklog-test.sh
+  upstream-fullrun/livelog-test.sh
+  upstream-fullrun/merge-signed-carry-test.sh
+  upstream-fullrun/oc-deadline-test.sh
+  upstream-fullrun/preannot-test.sh
+  upstream-fullrun/preflight-test.sh
+  upstream-fullrun/prompt-contract-test.sh
+  upstream-fullrun/stall-resume-test.sh
+  upstream-fullrun/start-step-test.sh
+  upstream-fullrun/stop-after-step-test.sh
+  upstream-fullrun/stop-step-target-agent-test.sh
+  upstream-fullrun/turn-end-test.sh
+  upstream-fullrun/unit-contract-test.sh
+  upstream-fullrun/wippush-test.sh
+  upstream-fullrun/with-emulators-test.sh
+)
+
+failed=0
+ran=0
+for name in "${TESTS[@]}"; do
+  t="$here/$name"
+  if [ ! -f "$t" ]; then
+    echo "::error::test listé mais absent : $t"
+    failed=1
+    continue
+  fi
+  ran=$((ran + 1))
+  echo "==> $name"
+  if bash "$t"; then
+    echo "<== ok $name"
+  else
+    echo "::error::test échoué : $t"
+    failed=1
+  fi
+done
+
+# Complétude : tout fichier *-test.sh présent doit figurer dans TESTS.
+for t in "$here"/*-test.sh; do
+  [ -f "$t" ] || continue
+  base=$(basename "$t")
+  found=0
+  for name in "${TESTS[@]}"; do
+    [ "$name" = "$base" ] && { found=1; break; }
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "::error::test non listé dans run-all.sh : $base"
+    failed=1
+  fi
+done
+
+if [ "$ran" -eq 0 ]; then
+  echo "::error::aucun test trouvé dans $here"
+  exit 1
+fi
+if [ "$failed" -ne 0 ]; then
+  echo "ECHEC : au moins un test a échoué"
+  exit 1
+fi
+echo "PASS : $ran suite(s) de tests"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && ls -a | grep -i shellcheck; find . -name '.shellcheckrc' -o -name 'shellcheck*' | head; grep -rn "shellcheck" .github/workflows opencode/tests/run-all.sh 2>/dev/null | head -40
+.github/workflows/ci.yml:44:          if ! command -v shellcheck >/dev/null 2>&1; then
+.github/workflows/ci.yml:46:            sudo apt-get install -y --no-install-recommends shellcheck
+.github/workflows/ci.yml:48:          shellcheck --version | head -2
+.github/workflows/ci.yml:53:          shellcheck -x opencode/*.sh targets/*.sh
+.github/workflows/opencode-fullrun.yml:608:          # shellcheck disable=SC2153 # IN_BRANCH vient de l'env du job
+.github/workflows/opencode-fullrun.yml:634:          # shellcheck disable=SC2016 # liste de variables pour envsubst, pas une expansion
+.github/workflows/opencode-fullrun.yml:1033:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1075:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1193:          # shellcheck disable=SC2016 # $OC_LOG est évalué par le shell interne de la sonde
+.github/workflows/opencode-fullrun.yml:1647:          # shellcheck disable=SC1091
+.github/workflows/opencode-fullrun.yml:1720:          # shellcheck disable=SC1091
+.github/workflows/_agent-run.yml:893:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:935:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:1747:              # shellcheck disable=SC2086
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "product\|extra_repo\|GITHUB_REPOSITORY\|pr-review-comment" .github/workflows/fr-verify-parallel.yml | head -40
+154:      product_repo: ${{ steps.build.outputs.product_repo }}
+187:          product_repo="LordThiouk/${TARGET_REPO}"
+188:          pr=$(bash tools/opencode/pr-review-comment.sh find-pr \
+189:            --repo "$product_repo" --head "$IN_BRANCH")
+205:            printf 'product_repo=%s\n' "$product_repo"
+223:      extra_repos: ""
+256:      PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
+327:              bash "$T/pr-review-comment.sh" post-cell \
+338:          bash "$T/pr-review-comment.sh" post-recap \
+443:              --repo "$GITHUB_REPOSITORY" \
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/verify-verdict-test.sh; echo "EXIT=$?"
+ok 1a clé stable
+ok 1b clé différente pour [isa2 F0 verify abc]
+ok 1b clé différente pour [isa F1 verify abc]
+ok 1b clé différente pour [isa F0 autre abc]
+ok 1b clé différente pour [isa F0 verify def]
+ok 2a fichier de cache créé
+ok 2b get PASS au même hash
+ok 2c get refusé si hash différent
+ok 2d get refusé si rôle différent
+ok 2e JSON de cache correct
+ok 3a BLOCK non relu comme PASS
+ok 3b FAIL normalisé en BLOCK
+ok 3c verdict inconnu refusé
+ok 4a pass
+ok 4b block
+ok 4c fail -> BLOCK
+ok 4d première ligne seulement
+ok 4e première ligne non conforme -> BLOCK
+ok 4f fichier absent -> code 2
+ok 5a assemble PASS (8 features)
+ok 5b assemble PASS -> code 0
+ok 6a BLOCK -> code 1
+ok 6b BLOCK nomme F3
+ok 6c hash faux -> code 1
+ok 6d hash faux nomme F0
+ok 6e rôle sans verdict -> code 1
+ok 7 cache vide -> code 1
+ok 7b ISA absente -> code 2
+résumé : 28 ok, 0 ko
+EXIT=0
+
