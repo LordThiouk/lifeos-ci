@@ -31,6 +31,7 @@ TESTS=(
   redact-test.sh
   isa-features-test.sh
   build-parallel-plan-test.sh
+  build-parallel-e2e-harness-test.sh
   human-tick-pr-test.sh
   verify-verdict-test.sh
   verify-status-gate-test.sh
