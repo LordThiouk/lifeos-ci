@@ -56,6 +56,16 @@ on:
         required: false
         type: boolean
         default: false
+      skip_sign_carry:
+        description: "Build parallèle (lot B) : ne pas signer le carry mid-flight (signature après merge-back)"
+        required: false
+        type: boolean
+        default: false
+      skip_pr:
+        description: "Build parallèle (lot B) : ne pas créer de PR draft sur build/*"
+        required: false
+        type: boolean
+        default: false
       job_name:
         description: "Nom court du job (lettres, chiffres, - _ .)"
         required: true
@@ -145,6 +155,8 @@ jobs:
       READ_ONLY_TARGET: ${{ inputs.read_only_target }}
       NO_CACHE: ${{ inputs.no_cache }}
       REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+      SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+      SKIP_PR: ${{ inputs.skip_pr }}
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
@@ -1664,7 +1676,13 @@ jobs:
               continue
             fi
             wip_commit "$r" "$dir" "$IN_BRANCH"
-            sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+            # Lot B : sur build/<isa>/<feature>-<run_id>, pas de signature ni PR mid-flight
+            # (signature + commentaires uniquement après merge-back sur la branche PR produit).
+            if [ "${SKIP_SIGN_CARRY:-}" = true ]; then
+              echo "$r : skip_sign_carry — carry non signé (merge-back / sign-post-merge)"
+            else
+              sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+            fi
             h=$(gclean -C "$dir" rev-parse HEAD)
             head_sha="$h"
             count=$(gclean -C "$dir" rev-list --count "$base..$h")
@@ -1673,7 +1691,11 @@ jobs:
               continue
             fi
             push_branch "$r" "$dir" "$base" "$IN_BRANCH"
-            pr_for "$r" "$IN_BRANCH"
+            if [ "${SKIP_PR:-}" = true ]; then
+              echo "$r : skip_pr — pas de PR draft sur $IN_BRANCH"
+            else
+              pr_for "$r" "$IN_BRANCH"
+            fi
           done < "$STATE_DIR/bases"
 
           # Verify/Max : état sur verify/<isa>/<feature>/<role> ou max/<isa>/<feature>, jamais

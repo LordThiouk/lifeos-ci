@@ -1,0 +1,71 @@
+name: List stale build/* branches (lifeos-ci)
+run-name: List stale build/* → ${{ inputs.target_repo }} (>${{ inputs.days }}j, PR mergée)
+
+# Décision 9 / lot B : **listing seul**, jamais de suppression automatique.
+# Delete uniquement après OK Papa (hors de ce workflow).
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt produit à inspecter"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      days:
+        description: "Âge minimum en jours (défaut 7)"
+        type: string
+        required: false
+        default: "7"
+  schedule:
+    # Hebdo : rappel listing (toujours sans delete)
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    if: github.actor == 'LordThiouk' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET_REPO: ${{ inputs.target_repo || 'antenly' }}
+      IN_DAYS: ${{ inputs.days || '7' }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Lister build/* > N j (PR mergée) — sans delete
+        run: |
+          set -euo pipefail
+          days="$IN_DAYS"
+          [[ "$days" =~ ^[1-9][0-9]*$ ]] || days=7
+          repo="LordThiouk/${TARGET_REPO}"
+          echo "Listing stale build/* sur $repo (>$days j, PR mergée) — auto_delete=false"
+          bash tools/opencode/list-stale-build-branches.sh list \
+            --repo "$repo" --days "$days" --json | tee stale-build-branches.json
+          # Preuve structurelle : le script refuse delete
+          if bash tools/opencode/list-stale-build-branches.sh delete 2>/dev/null; then
+            echo "::error::delete aurait dû être refusé"
+            exit 1
+          fi
+          echo "OK listing (aucune suppression effectuée)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stale-build-branches
+          path: stale-build-branches.json
+          if-no-files-found: warn

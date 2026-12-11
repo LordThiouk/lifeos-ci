@@ -72,7 +72,7 @@ on:
           - verify
           - close
       only:
-        description: "Brick unique à exécuter (vera, serena, aditi-ui, engineer, anvil, forge-code, code-review, forge-audit, silas, max, verify-parallel, max-parallel ; vide = tout)"
+        description: "Brick unique à exécuter (vera, serena, aditi-ui, engineer, anvil, forge-code, build-parallel, code-review, forge-audit, silas, max, verify-parallel, max-parallel ; vide = tout)"
         type: string
         required: false
         default: ""
@@ -94,6 +94,9 @@ on:
 
 permissions:
   contents: read
+  # Requis pour appeler fr-build-parallel / fr-verify-parallel (actions + PR).
+  actions: write
+  pull-requests: write
 
 # fr-fullrun EST l'assemblage FullRun complet : il orchestre lui-même toutes les
 # briques (needs/gate/loop). Chaque brique est donc appelée avec `chain: false`
@@ -140,7 +143,7 @@ jobs:
     needs:
       - vera
       - serena
-    if: ${{ !cancelled() && (inputs.only == 'aditi-ui' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') }}
+    if: ${{ !cancelled() && inputs.only != 'build-parallel' && (inputs.only == 'aditi-ui' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') }}
     uses: ./.github/workflows/fr-build-aditi-ui.yml
     with:
       target_repo: ${{ inputs.target_repo }}
@@ -161,7 +164,7 @@ jobs:
     needs:
       - vera
       - serena
-    if: ${{ !cancelled() && (inputs.only == 'engineer' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') }}
+    if: ${{ !cancelled() && inputs.only != 'build-parallel' && (inputs.only == 'engineer' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') }}
     uses: ./.github/workflows/fr-build-engineer.yml
     with:
       target_repo: ${{ inputs.target_repo }}
@@ -182,7 +185,7 @@ jobs:
     needs:
       - vera
       - serena
-    if: ${{ !cancelled() && (inputs.only == 'anvil' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') }}
+    if: ${{ !cancelled() && inputs.only != 'build-parallel' && (inputs.only == 'anvil' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') }}
     uses: ./.github/workflows/fr-build-anvil.yml
     with:
       target_repo: ${{ inputs.target_repo }}
@@ -203,7 +206,7 @@ jobs:
     needs:
       - vera
       - serena
-    if: ${{ !cancelled() && (inputs.only == 'forge-code' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') }}
+    if: ${{ !cancelled() && inputs.only != 'build-parallel' && (inputs.only == 'forge-code' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') }}
     uses: ./.github/workflows/fr-build-forge-code.yml
     with:
       target_repo: ${{ inputs.target_repo }}
@@ -218,6 +221,28 @@ jobs:
       timeout_minutes: ${{ inputs.timeout_minutes }}
       model: ${{ inputs.model }}
       chain: false
+    secrets: inherit
+
+  # Grille build parallèle par feature (lot B). Activer via only=build-parallel.
+  # Chemin séquentiel (only vide) inchangé ci-dessus.
+  build_parallel:
+    needs:
+      - vera
+      - serena
+    if: ${{ !cancelled() && inputs.only == 'build-parallel' && (inputs.start_phase == 'plan' || inputs.start_phase == 'build') && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok')) }}
+    uses: ./.github/workflows/fr-build-parallel.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ inputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.feature }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: "28"
+      # Reprises : prompt retry seulement si le caller a déjà choisi un prompt *retry*.
+      # La grille parallèle nominal utilise prompt_path (pas auto-retry).
+      use_retry_prompt: ${{ contains(inputs.prompt_path, 'retry') }}
     secrets: inherit
 
   # Grille verify parallèle (lot C). Activer via only=verify-parallel.
@@ -391,6 +416,7 @@ jobs:
       - engineer
       - anvil
       - forge_code
+      - build_parallel
       - code_review
       - forge_audit
       - silas
@@ -434,6 +460,7 @@ jobs:
       - engineer
       - anvil
       - forge_code
+      - build_parallel
       - code_review
       - forge_audit
       - silas

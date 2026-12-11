@@ -1,0 +1,511 @@
+name: FullRun build-parallel (lifeos-ci)
+run-name: FullRun build-parallel ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Grille build par feature (lot B) : branches build/<isa>/<feature>-<run_id>,
+# même SHA parent, timeout 28, max-parallel=3 réglable, concurrency par branche.
+# Overlap fichiers → vagues sérialisées. Merge-back vers branche PR ; conflit = stop
+# + commentaire produit. Signature uniquement après merge-back (SHA final PR).
+# Accessible depuis main (workflow_dispatch + workflow_call). Pas d'auto-delete build/*.
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      branch:
+        description: "Branche PR produit (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin de l'ISA sur la branche cible"
+        type: string
+        required: true
+      prompt_path:
+        description: "Prompt build nominal (prompts:… ou target:…)"
+        type: string
+        required: true
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      features:
+        description: "Liste features (F1,F2,F3). Vide = découverte isa-features."
+        type: string
+        required: false
+        default: ""
+      max_parallel:
+        description: "Nombre max de features simultanées dans une vague (défaut 3)"
+        type: string
+        required: false
+        default: "3"
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max opencode par agent build (défaut 28)"
+        type: string
+        required: false
+        default: "28"
+      retry_prompt_path:
+        description: "Prompt dédié reprises (vide = prompts:prompts/brick-build-retry.md)"
+        type: string
+        required: false
+        default: ""
+      use_retry_prompt:
+        description: "Si true, utilise le prompt reprises au lieu de prompt_path"
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      target_repo:
+        type: string
+        required: true
+      branch:
+        type: string
+        required: true
+      isa_path:
+        type: string
+        required: true
+      prompt_path:
+        type: string
+        required: true
+      job_name:
+        type: string
+        required: true
+      features:
+        type: string
+        required: false
+        default: ""
+      max_parallel:
+        type: string
+        required: false
+        default: "3"
+      lifeos_ref:
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        type: string
+        required: false
+        default: "28"
+      retry_prompt_path:
+        type: string
+        required: false
+        default: ""
+      use_retry_prompt:
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      status:
+        description: "ok si merge-back + signature OK"
+        value: ${{ jobs.sign_post.outputs.status }}
+      head_sha:
+        description: "SHA final PR après signature"
+        value: ${{ jobs.sign_post.outputs.head_sha }}
+      parent_sha:
+        description: "SHA parent figé (coupe commune)"
+        value: ${{ jobs.plan.outputs.parent_sha }}
+      pr_number:
+        value: ${{ jobs.plan.outputs.pr_number }}
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: write
+
+jobs:
+  plan:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      parent_sha: ${{ steps.build.outputs.parent_sha }}
+      pr_number: ${{ steps.build.outputs.pr_number }}
+      max_parallel: ${{ steps.build.outputs.max_parallel }}
+      product_repo: ${{ steps.build.outputs.product_repo }}
+      run_id: ${{ steps.build.outputs.run_id }}
+      merge_order: ${{ steps.build.outputs.merge_order }}
+      effective_prompt: ${{ steps.build.outputs.effective_prompt }}
+      wave0: ${{ steps.build.outputs.wave0 }}
+      wave1: ${{ steps.build.outputs.wave1 }}
+      wave2: ${{ steps.build.outputs.wave2 }}
+      wave3: ${{ steps.build.outputs.wave3 }}
+      wave4: ${{ steps.build.outputs.wave4 }}
+      wave5: ${{ steps.build.outputs.wave5 }}
+      wave0_empty: ${{ steps.build.outputs.wave0_empty }}
+      wave1_empty: ${{ steps.build.outputs.wave1_empty }}
+      wave2_empty: ${{ steps.build.outputs.wave2_empty }}
+      wave3_empty: ${{ steps.build.outputs.wave3_empty }}
+      wave4_empty: ${{ steps.build.outputs.wave4_empty }}
+      wave5_empty: ${{ steps.build.outputs.wave5_empty }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURES: ${{ inputs.features }}
+      IN_MAX: ${{ inputs.max_parallel }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_RETRY_PROMPT: ${{ inputs.retry_prompt_path }}
+      IN_USE_RETRY: ${{ inputs.use_retry_prompt }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Valider, figer SHA, créer branches build/*, planifier vagues
+        id: build
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+          max="$IN_MAX"
+          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+          [ "$max" -le 16 ] || max=16
+
+          prompt="$IN_PROMPT"
+          if [ "${IN_USE_RETRY}" = true ]; then
+            prompt="${IN_RETRY_PROMPT:-prompts:prompts/brick-build-retry.md}"
+          fi
+
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : $IN_ISA"; exit 1; }
+          parent_sha=$(git -C target rev-parse HEAD)
+
+          product_repo="LordThiouk/${TARGET_REPO}"
+          pr=$(bash tools/opencode/build-merge-back.sh find-pr \
+            --repo "$product_repo" --head "$IN_BRANCH")
+
+          run_id="${GITHUB_RUN_ID}"
+          plan=$(bash tools/opencode/build-parallel-plan.sh matrix \
+            --isa "target/$IN_ISA" --run-id "$run_id" --features "$IN_FEATURES" --json)
+          merge_order=$(printf '%s' "$plan" | jq -r '.merge_order | join(",")')
+          n_waves=$(printf '%s' "$plan" | jq '.waves | length')
+          [ "$n_waves" -le 6 ] || { echo "::error::trop de vagues overlap ($n_waves > 6)"; exit 1; }
+
+          # Coupe toutes les branches build/* au même SHA parent (FF create).
+          git -C target config user.name "Papa Diop"
+          git -C target config user.email "76528706+LordThiouk@users.noreply.github.com"
+          while IFS= read -r feature; do
+            [ -n "$feature" ] || continue
+            b=$(bash tools/opencode/build-parallel-plan.sh branch-name \
+              --isa "target/$IN_ISA" --feature "$feature" --run-id "$run_id")
+            case "$b" in main|master|build/main|build/master) echo "::error::branche interdite $b"; exit 1 ;; esac
+            if git -C target rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 \
+               || g -C target ls-remote --exit-code --heads origin "$b" >/dev/null 2>&1; then
+              echo "Branche existante réutilisée : $b"
+            else
+              git -C target branch "$b" "$parent_sha"
+              g -C target push --no-verify origin "refs/heads/$b:refs/heads/$b"
+              echo "Créée $b @$parent_sha"
+            fi
+            tip=$(g -C target rev-parse "refs/heads/$b" 2>/dev/null \
+              || g -C target ls-remote origin "refs/heads/$b" | awk '{print $1}')
+            # Même SHA initial exigé (si branche existante divergée → échec)
+            # Après create tip == parent ; si réutilise, tip peut avoir avancé (reprise OK).
+            echo "feature=$feature branch=$b tip=${tip:-?}"
+          done < <(printf '%s' "$plan" | jq -r '.merge_order[]')
+
+          {
+            printf 'parent_sha=%s\n' "$parent_sha"
+            printf 'pr_number=%s\n' "$pr"
+            printf 'max_parallel=%s\n' "$max"
+            printf 'product_repo=%s\n' "$product_repo"
+            printf 'run_id=%s\n' "$run_id"
+            printf 'merge_order=%s\n' "$merge_order"
+            printf 'effective_prompt=%s\n' "$prompt"
+          } >> "$GITHUB_OUTPUT"
+
+          for w in 0 1 2 3 4 5; do
+            empty_file=$(mktemp)
+            mat=$(bash tools/opencode/build-parallel-plan.sh wave-matrix \
+              --isa "target/$IN_ISA" --run-id "$run_id" --features "$IN_FEATURES" \
+              --wave "$w" --features-only)
+            empty=$(printf '%s' "$mat" | jq -r 'if (.matrix|length)==0 then "true" else "false" end')
+            if [ "$empty" = true ]; then
+              echo "wave${w}=[]" >> "$GITHUB_OUTPUT"
+            else
+              echo "wave${w}=$(printf '%s' "$mat" | jq -c '.matrix')" >> "$GITHUB_OUTPUT"
+            fi
+            echo "wave${w}_empty=$empty" >> "$GITHUB_OUTPUT"
+            rm -f "$empty_file"
+          done
+
+          echo "SHA parent=$parent_sha PR=#$pr max-parallel=$max waves=$n_waves order=$merge_order"
+
+  # Vagues 0..5 : features disjointes // ; overlap → vague suivante.
+  wave0:
+    needs: plan
+    if: github.actor == 'LordThiouk' && needs.plan.result == 'success' && needs.plan.outputs.wave0_empty != 'true'
+    strategy:
+      fail-fast: true
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.wave0) }}
+    uses: ./.github/workflows/fr-build-feature.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ matrix.build_branch }}
+      prompt_path: ${{ needs.plan.outputs.effective_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+    secrets: inherit
+
+  wave1:
+    needs: [plan, wave0]
+    if: ${{ always() && !cancelled() && github.actor == 'LordThiouk' && needs.plan.result == 'success' && needs.plan.outputs.wave1_empty != 'true' && (needs.plan.outputs.wave0_empty == 'true' || needs.wave0.result == 'success') }}
+    strategy:
+      fail-fast: true
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.wave1) }}
+    uses: ./.github/workflows/fr-build-feature.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ matrix.build_branch }}
+      prompt_path: ${{ needs.plan.outputs.effective_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+    secrets: inherit
+
+  wave2:
+    needs: [plan, wave1]
+    if: ${{ always() && !cancelled() && github.actor == 'LordThiouk' && needs.plan.result == 'success' && needs.plan.outputs.wave2_empty != 'true' && (needs.plan.outputs.wave1_empty == 'true' || needs.wave1.result == 'success' || needs.wave1.result == 'skipped') }}
+    strategy:
+      fail-fast: true
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.wave2) }}
+    uses: ./.github/workflows/fr-build-feature.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ matrix.build_branch }}
+      prompt_path: ${{ needs.plan.outputs.effective_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+    secrets: inherit
+
+  wave3:
+    needs: [plan, wave2]
+    if: ${{ always() && !cancelled() && github.actor == 'LordThiouk' && needs.plan.result == 'success' && needs.plan.outputs.wave3_empty != 'true' && (needs.plan.outputs.wave2_empty == 'true' || needs.wave2.result == 'success' || needs.wave2.result == 'skipped') }}
+    strategy:
+      fail-fast: true
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.wave3) }}
+    uses: ./.github/workflows/fr-build-feature.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ matrix.build_branch }}
+      prompt_path: ${{ needs.plan.outputs.effective_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+    secrets: inherit
+
+  wave4:
+    needs: [plan, wave3]
+    if: ${{ always() && !cancelled() && github.actor == 'LordThiouk' && needs.plan.result == 'success' && needs.plan.outputs.wave4_empty != 'true' && (needs.plan.outputs.wave3_empty == 'true' || needs.wave3.result == 'success' || needs.wave3.result == 'skipped') }}
+    strategy:
+      fail-fast: true
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.wave4) }}
+    uses: ./.github/workflows/fr-build-feature.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ matrix.build_branch }}
+      prompt_path: ${{ needs.plan.outputs.effective_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+    secrets: inherit
+
+  wave5:
+    needs: [plan, wave4]
+    if: ${{ always() && !cancelled() && github.actor == 'LordThiouk' && needs.plan.result == 'success' && needs.plan.outputs.wave5_empty != 'true' && (needs.plan.outputs.wave4_empty == 'true' || needs.wave4.result == 'success' || needs.wave4.result == 'skipped') }}
+    strategy:
+      fail-fast: true
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.wave5) }}
+    uses: ./.github/workflows/fr-build-feature.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ matrix.build_branch }}
+      prompt_path: ${{ needs.plan.outputs.effective_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+    secrets: inherit
+
+  merge_back:
+    needs: [plan, wave0, wave1, wave2, wave3, wave4, wave5]
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && github.actor == 'LordThiouk' && (needs.plan.outputs.wave0_empty == 'true' || needs.wave0.result == 'success' || needs.wave0.result == 'skipped') && (needs.plan.outputs.wave1_empty == 'true' || needs.wave1.result == 'success' || needs.wave1.result == 'skipped') && (needs.plan.outputs.wave2_empty == 'true' || needs.wave2.result == 'success' || needs.wave2.result == 'skipped') && (needs.plan.outputs.wave3_empty == 'true' || needs.wave3.result == 'success' || needs.wave3.result == 'skipped') && (needs.plan.outputs.wave4_empty == 'true' || needs.wave4.result == 'success' || needs.wave4.result == 'skipped') && (needs.plan.outputs.wave5_empty == 'true' || needs.wave5.result == 'success' || needs.wave5.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      final_sha: ${{ steps.merge.outputs.final_sha }}
+      status: ${{ steps.merge.outputs.status }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_ORDER: ${{ needs.plan.outputs.merge_order }}
+      IN_RUN: ${{ needs.plan.outputs.run_id }}
+      IN_PARENT: ${{ needs.plan.outputs.parent_sha }}
+      IN_PR: ${{ needs.plan.outputs.pr_number }}
+      PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Merge-back ordonné vers branche PR
+        id: merge
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master) echo "::error::refus merge-back vers trunk"; exit 1 ;; esac
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          g -C target fetch origin "$IN_BRANCH" "build/*:${GITHUB_RUN_ID}-build/*" 2>/dev/null || true
+          g -C target fetch origin "$IN_BRANCH"
+          # Récupérer toutes les branches build de ce run
+          g -C target fetch origin 'refs/heads/build/*:refs/remotes/origin/build/*' || true
+          git -C target checkout -B "$IN_BRANCH" "origin/$IN_BRANCH"
+          git -C target config user.name "Papa Diop"
+          git -C target config user.email "76528706+LordThiouk@users.noreply.github.com"
+
+          set +e
+          out=$(bash tools/opencode/build-merge-back.sh merge \
+            --repo-dir target --pr-branch "$IN_BRANCH" --order "$IN_ORDER" \
+            --run-id "$IN_RUN" --isa "target/$IN_ISA" --no-push 2>&1)
+          rc=$?
+          set -e
+          printf '%s\n' "$out"
+          if [ "$rc" -eq 10 ]; then
+            feat=$(printf '%s\n' "$out" | awk -F= '/^CONFLICT feature=/{print $2}' | awk '{print $1}')
+            bb=$(printf '%s\n' "$out" | awk '/CONFLICT/{for(i=1;i<=NF;i++) if($i ~ /^build_branch=/){split($i,a,"="); print a[2]}}')
+            bash tools/opencode/build-merge-back.sh post-conflict \
+              --repo "$PRODUCT_REPO" --pr "$IN_PR" --feature "${feat:-?}" \
+              --build-branch "${bb:-build/?}" --pr-branch "$IN_BRANCH" \
+              --sha "$IN_PARENT" --detail "$out" || true
+            echo "::error::conflit merge-back — stop (pas de force-push)"
+            echo "status=conflict" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          final=$(printf '%s\n' "$out" | awk -F= '/^FINAL_SHA=/{print $2}')
+          [ -n "$final" ] || final=$(git -C target rev-parse HEAD)
+          # Push FF branche PR uniquement
+          g -C target push --no-verify origin "HEAD:refs/heads/$IN_BRANCH"
+          echo "final_sha=$final" >> "$GITHUB_OUTPUT"
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+
+  sign_post:
+    needs: [plan, merge_back]
+    # Après un job `always()` (merge_back), le successeur doit aussi utiliser
+    # always()/!cancelled() sinon GHA le saute même si merge_back a réussi.
+    # Ne pas lire needs.merge_back.outputs.* dans if (souvent vide).
+    if: ${{ always() && !cancelled() && needs.merge_back.result == 'success' && github.actor == 'LordThiouk' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      status: ${{ steps.sign.outputs.status }}
+      head_sha: ${{ steps.sign.outputs.head_sha }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      FINAL_SHA: ${{ needs.merge_back.outputs.final_sha }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - uses: actions/checkout@v4
+        with:
+          repository: LordThiouk/lifeos
+          ref: ${{ inputs.lifeos_ref }}
+          token: ${{ secrets.CI_TOKEN }}
+          path: lifeos
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - name: Signature carry sur SHA final PR (post merge-back)
+        id: sign
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master) echo "::error::refus sign sur trunk"; exit 1 ;; esac
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          head=$(git -C target rev-parse HEAD)
+          # Garde : on signe le HEAD PR actuel (après merge-back), jamais une build/*
+          bash tools/opencode/build-sign-post-merge.sh assert-final-sha \
+            --repo-dir target --expected "$head" >/dev/null
+          export GITHUB_WORKSPACE="${GITHUB_WORKSPACE:-$PWD}"
+          export LIFEOS_SIGN_BUILD="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
+          # Plan ISC-par-ISC (cible) — transition documentée
+          bash tools/opencode/build-sign-post-merge.sh isc-plan \
+            --isa "target/$IN_ISA" --json | tee /tmp/isc-plan.json
+          bash tools/opencode/build-sign-post-merge.sh sign \
+            --repo-dir target --isa-rel "$IN_ISA"
+          # Push commit de signature si créé
+          if [ -n "$(git -C target status --porcelain)" ] || [ "$(git -C target rev-parse HEAD)" != "$head" ]; then
+            g -C target push --no-verify origin "HEAD:refs/heads/$IN_BRANCH"
+          fi
+          signed=$(git -C target rev-parse HEAD)
+          echo "head_sha=$signed" >> "$GITHUB_OUTPUT"
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+          echo "Signé SHA final PR=$signed (parent vague=${FINAL_SHA:-n/a})"
