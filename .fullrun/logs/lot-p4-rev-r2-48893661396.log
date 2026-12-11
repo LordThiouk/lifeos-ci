@@ -46,3 +46,1283 @@ drwxr-xr-x  8 runner runner 4096 Dec 11 22:57 ci
 dr-xr-xr-x 16 runner runner 4096 Dec 11 22:57 lifeos
 drwxr-xr-x  8 runner runner 4096 Dec 11 22:57 target
 
+$ git show --stat HEAD && echo "---FILES---" && ls opencode/ && ls docs/runbooks/ 2>/dev/null && ls opencode/tests/
+commit b8574452a9f0f34b2182bd9cf5b9e6bc86fa1b78
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 22:37:08 2026 +0000
+
+    feat(isa-pipeline): close-prep done + stops 124/137 (lot P4)
+    
+    Distingue stop-timeout/stop-oom/stop-quota, close_prep DONE → done,
+    runbook stop/reprise, helper + tests simulation. 0 LLM, jamais -f model.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/isa-pipeline.yml          |  13 +--
+ docs/runbooks/isa-pipeline-stop-reprise.md  |  42 ++++++++
+ opencode/isa-pipeline-close-prep.sh         |   2 +-
+ opencode/isa-pipeline-router.sh             |  59 +++++++----
+ opencode/isa-pipeline-stop.sh               | 155 ++++++++++++++++++++++++++++
+ opencode/tests/isa-pipeline-advance-test.sh |  13 +++
+ opencode/tests/isa-pipeline-bricks-test.sh  |   4 +-
+ opencode/tests/isa-pipeline-router-test.sh  |  24 ++++-
+ opencode/tests/isa-pipeline-stop-test.sh    | 101 ++++++++++++++++++
+ opencode/tests/run-all.sh                   |   1 +
+ 10 files changed, 381 insertions(+), 33 deletions(-)
+---FILES---
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+feature-overlap.sh
+human-tick-pr.sh
+install-hook-profile.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+quota.sh
+redact-log.sh
+reject-cache-hit.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+tests
+verify-mech-checks.sh
+verify-parallel-plan.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+isa-pipeline-stop-reprise.md
+agent-autostop-test.sh
+agent-run-concurrency-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+build-parallel-e2e-harness-test.sh
+build-parallel-plan-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+human-tick-pr-test.sh
+internals-test.sh
+isa-features-test.sh
+isa-pipeline-advance-test.sh
+isa-pipeline-bricks-test.sh
+isa-pipeline-close-prep-test.sh
+isa-pipeline-concurrency-test.sh
+isa-pipeline-dashboard-test.sh
+isa-pipeline-router-test.sh
+isa-pipeline-stop-test.sh
+isa-pipeline-timeout-test.sh
+isa-pipeline-wake-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+max-parallel-plan-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+reject-cache-hit-test.sh
+run-all.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+verify-mech-checks-test.sh
+verify-parallel-plan-test.sh
+verify-status-gate-test.sh
+verify-verdict-test.sh
+verify-workflow-test.sh
+watchdog-test.sh
+
+→ Read opencode/isa-pipeline-stop.sh
+→ Read opencode/isa-pipeline-router.sh
+→ Read opencode/isa-pipeline-advance.sh
+→ Read opencode/isa-pipeline-timeout.sh
+
+$ git show HEAD -- .github/workflows/isa-pipeline.yml
+commit b8574452a9f0f34b2182bd9cf5b9e6bc86fa1b78
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 22:37:08 2026 +0000
+
+    feat(isa-pipeline): close-prep done + stops 124/137 (lot P4)
+    
+    Distingue stop-timeout/stop-oom/stop-quota, close_prep DONE → done,
+    runbook stop/reprise, helper + tests simulation. 0 LLM, jamais -f model.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/.github/workflows/isa-pipeline.yml b/.github/workflows/isa-pipeline.yml
+index a9c6a31..3c832cf 100644
+--- a/.github/workflows/isa-pipeline.yml
++++ b/.github/workflows/isa-pipeline.yml
+@@ -1,10 +1,10 @@
+ name: ISA pipeline
+ run-name: isa-pipe → ${{ inputs.target_repo }}@${{ inputs.branch }}
+ 
+-# Assembleur ISA (lot P3) — routeur + briques réelles via uses: (aucun fork YAML).
++# Assembleur ISA (lots P3–P4) — routeur + briques via uses: + close-prep + stops durs.
+ # Concurrence par (target_repo, branch, isa_path). Jamais main/master, jamais -f model.
+ # 0 minute produit : jobs lifeos-ci only (dispatch CI_TOKEN).
+-# P2 : timeouts/PARTIAL/wake déjà dans wrapper + isa-human-tick ; P3 branche les briques.
++# P4 : close-prep déterministe ; stop-timeout (124) / stop-oom (137) / stop-quota ; done no-op.
+ 
+ on:
+   workflow_dispatch:
+@@ -196,7 +196,7 @@ jobs:
+           next="$IN_NEXT"
+           [ -n "$next" ] || next="vera"
+           case "$next" in
+-            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap) ;;
++            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) ;;
+             *) fail "next_step inconnu : $next" ;;
+           esac
+           prompt="$IN_PROMPT"
+@@ -209,7 +209,7 @@ jobs:
+             echo "prompt_path=$prompt"
+             echo "dry_run=$dry"
+           } >> "$GITHUB_OUTPUT"
+-          echo "route P3 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
++          echo "route P4 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
+ 
+   # --- Briques réelles (uses: uniquement ; aucun fork) ---
+ 
+@@ -478,8 +478,9 @@ jobs:
+               failure|cancelled) printf 'error' ;;
+               success)
+                 case "${out:-ok}" in
+-                  ok|already-done|"") printf 'ok' ;;
++                  ok|already-done|done|"") printf 'ok' ;;
+                   timeout) printf 'timeout' ;;
++                  oom|137) printf 'oom' ;;
+                   quota|limit) printf 'quota' ;;
+                   partial|PARTIAL) printf 'partial' ;;
+                   *) printf 'error' ;;
+@@ -497,7 +498,7 @@ jobs:
+             max-parallel|max-global) brick=$(map_status "$R_MAX" "$S_MAX") ;;
+             pause-human) brick=$(map_status "$R_HUMAN" "${S_HUMAN:-ok}") ;;
+             close-prep) brick=$(map_status "$R_CLOSE" "$S_CLOSE") ;;
+-            done|error|stop-quota|stop-retry-cap) brick=ok ;;
++            done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) brick=ok ;;
+             *) brick=error ;;
+           esac
+           if [ "$DRY" = true ]; then
+
+→ Read docs/runbooks/isa-pipeline-stop-reprise.md
+→ Read opencode/tests/isa-pipeline-stop-test.sh
+
+$ git show HEAD -- opencode/tests/isa-pipeline-router-test.sh opencode/tests/isa-pipeline-advance-test.sh opencode/tests/run-all.sh opencode/isa-pipeline-close-prep.sh opencode/tests/isa-pipeline-bricks-test.sh
+commit b8574452a9f0f34b2182bd9cf5b9e6bc86fa1b78
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 22:37:08 2026 +0000
+
+    feat(isa-pipeline): close-prep done + stops 124/137 (lot P4)
+    
+    Distingue stop-timeout/stop-oom/stop-quota, close_prep DONE → done,
+    runbook stop/reprise, helper + tests simulation. 0 LLM, jamais -f model.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/opencode/isa-pipeline-close-prep.sh b/opencode/isa-pipeline-close-prep.sh
+index f9697e5..f90163d 100755
+--- a/opencode/isa-pipeline-close-prep.sh
++++ b/opencode/isa-pipeline-close-prep.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# close-prep déterministe (lot P3/P4) — 0 LLM, 0 opencode, 0 merge.
++# close-prep déterministe (lot P4) — 0 LLM, 0 opencode, 0 merge.
+ #
+ #   isa-pipeline-close-prep.sh check \
+ #     --isa I --state S [--repo-dir D]
+diff --git a/opencode/tests/isa-pipeline-advance-test.sh b/opencode/tests/isa-pipeline-advance-test.sh
+index 9fd8f9f..0f7a849 100755
+--- a/opencode/tests/isa-pipeline-advance-test.sh
++++ b/opencode/tests/isa-pipeline-advance-test.sh
+@@ -38,6 +38,19 @@ if bash "$ADV" should-advance --status ok --next-step "done" >/dev/null; then
+ fi
+ ok "should-advance done → no"
+ 
++if bash "$ADV" should-advance --status oom --next-step vera >/dev/null; then
++  ko "oom ne doit pas avancer"
++fi
++ok "should-advance oom → no"
++
++if bash "$ADV" should-advance --status ok --next-step stop-timeout >/dev/null; then
++  ko "stop-timeout ne doit pas avancer"
++fi
++if bash "$ADV" should-advance --status ok --next-step stop-oom >/dev/null; then
++  ko "stop-oom ne doit pas avancer"
++fi
++ok "should-advance stop-timeout/stop-oom → no"
++
+ # --- successor carte nominale P3 ---
+ [ "$(bash "$ADV" successor --step vera)" = serena ] || ko "vera→serena"
+ [ "$(bash "$ADV" successor --step serena)" = build-parallel ] || ko "serena→build"
+diff --git a/opencode/tests/isa-pipeline-bricks-test.sh b/opencode/tests/isa-pipeline-bricks-test.sh
+index 7f48313..892b56d 100755
+--- a/opencode/tests/isa-pipeline-bricks-test.sh
++++ b/opencode/tests/isa-pipeline-bricks-test.sh
+@@ -69,11 +69,13 @@ for block in ("workflow_dispatch", "workflow_call"):
+     assert str(inputs["timeout_minutes"].get("default")) == "28"
+     assert str(inputs["next_step"].get("default")) == "vera"
+ 
+-# Texte : pas de -f model / mention wake opt-in dans commentaire d'en-tête
++# Texte : pas de -f model / mention wake opt-in / stops P4
+ text = open(path).read()
+ assert "jamais -f model" in text or "jamais -f model" in text.lower() or "Jamais main/master, jamais -f model" in text
+ assert "wake_pipeline" in text
+ assert "0 LLM" in text or "0 LLM" in text
++assert "stop-timeout" in text, "route doit accepter stop-timeout (P4)"
++assert "stop-oom" in text, "route doit accepter stop-oom (P4)"
+ 
+ print("PASS isa-pipeline-bricks-test")
+ PY
+diff --git a/opencode/tests/isa-pipeline-router-test.sh b/opencode/tests/isa-pipeline-router-test.sh
+index 6da4a22..32e3323 100755
+--- a/opencode/tests/isa-pipeline-router-test.sh
++++ b/opencode/tests/isa-pipeline-router-test.sh
+@@ -175,7 +175,7 @@ out=$("$R" decide --isa "$ISA100" --state "$tmp/s9.json" --branch feature/p1 \
+ [ "$(printf '%s' "$out" | jq -r '.next_step')" = close-prep ] || ko "close-prep attendu : $out"
+ ok "close-prep (déterministe, llm=false)"
+ 
+-# --- 10. stop-quota ---
++# --- 10. stop-quota / stop-timeout / stop-oom (P4) ---
+ write_state "$tmp/s10.json" "$(jq -nc --arg h "$HEAD" \
+   '{head_sha:$h,last_stop:"quota",vera:{status:"PASS",sha:$h}}')"
+ # Restaure ISA originale pour les tests suivants qui n'utilisent que l'état
+@@ -184,12 +184,25 @@ expect_next "$tmp/s10.json" stop-quota >/dev/null
+ 
+ write_state "$tmp/s10b.json" "$(jq -nc --arg h "$HEAD" \
+   '{head_sha:$h,last_stop:"timeout",vera:{status:"PASS",sha:$h}}')"
+-expect_next "$tmp/s10b.json" stop-quota >/dev/null
++expect_next "$tmp/s10b.json" stop-timeout >/dev/null
++
++write_state "$tmp/s10b2.json" "$(jq -nc --arg h "$HEAD" \
++  '{head_sha:$h,last_stop:"137",vera:{status:"PASS",sha:$h}}')"
++expect_next "$tmp/s10b2.json" stop-oom >/dev/null
+ 
+ write_state "$tmp/s10c.json" "$(jq -nc --arg h "$HEAD" \
+   '{head_sha:$h,vera:{status:"QUOTA"}}')"
+ expect_next "$tmp/s10c.json" stop-quota >/dev/null
+ 
++write_state "$tmp/s10d.json" "$(jq -nc --arg h "$HEAD" \
++  '{head_sha:$h,vera:{status:"TIMEOUT"}}')"
++expect_next "$tmp/s10d.json" stop-timeout >/dev/null
++
++write_state "$tmp/s10e.json" "$(jq -nc --arg h "$HEAD" \
++  '{head_sha:$h,vera:{status:"OOM"}}')"
++expect_next "$tmp/s10e.json" stop-oom >/dev/null
++ok "stops P4 : quota / timeout / oom distincts"
++
+ # --- 11. stop-retry-cap (retries >= 2 + BLOCK) ---
+ feat_cap='{"build":"BLOCK","code_review":"PENDING","silas":"PENDING","forge":"PENDING","max":"PENDING","retries":2}'
+ feat_ok='{"build":"PASS","code_review":"PASS","silas":"PASS","forge":"PASS","max":"PASS","retries":0}'
+@@ -207,14 +220,15 @@ write_state "$tmp/s11b.json" "$(jq -nc --arg h "$HEAD" --argjson fc "$feat_r1" -
+     features:{"F1":$fc,"F2":$fo,"F3":$fo}}')"
+ expect_next "$tmp/s11b.json" build-parallel >/dev/null
+ 
+-# --- 12. pipeline complete → pause-human ---
++# --- 12. pipeline complete → done (P4) ---
+ write_state "$tmp/s12.json" "$(jq -nc --arg h "$HEAD100" --argjson fp "$feat_max" \
+   '{head_sha:$h,close_prep:"DONE",vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
+     features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PASS"}')"
+ out=$("$R" decide --isa "$ISA100" --state "$tmp/s12.json" --branch feature/p1 --head-sha "$HEAD100")
+-[ "$(printf '%s' "$out" | jq -r '.next_step')" = pause-human ] || ko "complete → pause-human : $out"
++[ "$(printf '%s' "$out" | jq -r '.next_step')" = done ] || ko "complete → done : $out"
+ [ "$(printf '%s' "$out" | jq -r '.reason')" = pipeline-complete ] || ko "reason pipeline-complete : $out"
+-ok "close_prep DONE → pause-human (pipeline-complete)"
++[ "$(printf '%s' "$out" | jq -r '.llm')" = false ] || ko "done llm=false"
++ok "close_prep DONE → done (pipeline-complete, no-op)"
+ 
+ # --- 12b. stop-retry-cap gagne sur close_prep DONE (état incohérent) ---
+ write_state "$tmp/s12b.json" "$(jq -nc --arg h "$HEAD" --argjson fc "$feat_cap" --argjson fo "$feat_ok" \
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index 06c7fd0..64bce63 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -39,6 +39,7 @@ TESTS=(
+   isa-pipeline-timeout-test.sh
+   isa-pipeline-bricks-test.sh
+   isa-pipeline-close-prep-test.sh
++  isa-pipeline-stop-test.sh
+   verify-verdict-test.sh
+   verify-status-gate-test.sh
+   verify-mech-checks-test.sh
+
+$ sed -n '150,230p' .github/workflows/isa-pipeline.yml && echo "===COLLECT===" && sed -n '430,540p' .github/workflows/isa-pipeline.yml
+group: isa-pipe-${{ inputs.target_repo }}-${{ inputs.branch }}-${{ inputs.isa_path }}
+  cancel-in-progress: false
+
+jobs:
+  route:
+    if: |
+      (github.event_name == 'workflow_dispatch' && github.actor == 'LordThiouk' && github.triggering_actor == 'LordThiouk')
+      || github.event_name == 'workflow_call'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      next_step: ${{ steps.decide.outputs.next_step }}
+      max_parallel: ${{ steps.decide.outputs.max_parallel }}
+      prompt_path: ${{ steps.decide.outputs.prompt_path }}
+      dry_run: ${{ steps.decide.outputs.dry_run }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Valider entrées + next_step (P3)
+        id: decide
+        env:
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+          IN_NEXT: ${{ inputs.next_step }}
+          IN_MAX: ${{ inputs.max_parallel }}
+          IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+          IN_PROMPT: ${{ inputs.prompt_path }}
+          IN_DRY: ${{ inputs.dry_run }}
+        run: |
+          fail() { echo "::error::$1" >&2; exit 64; }
+          bash "$GITHUB_WORKSPACE/targets/allowed-repos.sh" check "$IN_TARGET"
+          low="${IN_BRANCH,,}"
+          [[ "$low" != "main" && "$low" != "master" ]] || fail "branch refusée : jamais main/master"
+          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ && "$IN_BRANCH" != *..* ]] \
+            || fail "branch invalide"
+          [[ "$IN_ISA" =~ ^[A-Za-z0-9._/-]+\.md$ && "$IN_ISA" != /* && "$IN_ISA" != *..* ]] \
+            || fail "isa_path invalide"
+          [[ "$IN_MAX" =~ ^[0-9]+$ && "$IN_MAX" -ge 1 ]] || fail "max_parallel invalide"
+          [[ "$IN_TIMEOUT" =~ ^[0-9]+$ && "$IN_TIMEOUT" -ge 1 ]] || fail "timeout_minutes invalide"
+          next="$IN_NEXT"
+          [ -n "$next" ] || next="vera"
+          case "$next" in
+            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) ;;
+            *) fail "next_step inconnu : $next" ;;
+          esac
+          prompt="$IN_PROMPT"
+          [ -n "$prompt" ] || prompt="prompts:prompts/brick-fullrun.md"
+          dry="false"
+          case "${IN_DRY}" in true|True|TRUE) dry="true" ;; esac
+          {
+            echo "next_step=$next"
+            echo "max_parallel=$IN_MAX"
+            echo "prompt_path=$prompt"
+            echo "dry_run=$dry"
+          } >> "$GITHUB_OUTPUT"
+          echo "route P4 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
+
+  # --- Briques réelles (uses: uniquement ; aucun fork) ---
+
+  isa-vera:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'vera' && needs.route.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/fr-plan-vera.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ needs.route.outputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: false
+    secrets: inherit
+
+  isa-serena:
+===COLLECT===
+      - isa-serena
+      - isa-build
+      - isa-verify
+      - isa-max
+      - isa-human-tick
+      - isa-close-prep
+    if: ${{ always() && !cancelled() && needs.route.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      brick_status: ${{ steps.agg.outputs.brick_status }}
+      advance_next: ${{ steps.agg.outputs.advance_next }}
+      should_chain: ${{ steps.agg.outputs.should_chain }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Agréger statut brique + successeur
+        id: agg
+        env:
+          NEXT: ${{ needs.route.outputs.next_step }}
+          DRY: ${{ needs.route.outputs.dry_run }}
+          R_VERA: ${{ needs.isa-vera.result }}
+          R_SERENA: ${{ needs.isa-serena.result }}
+          R_BUILD: ${{ needs.isa-build.result }}
+          R_VERIFY: ${{ needs.isa-verify.result }}
+          R_MAX: ${{ needs.isa-max.result }}
+          R_HUMAN: ${{ needs.isa-human-tick.result }}
+          R_CLOSE: ${{ needs.isa-close-prep.result }}
+          S_VERA: ${{ needs.isa-vera.outputs.status }}
+          S_SERENA: ${{ needs.isa-serena.outputs.status }}
+          S_BUILD: ${{ needs.isa-build.outputs.status }}
+          S_VERIFY: ${{ needs.isa-verify.outputs.status }}
+          S_MAX: ${{ needs.isa-max.outputs.status }}
+          S_HUMAN: ${{ needs.isa-human-tick.outputs.status }}
+          S_CLOSE: ${{ needs.isa-close-prep.outputs.status }}
+          BLOCKED: ${{ needs.isa-verify.outputs.blocked_features }}
+        run: |
+          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+          map_status() {
+            local result=$1 out=${2-}
+            case "$result" in
+              skipped) printf 'skipped' ;;
+              failure|cancelled) printf 'error' ;;
+              success)
+                case "${out:-ok}" in
+                  ok|already-done|done|"") printf 'ok' ;;
+                  timeout) printf 'timeout' ;;
+                  oom|137) printf 'oom' ;;
+                  quota|limit) printf 'quota' ;;
+                  partial|PARTIAL) printf 'partial' ;;
+                  *) printf 'error' ;;
+                esac
+                ;;
+              *) printf 'error' ;;
+            esac
+          }
+          brick=skipped
+          case "$NEXT" in
+            vera) brick=$(map_status "$R_VERA" "$S_VERA") ;;
+            serena) brick=$(map_status "$R_SERENA" "$S_SERENA") ;;
+            build-parallel) brick=$(map_status "$R_BUILD" "$S_BUILD") ;;
+            verify-parallel) brick=$(map_status "$R_VERIFY" "$S_VERIFY") ;;
+            max-parallel|max-global) brick=$(map_status "$R_MAX" "$S_MAX") ;;
+            pause-human) brick=$(map_status "$R_HUMAN" "${S_HUMAN:-ok}") ;;
+            close-prep) brick=$(map_status "$R_CLOSE" "$S_CLOSE") ;;
+            done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) brick=ok ;;
+            *) brick=error ;;
+          esac
+          if [ "$DRY" = true ]; then
+            brick=ok
+          fi
+          # Verify avec features BLOCK : pas d'avance vers max (retry build déjà dans la brique).
+          if [ "$NEXT" = verify-parallel ] && [ -n "${BLOCKED:-}" ]; then
+            echo "verify BLOCK features=$BLOCKED → pas de chaînage max"
+            succ=pause-human
+            chain=no
+          else
+            succ=$(bash "$ADV" successor --step "$NEXT")
+            chain=no
+            if [ "$brick" = ok ]; then
+              if bash "$ADV" should-advance --status ok --next-step "$succ" >/dev/null; then
+                chain=yes
+              fi
+            fi
+          fi
+          # PARTIAL : re-dispatch même étape (reprise ≤2 gérée côté état/timeout P2).
+          if [ "$brick" = partial ]; then
+            succ="$NEXT"
+            chain=yes
+          fi
+          {
+            echo "brick_status=$brick"
+            echo "advance_next=$succ"
+            echo "should_chain=$chain"
+          } >> "$GITHUB_OUTPUT"
+          echo "collect : step=$NEXT brick=$brick advance_next=$succ chain=$chain"
+
+  advance:
+    needs:
+      - route
+      - collect-status
+    if: ${{ always() && !cancelled() && needs.route.result == 'success' && needs.collect-status.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+
+$ sed -n '540,640p' .github/workflows/isa-pipeline.yml
+outputs:
+      status: ${{ steps.go.outputs.status }}
+      advanced: ${{ steps.go.outputs.advanced }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Chaînage auto (CI_TOKEN, 0 min produit)
+        id: go
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_STATUS: ${{ needs.collect-status.outputs.brick_status }}
+          IN_NEXT: ${{ needs.collect-status.outputs.advance_next }}
+          IN_CHAIN: ${{ needs.collect-status.outputs.should_chain }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+          IN_JOB: ${{ inputs.job_name }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_MAX: ${{ needs.route.outputs.max_parallel }}
+          IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+          IN_PROMPT: ${{ needs.route.outputs.prompt_path }}
+          IN_DRY: ${{ needs.route.outputs.dry_run }}
+        run: |
+          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+          if [ "${IN_CHAIN}" != yes ]; then
+            echo "pas de chaînage (chain=$IN_CHAIN status=$IN_STATUS next=$IN_NEXT)"
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            echo "advanced=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          set +e
+          out=$(bash "$ADV" should-advance --status ok --next-step "$IN_NEXT")
+          rc=$?
+          set -e
+          echo "$out"
+          if [ "$rc" -ne 0 ]; then
+            echo "pas d'avance ($out)"
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            echo "advanced=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dry_args=()
+          case "${IN_DRY}" in
+            true|True|TRUE) dry_args=(--dry-run) ;;
+          esac
+          ref="${GITHUB_REF_NAME:-}"
+          [ -n "$ref" ] || { echo "::error::réf dispatch introuvable"; exit 1; }
+          # step_status du run suivant = ok (brique courante OK) sauf partial → partial.
+          next_status=ok
+          case "$IN_STATUS" in
+            partial) next_status=partial ;;
+          esac
+          dispatch_args=(
+            dispatch
+            --repo "$GITHUB_REPOSITORY"
+            --ref "$ref"
+            --target-repo "$IN_TARGET"
+            --branch "$IN_BRANCH"
+            --isa-path "$IN_ISA"
+            --job-name "$IN_JOB"
+            --max-parallel "$IN_MAX"
+            --timeout-minutes "$IN_TIMEOUT"
+            --next-step "$IN_NEXT"
+            --step-status "$next_status"
+            --prompt-path "$IN_PROMPT"
+          )
+          if [ -n "${IN_PR:-}" ]; then
+            dispatch_args+=(--pr-number "$IN_PR")
+          fi
+          bash "$ADV" "${dispatch_args[@]}" "${dry_args[@]}"
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+          echo "advanced=yes" >> "$GITHUB_OUTPUT"
+
+$ bash opencode/tests/isa-pipeline-stop-test.sh; echo "STOP_RC=$?"; bash opencode/tests/isa-pipeline-router-test.sh; echo "ROUTER_RC=$?"; bash opencode/tests/isa-pipeline-advance-test.sh; echo "ADV_RC=$?"; bash opencode/tests/isa-pipeline-timeout-test.sh; echo "TIMEOUT_RC=$?"
+OK   classify rc 124 → stop-timeout
+OK   classify rc 137 → stop-oom
+OK   classify status → stops
+OK   should-chain refuse stops/done
+OK   mark-cell TIMEOUT
+OK   mark-last-stop 124 → timeout
+OK   simulation 124 → stop-timeout (0 chaînage)
+OK   advance refuse timeout / stop-timeout
+OK   simulation OOM → stop-oom
+OK   last_stop 137 → stop-oom
+PASS isa-pipeline-stop-test
+STOP_RC=0
+OK   branche interdite → exit 2
+OK   next_step=vera
+OK   next_step=serena
+OK   next_step=vera
+OK   next_step=vera
+OK   vera PASS sans sha → PENDING (ancre HEAD)
+OK   next_step=build-parallel
+OK   build-parallel cible des features
+OK   next_step=verify-parallel
+OK   next_step=max-parallel
+OK   next_step=max-global
+OK   next_step=pause-human
+OK   pause-human expose ISC-C3
+OK   close-prep (déterministe, llm=false)
+OK   next_step=stop-quota
+OK   next_step=stop-timeout
+OK   next_step=stop-oom
+OK   next_step=stop-quota
+OK   next_step=stop-timeout
+OK   next_step=stop-oom
+OK   stops P4 : quota / timeout / oom distincts
+OK   next_step=stop-retry-cap
+OK   stop-retry-cap plafonne à 2
+OK   next_step=build-parallel
+OK   close_prep DONE → done (pipeline-complete, no-op)
+OK   next_step=stop-retry-cap
+OK   stop-retry-cap avant close_prep DONE
+OK   max_parallel réglable en entrée
+ALL ROUTER TRANSITIONS OK
+ROUTER_RC=0
+OK   should-advance ok+serena → yes
+OK   should-advance pause-human → no
+OK   should-advance timeout → no
+OK   should-advance quota → no
+OK   should-advance done → no
+OK   should-advance oom → no
+OK   should-advance stop-timeout/stop-oom → no
+OK   successor carte vera→…→done
+OK   retry-cap max 2 → pause
+OK   dispatch : un seul re-dispatch sans model (+ next_step)
+OK   dispatch --dry-run
+OK   dispatch refuse main
+PASS isa-pipeline-advance-test
+ADV_RC=0
+OK   deliverable pass sans complete → false
+OK   deliverable complete+pass → true
+OK   deliverable complete+fail → true
+OK   soft-verdict DONE si livrable complet
+OK   soft-verdict PARTIAL sans preuve
+OK   soft-verdict avant seuil → RUNNING
+OK checkpoint
+OK   checkpoint pass=false isc_checked=false
+OK   partial-resume max 2 → pause + alerte
+DONE early-exit
+OK   run early-exit → DONE exit 0
+IDLE next_model=opencode/big-pickle remaining_sec=27
+OK   run idle watchdog → exit 75 + next model
+checkpoint=/home/runner/work/_temp/oc-agent/tmp.sma5ZoxHqb/soft.cp.json
+PARTIAL soft-timeout (CI non rouge, pass=false)
+OK   run soft-timeout → PARTIAL exit 0 + checkpoint
+PASS isa-pipeline-timeout-test
+TIMEOUT_RC=0
+
+$ grep -rn "partial" .github/workflows/isa-pipeline.yml opencode/isa-pipeline-*.sh | head -60
+.github/workflows/isa-pipeline.yml:66:        description: "Statut étape précédente (ok|timeout|quota|error|partial)"
+.github/workflows/isa-pipeline.yml:485:                  partial|PARTIAL) printf 'partial' ;;
+.github/workflows/isa-pipeline.yml:522:          if [ "$brick" = partial ]; then
+.github/workflows/isa-pipeline.yml:593:          # step_status du run suivant = ok (brique courante OK) sauf partial → partial.
+.github/workflows/isa-pipeline.yml:596:            partial) next_status=partial ;;
+opencode/isa-pipeline-timeout.sh:6:#   isa-pipeline-timeout.sh partial-resume --state F --cell ID [--max N] [--record]
+opencode/isa-pipeline-timeout.sh:13:#     [--partial-state PS] [--status-file SF] [--kill-bin K]
+opencode/isa-pipeline-timeout.sh:148:cmd_partial_resume() {
+opencode/isa-pipeline-timeout.sh:157:      *) die "partial-resume : option inconnue : $1" ;;
+opencode/isa-pipeline-timeout.sh:160:  [ -n "$state" ] || die "partial-resume : --state requis"
+opencode/isa-pipeline-timeout.sh:161:  [ -n "$cell" ] || die "partial-resume : --cell requis"
+opencode/isa-pipeline-timeout.sh:162:  [[ "$max" =~ ^[0-9]+$ && "$max" -ge 1 ]] || die "partial-resume : --max invalide"
+opencode/isa-pipeline-timeout.sh:166:    printf '{"partial":{}}\n' > "$state"
+opencode/isa-pipeline-timeout.sh:169:  cur=$(jq -r --arg c "$cell" '.partial[$c] // 0' "$state")
+opencode/isa-pipeline-timeout.sh:177:      .partial = (.partial // {})
+opencode/isa-pipeline-timeout.sh:178:      | .partial[$c] = $n
+opencode/isa-pipeline-timeout.sh:184:    printf 'pause partial=%s max=%s alert=pr\n' "$cur" "$max"
+opencode/isa-pipeline-timeout.sh:187:  printf 'continue partial=%s remaining=%s\n' "$cur" "$((max - cur))"
+opencode/isa-pipeline-timeout.sh:284:  local partial_state="" status_file=""
+opencode/isa-pipeline-timeout.sh:299:      --partial-state) partial_state=${2-}; shift 2 ;;
+opencode/isa-pipeline-timeout.sh:324:  if [ -n "$partial_state" ]; then
+opencode/isa-pipeline-timeout.sh:325:    if ! cmd_partial_resume --state "$partial_state" --cell "$cell" >/dev/null; then
+opencode/isa-pipeline-timeout.sh:326:      write_status "$status_file" "verdict=PAUSE" "reason=partial_cap"
+opencode/isa-pipeline-timeout.sh:327:      printf 'PAUSE partial cap atteint pour cell=%s\n' "$cell" >&2
+opencode/isa-pipeline-timeout.sh:399:      if [ -n "$partial_state" ]; then
+opencode/isa-pipeline-timeout.sh:400:        cmd_partial_resume --state "$partial_state" --cell "$cell" --record >/dev/null || true
+opencode/isa-pipeline-timeout.sh:401:        if ! cmd_partial_resume --state "$partial_state" --cell "$cell" >/dev/null; then
+opencode/isa-pipeline-timeout.sh:402:          write_status "$status_file" "verdict=PAUSE" "reason=partial_cap_after_soft"
+opencode/isa-pipeline-timeout.sh:446:  partial-resume) cmd_partial_resume "$@" ;;
+
+$ grep -rn "last_stop\|stop-timeout\|stop-oom\|stop-quota\|TIMEOUT\|OOM" opencode/*.sh .github/workflows/*.yml | grep -v tests | head -80
+opencode/autosave.sh:32:CTL="${AS_CTL_TIMEOUT:-120}"
+opencode/done-check-call.sh:7:# CLI de verdict (OC_DONE_TEST_MODE, OC_VERDICT_CLI, OC_BUN, OC_VERDICT_TIMEOUT) ; les autres OC_* passent en préfixe :
+opencode/done-check-call.sh:10:  env -u OC_DONE_TEST_MODE -u OC_VERDICT_CLI -u OC_BUN -u OC_VERDICT_TIMEOUT bash "$1"
+opencode/done_check.sh:71:# OC_VERDICT_CLI, OC_BUN et OC_VERDICT_TIMEOUT ne sont honorés que sous OC_DONE_TEST_MODE=1, posé par les seuls
+opencode/done_check.sh:147:            timeout = float(os.environ.get('OC_VERDICT_TIMEOUT') or 30)
+opencode/emu-e2e.sh:34:DEFAULT_TIMEOUT_SEC=10800
+opencode/emu-e2e.sh:39:DEFAULT_GH_TIMEOUT_SEC=60
+opencode/emu-e2e.sh:74:      EMU_E2E_TIMEOUT_SEC) EMU_E2E_TIMEOUT_SEC="$v" ;;
+opencode/emu-e2e.sh:78:      EMU_E2E_GH_TIMEOUT_SEC) EMU_E2E_GH_TIMEOUT_SEC="$v" ;;
+opencode/emu-e2e.sh:89:  EMU_E2E_TIMEOUT_SEC="${EMU_E2E_TIMEOUT_SEC:-$DEFAULT_TIMEOUT_SEC}"
+opencode/emu-e2e.sh:93:  EMU_E2E_GH_TIMEOUT_SEC="${EMU_E2E_GH_TIMEOUT_SEC:-$DEFAULT_GH_TIMEOUT_SEC}"
+opencode/emu-e2e.sh:96:    EMU_E2E_TIMEOUT_SEC="$DEFAULT_TIMEOUT_SEC"
+opencode/emu-e2e.sh:100:    EMU_E2E_GH_TIMEOUT_SEC="$DEFAULT_GH_TIMEOUT_SEC"
+opencode/emu-e2e.sh:105:  [[ "${EMU_E2E_TIMEOUT_SEC}" =~ ^[0-9]+$ ]] || fail "timeout invalide"
+opencode/emu-e2e.sh:109:  [[ "${EMU_E2E_GH_TIMEOUT_SEC}" =~ ^[0-9]+$ ]] || fail "timeout d'appel gh invalide"
+opencode/emu-e2e.sh:110:  if [ "$EMU_E2E_GH_TIMEOUT_SEC" -lt 1 ] || [ "$EMU_E2E_GH_TIMEOUT_SEC" -gt 600 ]; then
+opencode/emu-e2e.sh:113:  [ "$EMU_E2E_TIMEOUT_SEC" -ge 1 ] || fail "timeout invalide"
+opencode/emu-e2e.sh:288:  timeout_sec="${EMU_E2E_GH_TIMEOUT_SEC:-$DEFAULT_GH_TIMEOUT_SEC}"
+opencode/emu-e2e.sh:377:  hard=$(( EMU_E2E_TIMEOUT_SEC + EMU_E2E_POLL_SEC + 2 * (EMU_E2E_GH_TIMEOUT_SEC + GH_KILL_AFTER_SEC) + 30 ))
+opencode/emu-e2e.sh:459:  deadline=$(( $(date +%s) + EMU_E2E_TIMEOUT_SEC ))
+opencode/emu-e2e.sh:508:  max_polls=$(( EMU_E2E_TIMEOUT_SEC / poll_step + 5 ))
+opencode/emu-e2e.sh:553:    echo "timeout : le run ${run_id} n'a pas fini en ${EMU_E2E_TIMEOUT_SEC}s" >&2
+opencode/isa-pipeline-advance.sh:26:DEFAULT_TIMEOUT_MINUTES=28
+opencode/isa-pipeline-advance.sh:63:    pause-human|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom)
+opencode/isa-pipeline-advance.sh:141:    pause-human|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom)
+opencode/isa-pipeline-advance.sh:150:  local max_parallel=$DEFAULT_MAX_PARALLEL timeout_min=$DEFAULT_TIMEOUT_MINUTES
+opencode/isa-pipeline-dashboard.sh:54:    TIMEOUT) printf 'TIMEOUT' ;;
+opencode/isa-pipeline-dashboard.sh:56:    OOM) printf 'OOM' ;;
+opencode/isa-pipeline-dashboard.sh:77:    TIMEOUT) printf 'TIMEOUT' ;;
+opencode/isa-pipeline-dashboard.sh:79:    OOM) printf 'OOM' ;;
+opencode/isa-pipeline-router.sh:12:#   stop-quota | stop-retry-cap | stop-timeout | stop-oom
+opencode/isa-pipeline-router.sh:19:#   - quota/limit → stop-quota ; 124/timeout → stop-timeout ; 137/oom → stop-oom
+opencode/isa-pipeline-router.sh:59:    TIMEOUT) printf 'TIMEOUT' ;;
+opencode/isa-pipeline-router.sh:61:    OOM) printf 'OOM' ;;
+opencode/isa-pipeline-router.sh:134:  elif [ "$cr" = TIMEOUT ] || [ "$silas" = TIMEOUT ] || [ "$forge" = TIMEOUT ] \
+opencode/isa-pipeline-router.sh:135:    || [ "$cr" = OOM ] || [ "$silas" = OOM ] || [ "$forge" = OOM ]; then
+opencode/isa-pipeline-router.sh:136:    printf 'TIMEOUT'
+opencode/isa-pipeline-router.sh:243:  local last_stop
+opencode/isa-pipeline-router.sh:244:  last_stop=$(state_get "$state" '.last_stop' "")
+opencode/isa-pipeline-router.sh:245:  last_stop=${last_stop,,}
+opencode/isa-pipeline-router.sh:248:  case "$last_stop" in
+opencode/isa-pipeline-router.sh:250:      emit_decision stop-quota "last_stop=$last_stop" "" "$max_parallel" "$head_sha"
+opencode/isa-pipeline-router.sh:254:      emit_decision stop-timeout "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
+opencode/isa-pipeline-router.sh:258:      emit_decision stop-oom "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
+opencode/isa-pipeline-router.sh:262:      emit_decision stop-retry-cap "last_stop=retry-cap" "" "$max_parallel" "$head_sha"
+opencode/isa-pipeline-router.sh:320:  # Quota / timeout / OOM sur vera/serena (P4)
+opencode/isa-pipeline-router.sh:323:      emit_decision stop-quota "vera=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:324:    TIMEOUT)
+opencode/isa-pipeline-router.sh:325:      emit_decision stop-timeout "vera=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:326:    OOM)
+opencode/isa-pipeline-router.sh:327:      emit_decision stop-oom "vera=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:331:      emit_decision stop-quota "serena=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:332:    TIMEOUT)
+opencode/isa-pipeline-router.sh:333:      emit_decision stop-timeout "serena=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:334:    OOM)
+opencode/isa-pipeline-router.sh:335:      emit_decision stop-oom "serena=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:368:        emit_decision stop-quota "build:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:369:      TIMEOUT)
+opencode/isa-pipeline-router.sh:370:        emit_decision stop-timeout "build:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:371:      OOM)
+opencode/isa-pipeline-router.sh:372:        emit_decision stop-oom "build:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:383:          emit_decision stop-quota "verify:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:384:        TIMEOUT)
+opencode/isa-pipeline-router.sh:385:          emit_decision stop-timeout "verify:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:386:        OOM)
+opencode/isa-pipeline-router.sh:387:          emit_decision stop-oom "verify:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:401:          emit_decision stop-quota "max:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:402:        TIMEOUT)
+opencode/isa-pipeline-router.sh:403:          emit_decision stop-timeout "max:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:404:        OOM)
+opencode/isa-pipeline-router.sh:405:          emit_decision stop-oom "max:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:442:        emit_decision stop-quota "max-global=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:443:      TIMEOUT)
+opencode/isa-pipeline-router.sh:444:        emit_decision stop-timeout "max-global=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:445:      OOM)
+opencode/isa-pipeline-router.sh:446:        emit_decision stop-oom "max-global=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-stop.sh:6:#   isa-pipeline-stop.sh mark-cell --state FILE --feature F --key K --status TIMEOUT|OOM|QUOTA
+opencode/isa-pipeline-stop.sh:11:#   124 | TIMEOUT | timeout → stop-timeout
+opencode/isa-pipeline-stop.sh:12:#   137 | OOM | oom         → stop-oom
+opencode/isa-pipeline-stop.sh:13:#   quota | limit | QUOTA   → stop-quota
+
+$ grep -rni "limit reached\|limit_reached\|limit" opencode/ .github/workflows/ --include=*.sh --include=*.yml --include=*.md | grep -vi "timeout-minutes\|limité\|limited\|limite " | head -50
+opencode/isa-pipeline-stop.sh:2:# Politique stop assembleur ISA (lot P4) — 124/137/limit/quota → stop propre, 0 relance auto.
+opencode/isa-pipeline-stop.sh:7:#   isa-pipeline-stop.sh mark-last-stop --state FILE --kind timeout|oom|quota|limit|retry-cap
+opencode/isa-pipeline-stop.sh:13:#   quota | limit | QUOTA   → stop-quota
+opencode/isa-pipeline-stop.sh:53:    quota|limit) printf 'stop-quota\n' ;;
+opencode/isa-pipeline-stop.sh:78:    TIMEOUT|OOM|QUOTA|LIMIT|BLOCK|PASS|PENDING) ;;
+opencode/isa-pipeline-stop.sh:106:    timeout|oom|quota|limit|retry-cap|124|137) ;;
+opencode/progress.sh:86:  if grep -qaiE '"status_?code"[[:space:]]*:[[:space:]]*429|status.?code.?429|rate limit exceeded|free usage limit reached|too many requests' "$clean"; then
+opencode/isa-pipeline-dashboard.sh:55:    QUOTA|LIMIT) printf 'QUOTA' ;;
+opencode/quota.sh:63:  if [[ "$low" =~ free[[:space:]_-]?usage[[:space:]_-]?limit ]] \
+opencode/quota.sh:69:    if [[ "$low" =~ rate[[:space:]_.-]?limit ]] \
+opencode/isa-pipeline-advance.sh:52:    timeout|quota|limit|oom|error|refuse|"")
+opencode/isa-pipeline-wake.sh:55:    timeout|quota|limit|oom|error|refuse|"")
+opencode/split-diff.sh:7:# morceau trop long, le modèle décide alors lui-même s'il doit se limiter).
+opencode/tests/isa-pipeline-stop-test.sh:29:[ "$(bash "$STOP" classify --status limit)" = stop-quota ] || ko "status limit"
+opencode/tests/upstream-fullrun/stall-resume-test.sh:47:  ratelimit)
+opencode/tests/upstream-fullrun/stall-resume-test.sh:182:mk ratelimit; run 3 2; rc=$?
+opencode/tests/memcap-test.sh:26:    sys.exit(42)  # MemoryError = prlimit, pas OOM cgroup → exit connu
+opencode/tests/memcap-test.sh:42:export BENCH_CAPPED_LIMIT=$((200 * 1024 * 1024))  # 200 Mo
+opencode/tests/memcap-test.sh:80:# --- 6. prlimit (rc=42) : ligne [oom] et pic numérique ---
+opencode/tests/memcap-test.sh:81:if command -v prlimit >/dev/null 2>&1; then
+opencode/tests/memcap-test.sh:84:  BENCH_CAPPED_METHOD=prlimit "$bench" python3 -I "$tmp/eater.py" > "$tmp/pr.out" 2>&1 || rc=$?
+opencode/tests/memcap-test.sh:85:  [ "$rc" -ne 0 ] || ko "eater prlimit devrait échouer (rc=0)"
+opencode/tests/memcap-test.sh:87:    ok "prlimit : [oom] et pic numérique (rc=$rc)"
+opencode/tests/memcap-test.sh:89:    ko "prlimit rc=$rc sans [oom]/pic : stderr=$(cat "$tmp/pr.out") log=$(cat "$OC_LOG" 2>/dev/null)"
+opencode/tests/memcap-test.sh:92:  ok "prlimit absent : test [oom]/pic prlimit ignoré"
+opencode/tests/quota-test.sh:61:# 2. Ligne d'erreur explicite (rate limit) -> bascule.
+opencode/tests/quota-test.sh:62:printf 'ERROR AI_APICallError: rate limit exceeded\n' > "$tmp/logs/oc2.log"
+opencode/tests/quota-test.sh:65:[ "$rc" -eq 10 ] || bad "rate limit : code $rc au lieu de 10"
+opencode/tests/quota-test.sh:97:printf 'AI_APICallError: 429 rate limit\n' > "$errout"
+opencode/tests/fixtures/isa-backend-lot.md:43:- [x] ISC-3: Le rate limit OTP est appliqué par numéro et par IP. [preuve: php artisan test --filter AuthTest]
+opencode/tests/memcap-livelog-test.sh:3:# une ligne [memcap] mécanisme=<systemd-run|cgroupv2|prlimit> limite=10G.
+opencode/tests/memcap-livelog-test.sh:36:if ! grep -qE '^\[memcap\] mécanisme=(systemd-run|cgroupv2|prlimit) limite=10G$' "$tmp/log"; then
+opencode/tests/memcap-livelog-test.sh:42:if ! grep -qE '\[memcap\] mécanisme=(systemd-run|cgroupv2|prlimit) limite=10G' "$tmp/err"; then
+opencode/tests/memcap-livelog-test.sh:58:if ! grep -qE '^\[memcap\] mécanisme=(systemd-run|cgroupv2|prlimit) limite=2G$' "$tmp/log"; then
+opencode/tests/memcap-livelog-test.sh:59:  ko "limite=2G attendue pour MEMCAP_BYTES=2G : $(grep '\[memcap\]' "$tmp/log" 2>/dev/null || echo rien)"
+opencode/tests/memcap-livelog-test.sh:61:ok "MEMCAP_BYTES=2G → limite=2G"
+opencode/emu-e2e.sh:348:    --event=workflow_dispatch --limit 10 \
+opencode/preannot.sh:189:    --event=workflow_dispatch --limit 20 \
+opencode/run-fullrun.sh:176:    { [ "$_v" -ge 1 ] && [ "$_v" -le "$AGENT_IDLE_MAX" ]; } || { echo "OC_AGENT_IDLE_MIN hors limites : $_e" >&2; exit 90; }
+opencode/run-fullrun.sh:182:AGENT_RUNNING=""; AGENT_LOOKUP_AT=0; AGENT_LIMIT="$EFFECTIVE_IDLE"; AGENT_NOTED=""
+opencode/run-fullrun.sh:284:# aucun descendant dans ce cas (les enveloppes setsid / systemd-run / prlimit n'en sont pas).
+opencode/run-fullrun.sh:336:# cgroup v2 direct (créé sous /sys/fs/cgroup), prlimit --as (dernier recours, par processus uniquement).
+opencode/run-fullrun.sh:382:# Sonde : tier 3 — prlimit --as (dernier recours, pas de swap control)
+opencode/run-fullrun.sh:383:if [ -z "$MEMCAP_TYPE" ] && command -v prlimit >/dev/null 2>&1; then
+opencode/run-fullrun.sh:384:  _probe=$(prlimit "--as=$MEMCAP_BYTES" -- /bin/sh -c 'echo memcap_ok' 2>/dev/null || true)
+opencode/run-fullrun.sh:386:    MEMCAP_CMD=(prlimit "--as=$MEMCAP_BYTES" --)
+opencode/run-fullrun.sh:387:    MEMCAP_TYPE="prlimit"
+opencode/run-fullrun.sh:391:_memcap_limit=""
+opencode/run-fullrun.sh:393:  _memcap_limit="$(( MEMCAP_BYTES / 1073741824 ))G"
+opencode/run-fullrun.sh:395:  _memcap_limit="${MEMCAP_BYTES}"
+
+$ grep -rn "echo \"status=\|status=\|::set-output" .github/workflows/fr-plan-vera.yml .github/workflows/fr-plan-serena.yml .github/workflows/fr-plan-build.yml .github/workflows/fr-plan-verify.yml .github/workflows/fr-plan-max.yml 2>/dev/null | head -60; ls .github/workflows/
+_agent-run.yml
+_next.yml
+ci.yml
+fr-build-aditi-ui.yml
+fr-build-anvil.yml
+fr-build-engineer.yml
+fr-build-feature.yml
+fr-build-forge-code.yml
+fr-build-parallel.yml
+fr-close-max.yml
+fr-completeness-pre.yml
+fr-fullrun.yml
+fr-max-parallel.yml
+fr-plan-serena.yml
+fr-plan-vera.yml
+fr-sign-verify.yml
+fr-verify-code-review.yml
+fr-verify-forge-audit.yml
+fr-verify-parallel.yml
+fr-verify-silas.yml
+inventory-opencode-free-models.yml
+isa-human-tick.yml
+isa-pipeline.yml
+list-stale-build-branches.yml
+opencode-fullrun.yml
+pipeline.yml
+task.yml
+
+$ grep -rn "outputs:\|status" .github/workflows/fr-plan-vera.yml | head -40; echo ---; grep -rn "status" .github/workflows/fr-build-parallel.yml .github/workflows/fr-verify-parallel.yml .github/workflows/fr-max-parallel.yml | head -60
+4:# Premier agent FullRun : Plan / Vera. Puis enchaînement _next.yml si status == ok.
+122:    outputs:
+123:      status:
+125:        value: ${{ jobs.run.outputs.status }}
+157:    if: inputs.chain && needs.run.outputs.status == 'ok'
+161:      status: ${{ needs.run.outputs.status }}
+---
+.github/workflows/fr-build-parallel.yml:115:      status:
+.github/workflows/fr-build-parallel.yml:117:        value: ${{ jobs.sign_post.outputs.status }}
+.github/workflows/fr-build-parallel.yml:386:      status: ${{ steps.merge.outputs.status }}
+.github/workflows/fr-build-parallel.yml:436:            echo "status=conflict" >> "$GITHUB_OUTPUT"
+.github/workflows/fr-build-parallel.yml:445:          echo "status=ok" >> "$GITHUB_OUTPUT"
+.github/workflows/fr-build-parallel.yml:456:      status: ${{ steps.sign.outputs.status }}
+.github/workflows/fr-build-parallel.yml:505:          if [ -n "$(git -C target status --porcelain)" ] || [ "$(git -C target rev-parse HEAD)" != "$head" ]; then
+.github/workflows/fr-build-parallel.yml:510:          echo "status=ok" >> "$GITHUB_OUTPUT"
+.github/workflows/fr-verify-parallel.yml:125:      status:
+.github/workflows/fr-verify-parallel.yml:127:        value: ${{ jobs.collect.outputs.status }}
+.github/workflows/fr-verify-parallel.yml:245:      status: ${{ steps.summary.outputs.status }}
+.github/workflows/fr-verify-parallel.yml:362:            printf 'status=ok\n'
+.github/workflows/fr-max-parallel.yml:146:      status:
+.github/workflows/fr-max-parallel.yml:148:        value: ${{ jobs.collect.outputs.status }}
+.github/workflows/fr-max-parallel.yml:161:      global_status:
+.github/workflows/fr-max-parallel.yml:163:        value: ${{ jobs.global_gate.outputs.global_status }}
+.github/workflows/fr-max-parallel.yml:279:      status: ${{ steps.summary.outputs.status }}
+.github/workflows/fr-max-parallel.yml:406:            printf 'status=ok\n'
+.github/workflows/fr-max-parallel.yml:464:      global_status: ${{ steps.gate.outputs.global_status }}
+.github/workflows/fr-max-parallel.yml:469:      GLOBAL_STATUS: ${{ needs.max_global.outputs.status }}
+.github/workflows/fr-max-parallel.yml:485:            printf 'global_status=skipped\n' >> "$GITHUB_OUTPUT"
+.github/workflows/fr-max-parallel.yml:492:            printf 'global_status=skipped\n' >> "$GITHUB_OUTPUT"
+.github/workflows/fr-max-parallel.yml:498:            printf 'global_status=ok\n' >> "$GITHUB_OUTPUT"
+.github/workflows/fr-max-parallel.yml:503:          echo "::error::Max global BLOCK/échec (result=$GLOBAL_RESULT status=${GLOBAL_STATUS:-})"
+.github/workflows/fr-max-parallel.yml:504:          printf 'global_status=fail\n' >> "$GITHUB_OUTPUT"
+.github/workflows/fr-max-parallel.yml:505:          body=$(printf '## Max parallèle — Max global\n\n**BLOCK** (cohérence d'\''ensemble).\n\nSHA : %s\nResult : %s · status : %s\n\n---\n_Commentaire automatisé lifeos-ci (lot D) — dépôt produit uniquement._\n' "\`$HEAD_SHA\`" "\`$GLOBAL_RESULT\`" "\`${GLOBAL_STATUS:-}\`")
+
+$ grep -n "status" .github/workflows/_next.yml | head -60; echo ===; grep -n "status\|timeout\|oom\|quota" .github/workflows/_agent-run.yml | head -80
+15:      status:
+95:          STATUS: ${{ inputs.status }}
+===
+78:      timeout_minutes:
+107:      status:
+108:        description: "ok, quota, timeout, vide ou erreur"
+109:        value: ${{ jobs.run.outputs.status }}
+136:    timeout-minutes: 110
+143:      status: ${{ steps.oc.outputs.status }}
+162:      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+266:            || fail "timeout_minutes doit être entre 10 et 90"
+278:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+280:            # première correspondance, quota.sh reçoit SIGPIPE et le pipeline échoue
+282:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+292:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+472:              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+474:              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+577:            printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+721:              "doom_loop": "deny",
+947:          echo -500 | sudo -n tee "/proc/$pid/oom_score_adj" >/dev/null 2>&1 || true
+952:      # Push périodique wip + autosave (comme opencode-fullrun) : un timeout ne perd plus les commits.
+991:          echo -500 | sudo -n tee "/proc/$pid/oom_score_adj" >/dev/null 2>&1 || true
+1000:            echo -500 | sudo -n tee "/proc/$p/oom_score_adj" >/dev/null 2>&1 || true
+1005:              echo -500 | sudo -n tee "/proc/$p/oom_score_adj" >/dev/null 2>&1 || true
+1013:      - name: Exécuter opencode (quota/erreur, bascule bornée)
+1015:        # Le plafond interne (timeout_minutes - 5) expire AVANT ce timeout-minutes :
+1018:        timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
+1022:          # du runner / du poste est géo-bloquée. Ne multiplie pas le quota free.
+1062:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+1073:          # Marge de 5 min sous le timeout-minutes du step : le kill vient de `timeout`,
+1105:          status="erreur"
+1108:          # entier sur un modèle muet (quota free qui se tait sans erreur).
+1125:              status="timeout"
+1161:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+1183:            # Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
+1187:              status="ok"
+1192:              status="timeout"
+1206:            # Arrêt automatique : pas de lecture quota/rc sur un process coupé par
+1207:            # le signal de fin ; on garde status=ok et on va au commit/push.
+1210:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1214:              status="quota"
+1218:              status="quota"
+1223:              status="erreur"
+1224:              echo "quota.sh next a échoué (qrc=$qrc) : arrêt"
+1228:              status="timeout"
+1233:              status="erreur"
+1250:                    -C lifeos status --porcelain 2>/dev/null)" ]; then
+1255:              status="ok"
+1257:              status="vide"
+1259:              status="erreur"
+1274:          case "$status" in
+1276:            timeout) stop_prog=plafond ;;
+1288:          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+1291:          echo "opencode : status=$status model=$used rc=${rc:-}"
+1298:          status="erreur"
+1302:            s=$(printf '%s\n' "$res" | sed -n 's/^status=//p' | tail -1)
+1306:              ok|quota|timeout|vide|erreur) status="$s" ;;
+1323:          if [ "$status" = "ok" ] && [ "$gate_applies" = true ]; then
+1327:                '{"status":"pass"}') verdict="pass" ;;
+1328:                '{"status":"fail"}') verdict="fail"; verdict_reason="verdict déclaré fail" ;;
+1335:              status="verdict_fail"
+1343:          printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
+1347:          echo "Statut recalculé depuis l'état root : status=$status model=$model rc=${rc:-?}"
+1348:          if [ "$status" = "erreur" ]; then
+1400:      # Porte quota du verify : quota/timeout/vide/erreur = rouge. Un run n'est
+1403:      - name: Porte statut verify (quota = rouge)
+1406:          OC_STATUS: ${{ steps.oc.outputs.status }}
+1411:          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+1412:            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+1414:      # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
+1454:          OC_STATUS: ${{ steps.oc.outputs.status }}
+1486:            [ -n "$(wipgit -C "$dir" status --porcelain)" ] || return 0
+1646:            if [ -n "$(gclean -C "$dir" status --porcelain -- "$carry_rel" 2>/dev/null)" ]; then
+1820:          OC_STATUS: ${{ steps.oc.outputs.status }}
+1828:            quota)
+1830:                echo "::error::verify : quota = rouge (aucun verdict PASS)"
+1833:              echo "::notice::quota atteint sur tous les modèles disponibles : fin propre, pas de lien suivant"
+1841:      # Envoyée en tout dernier : statut final du job (job.status, donc échec des
+1846:        timeout-minutes: 3
+1852:          OC_STATUS: ${{ job.status }}
+1853:          OC_OPENCODE_STATUS: ${{ steps.oc.outputs.status }}
+
+$ tmp=$(mktemp -d); cat > "$tmp/ISA.md" <<'EOF'
+## Features
+
+### F1 · Alpha
+
+- [x] ISC-A1: a1 [app: x]
+EOF
+printf '%s\n' '{"head_sha":"abc","vera":{"status":"PASS","sha":"abc"},"serena":{"status":"PASS","sha":"abc"},"features":{"F1":{"build":"PASS","code_review":"OOM","silas":"PENDING","forge":"PENDING","max":"PENDING"}}}' > "$tmp/s.json"
+opencode/isa-pipeline-router.sh decide --isa "$tmp/ISA.md" --state "$tmp/s.json" --branch feat/x --head-sha abc; rm -rf "$tmp"
+{"next_step":"stop-timeout","reason":"verify:F1=hard-stop:TIMEOUT","features":["F1"],"max_parallel":2,"head_sha":"abc","llm":false,"extras":{}}
+
+$ bash opencode/tests/isa-pipeline-bricks-test.sh; echo RC=$?; bash opencode/tests/isa-pipeline-close-prep-test.sh; echo RC=$?
+PASS isa-pipeline-bricks-test
+RC=0
+OK   check préconditions OK
+OK   check refuse max_global!=PASS
+OK   check refuse ISC ouvertes
+OK   check already-done
+OK   run --dry-run récap + llm=false sans muter state
+OK   run mute state close_prep=DONE
+OK   run refuse main
+PASS isa-pipeline-close-prep-test
+RC=0
+
+$ grep -rn "isa-pipeline-router\|isa-pipeline-stop\|last_stop\|stop-timeout\|stop-oom" .github/ opencode/ --include=*.yml --include=*.sh | grep -v "tests/" | grep -v "^opencode/isa-pipeline-stop.sh" | head -40
+.github/workflows/isa-pipeline.yml:7:# P4 : close-prep déterministe ; stop-timeout (124) / stop-oom (137) / stop-quota ; done no-op.
+.github/workflows/isa-pipeline.yml:199:            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) ;;
+.github/workflows/isa-pipeline.yml:501:            done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) brick=ok ;;
+opencode/isa-pipeline-advance.sh:63:    pause-human|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom)
+opencode/isa-pipeline-advance.sh:141:    pause-human|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom)
+opencode/isa-pipeline-router.sh:4:#   opencode/isa-pipeline-router.sh decide \
+opencode/isa-pipeline-router.sh:12:#   stop-quota | stop-retry-cap | stop-timeout | stop-oom
+opencode/isa-pipeline-router.sh:19:#   - quota/limit → stop-quota ; 124/timeout → stop-timeout ; 137/oom → stop-oom
+opencode/isa-pipeline-router.sh:243:  local last_stop
+opencode/isa-pipeline-router.sh:244:  last_stop=$(state_get "$state" '.last_stop' "")
+opencode/isa-pipeline-router.sh:245:  last_stop=${last_stop,,}
+opencode/isa-pipeline-router.sh:248:  case "$last_stop" in
+opencode/isa-pipeline-router.sh:250:      emit_decision stop-quota "last_stop=$last_stop" "" "$max_parallel" "$head_sha"
+opencode/isa-pipeline-router.sh:254:      emit_decision stop-timeout "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
+opencode/isa-pipeline-router.sh:258:      emit_decision stop-oom "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
+opencode/isa-pipeline-router.sh:262:      emit_decision stop-retry-cap "last_stop=retry-cap" "" "$max_parallel" "$head_sha"
+opencode/isa-pipeline-router.sh:325:      emit_decision stop-timeout "vera=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:327:      emit_decision stop-oom "vera=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:333:      emit_decision stop-timeout "serena=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:335:      emit_decision stop-oom "serena=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:370:        emit_decision stop-timeout "build:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:372:        emit_decision stop-oom "build:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:385:          emit_decision stop-timeout "verify:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:387:          emit_decision stop-oom "verify:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:403:          emit_decision stop-timeout "max:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:405:          emit_decision stop-oom "max:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:444:        emit_decision stop-timeout "max-global=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+opencode/isa-pipeline-router.sh:446:        emit_decision stop-oom "max-global=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+
+$ grep -rn "stop-timeout\|stop-oom\|stop-quota\|TIMEOUT\|OOM" opencode/isa-pipeline-dashboard.sh .github/workflows/isa-pipeline.yml | head -40
+opencode/isa-pipeline-dashboard.sh:54:    TIMEOUT) printf 'TIMEOUT' ;;
+opencode/isa-pipeline-dashboard.sh:56:    OOM) printf 'OOM' ;;
+opencode/isa-pipeline-dashboard.sh:77:    TIMEOUT) printf 'TIMEOUT' ;;
+opencode/isa-pipeline-dashboard.sh:79:    OOM) printf 'OOM' ;;
+.github/workflows/isa-pipeline.yml:7:# P4 : close-prep déterministe ; stop-timeout (124) / stop-oom (137) / stop-quota ; done no-op.
+.github/workflows/isa-pipeline.yml:182:          IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+.github/workflows/isa-pipeline.yml:195:          [[ "$IN_TIMEOUT" =~ ^[0-9]+$ && "$IN_TIMEOUT" -ge 1 ]] || fail "timeout_minutes invalide"
+.github/workflows/isa-pipeline.yml:199:            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) ;;
+.github/workflows/isa-pipeline.yml:212:          echo "route P4 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
+.github/workflows/isa-pipeline.yml:501:            done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) brick=ok ;;
+.github/workflows/isa-pipeline.yml:565:          IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+.github/workflows/isa-pipeline.yml:607:            --timeout-minutes "$IN_TIMEOUT"
+
+$ tmp=$(mktemp -d); cat > "$tmp/ISA.md" <<'EOF'
+## Features
+
+### F1 · Alpha
+
+- [x] ISC-A1: a1 [app: x]
+EOF
+printf '%s\n' '{"head_sha":"abc","vera":{"status":"PASS","sha":"abc"},"serena":{"status":"PASS","sha":"abc"},"features":{"F1":{"build":"137","code_review":"PENDING","silas":"PENDING","forge":"PENDING","max":"PENDING"}}}' > "$tmp/s.json"
+opencode/isa-pipeline-router.sh decide --isa "$tmp/ISA.md" --state "$tmp/s.json" --branch feat/x --head-sha abc; rm -rf "$tmp"
+{"next_step":"build-parallel","reason":"features sans build signé","features":["F1"],"max_parallel":2,"head_sha":"abc","llm":false,"extras":{}}
+
+$ grep -rn "features\[" opencode/*.sh | grep -v "isa-pipeline-stop.sh" | head -40; echo ===; grep -rn "mark-cell\|features\[.*\] =" opencode/*.sh opencode/tests/*.sh | head -40
+opencode/build-parallel-plan.sh:144:  printf '%s' "$waves_json" | jq -c '[.waves[].features[]]'
+opencode/build-parallel-plan.sh:167:    done < <(printf '%s' "$waves_json" | jq -r --argjson i "$wi" '.waves[$i].features[]')
+opencode/build-sign-post-merge.sh:84:    done < <("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+opencode/feature-overlap.sh:61:  "$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id'
+opencode/isa-pipeline-advance.sh:78:# retry-cap : lit/écrit .features[F].retries dans l'état JSON.
+opencode/isa-pipeline-advance.sh:100:  cur=$(jq -r --arg f "$feature" '.features[$f].retries // 0' "$state")
+opencode/isa-pipeline-advance.sh:109:      | .features[$f] = ((.features[$f] // {}) + {retries: $n})
+opencode/isa-pipeline-dashboard.sh:70:  norm_status "$(state_get "$1" ".features[\"$2\"].$3" PENDING)"
+opencode/isa-pipeline-dashboard.sh:159:  done < <("$HERE/isa-features.sh" list "$ARG_ISA" --json | jq -r '.features[].id')
+opencode/isa-pipeline-dashboard.sh:197:        lb=$(state_get "$ARG_STATE" ".features[\"$f\"].links.build" "")
+opencode/isa-pipeline-dashboard.sh:198:        lcr=$(state_get "$ARG_STATE" ".features[\"$f\"].links.code_review" "")
+opencode/isa-pipeline-dashboard.sh:199:        lsi=$(state_get "$ARG_STATE" ".features[\"$f\"].links.silas" "")
+opencode/isa-pipeline-dashboard.sh:200:        lfo=$(state_get "$ARG_STATE" ".features[\"$f\"].links.forge" "")
+opencode/isa-pipeline-dashboard.sh:201:        lmx=$(state_get "$ARG_STATE" ".features[\"$f\"].links.max" "")
+opencode/isa-pipeline-router.sh:69:  "$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id'
+opencode/isa-pipeline-router.sh:99:  norm_status "$(state_get "$state" ".features[\"$feature\"].$key" PENDING)"
+opencode/isa-pipeline-router.sh:104:  state_get "$state" ".features[\"$feature\"].retries" 0
+opencode/isa-pipeline-router.sh:109:  state_get "$state" ".features[\"$feature\"].isc_hash" ""
+opencode/max-parallel-plan.sh:97:  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+opencode/verify-parallel-plan.sh:95:  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+opencode/verify-verdict.sh:156:  mapfile -t ids < <(printf '%s' "$list_json" | jq -r '.features[].id')
+===
+opencode/isa-pipeline-advance.sh:109:      | .features[$f] = ((.features[$f] // {}) + {retries: $n})
+opencode/isa-pipeline-stop.sh:6:#   isa-pipeline-stop.sh mark-cell --state FILE --feature F --key K --status TIMEOUT|OOM|QUOTA
+opencode/isa-pipeline-stop.sh:69:      *) die "mark-cell : option inconnue : $1" ;;
+opencode/isa-pipeline-stop.sh:72:  [ -n "$state" ] && [ -f "$state" ] || die "mark-cell : --state fichier requis"
+opencode/isa-pipeline-stop.sh:73:  [ -n "$feature" ] || die "mark-cell : --feature requis"
+opencode/isa-pipeline-stop.sh:74:  [ -n "$key" ] || die "mark-cell : --key requis"
+opencode/isa-pipeline-stop.sh:75:  [ -n "$status" ] || die "mark-cell : --status requis"
+opencode/isa-pipeline-stop.sh:79:    *) die "mark-cell : status invalide : $status" ;;
+opencode/isa-pipeline-stop.sh:86:    | .features[$f] = ((.features[$f] // {}) + {($k): $s})
+opencode/isa-pipeline-stop.sh:150:  mark-cell) cmd_mark_cell "$@" ;;
+opencode/isa-pipeline-stop.sh:154:  *) die "commande inconnue : $cmd (classify|mark-cell|mark-last-stop|should-chain)" ;;
+opencode/tests/isa-pipeline-stop-test.sh:68:bash "$STOP" mark-cell --state "$state" --feature F1 --key build --status TIMEOUT >/dev/null
+opencode/tests/isa-pipeline-stop-test.sh:70:ok "mark-cell TIMEOUT"
+
+$ git show HEAD -- opencode/isa-pipeline-router.sh | sed -n '1,200p'
+commit b8574452a9f0f34b2182bd9cf5b9e6bc86fa1b78
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 22:37:08 2026 +0000
+
+    feat(isa-pipeline): close-prep done + stops 124/137 (lot P4)
+    
+    Distingue stop-timeout/stop-oom/stop-quota, close_prep DONE → done,
+    runbook stop/reprise, helper + tests simulation. 0 LLM, jamais -f model.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/opencode/isa-pipeline-router.sh b/opencode/isa-pipeline-router.sh
+index 532f9bc..dc30f7f 100755
+--- a/opencode/isa-pipeline-router.sh
++++ b/opencode/isa-pipeline-router.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# Routeur assembleur ISA (lot P1) — bash pur, 0 LLM, 0 quota.
++# Routeur assembleur ISA (lots P1–P4) — bash pur, 0 LLM, 0 quota.
+ #
+ #   opencode/isa-pipeline-router.sh decide \
+ #     --isa I --state S [--branch B] [--repo-dir D] [--cache-dir C] \
+@@ -8,13 +8,16 @@
+ # Lit l'ISA, l'état machine (JSON) et optionnellement le cache verify/max.
+ # Sortie (stdout) : une seule prochaine action JSON parmi :
+ #   vera | serena | build-parallel | verify-parallel | max-parallel |
+-#   max-global | pause-human | close-prep | stop-quota | stop-retry-cap
++#   max-global | pause-human | close-prep | done |
++#   stop-quota | stop-retry-cap | stop-timeout | stop-oom
+ #
+ # Décisions Papa figées :
+ #   - max_parallel défaut = 2
+ #   - plafond essais BLOCK / feature = 2 → stop-retry-cap
+ #   - close-prep = étape déterministe (pas de LLM ici)
+-#   - 124/137/limit/quota en état → stop-quota (pas de relance)
++#   - close_prep DONE → done (no-op, pas de re-dispatch)
++#   - quota/limit → stop-quota ; 124/timeout → stop-timeout ; 137/oom → stop-oom
++#     (aucun de ces stops ne relance automatiquement)
+ #
+ # Aucune écriture dépôt ; aucun appel opencode ; aucun secret.
+ # shellcheck disable=SC2015
+@@ -241,14 +244,18 @@ cmd_decide() {
+   last_stop=$(state_get "$state" '.last_stop' "")
+   last_stop=${last_stop,,}
+ 
+-  # --- Stops durs (pas de relance) ---
++  # --- Stops durs (pas de relance) — P4 distingue timeout/oom/quota ---
+   case "$last_stop" in
+     quota|limit)
+       emit_decision stop-quota "last_stop=$last_stop" "" "$max_parallel" "$head_sha"
+       return 0
+       ;;
+-    timeout|oom|124|137)
+-      emit_decision stop-quota "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
++    timeout|124)
++      emit_decision stop-timeout "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
++      return 0
++      ;;
++    oom|137)
++      emit_decision stop-oom "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
+       return 0
+       ;;
+     retry-cap|retry_cap)
+@@ -288,7 +295,7 @@ cmd_decide() {
+   local close_prep
+   close_prep=$(norm_status "$(state_get "$state" '.close_prep' PENDING)")
+   if [ "$close_prep" = DONE ]; then
+-    emit_decision pause-human "pipeline-complete" "" "$max_parallel" "$head_sha"
++    emit_decision "done" "pipeline-complete" "" "$max_parallel" "$head_sha"
+     return 0
+   fi
+ 
+@@ -310,18 +317,22 @@ cmd_decide() {
+     fi
+   fi
+ 
+-  # Quota / timeout sur vera/serena
++  # Quota / timeout / OOM sur vera/serena (P4)
+   case "$vera_st" in
+     QUOTA)
+       emit_decision stop-quota "vera=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
+-    TIMEOUT|OOM)
+-      emit_decision stop-quota "vera=hard-stop:$vera_st" "" "$max_parallel" "$head_sha"; return 0 ;;
++    TIMEOUT)
++      emit_decision stop-timeout "vera=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
++    OOM)
++      emit_decision stop-oom "vera=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+   esac
+   case "$serena_st" in
+     QUOTA)
+       emit_decision stop-quota "serena=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
+-    TIMEOUT|OOM)
+-      emit_decision stop-quota "serena=hard-stop:$serena_st" "" "$max_parallel" "$head_sha"; return 0 ;;
++    TIMEOUT)
++      emit_decision stop-timeout "serena=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
++    OOM)
++      emit_decision stop-oom "serena=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+   esac
+ 
+   if [ "$vera_st" != PASS ]; then
+@@ -355,8 +366,10 @@ cmd_decide() {
+       PASS) ;;
+       QUOTA)
+         emit_decision stop-quota "build:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+-      TIMEOUT|OOM)
+-        emit_decision stop-quota "build:$f=hard-stop:$bst" "$f" "$max_parallel" "$head_sha"; return 0 ;;
++      TIMEOUT)
++        emit_decision stop-timeout "build:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
++      OOM)
++        emit_decision stop-oom "build:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+       *)
+         all_build_pass=0
+         if [ -z "$need_build" ]; then need_build="$f"; else need_build="$need_build,$f"; fi
+@@ -368,8 +381,10 @@ cmd_decide() {
+         PASS) ;;
+         QUOTA)
+           emit_decision stop-quota "verify:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+-        TIMEOUT|OOM)
+-          emit_decision stop-quota "verify:$f=hard-stop:$vst" "$f" "$max_parallel" "$head_sha"; return 0 ;;
++        TIMEOUT)
++          emit_decision stop-timeout "verify:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
++        OOM)
++          emit_decision stop-oom "verify:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+         *)
+           all_verify_pass=0
+           if [ -z "$need_verify" ]; then need_verify="$f"; else need_verify="$need_verify,$f"; fi
+@@ -384,8 +399,10 @@ cmd_decide() {
+         PASS) ;;
+         QUOTA)
+           emit_decision stop-quota "max:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+-        TIMEOUT|OOM)
+-          emit_decision stop-quota "max:$f=hard-stop:$mst" "$f" "$max_parallel" "$head_sha"; return 0 ;;
++        TIMEOUT)
++          emit_decision stop-timeout "max:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
++        OOM)
++          emit_decision stop-oom "max:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+         *)
+           all_max_pass=0
+           if [ -z "$need_max" ]; then need_max="$f"; else need_max="$need_max,$f"; fi
+@@ -423,8 +440,10 @@ cmd_decide() {
+     case "$max_global" in
+       QUOTA)
+         emit_decision stop-quota "max-global=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
+-      TIMEOUT|OOM)
+-        emit_decision stop-quota "max-global=hard-stop:$max_global" "" "$max_parallel" "$head_sha"; return 0 ;;
++      TIMEOUT)
++        emit_decision stop-timeout "max-global=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
++      OOM)
++        emit_decision stop-oom "max-global=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
+       *)
+         emit_decision max-global "tous Max/feature PASS ; Max global manquant" "" "$max_parallel" "$head_sha"
+         return 0
+
+$ grep -rn "isa-pipeline-timeout\|partial-resume\|partial_state\|PARTIAL" .github/workflows/ opencode/*.sh | grep -v "isa-pipeline-timeout.sh:" | head -40
+.github/workflows/isa-pipeline.yml:485:                  partial|PARTIAL) printf 'partial' ;;
+.github/workflows/isa-pipeline.yml:521:          # PARTIAL : re-dispatch même étape (reprise ≤2 gérée côté état/timeout P2).
+
