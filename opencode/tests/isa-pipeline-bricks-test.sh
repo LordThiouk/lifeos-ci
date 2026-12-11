@@ -69,11 +69,13 @@ for block in ("workflow_dispatch", "workflow_call"):
     assert str(inputs["timeout_minutes"].get("default")) == "28"
     assert str(inputs["next_step"].get("default")) == "vera"
 
-# Texte : pas de -f model / mention wake opt-in dans commentaire d'en-tête
+# Texte : pas de -f model / mention wake opt-in / stops P4
 text = open(path).read()
 assert "jamais -f model" in text or "jamais -f model" in text.lower() or "Jamais main/master, jamais -f model" in text
 assert "wake_pipeline" in text
 assert "0 LLM" in text or "0 LLM" in text
+assert "stop-timeout" in text, "route doit accepter stop-timeout (P4)"
+assert "stop-oom" in text, "route doit accepter stop-oom (P4)"
 
 print("PASS isa-pipeline-bricks-test")
 PY

@@ -39,6 +39,7 @@ TESTS=(
   isa-pipeline-timeout-test.sh
   isa-pipeline-bricks-test.sh
   isa-pipeline-close-prep-test.sh
+  isa-pipeline-stop-test.sh
   verify-verdict-test.sh
   verify-status-gate-test.sh
   verify-mech-checks-test.sh

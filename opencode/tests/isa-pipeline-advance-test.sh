@@ -38,6 +38,19 @@ if bash "$ADV" should-advance --status ok --next-step "done" >/dev/null; then
 fi
 ok "should-advance done → no"
 
+if bash "$ADV" should-advance --status oom --next-step vera >/dev/null; then
+  ko "oom ne doit pas avancer"
+fi
+ok "should-advance oom → no"
+
+if bash "$ADV" should-advance --status ok --next-step stop-timeout >/dev/null; then
+  ko "stop-timeout ne doit pas avancer"
+fi
+if bash "$ADV" should-advance --status ok --next-step stop-oom >/dev/null; then
+  ko "stop-oom ne doit pas avancer"
+fi
+ok "should-advance stop-timeout/stop-oom → no"
+
 # --- successor carte nominale P3 ---
 [ "$(bash "$ADV" successor --step vera)" = serena ] || ko "vera→serena"
 [ "$(bash "$ADV" successor --step serena)" = build-parallel ] || ko "serena→build"
