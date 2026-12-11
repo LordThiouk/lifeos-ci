@@ -72,7 +72,12 @@ on:
           - verify
           - close
       only:
-        description: "Brick unique à exécuter (vera, serena, aditi-ui, engineer, anvil, forge-code, code-review, forge-audit, silas, max ; vide = tout)"
+        description: "Brick unique à exécuter (vera, serena, aditi-ui, engineer, anvil, forge-code, code-review, forge-audit, silas, max, verify-parallel ; vide = tout)"
+        type: string
+        required: false
+        default: ""
+      feature:
+        description: "Feature ISA (F1, F2.1, F2+F8). Vide = ISA entière. Posé → boucle retry mono-feature (build only)."
         type: string
         required: false
         default: ""
@@ -211,6 +216,31 @@ jobs:
       chain: false
     secrets: inherit
 
+  # Grille verify parallèle (lot C). Activer via only=verify-parallel.
+  # Les features encore PASS (hash ISC inchangé) restent sur verify/*.
+  verify_parallel:
+    needs:
+      - vera
+      - serena
+      - aditi_ui
+      - engineer
+      - anvil
+      - forge_code
+    if: ${{ !cancelled() && inputs.only == 'verify-parallel' && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok')) }}
+    uses: ./.github/workflows/fr-verify-parallel.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ inputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.feature }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      retry_blocked: true
+      sign_pass: true
+    secrets: inherit
+
   code_review:
     needs:
       - vera
@@ -219,7 +249,7 @@ jobs:
       - engineer
       - anvil
       - forge_code
-    if: ${{ !cancelled() && (inputs.only == 'code-review' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'code-review' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
     uses: ./.github/workflows/fr-verify-code-review.yml
     with:
       target_repo: ${{ inputs.target_repo }}
@@ -228,6 +258,7 @@ jobs:
       branch: ${{ inputs.branch }}
       prompt_path: ${{ inputs.prompt_path }}
       isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
       job_name: ${{ inputs.job_name }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
@@ -244,7 +275,7 @@ jobs:
       - anvil
       - forge_code
       - code_review
-    if: ${{ !cancelled() && (inputs.only == 'forge-audit' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'forge-audit' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
     uses: ./.github/workflows/fr-verify-forge-audit.yml
     with:
       target_repo: ${{ inputs.target_repo }}
@@ -253,6 +284,7 @@ jobs:
       branch: ${{ inputs.branch }}
       prompt_path: ${{ inputs.prompt_path }}
       isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
       job_name: ${{ inputs.job_name }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
@@ -270,7 +302,7 @@ jobs:
       - forge_code
       - code_review
       - forge_audit
-    if: ${{ !cancelled() && (inputs.only == 'silas' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'silas' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
     uses: ./.github/workflows/fr-verify-silas.yml
     with:
       target_repo: ${{ inputs.target_repo }}
@@ -279,6 +311,7 @@ jobs:
       branch: ${{ inputs.branch }}
       prompt_path: ${{ inputs.prompt_path }}
       isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
       job_name: ${{ inputs.job_name }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
@@ -297,6 +330,7 @@ jobs:
       - code_review
       - forge_audit
       - silas
+      - verify_parallel
     if: ${{ !cancelled() && (inputs.only == 'max' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')) && (needs.silas.result == 'skipped' || (needs.silas.result == 'success' && needs.silas.outputs.status == 'ok' && needs.silas.outputs.head_sha != '')))) }}
     uses: ./.github/workflows/fr-close-max.yml
     with:
@@ -328,6 +362,7 @@ jobs:
       - code_review
       - forge_audit
       - silas
+      - verify_parallel
       - max
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
@@ -369,6 +404,7 @@ jobs:
       - code_review
       - forge_audit
       - silas
+      - verify_parallel
       - max
       - gate
     if: ${{ !cancelled() && contains(needs.*.result, 'failure') && fromJSON(inputs.attempt) < fromJSON(inputs.max_attempts) }}
@@ -392,12 +428,17 @@ jobs:
           IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
           IN_MODEL: ${{ inputs.model }}
           IN_ONLY: ${{ inputs.only }}
+          IN_FEATURE: ${{ inputs.feature }}
           IN_ATTEMPT: ${{ inputs.attempt }}
           IN_MAX: ${{ inputs.max_attempts }}
         run: |
           set -euo pipefail
           next=$(( IN_ATTEMPT + 1 ))
-          echo "Échec de la chaîne — relance depuis build (tentative ${next}/${IN_MAX})"
+          if [ -n "${IN_FEATURE:-}" ]; then
+            echo "Échec feature ${IN_FEATURE} — relance build mono-feature (tentative ${next}/${IN_MAX}, jamais vera/serena)"
+          else
+            echo "Échec de la chaîne — relance depuis build (tentative ${next}/${IN_MAX})"
+          fi
           # Même règle que _next.yml : ne transmettre `model` que si le workflow
           # visé (à la réf dispatchée) déclare l'entrée, sinon HTTP 422.
           wf_src=$(gh api "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/fr-fullrun.yml?ref=${GITHUB_REF_NAME}" \
@@ -425,6 +466,7 @@ jobs:
             -f timeout_minutes="$IN_TIMEOUT_MIN"
             -f start_phase=build
             -f only="$IN_ONLY"
+            -f feature="$IN_FEATURE"
             -f attempt="$next"
             -f max_attempts="$IN_MAX"
           )

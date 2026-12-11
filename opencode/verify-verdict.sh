@@ -76,7 +76,7 @@ cmd_get() {
 }
 
 cmd_put() {
-  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha=""
+  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cache-dir) cache=$2; shift 2 ;;
@@ -87,6 +87,7 @@ cmd_put() {
       --verdict) verdict=$2; shift 2 ;;
       --reason) reason=$2; shift 2 ;;
       --sha) sha=$2; shift 2 ;;
+      --model) model=$2; shift 2 ;;
       *) die "option inconnue : $1" ;;
     esac
   done
@@ -109,9 +110,10 @@ cmd_put() {
     --arg verdict "$verdict" \
     --arg reason "$reason" \
     --arg sha "$sha" \
+    --arg model "$model" \
     --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
-      reason:$reason,sha:$sha,updated_at:$updated_at}' > "$f"
+      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
   printf '%s\n' "$f"
 }
 
