@@ -2,3 +2,852 @@
 > build · deepseek-v4.1-flash-free
 
 → Read /home/runner/work/_temp/oc/prompt.md
+✗ git remote -v && git branch -a | head -50 failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ pwd && git rev-parse --show-toplevel && git status --short --branch && git log --oneline -5
+/home/runner/work/lifeos-ci/lifeos-ci/target
+/home/runner/work/lifeos-ci/lifeos-ci/target
+## cursor/models-txt-refresh-140c...origin/cursor/models-txt-refresh-140c
+51178b4 fix(fullrun): admettre big-pickle dans la chaîne de secours
+a74f12b chore(models): rafraîchir models.txt (défaut deepseek inchangé)
+c2df1e8 feat(agent-run): porte cache reject_cache_hit (lot A′) (#86)
+10bcf9d Merge pull request #75 from LordThiouk/cursor/fix-serena-stop-step-618d
+6a9c82d fix(fullrun): start_step serena pour le préflight fr-plan-serena
+
+$ git rev-parse HEAD && git rev-parse origin/main 2>/dev/null || echo "no origin/main"; git rev-parse main 2>/dev/null || echo "no local main"
+51178b4a9ce52242070f5a1823ab34a047dedc89
+c2df1e8a8ac8e42f073647239df9e3152da67e58
+main
+no local main
+
+$ git diff origin/main...HEAD --stat -- models.txt .github/workflows/opencode-fullrun.yml .github/workflows/inventory-opencode-free-models.yml opencode/run-fullrun.sh opencode/tests/agent-run-silence-test.sh
+.../workflows/inventory-opencode-free-models.yml   | 228 +++++++++++++++++++++
+ .github/workflows/opencode-fullrun.yml             |  11 +-
+ models.txt                                         |  20 +-
+ opencode/run-fullrun.sh                            |   8 +-
+ opencode/tests/agent-run-silence-test.sh           |  37 +++-
+ 5 files changed, 281 insertions(+), 23 deletions(-)
+
+$ git diff origin/main...HEAD -- models.txt opencode/run-fullrun.sh .github/workflows/opencode-fullrun.yml opencode/tests/agent-run-silence-test.sh
+diff --git a/.github/workflows/opencode-fullrun.yml b/.github/workflows/opencode-fullrun.yml
+index 617785a..b0d06ad 100644
+--- a/.github/workflows/opencode-fullrun.yml
++++ b/.github/workflows/opencode-fullrun.yml
+@@ -28,9 +28,9 @@ on:
+         type: string
+         default: opencode/mimo-v2.6-flash-free
+       model_chain:
+-        description: "Chaîne de secours ordonnée (gratuits opencode/*-free, séparés par des virgules ; le principal est retiré) ; vide = chaîne verte par défaut (deepseek-v4.1-flash-free en principal, repli mimo/iceman/nemotron/beam/hy4)"
++        description: "Chaîne de secours ordonnée (gratuits opencode/*-free, séparés par des virgules ; le principal est retiré) ; vide = chaîne verte par défaut (deepseek-v4.1-flash-free en principal, repli subq-savant/seaglass/mimo/nemotron-super-vl/big-pickle)"
+         type: string
+-        default: opencode/mimo-v2.6-flash-free,opencode/iceman-free,opencode/nemotron-3.5-lightning-free,opencode/beam-free,opencode/hy4-flash-free
++        default: opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle
+       stop_after_step:
+         description: "S'arrête après cette étape sans dispatcher la suite (scaffold, completeness_pre, vera, serena, build, verify, max, close ou 0-7) ; vide = enchaînement normal. Passé à FullRunPipeline.ts unit via --stop-after-step."
+         type: string
+@@ -316,7 +316,7 @@ jobs:
+           # model_fallback (input séparé, compat) a été retiré pour libérer un slot workflow_dispatch
+           # (plafond GitHub 25 déjà atteint) : son seul rôle — un filet pour model_chain vide — est
+           # repris par cette constante.
+-          DEFAULT_MODEL_CHAIN="opencode/mimo-v2.6-flash-free,opencode/iceman-free,opencode/nemotron-3.5-lightning-free,opencode/beam-free,opencode/hy4-flash-free"
++          DEFAULT_MODEL_CHAIN="opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle"
+           chain="${OC_MODEL_CHAIN:-}"
+           [ -n "$chain" ] || chain="$DEFAULT_MODEL_CHAIN"
+           n=0
+@@ -324,7 +324,10 @@ jobs:
+           for m in "${cms[@]}"; do
+             m="${m//[[:space:]]/}"
+             [ -n "$m" ] || continue
+-            [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ ]] || fail "modèle de secours refusé : $m"
++            # big-pickle = cost=0 historique sans suffixe -free (aligné quota.sh / models.txt).
++            if ! [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ || "$m" == "opencode/big-pickle" ]]; then
++              fail "modèle de secours refusé : $m"
++            fi
+             [ "$m" != "$OC_MODEL_MAIN" ] || fail "le secours doit différer du principal ($m)"
+             n=$((n + 1))
+           done
+diff --git a/models.txt b/models.txt
+index 8ed5042..82a87e5 100644
+--- a/models.txt
++++ b/models.txt
+@@ -1,18 +1,20 @@
+ # Modèles opencode gratuits (cost=0), par ordre de priorité.
+-# Source : `opencode models opencode --refresh` (2026-11-26).
++# Source : `opencode models opencode --refresh` + sonde CI (2026-12-11).
+ # Toute ligne non vide et non commentée = opencode/*-free ou opencode/big-pickle.
+ #
+-# Probes (IP US Oregon, opencode 1.19.4) : OK sauf tidepool-alpha-free (unavailable).
++# Défaut inchangé : deepseek-v4.1-flash-free.
++# Secours : subq-savant → seaglass → mimo → nemotron-super-vl → big-pickle → autres OK.
++# Retirés (disparus / unavailable) : beam-free, flint-40b-free, tidepool-alpha-free.
+ # Accès hors US / IP bloquée : secret GitHub OPENCODE_HTTPS_PROXY (http(s)|socks5).
+ # Ne sert PAS à multiplier le quota free — uniquement à joindre l'API.
+ opencode/deepseek-v4.1-flash-free
++opencode/subq-savant-1.4-free
++opencode/seaglass-alpha-free
+ opencode/mimo-v2.6-flash-free
+-opencode/iceman-free
+-opencode/flint-40b-free
+-opencode/beam-free
+-opencode/hy4-flash-free
+-opencode/nemotron-3.5-lightning-free
+ opencode/nemotron-3.5-super-vl-free
+-opencode/seaglass-alpha-free
+ opencode/big-pickle
+-opencode/tidepool-alpha-free
++opencode/flint-v1.1-free
++opencode/hy4-flash-free
++opencode/iceman-free
++opencode/muse-ember-1.1-free
++opencode/nemotron-3.5-lightning-free
+diff --git a/opencode/run-fullrun.sh b/opencode/run-fullrun.sh
+index de0c50c..5a424a1 100755
+--- a/opencode/run-fullrun.sh
++++ b/opencode/run-fullrun.sh
+@@ -18,7 +18,7 @@
+ #  - le secours est une CHAÎNE (OC_MODEL_CHAIN, séparée par des virgules, renseignée par le garde du
+ #    workflow). À la reprise n° i, m = chaîne[(i-1) % longueur], passé en `--model` ET en OC_MODEL_MAIN,
+ #    puis réécrit dans $OC_AGENT_DIR/*.md pour que les sous-agents changent aussi ; chaque élément
+-#    doit être `opencode/...-free` et différer du principal (sinon code 90) ;
++#    doit être `opencode/...-free` (ou `opencode/big-pickle`) et différer du principal (sinon code 90) ;
+ #  - sous-agent muet : le seuil de base est OC_IDLE_MIN*60 (le plafond OC_SUBAGENT_IDLE_SEC, ex. 480 s,
+ #    ne s'applique que s'il est posé explicitement et le raccourcit alors) ; un seuil PAR AGENT plus long
+ #    (OC_AGENT_IDLE_MIN, défaut Forge=40) prolonge l'attente de l'agent en cours, jamais l'inverse ; la
+@@ -110,7 +110,7 @@ fi
+ PROBE_SEC="${OC_CONTINUE_PROBE_SEC:-180}"
+ [[ "$PROBE_SEC" =~ ^[0-9]{1,4}$ ]] || PROBE_SEC=180
+ # OC_MODEL_CHAIN : liste ordonnée de modèles de secours (« opencode/...-free », séparés par des
+-# virgules) ; renseignée par le garde du workflow (défaut vert : mimo/iceman/nemotron/beam/hy4 si
++# virgules) ; renseignée par le garde du workflow (défaut vert : subq-savant/seaglass/mimo/nemotron-super-vl/big-pickle si
+ # l'input model_chain est vide — model_fallback, l'ancien input de repli, a été retiré). Chaque
+ # élément doit être gratuit et différent du principal ; une chaîne vide après filtrage est une
+ # erreur d'environnement (90). À la reprise n° i (1-based), m = chaîne[(i-1) % longueur].
+@@ -122,7 +122,9 @@ if [ -n "$MODEL_CHAIN_RAW" ]; then
+     _m="${_m#"${_m%%[![:space:]]*}"}"; _m="${_m%"${_m##*[![:space:]]}"}"
+     [ -n "$_m" ] || continue
+     [ "$_m" = "$OC_MODEL_MAIN" ] && continue          # le secours diffère toujours du principal
+-    [[ "$_m" =~ ^opencode/[a-z0-9.-]+-free$ ]] || { echo "modèle de secours refusé : $_m" >&2; exit 90; }
++    # big-pickle = cost=0 historique sans suffixe -free (aligné quota.sh / opencode-fullrun.yml).
++    [[ "$_m" =~ ^opencode/[a-z0-9.-]+-free$ || "$_m" == "opencode/big-pickle" ]] \
++      || { echo "modèle de secours refusé : $_m" >&2; exit 90; }
+     CHAIN+=("$_m")
+   done
+   unset _chain_raw _m
+diff --git a/opencode/tests/agent-run-silence-test.sh b/opencode/tests/agent-run-silence-test.sh
+index f381850..f2f7909 100755
+--- a/opencode/tests/agent-run-silence-test.sh
++++ b/opencode/tests/agent-run-silence-test.sh
+@@ -45,7 +45,7 @@ assert i_silence < i_quota, "contrôle silence doit précéder quota.sh next"
+ print("OK   silence-watch + proxy + chaîne models branchés dans Exécuter opencode")
+ PY
+ 
+-# models.txt : catalogue free complet (probe 2026-11-26)
++# models.txt : catalogue free complet (probe 2026-12-11)
+ models="$here/../models.txt"
+ [ -f "$models" ] || ko "models.txt manquant"
+ python3 - "$models" <<'PY' || exit 1
+@@ -58,20 +58,43 @@ for raw in open(sys.argv[1]):
+     lines.append(s)
+ need = {
+     "opencode/deepseek-v4.1-flash-free",
++    "opencode/subq-savant-1.4-free",
++    "opencode/seaglass-alpha-free",
+     "opencode/mimo-v2.6-flash-free",
+-    "opencode/iceman-free",
+-    "opencode/flint-40b-free",
+-    "opencode/beam-free",
+-    "opencode/hy4-flash-free",
+-    "opencode/nemotron-3.5-lightning-free",
+     "opencode/nemotron-3.5-super-vl-free",
+-    "opencode/seaglass-alpha-free",
+     "opencode/big-pickle",
++    "opencode/flint-v1.1-free",
++    "opencode/hy4-flash-free",
++    "opencode/iceman-free",
++    "opencode/muse-ember-1.1-free",
++    "opencode/nemotron-3.5-lightning-free",
++}
++forbidden = {
++    "opencode/beam-free",
++    "opencode/flint-40b-free",
++    "opencode/tidepool-alpha-free",
+ }
+ missing = sorted(need - set(lines))
+ assert not missing, "models.txt incomplet : %s" % missing
++assert lines[0] == "opencode/deepseek-v4.1-flash-free", "défaut models.txt != deepseek"
++extra_gone = sorted(set(lines) & forbidden)
++assert not extra_gone, "models.txt contient des modèles retirés : %s" % extra_gone
+ assert len(lines) >= 10, "models.txt trop court (%d)" % len(lines)
+ print("OK   models.txt catalogue free (%d modèles)" % len(lines))
+ PY
+ 
++# run-fullrun.sh doit admettre big-pickle dans OC_MODEL_CHAIN (comme quota.sh / workflow).
++run_full="$here/run-fullrun.sh"
++[ -f "$run_full" ] || ko "run-fullrun.sh manquant"
++python3 - "$run_full" <<'PY' || exit 1
++import sys
++src = open(sys.argv[1]).read()
++assert 'opencode/big-pickle' in src, "run-fullrun.sh ne mentionne pas big-pickle"
++# Validation de chaîne : exception explicite (pas seulement un commentaire).
++needle = '== "opencode/big-pickle"'
++assert needle in src, "run-fullrun.sh: validation chaîne sans exception big-pickle"
++# Et pas de validation *-free seule juste après le filtre principal sans l'exception.
++print("OK   run-fullrun.sh admet big-pickle dans la chaîne de secours")
++PY
++
+ echo "PASS agent-run-silence : garde-fou silence + catalogue free + proxy"
+
+$ nl -ba models.txt
+1	# Modèles opencode gratuits (cost=0), par ordre de priorité.
+     2	# Source : `opencode models opencode --refresh` + sonde CI (2026-12-11).
+     3	# Toute ligne non vide et non commentée = opencode/*-free ou opencode/big-pickle.
+     4	#
+     5	# Défaut inchangé : deepseek-v4.1-flash-free.
+     6	# Secours : subq-savant → seaglass → mimo → nemotron-super-vl → big-pickle → autres OK.
+     7	# Retirés (disparus / unavailable) : beam-free, flint-40b-free, tidepool-alpha-free.
+     8	# Accès hors US / IP bloquée : secret GitHub OPENCODE_HTTPS_PROXY (http(s)|socks5).
+     9	# Ne sert PAS à multiplier le quota free — uniquement à joindre l'API.
+    10	opencode/deepseek-v4.1-flash-free
+    11	opencode/subq-savant-1.4-free
+    12	opencode/seaglass-alpha-free
+    13	opencode/mimo-v2.6-flash-free
+    14	opencode/nemotron-3.5-super-vl-free
+    15	opencode/big-pickle
+    16	opencode/flint-v1.1-free
+    17	opencode/hy4-flash-free
+    18	opencode/iceman-free
+    19	opencode/muse-ember-1.1-free
+    20	opencode/nemotron-3.5-lightning-free
+
+$ grep -n "big-pickle\|free\|chaîne\|chain" opencode/quota.sh | head -60
+44:    # *-free + big-pickle (cost=0, nom historique sans suffixe -free).
+45:    if ! [[ "$line" =~ ^opencode/[a-z0-9.-]+-free$ || "$line" == "opencode/big-pickle" ]]; then
+46:      q_error "modèle refusé (opencode/*-free ou opencode/big-pickle) : $line"
+63:  if [[ "$low" =~ free[[:space:]_-]?usage[[:space:]_-]?limit ]] \
+
+$ git diff origin/main...HEAD -- .github/workflows/inventory-opencode-free-models.yml | head -260
+diff --git a/.github/workflows/inventory-opencode-free-models.yml b/.github/workflows/inventory-opencode-free-models.yml
+new file mode 100644
+index 0000000..0f57a77
+--- /dev/null
++++ b/.github/workflows/inventory-opencode-free-models.yml
+@@ -0,0 +1,228 @@
++name: Inventory opencode free models (disposable probe)
++
++# Sonde de preuve pour models.txt (ordre du fichier, sans -f model).
++# Ne change pas le défaut. PR brouillon uniquement.
++on:
++  workflow_dispatch:
++  pull_request:
++    paths:
++      - "models.txt"
++      - ".github/workflows/inventory-opencode-free-models.yml"
++
++permissions:
++  contents: read
++  actions: write
++
++env:
++  OPENCODE_VERSION: "1.19.6"
++  PROBE_TIMEOUT_SEC: "120"
++  PROBE_PROMPT: "Réponds uniquement avec le nombre entier 42, sans autre texte."
++
++jobs:
++  probe:
++    runs-on: ubuntu-latest
++    timeout-minutes: 45
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++
++      - name: Installer opencode (même pin que _agent-run)
++        run: |
++          set -euo pipefail
++          npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" >/dev/null 2>&1
++          v=$(opencode --version | awk '{print $NF}')
++          echo "opencode_version=$v" | tee -a "$GITHUB_STEP_SUMMARY"
++          [ "$v" = "$OPENCODE_VERSION" ] || { echo "::error::opencode $v au lieu de $OPENCODE_VERSION"; exit 1; }
++
++      - name: Configurer opencode (minimal, sans secrets)
++        env:
++          OPENCODE_HTTPS_PROXY: ${{ secrets.OPENCODE_HTTPS_PROXY }}
++        run: |
++          set -euo pipefail
++          mkdir -p "$RUNNER_TEMP/oc" "$RUNNER_TEMP/oc-home" "$RUNNER_TEMP/oc-out"
++          cat > "$RUNNER_TEMP/oc/opencode.json" <<'CFG'
++          {
++            "$schema": "https://opencode.ai/config.json",
++            "autoupdate": false,
++            "share": "disabled",
++            "mcp": {},
++            "permission": {
++              "doom_loop": "deny",
++              "read": { "*": "allow" },
++              "edit": { "*": "deny" },
++              "bash": { "*": "deny" },
++              "external_directory": { "*": "deny" }
++            }
++          }
++          CFG
++          {
++            echo "OPENCODE_CONFIG=$RUNNER_TEMP/oc/opencode.json"
++            echo "HOME=$RUNNER_TEMP/oc-home"
++            echo "OUT_DIR=$RUNNER_TEMP/oc-out"
++          } >> "$GITHUB_ENV"
++          if [ -n "${OPENCODE_HTTPS_PROXY:-}" ]; then
++            case "$OPENCODE_HTTPS_PROXY" in
++              http://*|https://*|socks5://*|socks5h://*) ;;
++              *)
++                echo "::error::OPENCODE_HTTPS_PROXY invalide"
++                exit 1
++                ;;
++            esac
++            {
++              echo "HTTPS_PROXY=$OPENCODE_HTTPS_PROXY"
++              echo "HTTP_PROXY=$OPENCODE_HTTPS_PROXY"
++              echo "ALL_PROXY=$OPENCODE_HTTPS_PROXY"
++              echo "https_proxy=$OPENCODE_HTTPS_PROXY"
++              echo "http_proxy=$OPENCODE_HTTPS_PROXY"
++              echo "all_proxy=$OPENCODE_HTTPS_PROXY"
++            } >> "$GITHUB_ENV"
++            echo "Proxy opencode activé (schéma $(printf '%s' "$OPENCODE_HTTPS_PROXY" | cut -d: -f1))"
++          else
++            echo "Aucun OPENCODE_HTTPS_PROXY"
++          fi
++
++      - name: Charger models.txt (chaîne à sonder, sans param model)
++        run: |
++          set -euo pipefail
++          out="$OUT_DIR"
++          bash opencode/quota.sh list models.txt | tee "$out/probe-models.txt"
++          n=$(wc -l < "$out/probe-models.txt")
++          echo "probe_count=$n" | tee -a "$GITHUB_STEP_SUMMARY"
++          {
++            echo "## models.txt (ordre)"
++            cat "$out/probe-models.txt"
++          } >> "$GITHUB_STEP_SUMMARY"
++          [ "$n" -ge 1 ] || { echo "::error::models.txt vide"; exit 1; }
++
++      - name: Sonder chaque modèle de models.txt (timeout 2 min)
++        run: |
++          set -euo pipefail
++          out="$OUT_DIR"
++          results="$out/results.tsv"
++          printf 'model\tresponds\tlatency_sec\trc\terror\tnote\n' > "$results"
++          stop_reason=""
++          fail_any=0
++
++          redact() {
++            sed -E 's/(Bearer |token=|api[_-]?key=|sk-[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)[^[:space:]]*/\1[REDACTED]/gi'
++          }
++
++          # FD 3 + </dev/null : opencode run consomme sinon le stdin de la boucle.
++          while IFS= read -r model <&3 || [ -n "$model" ]; do
++            [ -n "$model" ] || continue
++            echo "::group::probe $model"
++            log="$out/probe-${model##*/}.log"
++            : > "$log"
++            t0=$(date +%s)
++            set +e
++            timeout --signal=TERM --kill-after=15s "$PROBE_TIMEOUT_SEC" \
++              env HOME="$HOME" OPENCODE_CONFIG="$OPENCODE_CONFIG" \
++              HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" ALL_PROXY="${ALL_PROXY:-}" \
++              https_proxy="${https_proxy:-}" http_proxy="${http_proxy:-}" all_proxy="${all_proxy:-}" \
++              opencode run --model "$model" "$PROBE_PROMPT" \
++              </dev/null >"$log" 2>&1
++            rc=$?
++            set -e
++            t1=$(date +%s)
++            latency=$((t1 - t0))
++            body=$(redact < "$log" | tr '\n' ' ' | head -c 4000)
++            err=""
++            responds="no"
++            note=""
++
++            if [ "$rc" -eq 124 ]; then
++              err="timeout (${PROBE_TIMEOUT_SEC}s) exit 124"
++              stop_reason="exit_124 on $model"
++            elif grep -qiE 'limit reached|free[[:space:]_-]?usage[[:space:]_-]?limit|FreeUsageLimitError' "$log"; then
++              err=$(redact < "$log" | grep -iE 'limit reached|free[[:space:]_-]?usage[[:space:]_-]?limit|FreeUsageLimitError|quota|429|rate.?limit' | head -3 | tr '\n' ' ' | head -c 500)
++              [ -n "$err" ] || err="limit reached"
++              stop_reason="limit_reached on $model"
++            elif grep -qiE 'model.?not.?found|unknown model|introuvable|does not exist|unavailable|not available' "$log"; then
++              err=$(redact < "$log" | grep -iE 'model.?not.?found|unknown model|introuvable|does not exist|unavailable|not available|error' | head -5 | tr '\n' ' ' | head -c 500)
++              [ -n "$err" ] || err="model unavailable/not found"
++              fail_any=1
++            elif [ "$rc" -ne 0 ]; then
++              err=$(redact < "$log" | grep -iE 'error|fail|quota|429|rate.?limit|unauthorized|forbidden|refused' | head -5 | tr '\n' ' ' | head -c 500)
++              [ -n "$err" ] || err="rc=$rc (voir log)"
++              fail_any=1
++            fi
++
++            if printf '%s' "$body" | grep -Eq '(^|[^0-9])42([^0-9]|$)'; then
++              responds="yes"
++              note="answer_contains_42"
++            elif [ "$rc" -eq 0 ] && [ -s "$log" ] && [ -z "$err" ]; then
++              responds="no"
++              note="rc0_but_answer_not_42"
++              err="réponse non vérifiable (42 absent)"
++              fail_any=1
++            fi
++
++            if [ "$model" = "opencode/deepseek-v4.1-flash-free" ]; then
++              note="${note:+$note;}current_default"
++            fi
++
++            printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
++              "$model" "$responds" "$latency" "$rc" "${err:-}" "${note:-}" >> "$results"
++            echo "model=$model responds=$responds latency=${latency}s rc=$rc err=${err:-none}"
++            echo "::endgroup::"
++
++            if [ "$responds" != "yes" ] && [ -z "$stop_reason" ]; then
++              fail_any=1
++            fi
++
++            if [ -n "$stop_reason" ]; then
++              echo "::warning::Arrêt demandé : $stop_reason"
++              echo "STOP_REASON=$stop_reason" >> "$GITHUB_ENV"
++              break
++            fi
++          done 3< "$out/probe-models.txt"
++
++          export STOP_REASON="${stop_reason:-}"
++          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
++          import os
++          out = os.environ["OUT_DIR"]
++          stop = os.environ.get("STOP_REASON", "")
++          print()
++          print("## Résultats sonde models.txt")
++          print()
++          print("| modèle | répond | latence_s | rc | erreur | note |")
++          print("|---|---|---:|---:|---|---|")
++          with open(f"{out}/results.tsv", errors="replace") as f:
++              next(f, None)
++              for line in f:
++                  parts = line.rstrip("\n").split("\t")
++                  while len(parts) < 6:
++                      parts.append("")
++                  m, r, lat, rc, e, n = parts[:6]
++                  e = e.replace("|", "\\|") or "—"
++                  n = n.replace("|", "\\|") or "—"
++                  print(f"| `{m}` | {r} | {lat} | {rc} | {e} | {n} |")
++          if stop:
++              print()
++              print(f"**Arrêt anticipé :** {stop}")
++          PY
++
++          if [ -n "${stop_reason:-}" ]; then
++            echo "$stop_reason" > "$out/STOP_REASON.txt"
++            echo "PROBE_SHOULD_FAIL=1" >> "$GITHUB_ENV"
++          elif [ "$fail_any" -ne 0 ]; then
++            echo "PROBE_SHOULD_FAIL=1" >> "$GITHUB_ENV"
++            echo "STOP_REASON=one_or_more_models_failed" >> "$GITHUB_ENV"
++          fi
++
++      - name: Publier l'artefact
++        if: always()
++        uses: actions/upload-artifact@v4
++        with:
++          name: opencode-models-txt-probe
++          path: |
++            ${{ runner.temp }}/oc-out/
++          if-no-files-found: warn
++
++      - name: Échec si sonde incomplète (124 / limit / non-réponse)
++        if: env.PROBE_SHOULD_FAIL == '1'
++        run: |
++          echo "::error::Sonde models.txt non verte : ${STOP_REASON:-échec}"
++          exit 1
+
+$ grep -n "big-pickle\|DEFAULT_MODEL_CHAIN\|modèle de secours refusé\|OPENCODE_VERSION\|1\.19" .github/workflows/opencode-fullrun.yml opencode/quota.sh opencode/run-fullrun.sh .github/workflows/_agent-run.yml 2>/dev/null | head -80
+.github/workflows/opencode-fullrun.yml:31:        description: "Chaîne de secours ordonnée (gratuits opencode/*-free, séparés par des virgules ; le principal est retiré) ; vide = chaîne verte par défaut (deepseek-v4.1-flash-free en principal, repli subq-savant/seaglass/mimo/nemotron-super-vl/big-pickle)"
+.github/workflows/opencode-fullrun.yml:33:        default: opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle
+.github/workflows/opencode-fullrun.yml:121:  OPENCODE_VERSION: "1.19.6"
+.github/workflows/opencode-fullrun.yml:319:          DEFAULT_MODEL_CHAIN="opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle"
+.github/workflows/opencode-fullrun.yml:321:          [ -n "$chain" ] || chain="$DEFAULT_MODEL_CHAIN"
+.github/workflows/opencode-fullrun.yml:327:            # big-pickle = cost=0 historique sans suffixe -free (aligné quota.sh / models.txt).
+.github/workflows/opencode-fullrun.yml:328:            if ! [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ || "$m" == "opencode/big-pickle" ]]; then
+.github/workflows/opencode-fullrun.yml:329:              fail "modèle de secours refusé : $m"
+.github/workflows/opencode-fullrun.yml:378:          npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" >/dev/null 2>&1
+.github/workflows/opencode-fullrun.yml:380:          [ "$v" = "$OPENCODE_VERSION" ] || { echo "::error::opencode $v au lieu de $OPENCODE_VERSION"; exit 1; }
+opencode/quota.sh:44:    # *-free + big-pickle (cost=0, nom historique sans suffixe -free).
+opencode/quota.sh:45:    if ! [[ "$line" =~ ^opencode/[a-z0-9.-]+-free$ || "$line" == "opencode/big-pickle" ]]; then
+opencode/quota.sh:46:      q_error "modèle refusé (opencode/*-free ou opencode/big-pickle) : $line"
+opencode/run-fullrun.sh:21:#    doit être `opencode/...-free` (ou `opencode/big-pickle`) et différer du principal (sinon code 90) ;
+opencode/run-fullrun.sh:113:# virgules) ; renseignée par le garde du workflow (défaut vert : subq-savant/seaglass/mimo/nemotron-super-vl/big-pickle si
+opencode/run-fullrun.sh:125:    # big-pickle = cost=0 historique sans suffixe -free (aligné quota.sh / opencode-fullrun.yml).
+opencode/run-fullrun.sh:126:    [[ "$_m" =~ ^opencode/[a-z0-9.-]+-free$ || "$_m" == "opencode/big-pickle" ]] \
+opencode/run-fullrun.sh:127:      || { echo "modèle de secours refusé : $_m" >&2; exit 90; }
+.github/workflows/_agent-run.yml:111:  OPENCODE_VERSION: "1.19.6"
+.github/workflows/_agent-run.yml:566:          npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" >/dev/null 2>&1
+.github/workflows/_agent-run.yml:568:          [ "$v" = "$OPENCODE_VERSION" ] || { echo "::error::opencode $v au lieu de $OPENCODE_VERSION"; exit 1; }
+
+$ grep -rn "beam-free\|flint-40b-free\|tidepool-alpha-free" models.txt .github/workflows/opencode-fullrun.yml opencode/run-fullrun.sh opencode/tests/agent-run-silence-test.sh; echo "---grep done rc=$?"
+models.txt:7:# Retirés (disparus / unavailable) : beam-free, flint-40b-free, tidepool-alpha-free.
+opencode/tests/agent-run-silence-test.sh:73:    "opencode/beam-free",
+opencode/tests/agent-run-silence-test.sh:74:    "opencode/flint-40b-free",
+opencode/tests/agent-run-silence-test.sh:75:    "opencode/tidepool-alpha-free",
+---grep done rc=0
+
+$ git diff origin/main...HEAD | grep -inE "ghp_|github_pat_|sk-[A-Za-z0-9]|BEGIN (RSA|OPENSSH|EC) PRIVATE|token=|password=|api[_-]?key=" | head -20; echo "secret-scan rc=$?"
+115:+            sed -E 's/(Bearer |token=|api[_-]?key=|sk-[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)[^[:space:]]*/\1[REDACTED]/gi'
+secret-scan rc=0
+
+$ sed -n '1,70p' opencode/quota.sh; echo '=== usage ==='; grep -n "list\|usage\|case " opencode/quota.sh | head -40
+#!/usr/bin/env bash
+# Quota opencode : validation de models.txt et détection du VRAI quota.
+#   opencode/quota.sh list <models.txt>
+#   opencode/quota.sh validate <models.txt>
+#   opencode/quota.sh next <models.txt> <modèle_courant> [options]
+#
+# Options de next :
+#   --output <fichier>           sortie d'opencode de CETTE tentative
+#   --internal-log-dir <dir>     ~/.local/share/opencode/log
+#   --since-file <fichier>       ne lire que les journaux plus récents que ce marqueur
+#
+# Codes de sortie de next :
+#   0  aucun quota détecté
+#   10 quota détecté, modèle suivant imprimé sur stdout
+#   20 quota détecté, plus aucun modèle disponible (statut quota)
+#   2  usage invalide
+#   3  models.txt invalide
+#
+# La détection ignore les lignes de diff (^[+-], ^@@), les blocs de code et le
+# contenu de fichiers : seul un vrai message d'erreur fournisseur compte.
+set -euo pipefail
+
+q_error() { printf '::error::%s\n' "$1" >&2; }
+
+q_trim() {
+  local s="${1-}"
+  s="${s%$'\r'}"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s\n' "$s"
+}
+
+# Imprime les modèles valides, un par ligne. Échoue (3) sur toute ligne invalide.
+q_models() {
+  local file="${1-}" raw line n=0
+  [ -n "$file" ] || { q_error "models.txt non fourni"; return 3; }
+  [ -f "$file" ] || { q_error "models.txt introuvable : $file"; return 3; }
+  while IFS= read -r raw || [ -n "$raw" ]; do
+    line=$(q_trim "$raw")
+    [ -n "$line" ] || continue
+    case "$line" in
+      \#*) continue ;;
+    esac
+    # *-free + big-pickle (cost=0, nom historique sans suffixe -free).
+    if ! [[ "$line" =~ ^opencode/[a-z0-9.-]+-free$ || "$line" == "opencode/big-pickle" ]]; then
+      q_error "modèle refusé (opencode/*-free ou opencode/big-pickle) : $line"
+      return 3
+    fi
+    printf '%s\n' "$line"
+    n=$((n + 1))
+  done < "$file"
+  if [ "$n" -eq 0 ]; then
+    q_error "models.txt ne contient aucun modèle valide"
+    return 3
+  fi
+  return 0
+}
+
+# Une ligne est-elle une VRAIE erreur de quota/limite ?
+q_line_is_error() {
+  local line="${1-}" low
+  low="${line,,}"
+  if [[ "$low" =~ free[[:space:]_-]?usage[[:space:]_-]?limit ]] \
+    || [[ "$low" =~ (^|[^0-9])429([^0-9]|$) ]] \
+    || [[ "$low" == *"too many requests"* ]]; then
+    return 0
+  fi
+  if [[ "$low" =~ (^|[^[:alnum:]_])(error|fatal|ai_apicallerror|apicallerror)([^[:alnum:]_]|$) ]]; then
+    if [[ "$low" =~ rate[[:space:]_.-]?limit ]] \
+      || [[ "$low" == *"quota"* ]] \
+=== usage ===
+3:#   opencode/quota.sh list <models.txt>
+16:#   2  usage invalide
+41:    case "$line" in
+63:  if [[ "$low" =~ free[[:space:]_-]?usage[[:space:]_-]?limit ]] \
+92:    case "$line" in
+107:    case "$1" in
+192:usage() {
+194:usage: quota.sh list <models.txt>
+202:  case "$cmd" in
+203:    list)
+204:      [ "$#" -eq 2 ] || { usage; return 2; }
+208:      [ "$#" -eq 2 ] || { usage; return 2; }
+213:      [ "$#" -ge 3 ] || { usage; return 2; }
+218:      usage
+
+$ sed -n '1,50p' opencode/tests/agent-run-silence-test.sh
+#!/usr/bin/env bash
+# Vérifie le garde-fou silence → bascule dans _agent-run.yml (mini FullRun).
+#   opencode/tests/agent-run-silence-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+[ -x "$here/silence-watch.sh" ] || ko "silence-watch.sh manquant"
+
+python3 - "$wf" <<'PY' || exit 1
+import sys
+import yaml
+
+y = yaml.safe_load(open(sys.argv[1]))
+steps = y["jobs"]["run"]["steps"]
+oc = next(s for s in steps if "Exécuter opencode" in s.get("name", ""))
+run = oc.get("run", "")
+
+for needle in (
+    'silence-watch.sh',
+    'OC_SILENCE_SEC:-180',
+    'silence.flag',
+    'Silence ${SILENCE_SEC}s sans sortie',
+    'bascule vers le modèle suivant',
+    'oc-wrap.sh',
+    'OPENCODE_HTTPS_PROXY',
+    'proxy_env',
+    'Quota atteint sur $m : bascule vers le modèle suivant',
+):
+    assert needle in run, "garde-fou silence/proxy/chaîne incomplet : %r absent" % needle
+assert 'bash -c' not in run or 'oc-wrap.sh' in run
+
+# Plus de limite à une seule bascule quota/erreur.
+assert "bascule unique vers le modèle suivant" not in run, \
+    "bascule encore limitée à un seul modèle suivant"
+
+# La bascule silence doit précéder le traitement quota (sinon on brûle le plafond).
+i_silence = run.index("silence.flag")
+i_quota = run.index('quota.sh" next')
+assert i_silence < i_quota, "contrôle silence doit précéder quota.sh next"
+
+print("OK   silence-watch + proxy + chaîne models branchés dans Exécuter opencode")
+PY
+
+# models.txt : catalogue free complet (probe 2026-12-11)
+models="$here/../models.txt"
+[ -f "$models" ] || ko "models.txt manquant"
+
+$ bash opencode/tests/agent-run-silence-test.sh; echo "test rc=$?"
+OK   silence-watch + proxy + chaîne models branchés dans Exécuter opencode
+OK   models.txt catalogue free (11 modèles)
+OK   run-fullrun.sh admet big-pickle dans la chaîne de secours
+PASS agent-run-silence : garde-fou silence + catalogue free + proxy
+test rc=0
+
+$ bash opencode/quota.sh list models.txt; echo "quota-list rc=$?"
+opencode/deepseek-v4.1-flash-free
+opencode/subq-savant-1.4-free
+opencode/seaglass-alpha-free
+opencode/mimo-v2.6-flash-free
+opencode/nemotron-3.5-super-vl-free
+opencode/big-pickle
+opencode/flint-v1.1-free
+opencode/hy4-flash-free
+opencode/iceman-free
+opencode/muse-ember-1.1-free
+opencode/nemotron-3.5-lightning-free
+quota-list rc=0
+
+$ grep -rn '\-free\$' opencode/run-fullrun.sh .github/workflows/opencode-fullrun.yml opencode/quota.sh
+opencode/run-fullrun.sh:126:    [[ "$_m" =~ ^opencode/[a-z0-9.-]+-free$ || "$_m" == "opencode/big-pickle" ]] \
+.github/workflows/opencode-fullrun.yml:312:            [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ ]] || fail "modèle refusé : seuls les modèles opencode/*-free sont admis"
+.github/workflows/opencode-fullrun.yml:328:            if ! [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ || "$m" == "opencode/big-pickle" ]]; then
+opencode/quota.sh:45:    if ! [[ "$line" =~ ^opencode/[a-z0-9.-]+-free$ || "$line" == "opencode/big-pickle" ]]; then
+
+$ git diff origin/main...HEAD --name-only
+.github/workflows/inventory-opencode-free-models.yml
+.github/workflows/opencode-fullrun.yml
+models.txt
+opencode/run-fullrun.sh
+opencode/tests/agent-run-silence-test.sh
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+# Revue lecture seule — lifeos-ci#88
+
+- **PR** : [#88](https://github.com/LordThiouk/lifeos-ci/pull/88)
+- **Branche** : `cursor/models-txt-refresh-140c`
+- **SHA tête** : `51178b4a9ce52242070f5a1823ab34a047dedc89` (confirmé = `51178b4`)
+
+## 1. Défaut inchangé ? — **PROUVÉ**
+La première entrée non commentée est `opencode/deepseek-v4.1-flash-free`
+(`models.txt:10` ; commentaire de garantie en `models.txt:5`).
+
+## 2. Chaîne de secours attendue ? — **PROUVÉ**
+Ordre exact après deepseek (`models.txt:11-20`) :
+`subq-savant-1.4-free` → `seaglass-alpha-free` → `mimo-v2.6-flash-free` → `nemotron-3.5-super-vl-free` → `big-pickle`, puis `flint-v1.1-free`, `hy4-flash-free`, `iceman-free`, `muse-ember-1.1-free`, `nemotron-3.5-lightning-free`.
+Même chaîne par défaut du workflow (`opencode-fullrun.yml:33`) et constante (`opencode-fullrun.yml:319`).
+
+## 3. Retraits / unavailable ? — **PROUVÉ**
+`beam-free`, `flint-40b-free`, `tidepool-alpha-free` ne sont plus des entrées actives ; ils ne figurent que dans le commentaire de retrait (`models.txt:7`) et la liste interdite du test (`opencode/tests/agent-run-silence-test.sh:73-75`). `quota.sh list models.txt` renvoie 11 modèles sans ces trois-là.
+
+## 4. big-pickle admis ? — **PROUVÉ**
+Exception explicite `opencode/big-pickle` dans les trois validations :
+- garde du workflow : `opencode-fullrun.yml:328` (`|| "$m" == "opencode/big-pickle"`), après le rejet `-free` seul de la ligne 312 qui ne concerne que le modèle principal ;
+- quota : `opencode/quota.sh:45` ;
+- chaîne `OC_MODEL_CHAIN` : `opencode/run-fullrun.sh:126` (exit 90 évité pour big-pickle).
+Preuve test : `agent-run-silence-test.sh` vérifie `== "opencode/big-pickle"` et passe.
+
+## 5. Sonde inventaire ? — **PROUVÉ**
+`inventory-opencode-free-models.yml` est un nouveau fichier (additif vs main), cohérent avec le rafraîchissement : pin `OPENCODE_VERSION: "1.19.6"` (`inventory-opencode-free-models.yml:17`) identique à `_agent-run.yml:111`, chargement de `models.txt` via `bash opencode/quota.sh list models.txt`, sonde chaque modèle sans `-f model`, arrêt sur timeout/limite et échec si non-réponse. Aucune régression détectée vs main.
+
+## 6. Push / secrets — **PROUVÉ**
+Le diff ne touche que 5 fichiers liés (models/workflows/tests) : `models.txt`, `.github/workflows/opencode-fullrun.yml`, `.github/workflows/inventory-opencode-free-models.yml`, `opencode/run-fullrun.sh`, `opencode/tests/agent-run-silence-test.sh`. Aucun secret en dur ; seule référence au secret `OPENCODE_HTTPS_PROXY` par nom, et le seul motif sensible trouvé est une regex de redaction.
+
+## Tests exécutés
+- `bash opencode/tests/agent-run-silence-test.sh` → PASS (rc=0)
+- `bash opencode/quota.sh list models.txt` → rc=0, 11 modèles valides
+
+VERDICT #88: PASS
+
+> build · mimo-v2.6-flash-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ git rev-parse --show-toplevel && git status --short | head -20 && git log --oneline -3
+/home/runner/work/lifeos-ci/lifeos-ci/target
+51178b4 fix(fullrun): admettre big-pickle dans la chaîne de secours
+a74f12b chore(models): rafraîchir models.txt (défaut deepseek inchangé)
+c2df1e8 feat(agent-run): porte cache reject_cache_hit (lot A′) (#86)
+
+✗ git fetch origin cursor/models-txt-refresh-140c main 2>&1 | tail -5; git rev-parse HEAD; git branch --show-current; git merge-base origin/main HEAD failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ git fetch origin cursor/models-txt-refresh-140c main 2>&1 | tail -3; git rev-parse HEAD; git branch --show-current; git rev-parse origin/main
+From https://github.com/LordThiouk/lifeos-ci
+ * branch            cursor/models-txt-refresh-140c -> FETCH_HEAD
+ * branch            main       -> FETCH_HEAD
+51178b4a9ce52242070f5a1823ab34a047dedc89
+cursor/models-txt-refresh-140c
+c2df1e8a8ac8e42f073647239df9e3152da67e58
+
+$ git diff --stat origin/main...HEAD -- models.txt .github/workflows/opencode-fullrun.yml .github/workflows/inventory-opencode-free-models.yml opencode/run-fullrun.sh opencode/tests/agent-run-silence-test.sh; echo ---; git diff --stat origin/main...HEAD
+.../workflows/inventory-opencode-free-models.yml   | 228 +++++++++++++++++++++
+ .github/workflows/opencode-fullrun.yml             |  11 +-
+ models.txt                                         |  20 +-
+ opencode/run-fullrun.sh                            |   8 +-
+ opencode/tests/agent-run-silence-test.sh           |  37 +++-
+ 5 files changed, 281 insertions(+), 23 deletions(-)
+---
+ .../workflows/inventory-opencode-free-models.yml   | 228 +++++++++++++++++++++
+ .github/workflows/opencode-fullrun.yml             |  11 +-
+ models.txt                                         |  20 +-
+ opencode/run-fullrun.sh                            |   8 +-
+ opencode/tests/agent-run-silence-test.sh           |  37 +++-
+ 5 files changed, 281 insertions(+), 23 deletions(-)
+
+$ git diff origin/main...HEAD -- models.txt opencode/run-fullrun.sh .github/workflows/opencode-fullrun.yml
+diff --git a/.github/workflows/opencode-fullrun.yml b/.github/workflows/opencode-fullrun.yml
+index 617785a..b0d06ad 100644
+--- a/.github/workflows/opencode-fullrun.yml
++++ b/.github/workflows/opencode-fullrun.yml
+@@ -28,9 +28,9 @@ on:
+         type: string
+         default: opencode/mimo-v2.6-flash-free
+       model_chain:
+-        description: "Chaîne de secours ordonnée (gratuits opencode/*-free, séparés par des virgules ; le principal est retiré) ; vide = chaîne verte par défaut (deepseek-v4.1-flash-free en principal, repli mimo/iceman/nemotron/beam/hy4)"
++        description: "Chaîne de secours ordonnée (gratuits opencode/*-free, séparés par des virgules ; le principal est retiré) ; vide = chaîne verte par défaut (deepseek-v4.1-flash-free en principal, repli subq-savant/seaglass/mimo/nemotron-super-vl/big-pickle)"
+         type: string
+-        default: opencode/mimo-v2.6-flash-free,opencode/iceman-free,opencode/nemotron-3.5-lightning-free,opencode/beam-free,opencode/hy4-flash-free
++        default: opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle
+       stop_after_step:
+         description: "S'arrête après cette étape sans dispatcher la suite (scaffold, completeness_pre, vera, serena, build, verify, max, close ou 0-7) ; vide = enchaînement normal. Passé à FullRunPipeline.ts unit via --stop-after-step."
+         type: string
+@@ -316,7 +316,7 @@ jobs:
+           # model_fallback (input séparé, compat) a été retiré pour libérer un slot workflow_dispatch
+           # (plafond GitHub 25 déjà atteint) : son seul rôle — un filet pour model_chain vide — est
+           # repris par cette constante.
+-          DEFAULT_MODEL_CHAIN="opencode/mimo-v2.6-flash-free,opencode/iceman-free,opencode/nemotron-3.5-lightning-free,opencode/beam-free,opencode/hy4-flash-free"
++          DEFAULT_MODEL_CHAIN="opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle"
+           chain="${OC_MODEL_CHAIN:-}"
+           [ -n "$chain" ] || chain="$DEFAULT_MODEL_CHAIN"
+           n=0
+@@ -324,7 +324,10 @@ jobs:
+           for m in "${cms[@]}"; do
+             m="${m//[[:space:]]/}"
+             [ -n "$m" ] || continue
+-            [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ ]] || fail "modèle de secours refusé : $m"
++            # big-pickle = cost=0 historique sans suffixe -free (aligné quota.sh / models.txt).
++            if ! [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ || "$m" == "opencode/big-pickle" ]]; then
++              fail "modèle de secours refusé : $m"
++            fi
+             [ "$m" != "$OC_MODEL_MAIN" ] || fail "le secours doit différer du principal ($m)"
+             n=$((n + 1))
+           done
+diff --git a/models.txt b/models.txt
+index 8ed5042..82a87e5 100644
+--- a/models.txt
++++ b/models.txt
+@@ -1,18 +1,20 @@
+ # Modèles opencode gratuits (cost=0), par ordre de priorité.
+-# Source : `opencode models opencode --refresh` (2026-11-26).
++# Source : `opencode models opencode --refresh` + sonde CI (2026-12-11).
+ # Toute ligne non vide et non commentée = opencode/*-free ou opencode/big-pickle.
+ #
+-# Probes (IP US Oregon, opencode 1.19.4) : OK sauf tidepool-alpha-free (unavailable).
++# Défaut inchangé : deepseek-v4.1-flash-free.
++# Secours : subq-savant → seaglass → mimo → nemotron-super-vl → big-pickle → autres OK.
++# Retirés (disparus / unavailable) : beam-free, flint-40b-free, tidepool-alpha-free.
+ # Accès hors US / IP bloquée : secret GitHub OPENCODE_HTTPS_PROXY (http(s)|socks5).
+ # Ne sert PAS à multiplier le quota free — uniquement à joindre l'API.
+ opencode/deepseek-v4.1-flash-free
++opencode/subq-savant-1.4-free
++opencode/seaglass-alpha-free
+ opencode/mimo-v2.6-flash-free
+-opencode/iceman-free
+-opencode/flint-40b-free
+-opencode/beam-free
+-opencode/hy4-flash-free
+-opencode/nemotron-3.5-lightning-free
+ opencode/nemotron-3.5-super-vl-free
+-opencode/seaglass-alpha-free
+ opencode/big-pickle
+-opencode/tidepool-alpha-free
++opencode/flint-v1.1-free
++opencode/hy4-flash-free
++opencode/iceman-free
++opencode/muse-ember-1.1-free
++opencode/nemotron-3.5-lightning-free
+diff --git a/opencode/run-fullrun.sh b/opencode/run-fullrun.sh
+index de0c50c..5a424a1 100755
+--- a/opencode/run-fullrun.sh
++++ b/opencode/run-fullrun.sh
+@@ -18,7 +18,7 @@
+ #  - le secours est une CHAÎNE (OC_MODEL_CHAIN, séparée par des virgules, renseignée par le garde du
+ #    workflow). À la reprise n° i, m = chaîne[(i-1) % longueur], passé en `--model` ET en OC_MODEL_MAIN,
+ #    puis réécrit dans $OC_AGENT_DIR/*.md pour que les sous-agents changent aussi ; chaque élément
+-#    doit être `opencode/...-free` et différer du principal (sinon code 90) ;
++#    doit être `opencode/...-free` (ou `opencode/big-pickle`) et différer du principal (sinon code 90) ;
+ #  - sous-agent muet : le seuil de base est OC_IDLE_MIN*60 (le plafond OC_SUBAGENT_IDLE_SEC, ex. 480 s,
+ #    ne s'applique que s'il est posé explicitement et le raccourcit alors) ; un seuil PAR AGENT plus long
+ #    (OC_AGENT_IDLE_MIN, défaut Forge=40) prolonge l'attente de l'agent en cours, jamais l'inverse ; la
+@@ -110,7 +110,7 @@ fi
+ PROBE_SEC="${OC_CONTINUE_PROBE_SEC:-180}"
+ [[ "$PROBE_SEC" =~ ^[0-9]{1,4}$ ]] || PROBE_SEC=180
+ # OC_MODEL_CHAIN : liste ordonnée de modèles de secours (« opencode/...-free », séparés par des
+-# virgules) ; renseignée par le garde du workflow (défaut vert : mimo/iceman/nemotron/beam/hy4 si
++# virgules) ; renseignée par le garde du workflow (défaut vert : subq-savant/seaglass/mimo/nemotron-super-vl/big-pickle si
+ # l'input model_chain est vide — model_fallback, l'ancien input de repli, a été retiré). Chaque
+ # élément doit être gratuit et différent du principal ; une chaîne vide après filtrage est une
+ # erreur d'environnement (90). À la reprise n° i (1-based), m = chaîne[(i-1) % longueur].
+@@ -122,7 +122,9 @@ if [ -n "$MODEL_CHAIN_RAW" ]; then
+     _m="${_m#"${_m%%[![:space:]]*}"}"; _m="${_m%"${_m##*[![:space:]]}"}"
+     [ -n "$_m" ] || continue
+     [ "$_m" = "$OC_MODEL_MAIN" ] && continue          # le secours diffère toujours du principal
+-    [[ "$_m" =~ ^opencode/[a-z0-9.-]+-free$ ]] || { echo "modèle de secours refusé : $_m" >&2; exit 90; }
++    # big-pickle = cost=0 historique sans suffixe -free (aligné quota.sh / opencode-fullrun.yml).
++    [[ "$_m" =~ ^opencode/[a-z0-9.-]+-free$ || "$_m" == "opencode/big-pickle" ]] \
++      || { echo "modèle de secours refusé : $_m" >&2; exit 90; }
+     CHAIN+=("$_m")
+   done
+   unset _chain_raw _m
+
