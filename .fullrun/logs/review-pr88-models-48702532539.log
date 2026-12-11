@@ -1790,3 +1790,122 @@ $ { printf 'set -uo pipefail\nOC_MODEL_MAIN="opencode/deepseek-v4.1-flash-free"\
 modèle de secours refusé : opencode/big-pickle
 RC=90
 
+$ grep -n "^jobs:\|^  [A-Za-z0-9_-]*:$" .github/workflows/opencode-fullrun.yml | head -30; echo ===; grep -n "GITHUB_ENV\|env:" .github/workflows/opencode-fullrun.yml | sed -n '1,5p'; grep -n "run-fullrun.sh" .github/workflows/opencode-fullrun.yml
+8:  workflow_dispatch:
+133:  run:
+136:jobs:
+137:  fullrun:
+===
+120:env:
+155:    env:
+234:            echo "OC_START_STEP=$start" >> "$GITHUB_ENV"
+257:          echo "IN_CHAIN_COUNT=$IN_CHAIN_COUNT" >> "$GITHUB_ENV"
+258:          echo "IN_CHAIN_MAX=$IN_CHAIN_MAX" >> "$GITHUB_ENV"
+1119:        # Filet seulement : run-fullrun.sh arrête opencode avant (plafond RÉEL de CE step - marge de
+1143:          # tué avant que run-fullrun.sh arrête opencode et pousse, d'où le diagnostic « arrêt
+1208:          "${scope[@]}" "$CI_DIR/opencode/run-fullrun.sh" & runner=$!
+1209:          # Quand scope contient systemd-run, $runner est sudo/setpriv et non run-fullrun.sh.
+
+$ grep -rn "beam-free\|flint-40b-free\|tidepool-alpha-free\|DEFAULT_MODEL_CHAIN\|iceman-free" --include='*.sh' --include='*.yml' --include='*.md' --include='*.ts' . 2>/dev/null | grep -v "^./target/" | head -30; echo ===; grep -c "beam-free\|flint-40b-free\|tidepool-alpha-free" models.txt; grep -n "beam-free\|flint-40b-free\|tidepool-alpha-free" models.txt
+./.github/workflows/opencode-fullrun.yml:319:          DEFAULT_MODEL_CHAIN="opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle"
+./.github/workflows/opencode-fullrun.yml:321:          [ -n "$chain" ] || chain="$DEFAULT_MODEL_CHAIN"
+./opencode/tests/agent-run-silence-test.sh:68:    "opencode/iceman-free",
+./opencode/tests/agent-run-silence-test.sh:73:    "opencode/beam-free",
+./opencode/tests/agent-run-silence-test.sh:74:    "opencode/flint-40b-free",
+./opencode/tests/agent-run-silence-test.sh:75:    "opencode/tidepool-alpha-free",
+./opencode/tests/quota-test.sh:19:opencode/iceman-free
+./opencode/tests/quota-test.sh:90:out=$(run_next "$models" "opencode/iceman-free" --internal-log-dir "$tmp/logs") || rc=$?
+===
+1
+7:# Retirés (disparus / unavailable) : beam-free, flint-40b-free, tidepool-alpha-free.
+
+$ git diff origin/main...HEAD | grep -nE "ghp_|github_pat_|sk-[A-Za-z0-9]{8,}|BEGIN (RSA|OPENSSH|PRIVATE)|password=|token: [A-Za-z0-9]{20}" | head; echo "secret-scan-done"
+115:+            sed -E 's/(Bearer |token=|api[_-]?key=|sk-[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)[^[:space:]]*/\1[REDACTED]/gi'
+secret-scan-done
+
+$ ls opencode/tests/; echo ===; bash opencode/tests/quota-test.sh 2>&1 | tail -8; echo "RC=$?"
+agent-autostop-test.sh
+agent-run-concurrency-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+internals-test.sh
+isa-features-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+reject-cache-hit-test.sh
+run-all.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+verify-mech-checks-test.sh
+verify-status-gate-test.sh
+verify-verdict-test.sh
+verify-workflow-test.sh
+watchdog-test.sh
+===
+PASS quota-test : 9 cas
+RC=0
+
+$ grep -rln "big-pickle" opencode/tests/ | head; echo ===; grep -rn "big-pickle" opencode/tests/*.sh | head
+opencode/tests/agent-run-silence-test.sh
+opencode/tests/quota-test.sh
+===
+opencode/tests/agent-run-silence-test.sh:65:    "opencode/big-pickle",
+opencode/tests/quota-test.sh:30:# big-pickle (cost=0 sans suffixe -free) admis.
+opencode/tests/quota-test.sh:31:printf 'opencode/big-pickle\n' > "$tmp/pickle.txt"
+opencode/tests/quota-test.sh:32:bash "$quota" validate "$tmp/pickle.txt" >/dev/null || bad "big-pickle refusé"
+
+$ sed -n '155,170p' .github/workflows/opencode-fullrun.yml; echo ===; sed -n '1195,1212p' .github/workflows/opencode-fullrun.yml
+env:
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_JOB: ${{ inputs.job_name }}
+      OC_MODEL_MAIN: ${{ inputs.model_main }}
+      OC_MODEL_MAX: ${{ inputs.model_max }}
+      OC_MODEL_CHAIN: ${{ inputs.model_chain }}
+      IN_STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
+      IN_TARGET_AGENT: ${{ inputs.target_agent }}
+      IN_LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      OC_ISA_PATH: ${{ inputs.isa_path }}
+      IN_START_STEP: ${{ inputs.start_step }}
+      IN_IDLE_MIN: ${{ inputs.idle_minutes }}
+      IN_AGENT_IDLE_MIN: ${{ inputs.agent_idle_minutes }}
+      IN_DONE_AGENTS: ${{ inputs.done_agents }}
+      IN_WIP_PUSH_MIN: ${{ inputs.wip_push_minutes }}
+===
+          uid=$(id -u); gid=$(id -g)
+          # shellcheck disable=SC2016 # $OC_LOG est évalué par le shell interne de la sonde
+          probe=$(timeout 20 sudo -n -E systemd-run --scope --quiet -p MemoryMax=10G \
+            -- /usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups -- \
+            /bin/sh -c 'echo "$(id -u):${OC_LOG:+set}"' 2>/dev/null || true)
+          if [ "$probe" = "$uid:set" ]; then
+            scope=(sudo -n -E systemd-run --scope --quiet -p MemoryMax=10G --
+                   /usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups --)
+          else
+            echo "::warning::systemd-run --scope indisponible ou environnement non conservé : pas de plafond mémoire pour opencode"
+          fi
+          # opencode tourne dans sa propre session : une annulation (SIGINT/SIGTERM au step) est
+          # relayée au moniteur, qui l'arrête proprement avant les steps de rapport et de push.
+          "${scope[@]}" "$CI_DIR/opencode/run-fullrun.sh" & runner=$!
+          # Quand scope contient systemd-run, $runner est sudo/setpriv et non run-fullrun.sh.
+          # On signale donc aussi ses descendants directs pour atteindre le script.
+          trap '
+            kill -TERM "$runner" 2>/dev/null
+
