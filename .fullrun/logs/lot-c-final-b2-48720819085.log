@@ -8499,3 +8499,167 @@ opencode/tests/verify-parallel-plan-test.sh
 opencode/verify-parallel-plan.sh
 opencode/verify-verdict.sh
 
+$ grep -rn "job_name: \${{" .github/workflows/*.yml | grep -v "inputs.job_name }}"
+.github/workflows/fr-verify-parallel.yml:230:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+.github/workflows/pipeline.yml:55:      job_name: ${{ matrix.step.job_name }}
+
+$ grep -rn "feat_slug\|slug_job_token\|job_suffix" .github/workflows/*.yml opencode/*.sh | head -30
+.github/workflows/fr-verify-parallel.yml:230:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+.github/workflows/fr-verify-parallel.yml:440:            feat_slug=$(printf '%s' "$feat" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' \
+.github/workflows/fr-verify-parallel.yml:449:              -f job_name="${IN_JOB}-retry-${feat_slug}" \
+opencode/verify-parallel-plan.sh:56:slug_job_token() {
+opencode/verify-parallel-plan.sh:139:        printf '{"feature":"%s","agent":"%s","target_agent":"%s","role_label":"%s","job_suffix":"%s-%s"}' \
+opencode/verify-parallel-plan.sh:142:          "$(json_escape "$(slug_job_token "$f")")" "$(json_escape "$(slug_job_token "$agent")")"
+
+$ grep -n "job_suffix\|slug" opencode/tests/verify-parallel-plan-test.sh | head -20
+52:# Groupes F1+F2 : job_suffix sans « + » (valide pour job_name GHA)
+54:gsuf=$(printf '%s' "$gjson" | jq -r '.matrix[] | select(.feature=="F1+F2") | .job_suffix' | head -1)
+55:printf '%s' "$gsuf" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' || fail "job_suffix invalide: $gsuf"
+56:printf '%s' "$gsuf" | grep -q '+' && fail "job_suffix contient encore +: $gsuf"
+57:printf '%s' "$gsuf" | grep -q 'F1_F2' || fail "attendu slug F1_F2 dans $gsuf"
+59:# Découverte par défaut (fusion <3 ISC) → un groupe ; suffixes slugifiés
+63:bad=$(printf '%s' "$djson" | jq -r '.matrix[].job_suffix' | grep -c '+' || true)
+64:[ "$bad" = 0 ] || fail "défaut: job_suffix avec + ($bad)"
+
+$ bash -c 'f="F1+F2"; slug=$(printf "%s" "$f" | tr "+" "_" | tr -c "A-Za-z0-9._-" "_" | sed "s/^_*//; s/_*$//; s/__*/_/g"); echo "slug=$slug"; f2="F2+F2.1"; slug2=$(printf "%s" "$f2" | tr "+" "_" | tr -c "A-Za-z0-9._-" "_" | sed "s/^_*//; s/_*$//; s/__*/_/g"); echo "slug2=$slug2"'
+slug=F1_F2
+slug2=F2_F2.1
+
+$ grep -rn "oc-result" --include=*.yml --include=*.sh . | grep -v "^Binary" | head -20
+./opencode/tests/reject-cache-hit-test.sh:23:out=$(bash "$R" --enabled true --model opencode/ignored --oc-result "$T/cached-result" 2>&1); rc=$?
+./opencode/tests/reject-cache-hit-test.sh:24:eq "$rc" "1" "1c oc-result model=cache → code 1"
+./opencode/tests/reject-cache-hit-test.sh:25:printf '%s' "$out" | grep -q '^BLOCK model=cache' && ok "1d oc-result → BLOCK" || ko "1d [$out]"
+./opencode/tests/reject-cache-hit-test.sh:33:out=$(bash "$R" --enabled true --oc-result "$T/real-result"); rc=$?
+./opencode/tests/reject-cache-hit-test.sh:34:eq "$rc" "0" "2c oc-result réel → code 0"
+./opencode/tests/reject-cache-hit-test.sh:35:eq "$out" "PASS" "2d oc-result réel → PASS"
+./opencode/tests/reject-cache-hit-test.sh:56:out=$(bash "$R" --enabled true --model opencode/ignored --oc-result "$T/empty-model" 2>&1); rc=$?
+./opencode/tests/reject-cache-hit-test.sh:57:eq "$rc" "1" "3i oc-result sans model= → code 1"
+./opencode/tests/reject-cache-hit-test.sh:58:printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "3j oc-result sans model → BLOCK" || ko "3j [$out]"
+./opencode/tests/reject-cache-hit-test.sh:61:out=$(bash "$R" --enabled true --oc-result "$T/blank-model" 2>&1); rc=$?
+./opencode/tests/reject-cache-hit-test.sh:62:eq "$rc" "1" "3k oc-result model= vide → code 1"
+./opencode/tests/reject-cache-hit-test.sh:63:printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "3l oc-result model= vide → BLOCK" || ko "3l [$out]"
+./opencode/tests/reject-cache-hit-test.sh:151:# --- 5. simulation bout-en-bout locale (oc-result) ---
+./opencode/tests/reject-cache-hit-test.sh:153:printf 'status=ok\nmodel=cache\nrc=0\n' > "$T/oc-result"
+./opencode/tests/reject-cache-hit-test.sh:155:out=$(bash "$R" --enabled true --oc-result "$T/oc-result" 2>&1); rc=$?
+./opencode/tests/reject-cache-hit-test.sh:158:printf 'status=ok\nmodel=opencode/gpt-test-free\nrc=0\n' > "$T/oc-result"
+./opencode/tests/reject-cache-hit-test.sh:159:out=$(bash "$R" --enabled true --oc-result "$T/oc-result"); rc=$?
+./opencode/tests/reject-cache-hit-test.sh:162:printf 'status=ok\nmodel=cache\nrc=0\n' > "$T/oc-result"
+./opencode/tests/reject-cache-hit-test.sh:163:out=$(bash "$R" --enabled false --oc-result "$T/oc-result"); rc=$?
+./opencode/tests/reject-cache-hit-test.sh:166:printf 'status=ok\nrc=0\n' > "$T/oc-result"
+
+$ grep -rn "oc-result" .github/workflows/_agent-run.yml | head -20
+446:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+1248:          res="$RUNNER_TEMP/oc-result.$$"
+1250:          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+1262:          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+1337:          oc="$RUNNER_TEMP/oc/oc-result.gate"
+1338:          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+1342:            --oc-result "$oc")
+1390:          if [ -s "$STATE_DIR/oc-result" ]; then
+1391:            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+
+$ for f in fr-build-aditi-ui fr-build-anvil fr-build-engineer fr-build-forge-code; do echo "== $f"; awk '/^  run:/,/^  next:/' .github/workflows/$f.yml | grep -nE "uses:|feature:|model:|job_name:"; done
+== fr-build-aditi-ui
+2:    uses: ./.github/workflows/_agent-run.yml
+14:      feature: ${{ inputs.feature }}
+15:      job_name: ${{ inputs.job_name }}
+18:      model: ${{ inputs.model }}
+== fr-build-anvil
+2:    uses: ./.github/workflows/_agent-run.yml
+14:      feature: ${{ inputs.feature }}
+15:      job_name: ${{ inputs.job_name }}
+18:      model: ${{ inputs.model }}
+== fr-build-engineer
+2:    uses: ./.github/workflows/_agent-run.yml
+11:      feature: ${{ inputs.feature }}
+12:      job_name: ${{ inputs.job_name }}
+15:      model: ${{ inputs.model }}
+== fr-build-forge-code
+2:    uses: ./.github/workflows/_agent-run.yml
+14:      feature: ${{ inputs.feature }}
+15:      job_name: ${{ inputs.job_name }}
+18:      model: ${{ inputs.model }}
+
+$ python3 - <<'EOF'
+import re, glob
+files = [".github/workflows/fr-fullrun.yml",".github/workflows/fr-build-aditi-ui.yml",".github/workflows/fr-build-anvil.yml",".github/workflows/fr-build-engineer.yml",".github/workflows/fr-build-forge-code.yml",".github/workflows/_agent-run.yml",".github/workflows/fr-verify-parallel.yml",".github/workflows/fr-sign-verify.yml"]
+for f in files:
+    for i, line in enumerate(open(f), 1):
+        if "if: ${{" in line or "if: |" in line:
+            m = re.match(r'\s*if:.*$', line.rstrip())
+            if m:
+                s = m.group(0)
+                # take from first ${{ to last }}
+                start = s.find('${{')
+                end = s.rfind('}}')
+                if start>=0 and end>start:
+                    expr = s[start+3:end]
+                    # strip ${{ ... }} inner
+                    for ch_open, ch_close in [('(',')'),('{','}'),('[',']')]:
+                        if expr.count(ch_open) != expr.count(ch_close):
+                            print(f"{f}:{i} UNBALANCED {ch_open}{expr.count(ch_open)}/{expr.count(ch_close)}")
+                    # quotes balance per double-quoted segment
+                    dq = expr.count('"')
+                    if dq % 2:
+                        print(f"{f}:{i} odd double quotes: {expr[:120]}")
+print("scan done")
+EOF
+scan done
+
+$ git rev-parse origin/main; git rev-parse HEAD
+8b0c1281c5aaa5085778ded8187c86fd9fd3e12d
+b043c2bb91f0abdb0ec2f2647a215921c74b45de
+
+✗ git merge-base --is-ancestor origin/main HEAD && echo "main is ancestor"; git log --oneline origin/main -1 failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ grep -n "model" opencode/pr-review-comment.sh | head -20
+6:#     --model M --verdict PASS|BLOCK [--blocking T] [--body-file F] [--dry-run]
+81:  local feature=$1 role=$2 sha=$3 model=$4 verdict=$5 blocking=$6 extra=$7
+88:    printf '| Model | %s |\n' "\`${model:-—(non fourni)}\`"
+108:  local repo="" pr="" feature="" role="" sha="" model="" verdict="" blocking="" body_file="" dry=0
+116:      --model) model=$2; shift 2 ;;
+137:  body=$(build_cell_body "$feature" "$role" "$sha" "$model" "$verdict" "$blocking" "$extra")
+
+$ grep -n "model" opencode/verify-parallel-plan.sh | head -30
+187:  # stdout: verdict|reason|sha|model|files_hash
+206:    '[.verdict, (.reason // ""), (.sha // "_"), (.model // "_"), $h] | join("|")' "$f"
+270:  # Pour post-cell : charge verdict/reason/sha/model
+285:  local line verdict reason sha model hash
+287:  IFS='|' read -r verdict reason sha model hash <<< "$line"
+291:  printf 'model=%s\n' "$model"
+
+$ git rev-parse HEAD
+b043c2bb91f0abdb0ec2f2647a215921c74b45de
+
+$ cat -A /tmp/task_done.md | head -5; echo ---; cat /tmp/task_done.md
+# Lot C M-bM-^@M-^T revue finale B2 (fullrun/builds/_agent-run)$
+$
+- Job : lot-c-final-b2$
+- Branche : cursor/lot-c-verify-parallel-a030$
+- HEAD revu : b043c2bb91f0abdb0ec2f2647a215921c74b45de (base origin/main : 8b0c128)$
+---
+# Lot C — revue finale B2 (fullrun/builds/_agent-run)
+
+- Job : lot-c-final-b2
+- Branche : cursor/lot-c-verify-parallel-a030
+- HEAD revu : b043c2bb91f0abdb0ec2f2647a215921c74b45de (base origin/main : 8b0c128)
+- Portée : `.github/workflows/fr-fullrun.yml`, `fr-build-{aditi-ui,anvil,engineer,forge-code}.yml`, `_agent-run.yml`
+- Mode : lecture seule, aucun commit/push/merge.
+
+## Vérifications
+- Point 1 (only=verify-parallel) : job `verify_parallel` branché (needs build, uses fr-verify-parallel, `features: inputs.feature`) ; `gate` lit bien `outputs.status == "ok"` + `head_sha` non vide ; collect renvoie `status=ok` → pas de boucle quand la grille est verte.
+- Point 2 (feature) : `fr-fullrun.feature` propagé aux 4 briques build (workflow_call) → `_agent-run.feature` ; retry mono-feature réel via `start_phase=build` + `feature`.
+- Point 3 (start_phase=build) : `vera` et `serena` restreints à `start_phase == 'plan'`, donc exclus en build comme attendu.
+- Point 4 (slug sans `+`) : `slug_job_token()` remplace `+` par `_` pour `job_suffix` ; `feature` validée `^F[0-9]+(...)(\+F...)*$` ; `job_name` validé `^[A-Za-z0-9._-]{1,64}$` ; retry_blocked slugifie `F1+F2 → F1_F2`.
+- Point 5 (model) : aucun `model` transmis aux dispatches verify-parallel depuis fullrun, ni dans `retry_blocked`.
+
+## Tests
+- `opencode/tests/verify-parallel-plan-test.sh` : PASS (rc=0)
+- Parsing YAML des 7 workflows modifiés : OK
+- Aucun `REVIEW-*.md` introduit par la branche (b043c2b a retiré REVIEW-LOT-C-B.md).
+
+## Verdict
+- OK — aucun bloquant ; mineurs seulement (feature non validée au niveau fr-fullrun, validation faite en aval).
+
+→ Read /tmp/task_done.md
