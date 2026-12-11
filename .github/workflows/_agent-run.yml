@@ -51,6 +51,11 @@ on:
         required: false
         type: boolean
         default: false
+      reject_cache_hit:
+        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+        required: false
+        type: boolean
+        default: false
       job_name:
         description: "Nom court du job (lettres, chiffres, - _ .)"
         required: true
@@ -139,6 +144,7 @@ jobs:
       IN_FEATURE: ${{ inputs.feature }}
       READ_ONLY_TARGET: ${{ inputs.read_only_target }}
       NO_CACHE: ${{ inputs.no_cache }}
+      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
@@ -420,9 +426,13 @@ jobs:
           fi
           printf 'state_branch=%s\n' "$state_branch" >> "$GITHUB_OUTPUT"
           printf 'cache=%s\n' "$cache" >> "$GITHUB_OUTPUT"
-          if [ "$NO_CACHE" = true ]; then
+          if [ "$NO_CACHE" = true ] || [ "${REJECT_CACHE_HIT:-false}" = true ]; then
             printf 'cached=false\n' >> "$GITHUB_OUTPUT"
-            echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
+            if [ "${REJECT_CACHE_HIT:-false}" = true ]; then
+              echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+            else
+              echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
+            fi
           elif [ -n "$IN_FEATURE" ]; then
             hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
               "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
@@ -1315,6 +1325,38 @@ jobs:
             sudo cat "$STATE_DIR/task-done" | head -c 20000 || true
             echo "::endgroup::"
           fi
+
+      # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
+      - name: Porte reject cache hit
+        if: always() && inputs.reject_cache_hit && !cancelled()
+        env:
+          OC_MODEL: ${{ steps.oc.outputs.model }}
+          REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+        run: |
+          set -euo pipefail
+          oc="$RUNNER_TEMP/oc/oc-result.gate"
+          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+          out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
+            --enabled "${REJECT_CACHE_HIT:-false}" \
+            --model "${OC_MODEL:-}" \
+            --oc-result "$oc")
+          echo "$out"
+          {
+            echo "### Porte cache (reject_cache_hit)"
+            echo "- model (sortie) : ${OC_MODEL:-<(vide)>}"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          case "$out" in
+            PASS) ;;
+            BLOCK*)
+              echo "::error::$out"
+              exit 1
+              ;;
+            *)
+              echo "::error::sortie porte cache inattendue : $out"
+              exit 1
+              ;;
+          esac
 
       # Porte quota du verify : quota/timeout/vide/erreur = rouge. Un run n'est
       # vert que si le statut est `ok` ET que task_done.md porte un verdict PASS
