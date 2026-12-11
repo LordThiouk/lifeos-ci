@@ -38,3 +38,219 @@ bab57c6 docs(plans): plan assembleur ISA (isa-pipeline) (#92)
 d2d5210 feat(isa-pipeline): routeur + dashboard upsert (lot P1) (#93)
 cursor/lot-p4-close-prep-stop-fe69
 
+$ wc -l opencode/isa-pipeline-close-prep.sh opencode/isa-pipeline-router.sh opencode/isa-pipeline-dashboard.sh opencode/tests/isa-pipeline-close-prep-test.sh opencode/tests/isa-pipeline-router-test.sh .github/workflows/isa-pipeline.yml
+230 opencode/isa-pipeline-close-prep.sh
+  486 opencode/isa-pipeline-router.sh
+  309 opencode/isa-pipeline-dashboard.sh
+  164 opencode/tests/isa-pipeline-close-prep-test.sh
+  248 opencode/tests/isa-pipeline-router-test.sh
+  617 .github/workflows/isa-pipeline.yml
+ 2054 total
+
+→ Read opencode/isa-pipeline-close-prep.sh
+→ Read opencode/isa-pipeline-router.sh
+→ Read opencode/tests/isa-pipeline-close-prep-test.sh
+→ Read opencode/isa-pipeline-dashboard.sh
+→ Read opencode/tests/isa-pipeline-router-test.sh
+→ Read .github/workflows/isa-pipeline.yml
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn "fr-close-max\|opencode\|model\|-f model" opencode/isa-pipeline-close-prep.sh .github/workflows/isa-pipeline.yml opencode/isa-pipeline-router.sh opencode/isa-pipeline-dashboard.sh opencode/tests/isa-pipeline-close-prep-test.sh opencode/tests/isa-pipeline-router-test.sh || true
+opencode/isa-pipeline-close-prep.sh:2:# close-prep déterministe (lot P4) — 0 LLM, 0 opencode, 0 merge.
+opencode/isa-pipeline-close-prep.sh:18:# dans l'état (si fichier writable). Jamais main/master, jamais fr-close-max LLM.
+opencode/isa-pipeline-close-prep.sh:131:    printf '\n_Aucun merge, aucun push main/master, aucun appel opencode._\n'
+.github/workflows/isa-pipeline.yml:5:# Concurrence par (target_repo, branch, isa_path). Jamais main/master, jamais -f model.
+.github/workflows/isa-pipeline.yml:46:        description: "timeout cellules opencode (défaut 28)"
+.github/workflows/isa-pipeline.yml:212:          echo "route P4 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
+.github/workflows/isa-pipeline.yml:351:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dashboard.sh" upsert \
+.github/workflows/isa-pipeline.yml:407:          out=$(bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-close-prep.sh" run \
+.github/workflows/isa-pipeline.yml:473:          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+.github/workflows/isa-pipeline.yml:569:          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+opencode/isa-pipeline-router.sh:4:#   opencode/isa-pipeline-router.sh decide \
+opencode/isa-pipeline-router.sh:22:# Aucune écriture dépôt ; aucun appel opencode ; aucun secret.
+opencode/isa-pipeline-dashboard.sh:4:#   opencode/isa-pipeline-dashboard.sh render \
+opencode/isa-pipeline-dashboard.sh:9:#   opencode/isa-pipeline-dashboard.sh upsert \
+opencode/tests/isa-pipeline-close-prep-test.sh:3:#   opencode/tests/isa-pipeline-close-prep-test.sh
+opencode/tests/isa-pipeline-close-prep-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/isa-pipeline-router-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/isa-pipeline-close-prep-test.sh; echo "EXIT=$?"
+OK   check préconditions OK
+OK   check refuse max_global!=PASS
+OK   check refuse ISC ouvertes
+OK   check already-done
+OK   run --dry-run récap + llm=false sans muter state
+OK   run mute state close_prep=DONE
+OK   run refuse main
+PASS isa-pipeline-close-prep-test
+EXIT=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "successor\|close-prep\|done\|should-advance\|model\|dispatch" opencode/isa-pipeline-advance.sh | head -80
+2:# Chaînage auto assembleur ISA (lots P2–P3) — re-dispatch isa-pipeline.yml via CI_TOKEN.
+4:#   isa-pipeline-advance.sh should-advance --status S --next-step N
+5:#   isa-pipeline-advance.sh successor --step S
+7:#   isa-pipeline-advance.sh dispatch \
+14:#   - avance seulement si status=ok et next_step ∉ {pause-human,done,error,stop-*}
+15:#   - jamais -f model
+18:#   - successor : carte nominale vera→…→close-prep (routeur réel peut surcharger)
+36:# should-advance → exit 0 oui, 1 non (stdout : yes|no + raison)
+44:      *) die "should-advance : option inconnue : $1" ;;
+46:  done
+47:  [ -n "$status" ] || die "should-advance : --status requis"
+48:  [ -n "$next" ] || die "should-advance : --next-step requis"
+63:    pause-human|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom)
+67:    vera|serena|build-parallel|verify-parallel|max-parallel|max-global|close-prep)
+92:  done
+122:# Carte nominale P3 (vera→…→close-prep). Le routeur peut surcharger au run suivant.
+123:cmd_successor() {
+129:      *) die "successor : option inconnue : $1" ;;
+131:  done
+132:  [ -n "$step" ] || die "successor : --step requis"
+139:    max-global) printf 'close-prep\n' ;;
+140:    close-prep) printf 'done\n' ;;
+141:    pause-human|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom)
+144:    *) die "successor : étape inconnue : $step" ;;
+148:cmd_dispatch() {
+169:      *) die "dispatch : option inconnue : $1" ;;
+171:  done
+172:  [ -n "$repo" ] || die "dispatch : --repo requis"
+173:  [ -n "$ref" ] || die "dispatch : --ref requis"
+174:  [ -n "$target" ] || die "dispatch : --target-repo requis"
+175:  [ -n "$branch" ] || die "dispatch : --branch requis"
+176:  [ -n "$isa" ] || die "dispatch : --isa-path requis"
+177:  [ -n "$job" ] || die "dispatch : --job-name requis"
+178:  [[ "$max_parallel" =~ ^[0-9]+$ ]] || die "dispatch : max_parallel invalide"
+179:  [[ "$timeout_min" =~ ^[0-9]+$ ]] || die "dispatch : timeout_minutes invalide"
+182:  [[ "$low" != "main" && "$low" != "master" ]] || die "dispatch : branche interdite ($branch)"
+184:  # Jamais -f model (Papa / plan assembleur).
+212:    for a in "${args[@]}"; do printf ' %s' "$a"; done
+225:      echo "::error::dispatch isa-pipeline refusé (non 5xx)" >&2
+229:      echo "::error::dispatch isa-pipeline toujours en 5xx après 3 tentatives" >&2
+235:  done
+242:  should-advance) cmd_should_advance "$@" ;;
+243:  successor) cmd_successor "$@" ;;
+245:  dispatch) cmd_dispatch "$@" ;;
+247:  *) die "commande inconnue : $cmd (should-advance|successor|retry-cap|dispatch)" ;;
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/isa-pipeline-router-test.sh; echo "EXIT=$?"
+OK   branche interdite → exit 2
+OK   next_step=vera
+OK   next_step=serena
+OK   next_step=vera
+OK   next_step=vera
+OK   vera PASS sans sha → PENDING (ancre HEAD)
+OK   next_step=build-parallel
+OK   build-parallel cible des features
+OK   next_step=verify-parallel
+OK   next_step=max-parallel
+OK   next_step=max-global
+OK   next_step=pause-human
+OK   pause-human expose ISC-C3
+OK   close-prep (déterministe, llm=false)
+OK   next_step=stop-quota
+OK   next_step=stop-timeout
+OK   next_step=stop-oom
+OK   next_step=stop-quota
+OK   next_step=stop-timeout
+OK   next_step=stop-oom
+OK   stops P4 : quota / timeout / oom distincts
+OK   next_step=stop-retry-cap
+OK   stop-retry-cap plafonne à 2
+OK   next_step=build-parallel
+OK   close_prep DONE → done (pipeline-complete, no-op)
+OK   next_step=stop-retry-cap
+OK   stop-retry-cap avant close_prep DONE
+OK   max_parallel réglable en entrée
+ALL ROUTER TRANSITIONS OK
+EXIT=0
+
+→ Read opencode/isa-pipeline-advance.sh [offset=30, limit=130]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn "fr-close-max" . --include=*.sh --include=*.yml --include=*.md 2>/dev/null | head -30; echo "---merge---"; grep -n "pr merge\|merge --\|gh pr merge" opencode/isa-pipeline-close-prep.sh opencode/isa-pipeline-dashboard.sh opencode/pr-review-comment.sh 2>/dev/null | head
+./opencode/tests/max-parallel-plan-test.sh:131:grep -q 'read_only_target:' "$wf/fr-close-max.yml" || fail "fr-close-max sans read_only_target"
+./opencode/tests/reject-cache-hit-test.sh:104:    "fr-close-max.yml": "max",
+./opencode/tests/isa-pipeline-bricks-test.sh:60:# close-prep / human-tick = jobs locaux (pas uses fr-close-max)
+./opencode/tests/isa-pipeline-bricks-test.sh:61:assert "uses" not in jobs["isa-close-prep"], "close-prep ne doit pas appeler fr-close-max"
+./opencode/isa-pipeline-close-prep.sh:18:# dans l'état (si fichier writable). Jamais main/master, jamais fr-close-max LLM.
+./prompts/brick-fullrun.md:6:The assembly calls ONLY the bricks, through `uses: ./.github/workflows/fr-<x>.yml` with `chain: false` and `secrets: inherit` (each brick has a `workflow_call` trigger with the same inputs as fr-plan-vera plus `chain`). Bricks: fr-plan-vera, fr-plan-serena, fr-build-aditi-ui, fr-build-engineer, fr-build-anvil, fr-build-forge-code, fr-verify-code-review, fr-verify-forge-audit, fr-verify-silas, fr-close-max.
+./prompts/brick-close-max.md:1:# One task only: create `.github/workflows/fr-close-max.yml`. Commit RIGHT AWAY.
+./prompts/brick-close-max.md:5:1. Copy `.github/workflows/fr-plan-vera.yml` to `.github/workflows/fr-close-max.yml`, then change only:
+./prompts/brick-close-max.md:13:2. Check the YAML with `python3 -c "import yaml;yaml.safe_load(open('.github/workflows/fr-close-max.yml'))"`, then commit with the message "feat(fr): brique fr-close-max". Stop.
+./prompts/chain-inputs.md:3:Branche fix/extra-repos-full (tête 77e8e9b). Problème : 10 workflows d'étape passent `chain: true` en dur au job next (fr-plan-vera, fr-plan-serena, fr-build-anvil, fr-build-aditi-ui, fr-build-forge-code, fr-build-engineer, fr-verify-forge-audit, fr-verify-code-review, fr-verify-silas, fr-close-max), donc le passage auto repart.
+./prompts/assemble.md:6:2. In `.github/workflows/fr-plan-vera.yml`: add `workflow_call` with the same inputs as `workflow_dispatch` plus `chain` (boolean, default true), and make `next` run only `if: inputs.chain && needs.run.outputs.status == 'ok'`. In `fr-close-max.yml`, fix the comment that says « Premier agent FullRun ». In `fr-build-forge-code.yml`, `fr-verify-silas.yml` and `fr-close-max.yml`, add a `description` to `chain`.
+./docs/plans/isa-pipeline-assembler.md:17:| D4 | `close-prep` **100 % déterministe, sans LLM** (bash + helpers existants ; pas d’appel agent opencode / pas de `fr-close-max` LLM). |
+./docs/plans/isa-pipeline-assembler.md:50:| Forcé max / close | `.github/workflows/fr-max-parallel.yml` (no_cache+reject) ; `fr-close-max.yml:180` |
+./docs/plans/isa-pipeline-assembler.md:107:| Close-max | `.github/workflows/fr-close-max.yml:1-202` — `reject_cache_hit: true` `:180` ; prompt `prompts/brick-close-max.md` |
+./docs/plans/isa-pipeline-assembler.md:305:| Action | **bash pur** : vérifier complétude via `isa-features.sh` / signatures / états ; écrire récap markdown déterministe ; upsert dash → `DONE`. **Aucun** opencode, **aucun** `fr-close-max` LLM |
+./docs/plans/isa-pipeline-assembler.md:347:| **Fichiers** | script/job `close-prep` bash (récap + dash DONE) ; **pas** de branchement LLM `fr-close-max` ; doc runbook stop/reprise ; tests routeur `done` |
+./docs/plans/isa-pipeline-assembler.md:381:| D4 | `close-prep` avec LLM `fr-close-max` ? | **Sans LLM** — 100 % déterministe |
+./.github/workflows/fr-max-parallel.yml:439:    uses: ./.github/workflows/fr-close-max.yml
+./.github/workflows/fr-fullrun.yml:364:    uses: ./.github/workflows/fr-close-max.yml
+---merge---
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "upsert-dashboard\|marker\|gh api\|comments" opencode/pr-review-comment.sh | head -60
+17:#   opencode/pr-review-comment.sh upsert-dashboard \
+18:#     --repo OWNER/NAME --pr N --marker "<!-- … -->" --body-file F [--dry-run]
+59:  printf '%s' "$body" | "$(gh_bin)" api -X POST "repos/${repo}/issues/${pr}/comments" \
+66:  printf '%s' "$body" | "$(gh_bin)" api -X PATCH "repos/${repo}/issues/comments/${comment_id}" \
+92:find_comment_id_by_marker() {
+93:  local repo=$1 pr=$2 marker=$3
+95:  command -v jq >/dev/null 2>&1 || die "jq requis pour upsert-dashboard"
+99:    raw=$("$g" api "repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}" 2>/dev/null || printf '[]')
+100:    id=$(printf '%s' "$raw" | jq -r --arg m "$marker" \
+114:  local repo="" pr="" marker="" body_file="" dry=0
+119:      --marker) marker=$2; shift 2 ;;
+122:      *) die "upsert-dashboard : option inconnue : $1" ;;
+125:  if [ -z "$repo" ] || [ -z "$pr" ] || [ -z "$marker" ] || [ -z "$body_file" ]; then
+126:    die "upsert-dashboard : --repo --pr --marker --body-file requis"
+128:  [ -f "$body_file" ] || die "upsert-dashboard : body-file introuvable"
+130:    *,*) die "upsert-dashboard : extra_repos interdit (un seul dépôt produit)" ;;
+133:  if ! grep -Fq -- "$marker" "$body_file"; then
+134:    die "upsert-dashboard : marqueur absent du body-file"
+139:  existing=$(find_comment_id_by_marker "$repo" "$pr" "$marker" || true)
+329:  upsert-dashboard) cmd_upsert_dashboard "$@" ;;
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,120p' opencode/human-tick-pr.sh | grep -n "candidates\|scope:human\|human" 
+2:# human-tick-pr.sh — parse /human-tick, candidats [scope:human], coche ISATool, preuve PR.
+12:#   candidates <isa.md>
+13:#       Liste les ISC ouvertes marquées [scope:human] (une par ligne).
+14:#       Ne modifie JAMAIS le fichier ; n'ajoute jamais [scope:human].
+18:#       human-tick puis human-verify via ISATool.ts. Codes ISATool transmis.
+20:#                [--detail "…"] [--candidates "ISC-a ISC-b"]
+23:# Jamais de secret affiché. Jamais d'écriture de [scope:human].
+30:die() { echo "human-tick-pr: $*" >&2; exit 1; }
+33:usage: human-tick-pr.sh authorize <acteur> [<triggering_actor>]
+34:       human-tick-pr.sh parse-comment          # stdin = corps commentaire
+35:       human-tick-pr.sh candidates <isa.md>
+36:       human-tick-pr.sh evidence --pr N --sha S --run-url U [--extra T]
+37:       human-tick-pr.sh tick --isa P --isc I --evidence E [--by B] [--isatool T]
+38:       human-tick-pr.sh comment-body --status ok|refuse --isc I --sha S --run-url U [opts]
+58:# Parse : ^/human-tick\b [isa_path.md]? ISC-… …
+64:  [[ "$line" =~ ^/human-tick([[:space:]]|$) ]] || die "commentaire sans /human-tick ancré"
+65:  rest="${line#/human-tick}"
+67:  [ -n "$rest" ] || die "aucune ISC après /human-tick"
+84:# Candidats : lignes - [ ] ISC-… contenant [scope:human …] (ligne ou titre ### précédent).
+85:cmd_candidates() {
+91:  # ou le titre du bloc porte un marqueur [scope:human …] valide (raison ≥ 3 car.).
+93:    BEGIN { block_human=0 }
+97:      block_human = ($0 ~ /\[scope:[[:space:]]*[Hh][Uu][Mm][Aa][Nn][[:space:]]*[—–-]/)
+100:    /^#{1,2}[[:space:]]/ { block_human=0; next }
+106:        if (own || block_human) print id
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "candidates" opencode/human-tick-pr.sh
+12:#   candidates <isa.md>
+20:#                [--detail "…"] [--candidates "ISC-a ISC-b"]
+35:       human-tick-pr.sh candidates <isa.md>
+85:cmd_candidates() {
+171:  local status="" isc="" sha="" run_url="" detail="" candidates=""
+179:      --candidates) candidates="${2-}"; shift 2 ;;
+205:  if [ -n "$candidates" ]; then
+207:    echo "Candidats \`[scope:human]\` ouverts (liste seule, jamais auto-marqués) : \`${candidates}\`"
+218:    candidates) cmd_candidates "$@" ;;
+
+→ Read opencode/human-tick-pr.sh [offset=84, limit=30]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/isa-pipeline.yml')); print('YAML OK')" && bash opencode/tests/isa-pipeline-bricks-test.sh; echo "EXIT=$?"
+YAML OK
+PASS isa-pipeline-bricks-test
+EXIT=0
+
