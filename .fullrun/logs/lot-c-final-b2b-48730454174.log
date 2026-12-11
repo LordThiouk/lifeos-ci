@@ -728,3 +728,246 @@ résumé : 34 ok, 0 ko
 $ bash opencode/tests/verify-parallel-plan-test.sh
 PASS verify-parallel-plan-test
 
+$ bash opencode/tests/verify-verdict-test.sh
+ok 1a clé stable
+ok 1b clé différente pour [isa2 F0 verify abc]
+ok 1b clé différente pour [isa F1 verify abc]
+ok 1b clé différente pour [isa F0 autre abc]
+ok 1b clé différente pour [isa F0 verify def]
+ok 2a fichier de cache créé
+ok 2b get PASS au même hash
+ok 2c get refusé si hash différent
+ok 2d get refusé si rôle différent
+ok 2e JSON de cache correct
+ok 3a BLOCK non relu comme PASS
+ok 3b FAIL normalisé en BLOCK
+ok 3c verdict inconnu refusé
+ok 4a pass
+ok 4b block
+ok 4c fail -> BLOCK
+ok 4d première ligne seulement
+ok 4e première ligne non conforme -> BLOCK
+ok 4f fichier absent -> code 2
+ok 5a assemble PASS (8 features)
+ok 5b assemble PASS -> code 0
+ok 6a BLOCK -> code 1
+ok 6b BLOCK nomme F3
+ok 6c hash faux -> code 1
+ok 6d hash faux nomme F0
+ok 6e rôle sans verdict -> code 1
+ok 7 cache vide -> code 1
+ok 7b ISA absente -> code 2
+résumé : 28 ok, 0 ko
+
+$ git log --oneline -S 'Feature à vérifier' -- .github/workflows/_agent-run.yml
+2c687df wip(autosave): arbre de travail
+
+$ git show origin/main:.github/workflows/_agent-run.yml | sed -n '510,555p'
+-C ci fetch --depth 1 origin fullrun-prompts >/dev/null 2>&1 \
+                || { echo "::error::branche fullrun-prompts introuvable sur lifeos-ci"; exit 1; }
+              git -C ci show "FETCH_HEAD:$rel" >> "$pfile" \
+                || { echo "::error::prompt introuvable sur fullrun-prompts : $rel"; exit 1; }
+              ;;
+            target)
+              git -C target show "HEAD:$rel" >> "$pfile" \
+                || { echo "::error::prompt introuvable sur la branche cible : $rel"; exit 1; }
+              ;;
+            *)
+              echo "::error::schéma de prompt inconnu : $scheme"
+              exit 1
+              ;;
+          esac
+          if [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+            printf '\n\n## Feature à vérifier : %s\n\n' "$IN_FEATURE" >> "$pfile"
+            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+            printf '\n\n### Fichiers de la feature\n\n' >> "$pfile"
+            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+            if [ -n "$files" ]; then
+              printf '%s\n' "$files" | sed 's/^/- /' >> "$pfile"
+            else
+              printf -- '- (aucun fichier mappé)\n' >> "$pfile"
+            fi
+            printf '\n### Preuves citées\n\n' >> "$pfile"
+            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+            if [ -n "$evidence" ]; then
+              printf '%s\n' "$evidence" | sed 's/^/- /' >> "$pfile"
+            else
+              printf -- '- (aucune preuve fichier citée)\n' >> "$pfile"
+            fi
+            printf '\n### Consigne verify\n\n' >> "$pfile"
+            printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
+            printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
+            printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+          elif [ -n "$IN_ISA" ]; then
+            printf '\n\n## ISA\n\n' >> "$pfile"
+            git -C target show "HEAD:$IN_ISA" >> "$pfile" \
+              || { echo "::error::ISA introuvable : $IN_ISA"; exit 1; }
+          elif grep -q 'MEMORY/WORK/' "$pfile"; then
+            echo "::warning::le prompt référence un dossier ISA mais isa_path est vide"
+          fi
+
+$ git show origin/main:.github/workflows/fr-build-engineer.yml | grep -n 'feature' || echo 'no feature on main engineer'; git show origin/main:.github/workflows/fr-fullrun.yml | grep -n 'feature' | head -40
+no feature on main engineer
+
+$ ls prompts | head -50; grep -RIn -- 'feature\|FEATURE' prompts | head -80
+agent-run-inputs.md
+allow-acr.md
+assemble.md
+brick-build-aditi-ui.md
+brick-build-anvil.md
+brick-build-engineer.md
+brick-build-forge-code.md
+brick-close-max.md
+brick-fullrun.md
+brick-plan-serena.md
+brick-verify-code-review.md
+brick-verify-forge-audit.md
+brick-verify-silas.md
+chain-inputs.md
+extra-fetch.md
+extra-fetch2.md
+find-bugs-isa.md
+fix-ci.md
+fix-push.md
+fr303.md
+hf-ffmpeg.md
+no-auto-next.md
+pipeline.md
+pr20-review.md
+pushfix.md
+review-assemble.md
+review20.md
+serena-fix.md
+startup.md
+timeout-fix.md
+vera-audit-fix.md
+
+$ git show ba175b9 --stat && git show 6f49221 --stat
+commit ba175b94bb8e2fcafff91af9f7fd16838fdf3b59
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 01:57:36 2026 +0000
+
+    feat(agent-run): grille verify parallèle feature×3 (lot C)
+    
+    Ajoute fr-verify-parallel (max-parallel=3, SHA figé, read-only,
+    no_cache+reject_cache_hit), commentaires complets + récap sur la PR
+    produit, workflow_call sign-verify, entrée feature + boucle
+    mono-feature sur fr-fullrun. Tests planificateur inclus.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/_agent-run.yml            |   7 +-
+ .github/workflows/fr-fullrun.yml            |  52 +++-
+ .github/workflows/fr-sign-verify.yml        |  23 ++
+ .github/workflows/fr-verify-parallel.yml    | 449 ++++++++++++++++++++++++++++
+ opencode/pr-review-comment.sh               | 197 ++++++++++++
+ opencode/tests/run-all.sh                   |   1 +
+ opencode/tests/verify-parallel-plan-test.sh | 126 ++++++++
+ opencode/verify-parallel-plan.sh            | 306 +++++++++++++++++++
+ opencode/verify-verdict.sh                  |   6 +-
+ 9 files changed, 1159 insertions(+), 8 deletions(-)
+commit 6f49221105e747d77cf401fd676305069bfbee71
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 02:19:01 2026 +0000
+
+    fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+    
+    Corrige les points bloquants revue opencode : suffixes F1+F2 sans +,
+    output status=ok pour fr-fullrun gate, feature passé aux briques build,
+    groupe concurrency sign-verify par feature.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/fr-build-aditi-ui.yml     | 12 ++++++++++++
+ .github/workflows/fr-build-anvil.yml        | 12 ++++++++++++
+ .github/workflows/fr-build-engineer.yml     | 12 ++++++++++++
+ .github/workflows/fr-build-forge-code.yml   | 12 ++++++++++++
+ .github/workflows/fr-fullrun.yml            |  4 ++++
+ .github/workflows/fr-sign-verify.yml        |  4 +++-
+ .github/workflows/fr-verify-parallel.yml    | 10 +++++++++-
+ opencode/pr-review-comment.sh               |  2 +-
+ opencode/tests/verify-parallel-plan-test.sh | 21 +++++++++++++++++++++
+ opencode/verify-parallel-plan.sh            |  9 +++++++--
+ opencode/verify-verdict.sh                  |  2 +-
+ 11 files changed, 94 insertions(+), 6 deletions(-)
+
+$ git show 6f49221 -- .github/workflows/fr-build-forge-code.yml .github/workflows/_agent-run.yml | sed -n '1,240p'
+commit 6f49221105e747d77cf401fd676305069bfbee71
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 02:19:01 2026 +0000
+
+    fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+    
+    Corrige les points bloquants revue opencode : suffixes F1+F2 sans +,
+    output status=ok pour fr-fullrun gate, feature passé aux briques build,
+    groupe concurrency sign-verify par feature.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/.github/workflows/fr-build-forge-code.yml b/.github/workflows/fr-build-forge-code.yml
+index 58dc79f..adcc47c 100644
+--- a/.github/workflows/fr-build-forge-code.yml
++++ b/.github/workflows/fr-build-forge-code.yml
+@@ -43,6 +43,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -96,6 +101,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -149,6 +159,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -170,6 +181,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+
+$ grep -n -i -- 'feature\|vérif\|verif\|lecture seule\|isa' prompts/brick-build-forge-code.md | head -80
+(no output)
+
+$ sed -n '1,220p' prompts/brick-build-forge-code.md
+# One task only: create `.github/workflows/fr-build-forge-code.yml`. Commit RIGHT AWAY.
+
+Forbidden: push, `gh`, editing any other file. Author: `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
+
+1. Copy `.github/workflows/fr-plan-vera.yml` to `.github/workflows/fr-build-forge-code.yml`, then change only:
+   - `name:` to "FullRun build-forge-code (lifeos-ci)", and `run-name:` with "build-forge-code" instead of "Vera";
+   - the `timeout_minutes` input default to "15";
+   - job `vera` renamed to `run` (and `needs: run`, `needs.run.outputs.*` in `next`);
+   - in both jobs: `agent: forge-code`;
+   - in the `run` job's `with:`, add `target_agent: Forge`, `stop_after_step: "4"`, `chain_phase: build`.
+   - add a `workflow_call:` trigger with the same inputs (the `choice` type becomes `string`), plus the input `chain: {type: boolean, required: false, default: true}` in both triggers;
+   - in the `next` job: `if: inputs.chain && needs.run.outputs.status == 'ok'`.
+2. Check the YAML with `python3 -c "import yaml;yaml.safe_load(open('.github/workflows/fr-build-forge-code.yml'))"`, then commit with the message "feat(fr): brique fr-build-forge-code". Stop.
+
