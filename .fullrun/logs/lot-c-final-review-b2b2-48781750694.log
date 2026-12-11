@@ -1286,3 +1286,416 @@ $ bash opencode/tests/verify-parallel-plan-test.sh 2>&1 | tail -30; echo "rc=${P
 PASS verify-parallel-plan-test
 rc=0
 
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+VERDICT: OK
+
+**Bloquants** : aucun.
+
+**Mineurs**
+- Sur un hit de cache, `oc-result` vaut `model=cache` ; le `put` réécrit alors le champ `model` de l'entrée avec `"cache"`, ce qui écrase la traçabilité du modèle réel d'origine (informatif uniquement, `verify-verdict.sh`/`verify-parallel-plan.sh` n'exploitent `model` que pour l'affichage).
+
+**Points obligatoires**
+1. `feature` : reçue, validée (regex `F…(+F…)`) et scopée (extract ISC / prompt / hash) — code présent et inchangé par ce delta.
+2. `job_name` : `^[A-Za-z0-9._-]{1,64}$`, aucun `+` — conforme (`_agent-run.yml:230`).
+3. Aucun model imposé : le delta ne fait qu'enregistrer le modèle réellement utilisé dans le cache ; model vide = ordre `models.txt` (`_agent-run.yml:1023-1032`).
+4. Concurrency / read_only : pas de régression (delta post-opencode, concurrency inchangée) (`_agent-run.yml:129`).
+
+Test : `bash opencode/tests/verify-parallel-plan-test.sh` → PASS (rc=0). Aucune modification ni commit ; résumé écrit dans `/tmp/task_done.md`.
+
+> build · subq-savant-1.4-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ git rev-parse HEAD && git rev-parse origin/main 2>/dev/null || echo "no origin/main"
+b043c2bb91f0abdb0ec2f2647a215921c74b45de
+8b0c1281c5aaa5085778ded8187c86fd9fd3e12d
+
+$ git status && git branch --show-current && git log --oneline -5
+On branch cursor/lot-c-verify-parallel-a030
+Your branch is up to date with 'origin/cursor/lot-c-verify-parallel-a030'.
+
+nothing to commit, working tree clean
+cursor/lot-c-verify-parallel-a030
+b043c2b chore(lot-c): retirer REVIEW-LOT-C-B.md de la branche
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+
+$ git diff origin/main...HEAD --stat -- .github/workflows/_agent-run.yml && git diff origin/main...HEAD -- .github/workflows/_agent-run.yml
+.github/workflows/_agent-run.yml | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index 4e1d729..c0454b9 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -1386,10 +1386,15 @@ jobs:
+           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
++          oc_model=""
++          if [ -s "$STATE_DIR/oc-result" ]; then
++            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
++          fi
+           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+-            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" >/dev/null
++            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
++            --model "$oc_model" >/dev/null
+           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+ 
+       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+
+$ grep -n 'IN_FEATURE\|job_name\|JOB_NAME' .github/workflows/_agent-run.yml | head -60
+59:      job_name:
+130:      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+144:      IN_FEATURE: ${{ inputs.feature }}
+148:      IN_JOB: ${{ inputs.job_name }}
+230:          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+238:          if [ -n "$IN_FEATURE" ]; then
+239:            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+414:          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+436:          elif [ -n "$IN_FEATURE" ]; then
+438:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+441:              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+448:              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+524:          if [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+525:            printf '\n\n## Feature à vérifier : %s\n\n' "$IN_FEATURE" >> "$pfile"
+527:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+528:              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+531:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+539:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+769:          # Décisions Papa (2026-12-02), point A.2 : un verify scopé à une feature (IN_FEATURE, déjà
+774:          if [ -n "${IN_FEATURE:-}" ]; then
+775:            args+=(--feature "$IN_FEATURE")
+834:          if [ -n "$IN_FEATURE" ]; then
+835:            args+=(--feature "$IN_FEATURE")
+1382:          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+1388:            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+1395:            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+1398:          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+1647:          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+1652:              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+1707:                    commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+1790:          OC_JOB: ${{ inputs.job_name }}
+
+$ git ls-tree -r --name-only HEAD | grep -i 'verify-verdict\|isa-features\|models.txt' | head -20
+models.txt
+opencode/isa-features.sh
+opencode/tests/isa-features-test.sh
+opencode/tests/verify-verdict-test.sh
+opencode/verify-verdict.sh
+
+$ grep -n 'oc-result\|model=' .github/workflows/_agent-run.yml | head -40
+55:        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+259:            model=$(printf '%s' "$IN_MODEL" | tr -d '[:space:]')
+262:              *) model="opencode/$model" ;;
+445:              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+446:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+1248:          res="$RUNNER_TEMP/oc-result.$$"
+1249:          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+1250:          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+1252:          echo "opencode : status=$status model=$used rc=${rc:-}"
+1260:          model=""
+1262:          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+1264:            model=$(printf '%s\n' "$res" | sed -n 's/^model=//p' | tail -1)
+1305:          printf 'model=%s\n' "$model" >> "$GITHUB_OUTPUT"
+1308:          echo "Statut recalculé depuis l'état root : status=$status model=$model rc=${rc:-?}"
+1329:      # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
+1337:          oc="$RUNNER_TEMP/oc/oc-result.gate"
+1338:          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+1342:            --oc-result "$oc")
+1389:          oc_model=""
+1390:          if [ -s "$STATE_DIR/oc-result" ]; then
+1391:            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+
+$ grep -n 'model' opencode/verify-verdict.sh | head -40; echo ---; grep -n 'put)' -A40 opencode/verify-verdict.sh | head -60
+7:#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+79:  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+90:      --model) model=$2; shift 2 ;;
+113:    --arg model "$model" \
+116:      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+---
+227:    put) cmd_put "$@" ;;
+228-    from-task-done) cmd_from_task_done "$@" ;;
+229-    assemble) cmd_assemble "$@" ;;
+230-    -h|--help|help) usage ;;
+231-    *) die "commande inconnue : $cmd" ;;
+232-  esac
+233-}
+234-
+235-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+236-  main "$@"
+237-fi
+
+$ sed -n '225,250p;405,455p;1375,1400p' .github/workflows/_agent-run.yml
+[[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "branche invalide"
+          case "${IN_BRANCH,,}" in
+            main|master|head|refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*)
+              fail "branche interdite : seule une branche de fonctionnalité est acceptée" ;;
+          esac
+          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+          [[ "$IN_PROMPT" =~ ^(prompts|target):[A-Za-z0-9._/-]+$ && "$IN_PROMPT" != *..* ]] \
+            || fail "prompt_path invalide (prompts:<chemin> ou target:<chemin>)"
+          [[ "${IN_PROMPT#*:}" != /* ]] || fail "prompt_path doit être relatif"
+          if [ -n "$IN_ISA" ]; then
+            [[ "$IN_ISA" =~ ^[A-Za-z0-9._/-]+$ && "$IN_ISA" != *..* && "$IN_ISA" != /* ]] \
+              || fail "isa_path invalide"
+          fi
+          if [ -n "$IN_FEATURE" ]; then
+            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+          fi
+          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+            fail "read_only_target exige isa_path"
+          fi
+          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+            fail "read_only_target est incompatible avec lifeos_write=true"
+          fi
+          [[ "$LIFEOS_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "lifeos_ref invalide"
+          case "${LIFEOS_REF,,}" in
+        if: inputs.read_only_target && inputs.isa_path != ''
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          rm -rf "$cache"; mkdir -p "$cache"
+          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$slug" ] || slug=isa
+          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$fslug" ] || fslug=all
+          state_branch="verify/$slug/$fslug/$IN_AGENT"
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+               -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+            git -C target archive FETCH_HEAD | tar -x -C "$cache"
+            echo "Cache chargé depuis $state_branch"
+          else
+            echo "Pas de branche $state_branch : cache vide"
+          fi
+          printf 'state_branch=%s\n' "$state_branch" >> "$GITHUB_OUTPUT"
+          printf 'cache=%s\n' "$cache" >> "$GITHUB_OUTPUT"
+          if [ "$NO_CACHE" = true ] || [ "${REJECT_CACHE_HIT:-false}" = true ]; then
+            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+            if [ "${REJECT_CACHE_HIT:-false}" = true ]; then
+              echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+            else
+              echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
+            fi
+          elif [ -n "$IN_FEATURE" ]; then
+            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+            if [ "$verdict" = PASS ]; then
+              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+              printf 'cached=true\n' >> "$GITHUB_OUTPUT"
+              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+            else
+              printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
+      # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
+      # filtre, include ou alias du dépôt de l'agent n'est exécuté avec CI_TOKEN.
+      - name: Enregistrer le verdict dans le cache (verify)
+        if: always() && inputs.read_only_target && inputs.isa_path != ''
+        run: |
+          set -euo pipefail
+          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          mkdir -p "$cache"
+          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+          oc_model=""
+          if [ -s "$STATE_DIR/oc-result" ]; then
+            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+          fi
+          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+            --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
+            --model "$oc_model" >/dev/null
+          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+
+      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+
+$ sed -n '70,130p' opencode/verify-verdict.sh
+local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  [ -f "$f" ] || return 1
+  command -v jq >/dev/null 2>&1 || die "jq requis pour lire le cache"
+  jq -e --arg h "$hash" '.files_hash == $h and .verdict == "PASS"' "$f" >/dev/null 2>&1 || return 1
+  jq -r '.verdict' "$f"
+}
+
+cmd_put() {
+  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --files-hash) hash=$2; shift 2 ;;
+      --verdict) verdict=$2; shift 2 ;;
+      --reason) reason=$2; shift 2 ;;
+      --sha) sha=$2; shift 2 ;;
+      --model) model=$2; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] \
+    && [ -n "$hash" ] && [ -n "$verdict" ] || die "put : arguments manquants"
+  case "${verdict^^}" in
+    PASS) verdict=PASS ;;
+    BLOCK|FAIL) verdict=BLOCK ;;
+    *) die "verdict invalide : $verdict (PASS ou BLOCK)" ;;
+  esac
+  command -v jq >/dev/null 2>&1 || die "jq requis pour écrire le cache"
+  local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  mkdir -p "$(dirname "$f")"
+  jq -n \
+    --arg isa "$isa" \
+    --arg feature "$feature" \
+    --arg role "$role" \
+    --arg files_hash "$hash" \
+    --arg verdict "$verdict" \
+    --arg reason "$reason" \
+    --arg sha "$sha" \
+    --arg model "$model" \
+    --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+  printf '%s\n' "$f"
+}
+
+cmd_from_task_done() {
+  local file=${1-}
+  [ -n "$file" ] && [ -f "$file" ] || die "from-task-done : fichier introuvable"
+  local first
+  first=$(head -n1 "$file" | tr -d '\r')
+  case "$first" in
+    '{"status":"pass"}') printf 'PASS\n' ;;
+    '{"status":"block"}'|'{"status":"fail"}') printf 'BLOCK\n' ;;
+    *) printf 'BLOCK\n' ;;
+  esac
+}
+
+$ sed -n '1240,1270p;1325,1350p' .github/workflows/_agent-run.yml
+kill "$progress_mon" 2>/dev/null || true
+          wait "$progress_mon" 2>/dev/null || true
+          /opt/fullrun-tools/progress.sh once fin "$stop_prog" || true
+          if [ -s "$agent_tmp/oc-tail" ]; then
+            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+          else
+            sudo rm -f "$STATE_DIR/oc-tail"
+          fi
+          res="$RUNNER_TEMP/oc-result.$$"
+          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+          rm -f "$res"
+          echo "opencode : status=$status model=$used rc=${rc:-}"
+
+      - name: Statut opencode (publié hors de portée de l'agent)
+        id: oc
+        if: always()
+        run: |
+          set -euo pipefail
+          status="erreur"
+          model=""
+          rc=""
+          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+            s=$(printf '%s\n' "$res" | sed -n 's/^status=//p' | tail -1)
+            model=$(printf '%s\n' "$res" | sed -n 's/^model=//p' | tail -1)
+            rc=$(printf '%s\n' "$res" | sed -n 's/^rc=//p' | tail -1)
+            case "$s" in
+              ok|quota|timeout|vide|erreur) status="$s" ;;
+            esac
+          fi
+          # Verdict read-only (étape verify du pipeline FullRun : code-reviewer, Silas,
+            sudo cat "$STATE_DIR/task-done" | head -c 20000 || true
+            echo "::endgroup::"
+          fi
+
+      # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
+      - name: Porte reject cache hit
+        if: always() && inputs.reject_cache_hit && !cancelled()
+        env:
+          OC_MODEL: ${{ steps.oc.outputs.model }}
+          REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+        run: |
+          set -euo pipefail
+          oc="$RUNNER_TEMP/oc/oc-result.gate"
+          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+          out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
+            --enabled "${REJECT_CACHE_HIT:-false}" \
+            --model "${OC_MODEL:-}" \
+            --oc-result "$oc")
+          echo "$out"
+          {
+            echo "### Porte cache (reject_cache_hit)"
+            echo "- model (sortie) : ${OC_MODEL:-<(vide)>}"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          case "$out" in
+            PASS) ;;
+
+$ grep -n 'STATE_DIR' .github/workflows/_agent-run.yml | head -40
+120:  STATE_DIR: /opt/lifeos-ci-state
+178:          sudo rm -rf "$T" "$STATE_DIR"
+179:          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+204:          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+205:          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+372:      # C3 : les SHA de départ sont écrits en root dans STATE_DIR avant opencode.
+391:          sudo install -o root -g root -m 0644 "$tmp" "$STATE_DIR/bases"
+396:            sudo install -o root -g root -m 0644 "$ltmp" "$STATE_DIR/lifeos-base"
+399:          sudo chmod 0644 "$STATE_DIR/bases"
+400:          echo "État de départ figé (root) dans $STATE_DIR"
+444:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+446:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+929:          [ -f "$STATE_DIR/bases" ] || { echo "::warning::bases absent : pas de push périodique"; exit 0; }
+930:          BASE_SHA=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+973:      # STATE_DIR ; le statut est publié par l'étape suivante, hors de sa portée.
+1205:            done < "$STATE_DIR/bases"
+1206:            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+1208:                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+1228:                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+1244:            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+1246:            sudo rm -f "$STATE_DIR/oc-tail"
+1250:          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+1262:          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+1285:            if td=$(sudo cat "$STATE_DIR/task-done" 2>/dev/null); then
+1293:              verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
+1310:            if [ -s "$STATE_DIR/oc-tail" ]; then
+1312:              sudo cat "$STATE_DIR/oc-tail" || true
+1323:          if { [ "$gate_applies" = true ] || [ "${IN_AGENT:-}" = task ]; } && [ -s "$STATE_DIR/task-done" ]; then
+1325:            sudo cat "$STATE_DIR/task-done" | head -c 20000 || true
+1338:          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+1371:          sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
+1385:          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+1386:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+1390:          if [ -s "$STATE_DIR/oc-result" ]; then
+1391:            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+1416:          [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
+1643:          done < "$STATE_DIR/bases"
+1737:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ] && [ -f "$STATE_DIR/lifeos-base" ]; then
+1739:            base=$(cat "$STATE_DIR/lifeos-base")
+
