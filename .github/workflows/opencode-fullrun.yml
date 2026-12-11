@@ -28,9 +28,9 @@ on:
         type: string
         default: opencode/mimo-v2.6-flash-free
       model_chain:
-        description: "Chaîne de secours ordonnée (gratuits opencode/*-free, séparés par des virgules ; le principal est retiré) ; vide = chaîne verte par défaut (deepseek-v4.1-flash-free en principal, repli mimo/iceman/nemotron/beam/hy4)"
+        description: "Chaîne de secours ordonnée (gratuits opencode/*-free, séparés par des virgules ; le principal est retiré) ; vide = chaîne verte par défaut (deepseek-v4.1-flash-free en principal, repli subq-savant/seaglass/mimo/nemotron-super-vl/big-pickle)"
         type: string
-        default: opencode/mimo-v2.6-flash-free,opencode/iceman-free,opencode/nemotron-3.5-lightning-free,opencode/beam-free,opencode/hy4-flash-free
+        default: opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle
       stop_after_step:
         description: "S'arrête après cette étape sans dispatcher la suite (scaffold, completeness_pre, vera, serena, build, verify, max, close ou 0-7) ; vide = enchaînement normal. Passé à FullRunPipeline.ts unit via --stop-after-step."
         type: string
@@ -316,7 +316,7 @@ jobs:
           # model_fallback (input séparé, compat) a été retiré pour libérer un slot workflow_dispatch
           # (plafond GitHub 25 déjà atteint) : son seul rôle — un filet pour model_chain vide — est
           # repris par cette constante.
-          DEFAULT_MODEL_CHAIN="opencode/mimo-v2.6-flash-free,opencode/iceman-free,opencode/nemotron-3.5-lightning-free,opencode/beam-free,opencode/hy4-flash-free"
+          DEFAULT_MODEL_CHAIN="opencode/subq-savant-1.4-free,opencode/seaglass-alpha-free,opencode/mimo-v2.6-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/big-pickle"
           chain="${OC_MODEL_CHAIN:-}"
           [ -n "$chain" ] || chain="$DEFAULT_MODEL_CHAIN"
           n=0
@@ -324,7 +324,10 @@ jobs:
           for m in "${cms[@]}"; do
             m="${m//[[:space:]]/}"
             [ -n "$m" ] || continue
-            [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ ]] || fail "modèle de secours refusé : $m"
+            # big-pickle = cost=0 historique sans suffixe -free (aligné quota.sh / models.txt).
+            if ! [[ "$m" =~ ^opencode/[a-z0-9.-]+-free$ || "$m" == "opencode/big-pickle" ]]; then
+              fail "modèle de secours refusé : $m"
+            fi
             [ "$m" != "$OC_MODEL_MAIN" ] || fail "le secours doit différer du principal ($m)"
             n=$((n + 1))
           done

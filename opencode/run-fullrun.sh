@@ -110,7 +110,7 @@ fi
 PROBE_SEC="${OC_CONTINUE_PROBE_SEC:-180}"
 [[ "$PROBE_SEC" =~ ^[0-9]{1,4}$ ]] || PROBE_SEC=180
 # OC_MODEL_CHAIN : liste ordonnée de modèles de secours (« opencode/...-free », séparés par des
-# virgules) ; renseignée par le garde du workflow (défaut vert : mimo/iceman/nemotron/beam/hy4 si
+# virgules) ; renseignée par le garde du workflow (défaut vert : subq-savant/seaglass/mimo/nemotron-super-vl/big-pickle si
 # l'input model_chain est vide — model_fallback, l'ancien input de repli, a été retiré). Chaque
 # élément doit être gratuit et différent du principal ; une chaîne vide après filtrage est une
 # erreur d'environnement (90). À la reprise n° i (1-based), m = chaîne[(i-1) % longueur].
