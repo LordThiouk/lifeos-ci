@@ -1699,3 +1699,309 @@ $ grep -n 'STATE_DIR' .github/workflows/_agent-run.yml | head -40
 1737:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ] && [ -f "$STATE_DIR/lifeos-base" ]; then
 1739:            base=$(cat "$STATE_DIR/lifeos-base")
 
+$ grep -n 'used=' .github/workflows/_agent-run.yml | head; sed -n '1150,1240p' .github/workflows/_agent-run.yml
+1067:          used=""
+1082:            used="$m"
+            fi
+            # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
+            if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
+              status="timeout"
+              echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+              continue
+            fi
+            # Conserve une trace masquée : le brut reste dans RUNNER_TEMP (agent),
+            # la copie root-owned est publiée plus bas pour le statut.
+            if [ -s "$log" ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+                tail -n 200 "$agent_tmp/redacted.log" > "$agent_tmp/oc-tail"
+              else
+                echo "::warning::redaction du journal opencode impossible"
+              fi
+            fi
+            # Arrêt automatique : pas de lecture quota/rc sur un process coupé par
+            # le signal de fin ; on garde status=ok et on va au commit/push.
+            if [ "$autostop_hit" -eq 0 ]; then
+            qrc=0
+            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+              --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
+            if [ "$qrc" -eq 10 ]; then
+              echo "Quota atteint sur $m : bascule vers le modèle suivant"
+              status="quota"
+              continue
+            fi
+            if [ "$qrc" -eq 20 ]; then
+              status="quota"
+              echo "Quota atteint sur $m : plus aucun modèle dans models.txt"
+              break
+            fi
+            if [ "$qrc" -ne 0 ]; then
+              status="erreur"
+              echo "quota.sh next a échoué (qrc=$qrc) : arrêt"
+              break
+            fi
+            if [ "$rc" -eq 124 ]; then
+              status="timeout"
+              break
+            fi
+            if [ "$rc" -ne 0 ]; then
+              # Erreur fournisseur (unavailable, IP/geo, etc.) : enchaîner la liste.
+              status="erreur"
+              echo "opencode a échoué sur $m (rc=$rc) : bascule vers le modèle suivant"
+              continue
+            fi
+            fi
+            new_commits=0
+            while IFS=$'\t' read -r r dir base; do
+              [ -n "$r" ] || continue
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C "$dir" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+            done < "$STATE_DIR/bases"
+            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+              if [ -n "$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -C lifeos status --porcelain 2>/dev/null)" ]; then
+                new_commits=$((new_commits + 1))
+              fi
+            fi
+            if [ "$new_commits" -gt 0 ] || [ -f /tmp/task_done.md ]; then
+              status="ok"
+            elif [ ! -s "$log" ]; then
+              status="vide"
+            else
+              status="erreur"
+            fi
+            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+            # ne survit pas à la fin du job). On ne persiste que le fichier redacté, sous
+            # contrôle root ; la porte de statut ne lit que sa 1re ligne JSON stricte.
+            if [ -f /tmp/task_done.md ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+              fi
+            fi
+            break
+          done
+          # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
+          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          case "$status" in
+            ok) stop_prog=ok ;;
+            timeout) stop_prog=plafond ;;
+            *) stop_prog=erreur ;;
+          esac
+          kill "$progress_mon" 2>/dev/null || true
+
+$ git diff origin/main...HEAD --name-only
+.github/workflows/_agent-run.yml
+.github/workflows/fr-build-aditi-ui.yml
+.github/workflows/fr-build-anvil.yml
+.github/workflows/fr-build-engineer.yml
+.github/workflows/fr-build-forge-code.yml
+.github/workflows/fr-fullrun.yml
+.github/workflows/fr-sign-verify.yml
+.github/workflows/fr-verify-parallel.yml
+opencode/pr-review-comment.sh
+opencode/tests/run-all.sh
+opencode/tests/verify-parallel-plan-test.sh
+opencode/verify-parallel-plan.sh
+opencode/verify-verdict.sh
+
+$ bash opencode/tests/verify-verdict-test.sh 2>&1 | tail -20
+ok 2e JSON de cache correct
+ok 3a BLOCK non relu comme PASS
+ok 3b FAIL normalisé en BLOCK
+ok 3c verdict inconnu refusé
+ok 4a pass
+ok 4b block
+ok 4c fail -> BLOCK
+ok 4d première ligne seulement
+ok 4e première ligne non conforme -> BLOCK
+ok 4f fichier absent -> code 2
+ok 5a assemble PASS (8 features)
+ok 5b assemble PASS -> code 0
+ok 6a BLOCK -> code 1
+ok 6b BLOCK nomme F3
+ok 6c hash faux -> code 1
+ok 6d hash faux nomme F0
+ok 6e rôle sans verdict -> code 1
+ok 7 cache vide -> code 1
+ok 7b ISA absente -> code 2
+résumé : 28 ok, 0 ko
+
+$ sed -n '50,70p;125,135p;140,155p' .github/workflows/_agent-run.yml
+description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+        required: false
+        type: boolean
+        default: false
+      reject_cache_hit:
+        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+        required: false
+        type: boolean
+        default: false
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        required: true
+        type: string
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence (lecture seule si lifeos_write=false)"
+        required: false
+        type: string
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        required: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      NO_CACHE: ${{ inputs.no_cache }}
+      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_MODEL: ${{ inputs.model }}
+      STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
+      TARGET_AGENT: ${{ inputs.target_agent }}
+      CHAIN_PHASE: ${{ inputs.chain_phase }}
+      START_STEP: ${{ inputs.start_step }}
+
+$ git diff origin/main...HEAD -- opencode/verify-verdict.sh
+diff --git a/opencode/verify-verdict.sh b/opencode/verify-verdict.sh
+index 251058c..96d35a5 100755
+--- a/opencode/verify-verdict.sh
++++ b/opencode/verify-verdict.sh
+@@ -4,7 +4,7 @@
+ #   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
+ #   opencode/verify-verdict.sh get --cache-dir D --isa I --feature F --role R --files-hash H
+ #   opencode/verify-verdict.sh put --cache-dir D --isa I --feature F --role R \
+-#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S]
++#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+ #   opencode/verify-verdict.sh from-task-done <fichier>
+ #   opencode/verify-verdict.sh assemble --cache-dir D --isa I [--role R] [--json]
+ #
+@@ -76,7 +76,7 @@ cmd_get() {
+ }
+ 
+ cmd_put() {
+-  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha=""
++  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+   while [ "$#" -gt 0 ]; do
+     case "$1" in
+       --cache-dir) cache=$2; shift 2 ;;
+@@ -87,6 +87,7 @@ cmd_put() {
+       --verdict) verdict=$2; shift 2 ;;
+       --reason) reason=$2; shift 2 ;;
+       --sha) sha=$2; shift 2 ;;
++      --model) model=$2; shift 2 ;;
+       *) die "option inconnue : $1" ;;
+     esac
+   done
+@@ -109,9 +110,10 @@ cmd_put() {
+     --arg verdict "$verdict" \
+     --arg reason "$reason" \
+     --arg sha "$sha" \
++    --arg model "$model" \
+     --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+     '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+-      reason:$reason,sha:$sha,updated_at:$updated_at}' > "$f"
++      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+   printf '%s\n' "$f"
+ }
+
+$ command -v actionlint >/dev/null && actionlint .github/workflows/_agent-run.yml || echo "actionlint absent"; command -v shellcheck >/dev/null && echo "shellcheck présent" || echo "shellcheck absent"
+actionlint absent
+shellcheck présent
+
+$ grep -n '\.model\|model' opencode/verify-verdict.sh | sed -n '1,60p'; echo ---; grep -rn 'model' opencode/tests/verify-verdict-test.sh | head
+7:#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+79:  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+90:      --model) model=$2; shift 2 ;;
+113:    --arg model "$model" \
+116:      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+---
+
+$ git diff origin/main...HEAD -- .github/workflows/_agent-run.yml | grep -c '^+'; sed -n '1405,1425p' .github/workflows/_agent-run.yml; sed -n '890,930p' .github/workflows/_agent-run.yml | grep -n 'concurrency\|state_branch\|group' ; grep -n 'concurrency' .github/workflows/_agent-run.yml
+7
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+        run: |
+          set -euo pipefail
+          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          head_sha=""
+          [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          work=$(mktemp -d "$RUNNER_TEMP/push.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+
+          fail() { echo "::error::$1"; exit 1; }
+          gclean() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+
+          # Conserve le travail partiel de l'agent avant toute rebase : sans commit,
+129:    concurrency:
+
+$ grep -n 'state_branch' .github/workflows/_agent-run.yml
+416:          state_branch="verify/$slug/$fslug/$IN_AGENT"
+421:               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+423:            echo "Cache chargé depuis $state_branch"
+425:            echo "Pas de branche $state_branch : cache vide"
+427:          printf 'state_branch=%s\n' "$state_branch" >> "$GITHUB_OUTPUT"
+1654:              state_branch="verify/$slug/$fslug/$IN_AGENT"
+1681:                     git -C "$state_repo" ls-remote --heads "$state_remote" "$state_branch" 2>/dev/null); then
+1687:                  fail "$TARGET_REPO : ls-remote $state_branch impossible (réseau/auth), push annulé"
+1689:                  gclean -C "$state_repo" checkout -q --orphan "$state_branch"
+1696:                     git -C "$state_repo" fetch --no-tags "$state_remote" "$state_branch" >/dev/null 2>&1 \
+1697:                    || fail "$TARGET_REPO : fetch $state_branch impossible (branche distante existe mais fetch en erreur), push annulé"
+1698:                  gclean -C "$state_repo" checkout -q -B "$state_branch" FETCH_HEAD
+1716:                       "HEAD:refs/heads/$state_branch" >/dev/null 2>&1; then
+1717:                    echo "Push état verify OK : $TARGET_REPO@$state_branch"
+1731:                || fail "$TARGET_REPO : push $state_branch impossible après $max_attempts tentatives (non-fast-forward persistant), push annulé"
+
+$ sed -n '128,131p' .github/workflows/_agent-run.yml
+contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+
+$ git show origin/main:.github/workflows/_agent-run.yml | sed -n '120,135p'; echo ===; git show origin/main:.github/workflows/_agent-run.yml | grep -n 'state_branch="verify' 
+STATE_DIR: /opt/lifeos-ci-state
+
+jobs:
+  run:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+===
+416:          state_branch="verify/$slug/$fslug/$IN_AGENT"
+1649:              state_branch="verify/$slug/$fslug/$IN_AGENT"
+
