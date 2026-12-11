@@ -971,3 +971,784 @@ Forbidden: push, `gh`, editing any other file. Author: `Papa Diop <76528706+Lord
    - in the `next` job: `if: inputs.chain && needs.run.outputs.status == 'ok'`.
 2. Check the YAML with `python3 -c "import yaml;yaml.safe_load(open('.github/workflows/fr-build-forge-code.yml'))"`, then commit with the message "feat(fr): brique fr-build-forge-code". Stop.
 
+$ grep -n -i -- 'feature\|constru\|build\|verify\|vérif\|lecture seule' .github/workflows/_agent-run.yml | sed -n '1,200p'
+39:      feature:
+40:        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+45:        description: "Verify en lecture seule : aucun push de la branche cible, état sur verify/*"
+50:        description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+55:        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+64:        description: "Réf lifeos cloné en référence (lecture seule si lifeos_write=false)"
+130:      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+144:      IN_FEATURE: ${{ inputs.feature }}
+238:          if [ -n "$IN_FEATURE" ]; then
+239:            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+240:              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+241:            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+335:      - name: Clone lifeos (lecture seule ou non selon lifeos_write)
+344:          # updated » (incident n1, 2 déc. 2026). Lecture seule reste superficielle.
+402:      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+403:      - name: Charger le cache des verdicts (verify)
+414:          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+416:          state_branch="verify/$slug/$fslug/$IN_AGENT"
+432:              echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+436:          elif [ -n "$IN_FEATURE" ]; then
+437:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+438:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+439:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+441:              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+448:              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+476:            printf -- '- lifeos de référence : lifeos/ (lecture seule si lifeos_write=false).\n'
+478:              printf -- '- lifeos est en lecture seule : ne tente jamais de le modifier.\n'
+483:              printf -- '- Run verify en lecture seule : ne modifie pas la cible, ne committe pas, aucun push.\n'
+524:          if [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+525:            printf '\n\n## Feature à vérifier : %s\n\n' "$IN_FEATURE" >> "$pfile"
+526:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+527:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+528:              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+529:            printf '\n\n### Fichiers de la feature\n\n' >> "$pfile"
+530:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+531:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+538:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+539:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+545:            printf '\n### Consigne verify\n\n' >> "$pfile"
+546:            printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
+547:            printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
+597:        # Bun aussi pour agent=task : ISATool tick/verify (ex. D2).
+616:          # dans ~/.claude/LIFEOS/MEMORY/STATE, impossible dans lifeos/ (lecture seule).
+654:      - name: Clé d'empreinte ISA (ISATool tick/verify ; carry/preflight)
+740:      # Préflight du lien (lecture seule) : AVANT ffmpeg/livelog/opencode. Évite de brûler
+742:      # 22 nov. 2026 / opencode-fullrun). start_step effectif = start_step explicite, sinon chain_phase (build|verify|close).
+769:          # Décisions Papa (2026-12-02), point A.2 : un verify scopé à une feature (IN_FEATURE, déjà
+770:          # reçu par ce workflow — voir verify-par-feature, PR #54) ne doit comparer que les ISC DE
+771:          # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+772:          # CLI l'ignorait silencieusement : cocher une ISC hors de la feature redescendait quand même
+773:          # un verify déjà signé.
+774:          if [ -n "${IN_FEATURE:-}" ]; then
+775:            args+=(--feature "$IN_FEATURE")
+796:      - name: Détecter le type de dépôt (verify)
+812:      - name: Installer Flutter 3.44.8 (verify)
+827:            if git -C target rev-parse --verify --quiet "$b^{commit}" >/dev/null 2>&1; then
+834:          if [ -n "$IN_FEATURE" ]; then
+835:            args+=(--feature "$IN_FEATURE")
+842:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+1222:            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+1270:          # Verdict read-only (étape verify du pipeline FullRun : code-reviewer, Silas,
+1271:          # Forge audit — prompts/galass/f6-verify-fullrun.md — et étape close/Max, qui
+1277:          if [ "${CHAIN_PHASE:-}" = "verify" ]; then
+1329:      # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
+1361:      # Porte quota du verify : quota/timeout/vide/erreur = rouge. Un run n'est
+1364:      - name: Porte statut verify (quota = rouge)
+1372:          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+1378:      - name: Enregistrer le verdict dans le cache (verify)
+1382:          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+1386:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+1387:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+1388:            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+1393:          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+1395:            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+1398:          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+1446:                commit --no-verify -q -m "wip(${IN_JOB}): partial work (agent stopped)" \
+1453:          # dépôts extra en lecture seule : on compare le remote, jamais le HEAD
+1518:              git -C "$b" push --no-verify --porcelain \
+1542:          # FullRunCarry.ts dans lifeos) par le WORKFLOW lui-même après un build réussi (fr-build-*,
+1543:          # build-noop) — jamais dépendante du prompt de l'agent, qui peut très bien ne jamais avancer
+1544:          # l'ISA (cas build-noop). Commit ajouté AVANT le calcul de `count`/le push normal du dépôt
+1546:          # quand l'agent n'a lui-même rien commité (cas build-noop, racine de l'incident du 1er déc.
+1547:          # 2026 : un build-noop "vert" ne signait jamais rien, le carry restait périmé pour toujours).
+1550:            [ "${CHAIN_PHASE:-}" = build ] || return 0
+1553:            local sb="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
+1554:            [ -f "$sb" ] || { echo "::warning::FullRunSignBuild.ts absent de lifeos/ : carry non signé (lifeos_ref trop ancien ?)"; return 0; }
+1557:              echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
+1560:            # Garde du build AVANT signature (incident 2 déc. 2026, lot Galass) : FullRunSignBuild.ts signe
+1561:            # l'étape 4 "pass" sans jamais relire buildGuard (FullRunBuildGuard.ts). Un build-noop qui ne
+1563:            # ROUVRE faussement verify : le prochain FullRunPreflight (t>4) relit buildGuard tout seul et
+1564:            # redescend aussitôt à build ("garde du build : N périmée(s)"), en boucle — carry signé mais
+1565:            # verify jamais débloqué. Décision Papa : soit le build re-ancre les preuves périmées (voir
+1566:            # k3-*-lot-build-sign-carry.md), soit il ne signe rien. On vérifie donc ICI, avant d'appeler
+1567:            # FullRunSignBuild.ts, que la garde passerait déjà — sinon on échoue au lieu de signer un carry
+1569:            local bg="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts"
+1571:              local gd="$RUNNER_TEMP/buildguard-check"
+1575:              const { buildGuard, checkedIscIds } = await import(process.env.LIFEOS_BUILDGUARD_PATH);
+1578:              const r = buildGuard(isaPath, text, checkedIscIds(text));
+1583:              guard_out=$(LIFEOS_BUILDGUARD_PATH="$bg" LIFEOS_ISA_ABS="$dir/$IN_ISA" bun "$gd/check.mjs" 2>&1) || guard_rc=$?
+1585:                echo "::error::garde du build : preuves périmées avant signature, carry NON signé (re-ancre via ISATool tick --evidence puis relance) — $guard_out"
+1589:              echo "::warning::FullRunBuildGuard.ts absent de lifeos/ : garde du build non vérifiée avant signature (lifeos_ref trop ancien ?)"
+1595:              echo "::error::signature du carry (build) échouée : run en échec, jamais faussement vert"
+1604:                commit --no-verify -q -m "fullrun(${IN_JOB}): signature carry build [skip ci]"
+1605:              echo "Carry signé (build) : $carry_rel"
+1607:              echo "Carry déjà à jour (build) : $carry_rel"
+1615:              # extra_repos en lecture seule : seul compte le fait qu'aucun push
+1621:                fail "$r : référence distante $IN_BRANCH modifiée (extra en lecture seule)"
+1623:              echo "$r : extra en lecture seule, aucun push (HEAD local ignoré)"
+1629:              echo "$r : verify en lecture seule, aucun push de la branche cible"
+1633:            sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+1645:          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+1647:          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+1652:              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+1654:              state_branch="verify/$slug/$fslug/$IN_AGENT"
+1666:              # verify/* (seul GitHub les connaît), donc "fetch origin" y échouait
+1707:                    commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+1714:                       git -C "$state_repo" push --no-verify --porcelain \
+1717:                    echo "Push état verify OK : $TARGET_REPO@$state_branch"
+1721:                    echo "Push état verify : échec tentative $attempt/$max_attempts (branche distante bougée), nouvelle tentative"
+1724:                  echo "État verify inchangé"
+1770:                echo "::error::verify : quota = rouge (aucun verdict PASS)"
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+VERDICT: OK
+
+**Périmètre relu** : `_agent-run.yml` et `fr-build-forge-code.yml` sur `origin/main...HEAD` (`b043c2b`). Aucune modification, aucun commit.
+
+**Points obligatoires**
+1. OK — `_agent-run` reçoit/valide `feature`, l’extrait dans le prompt et calcule le hash ISC.
+2. OK — `fr-build-forge-code` déclare `feature` dans les deux déclencheurs et le transmet à `_agent-run` et `_next`, comme `fr-build-engineer`.
+3. OK — `job_name` validé par `^[A-Za-z0-9._-]{1,64}$`, donc sans `+`.
+4. OK — le delta n’impose aucun modèle ; il enregistre seulement le modèle réellement utilisé dans le cache verdict.
+
+**Bloquants** : aucun.
+
+**Mineurs**
+- `_agent-run.yml:1389-1397` : lors d’un hit de cache, `model=cache` est réécrit dans le cache, écrasant la provenance du modèle réel (non bloquant).
+- `_agent-run.yml:524-548` (pré-existant) : le bloc `feature` est libellé « à vérifier / lecture seule » même pour un build ; la propagation aux builds rend ce libellé ambigu.
+
+**Tests** : YAML valide sur les 2 fichiers ; `verify-verdict-test` 28 ok ; `reject-cache-hit-test` 34 ok ; `verify-parallel-plan-test` PASS ; `git diff --check` propre.
+
+Résumé factuel écrit dans `/tmp/task_done.md`.
+
+> build · subq-savant-1.4-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd; git -C /home/runner/work/lifeos-ci/lifeos-ci status --short --branch | head -20; git -C /home/runner/work/lifeos-ci/lifeos-ci log --oneline -5
+/home/runner/work/lifeos-ci/lifeos-ci/target
+fatal: not a git repository (or any of the parent directories): .git
+fatal: not a git repository (or any of the parent directories): .git
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci; ls /home/runner/work/lifeos-ci/lifeos-ci/target 2>/dev/null | head
+ci
+lifeos
+target
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/ci; echo ---; ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos | head
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+TESTS-DIAG.md
+docs
+models.txt
+opencode
+prompts
+targets
+---
+CLAUDE.md
+ISA.md
+LIFEOS
+MEMORY
+README.md
+Workflows
+agents
+bun.lock
+commands
+hooks
+
+$ for d in /home/runner/work/lifeos-ci/lifeos-ci/ci /home/runner/work/lifeos-ci/lifeos-ci/lifeos /home/runner/work/lifeos-ci/lifeos-ci/target; do echo "== $d"; git -C "$d" status --short --branch 2>&1 | head -5; done
+== /home/runner/work/lifeos-ci/lifeos-ci/ci
+## main...origin/main
+== /home/runner/work/lifeos-ci/lifeos-ci/lifeos
+## main...origin/main
+== /home/runner/work/lifeos-ci/lifeos-ci/target
+## cursor/lot-c-verify-parallel-a030...origin/cursor/lot-c-verify-parallel-a030
+
+$ git fetch origin main --quiet 2>&1 | head -3; git diff --stat origin/main...HEAD
+.github/workflows/_agent-run.yml            |   7 +-
+ .github/workflows/fr-build-aditi-ui.yml     |  12 +
+ .github/workflows/fr-build-anvil.yml        |  12 +
+ .github/workflows/fr-build-engineer.yml     |  12 +
+ .github/workflows/fr-build-forge-code.yml   |  12 +
+ .github/workflows/fr-fullrun.yml            |  56 +++-
+ .github/workflows/fr-sign-verify.yml        |  27 +-
+ .github/workflows/fr-verify-parallel.yml    | 457 ++++++++++++++++++++++++++++
+ opencode/pr-review-comment.sh               | 197 ++++++++++++
+ opencode/tests/run-all.sh                   |   1 +
+ opencode/tests/verify-parallel-plan-test.sh | 147 +++++++++
+ opencode/verify-parallel-plan.sh            | 311 +++++++++++++++++++
+ opencode/verify-verdict.sh                  |   8 +-
+ 13 files changed, 1249 insertions(+), 10 deletions(-)
+
+$ git diff origin/main...HEAD -- .github/workflows/_agent-run.yml .github/workflows/fr-build-forge-code.yml
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index 4e1d729..c0454b9 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -1386,10 +1386,15 @@ jobs:
+           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
++          oc_model=""
++          if [ -s "$STATE_DIR/oc-result" ]; then
++            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
++          fi
+           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+-            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" >/dev/null
++            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
++            --model "$oc_model" >/dev/null
+           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+ 
+       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+diff --git a/.github/workflows/fr-build-forge-code.yml b/.github/workflows/fr-build-forge-code.yml
+index 58dc79f..adcc47c 100644
+--- a/.github/workflows/fr-build-forge-code.yml
++++ b/.github/workflows/fr-build-forge-code.yml
+@@ -43,6 +43,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -96,6 +101,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -149,6 +159,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -170,6 +181,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+
+$ grep -n "feature" .github/workflows/_agent-run.yml | head -60
+39:      feature:
+130:      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+144:      IN_FEATURE: ${{ inputs.feature }}
+240:              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+241:            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+402:      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+437:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+438:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+441:              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+526:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+527:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+528:              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+529:            printf '\n\n### Fichiers de la feature\n\n' >> "$pfile"
+530:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+531:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+538:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+539:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+769:          # Décisions Papa (2026-12-02), point A.2 : un verify scopé à une feature (IN_FEATURE, déjà
+770:          # reçu par ce workflow — voir verify-par-feature, PR #54) ne doit comparer que les ISC DE
+771:          # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+772:          # CLI l'ignorait silencieusement : cocher une ISC hors de la feature redescendait quand même
+775:            args+=(--feature "$IN_FEATURE")
+835:            args+=(--feature "$IN_FEATURE")
+1382:          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+1387:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+1388:            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+1395:            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+1645:          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+
+$ grep -n "job_name" .github/workflows/_agent-run.yml | head -40; echo ===; grep -n "model" .github/workflows/_agent-run.yml | head -40
+59:      job_name:
+130:      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+148:      IN_JOB: ${{ inputs.job_name }}
+230:          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+1790:          OC_JOB: ${{ inputs.job_name }}
+===
+55:        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+73:      model:
+74:        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+100:      model:
+102:        value: ${{ jobs.run.outputs.model }}
+134:      model: ${{ steps.oc.outputs.model }}
+151:      IN_MODEL: ${{ inputs.model }}
+182:          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+255:          model_norm=""
+259:            model=$(printf '%s' "$IN_MODEL" | tr -d '[:space:]')
+260:            case "$model" in
+262:              *) model="opencode/$model" ;;
+264:            [[ "$model" =~ ^opencode/[a-z0-9.-]+-free$ ]] \
+265:              || fail "model invalide : '$IN_MODEL' (attendu opencode/<nom>-free)"
+266:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+270:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+271:              | grep -xF -- "$model" >/dev/null \
+272:              || fail "model absent de models.txt : '$model' (reçu '$IN_MODEL' ; modèles : $list)"
+273:            model_norm="$model"
+280:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+281:            || fail "models.txt invalide"
+284:          echo "model_norm=$model_norm" >> "$GITHUB_OUTPUT"
+445:              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+985:          MODEL_NORM: ${{ steps.validate.outputs.model_norm }}
+1023:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+1024:          [ "${#models[@]}" -gt 0 ] || { echo "::error::models.txt vide"; exit 1; }
+1026:          model_input="${MODEL_NORM:-$IN_MODEL}"
+1027:          if [ -n "$model_input" ]; then
+1028:            ordered=("$model_input")
+1029:            for m in "${models[@]}"; do
+1030:              [ "$m" = "$model_input" ] || ordered+=("$m")
+1032:            models=("${ordered[@]}")
+1070:          # Quota / erreur / unavailable : on enchaîne TOUTE la liste models.txt
+1081:          for m in "${models[@]}"; do
+1133:              opencode run --model "$m" \
+1171:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1180:              echo "Quota atteint sur $m : plus aucun modèle dans models.txt"
+1249:          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+1252:          echo "opencode : status=$status model=$used rc=${rc:-}"
+1260:          model=""
+
+→ Read .github/workflows/_agent-run.yml [offset=30, limit=60]
+→ Read .github/workflows/_agent-run.yml [offset=220, limit=40]
+→ Read .github/workflows/_agent-run.yml [offset=1370, limit=35]
+
+$ grep -n "feature" .github/workflows/fr-build-engineer.yml; echo ===FORGE===; grep -n "feature\|_agent-run.yml\|uses:" .github/workflows/fr-build-forge-code.yml
+46:      feature:
+103:      feature:
+157:      feature: ${{ inputs.feature }}
+182:      feature: ${{ inputs.feature }}
+===FORGE===
+46:      feature:
+104:      feature:
+150:    uses: ./.github/workflows/_agent-run.yml
+162:      feature: ${{ inputs.feature }}
+172:    uses: ./.github/workflows/_next.yml
+184:      feature: ${{ inputs.feature }}
+
+$ grep -n -- "--model\|model" opencode/verify-verdict.sh | head -30; echo ===; grep -n "reject_cache" .github/workflows/_agent-run.yml
+7:#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+79:  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+90:      --model) model=$2; shift 2 ;;
+113:    --arg model "$model" \
+116:      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+===
+54:      reject_cache_hit:
+147:      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+432:              echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+1331:        if: always() && inputs.reject_cache_hit && !cancelled()
+1334:          REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+1345:            echo "### Porte cache (reject_cache_hit)"
+
+$ grep -rn "REVIEW-" --include="*.md" . 2>/dev/null | head; git ls-tree -r --name-only HEAD | grep -i "REVIEW-" | head
+./REVIEW-ASSEMBLE.md:1:# REVIEW-ASSEMBLE
+./prompts/pr20-review.md:4:Écris le verdict dans REVIEW-PR20.md : en tête une ligne `VERDICT: OK` ou `VERDICT: KO`, puis les problèmes bloquants (fichier:ligne) et non bloquants. Ne corrige rien. Un commit, auteur Papa Diop <76528706+LordThiouk@users.noreply.github.com>. Pas de git push. Pas de merge.
+./prompts/review-assemble.md:3:Forbidden: push, `gh`, running tests, editing anything other than `REVIEW-ASSEMBLE.md`. Author: `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
+./prompts/review-assemble.md:7:3. Write `REVIEW-ASSEMBLE.md` (25 lines max): verdict `MERGE OK` or `BLOQUANT`, with problems listed as file:line. Commit with the message "review: assemblage". Stop.
+./prompts/review20.md:3:Forbidden: push, editing anything except REVIEW-PR20.md, `gh` write commands, printing secrets. Author: `Papa Diop <76528706+LordThiouk@users.noreply.github.com>`.
+./prompts/review20.md:6:3. Write REVIEW-PR20.md (40 lines max) ending with "MERGE OK" or "MERGE NON + raisons". Note the prompts/ files that should not go to main. Commit "review: PR #20". Stop.
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+opencode/pr-review-comment.sh
+prompts/review-assemble.md
+
+$ diff <(sed -n '40,50p' .github/workflows/fr-build-engineer.yml) <(sed -n '40,52p' .github/workflows/fr-build-forge-code.yml); echo "---next---"; grep -n "feature" .github/workflows/_next.yml | head
+11a12,13
+>       job_name:
+>         description: "Nom court du job (lettres, chiffres, - _ .)"
+---next---
+50:      feature:
+102:          IN_FEATURE: ${{ inputs.feature }}
+179:          declares_feature=0
+180:          wf_declares feature && declares_feature=1
+199:          if [ "$declares_feature" -eq 1 ] && [ -n "$IN_FEATURE" ]; then
+200:            dispatch_args+=(-f feature="$IN_FEATURE")
+
+$ grep -n "model" .github/workflows/fr-build-forge-code.yml; echo ===; sed -n '400,470p' .github/workflows/_agent-run.yml
+65:      model:
+66:        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+123:      model:
+124:        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+138:      model:
+140:        value: ${{ jobs.run.outputs.model }}
+166:      model: ${{ inputs.model }}
+176:      model: ${{ needs.run.outputs.model }}
+===
+          echo "État de départ figé (root) dans $STATE_DIR"
+
+      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+      - name: Charger le cache des verdicts (verify)
+        id: verdictcache
+        if: inputs.read_only_target && inputs.isa_path != ''
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          rm -rf "$cache"; mkdir -p "$cache"
+          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$slug" ] || slug=isa
+          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$fslug" ] || fslug=all
+          state_branch="verify/$slug/$fslug/$IN_AGENT"
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+               -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+            git -C target archive FETCH_HEAD | tar -x -C "$cache"
+            echo "Cache chargé depuis $state_branch"
+          else
+            echo "Pas de branche $state_branch : cache vide"
+          fi
+          printf 'state_branch=%s\n' "$state_branch" >> "$GITHUB_OUTPUT"
+          printf 'cache=%s\n' "$cache" >> "$GITHUB_OUTPUT"
+          if [ "$NO_CACHE" = true ] || [ "${REJECT_CACHE_HIT:-false}" = true ]; then
+            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+            if [ "${REJECT_CACHE_HIT:-false}" = true ]; then
+              echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+            else
+              echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
+            fi
+          elif [ -n "$IN_FEATURE" ]; then
+            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+            if [ "$verdict" = PASS ]; then
+              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+              printf 'cached=true\n' >> "$GITHUB_OUTPUT"
+              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+            else
+              printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Préparer le prompt (préambule + prompt + ISA)
+        env:
+          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oc"
+          pfile="$RUNNER_TEMP/oc/prompt.md"
+          {
+            printf '# Contexte d exécution lifeos-ci\n\n'
+            printf -- '- Job : %s\n' "$IN_JOB"
+            printf -- '- Agent : %s\n' "$IN_AGENT"
+            printf -- '- Dépôt cible : LordThiouk/%s\n' "$TARGET_REPO"
+            printf -- '- Branche : %s\n' "$IN_BRANCH"
+            printf -- '- lifeos_write : %s\n' "$LIFEOS_WRITE"
+            printf -- '- lifeos de référence : %s\n\n' "$LIFEOS_REF"
+
+$ sed -n '1325,1360p' .github/workflows/_agent-run.yml; echo ===; sed -n '1235,1265p' .github/workflows/_agent-run.yml
+sudo cat "$STATE_DIR/task-done" | head -c 20000 || true
+            echo "::endgroup::"
+          fi
+
+      # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
+      - name: Porte reject cache hit
+        if: always() && inputs.reject_cache_hit && !cancelled()
+        env:
+          OC_MODEL: ${{ steps.oc.outputs.model }}
+          REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+        run: |
+          set -euo pipefail
+          oc="$RUNNER_TEMP/oc/oc-result.gate"
+          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+          out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
+            --enabled "${REJECT_CACHE_HIT:-false}" \
+            --model "${OC_MODEL:-}" \
+            --oc-result "$oc")
+          echo "$out"
+          {
+            echo "### Porte cache (reject_cache_hit)"
+            echo "- model (sortie) : ${OC_MODEL:-<(vide)>}"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          case "$out" in
+            PASS) ;;
+            BLOCK*)
+              echo "::error::$out"
+              exit 1
+              ;;
+            *)
+              echo "::error::sortie porte cache inattendue : $out"
+              exit 1
+              ;;
+          esac
+
+===
+          case "$status" in
+            ok) stop_prog=ok ;;
+            timeout) stop_prog=plafond ;;
+            *) stop_prog=erreur ;;
+          esac
+          kill "$progress_mon" 2>/dev/null || true
+          wait "$progress_mon" 2>/dev/null || true
+          /opt/fullrun-tools/progress.sh once fin "$stop_prog" || true
+          if [ -s "$agent_tmp/oc-tail" ]; then
+            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+          else
+            sudo rm -f "$STATE_DIR/oc-tail"
+          fi
+          res="$RUNNER_TEMP/oc-result.$$"
+          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+          rm -f "$res"
+          echo "opencode : status=$status model=$used rc=${rc:-}"
+
+      - name: Statut opencode (publié hors de portée de l'agent)
+        id: oc
+        if: always()
+        run: |
+          set -euo pipefail
+          status="erreur"
+          model=""
+          rc=""
+          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+            s=$(printf '%s\n' "$res" | sed -n 's/^status=//p' | tail -1)
+            model=$(printf '%s\n' "$res" | sed -n 's/^model=//p' | tail -1)
+            rc=$(printf '%s\n' "$res" | sed -n 's/^rc=//p' | tail -1)
+
+$ grep -n "STATE_DIR" .github/workflows/_agent-run.yml | head -20; echo ===; grep -n "cached" .github/workflows/_agent-run.yml | head -30
+120:  STATE_DIR: /opt/lifeos-ci-state
+178:          sudo rm -rf "$T" "$STATE_DIR"
+179:          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+204:          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+205:          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+372:      # C3 : les SHA de départ sont écrits en root dans STATE_DIR avant opencode.
+391:          sudo install -o root -g root -m 0644 "$tmp" "$STATE_DIR/bases"
+396:            sudo install -o root -g root -m 0644 "$ltmp" "$STATE_DIR/lifeos-base"
+399:          sudo chmod 0644 "$STATE_DIR/bases"
+400:          echo "État de départ figé (root) dans $STATE_DIR"
+444:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+446:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+929:          [ -f "$STATE_DIR/bases" ] || { echo "::warning::bases absent : pas de push périodique"; exit 0; }
+930:          BASE_SHA=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+973:      # STATE_DIR ; le statut est publié par l'étape suivante, hors de sa portée.
+1205:            done < "$STATE_DIR/bases"
+1206:            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+1208:                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+1228:                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+1244:            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+===
+430:            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+443:              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+444:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+445:              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+446:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+447:              printf 'cached=true\n' >> "$GITHUB_OUTPUT"
+450:              printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+453:            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+975:        if: steps.verdictcache.outputs.cached != 'true'
+1443:            if ! wipgit -C "$dir" diff --cached --quiet; then
+1704:                if ! gclean -C "$state_repo" diff --cached --quiet; then
+
+$ sed -n '95,190p' .github/workflows/fr-build-forge-code.yml
+prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      feature:
+        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "15"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: ""
+      chain:
+        description: "Enchaîner _next.yml si le run est ok (false pour un FullRun orchestré)"
+        type: boolean
+        required: false
+        default: false
+
+    outputs:
+      status:
+        description: "Statut opencode du run"
+        value: ${{ jobs.run.outputs.status }}
+      model:
+        description: "Modèle opencode utilisé"
+        value: ${{ jobs.run.outputs.model }}
+      head_sha:
+        description: "SHA poussé par le run"
+        value: ${{ jobs.run.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: forge-code
+      target_agent: Forge
+      stop_after_step: "4"
+      chain_phase: build
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+    secrets: inherit
+
+  next:
+    needs: run
+    if: inputs.chain && needs.run.outputs.status == 'ok'
+    uses: ./.github/workflows/_next.yml
+    with:
+      agent: forge-code
+      status: ${{ needs.run.outputs.status }}
+      model: ${{ needs.run.outputs.model }}
+      head_sha: ${{ needs.run.outputs.head_sha }}
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: ${{ inputs.chain }}
+    secrets: inherit
+
+$ git diff origin/main...HEAD -- .github/workflows/fr-build-forge-code.yml | grep -c "^+"; git ls-tree -r --name-only origin/main | grep -i "REVIEW-" | head -3; echo "branch-added REVIEW:"; git diff --name-only origin/main...HEAD | grep -i "REVIEW-" || echo none
+13
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+branch-added REVIEW:
+opencode/pr-review-comment.sh
+
+$ python3 - <<'EOF'
+import yaml
+for f in ['.github/workflows/_agent-run.yml','.github/workflows/fr-build-forge-code.yml']:
+    d=yaml.safe_load(open(f))
+    print(f,'OK', list(d.keys()))
+    jc=d.get('on') or d.get(True)
+    if 'workflow_call' in jc:
+        ins=jc['workflow_call']['inputs']
+        print('  call feature:', ins.get('feature'))
+    if 'workflow_dispatch' in jc:
+        ins=jc['workflow_dispatch']['inputs']
+        print('  dispatch feature:', ins.get('feature'))
+EOF
+.github/workflows/_agent-run.yml OK ['name', True, 'permissions', 'env', 'jobs']
+  call feature: {'description': 'Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)', 'required': False, 'type': 'string', 'default': ''}
+.github/workflows/fr-build-forge-code.yml OK ['name', 'run-name', True, 'permissions', 'jobs']
+  call feature: {'description': 'Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)', 'type': 'string', 'required': False, 'default': ''}
+  dispatch feature: {'description': 'Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)', 'type': 'string', 'required': False, 'default': ''}
+
+$ git diff origin/main...HEAD -- opencode/verify-verdict.sh
+diff --git a/opencode/verify-verdict.sh b/opencode/verify-verdict.sh
+index 251058c..96d35a5 100755
+--- a/opencode/verify-verdict.sh
++++ b/opencode/verify-verdict.sh
+@@ -4,7 +4,7 @@
+ #   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
+ #   opencode/verify-verdict.sh get --cache-dir D --isa I --feature F --role R --files-hash H
+ #   opencode/verify-verdict.sh put --cache-dir D --isa I --feature F --role R \
+-#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S]
++#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+ #   opencode/verify-verdict.sh from-task-done <fichier>
+ #   opencode/verify-verdict.sh assemble --cache-dir D --isa I [--role R] [--json]
+ #
+@@ -76,7 +76,7 @@ cmd_get() {
+ }
+ 
+ cmd_put() {
+-  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha=""
++  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+   while [ "$#" -gt 0 ]; do
+     case "$1" in
+       --cache-dir) cache=$2; shift 2 ;;
+@@ -87,6 +87,7 @@ cmd_put() {
+       --verdict) verdict=$2; shift 2 ;;
+       --reason) reason=$2; shift 2 ;;
+       --sha) sha=$2; shift 2 ;;
++      --model) model=$2; shift 2 ;;
+       *) die "option inconnue : $1" ;;
+     esac
+   done
+@@ -109,9 +110,10 @@ cmd_put() {
+     --arg verdict "$verdict" \
+     --arg reason "$reason" \
+     --arg sha "$sha" \
++    --arg model "$model" \
+     --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+     '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+-      reason:$reason,sha:$sha,updated_at:$updated_at}' > "$f"
++      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+   printf '%s\n' "$f"
+ }
+
+✗ git rev-parse HEAD; git merge-base origin/main HEAD failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
