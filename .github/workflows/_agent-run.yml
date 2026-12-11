@@ -1386,10 +1386,15 @@ jobs:
           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+          oc_model=""
+          if [ -s "$STATE_DIR/oc-result" ]; then
+            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+          fi
           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
-            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" >/dev/null
+            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
+            --model "$oc_model" >/dev/null
           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
 
       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
