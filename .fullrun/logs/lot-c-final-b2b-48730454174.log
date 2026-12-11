@@ -1752,3 +1752,1436 @@ index 251058c..96d35a5 100755
 
 ✗ git rev-parse HEAD; git merge-base origin/main HEAD failed
 Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ git rev-parse HEAD; git log --oneline -3
+b043c2bb91f0abdb0ec2f2647a215921c74b45de
+b043c2b chore(lot-c): retirer REVIEW-LOT-C-B.md de la branche
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+VERDICT: OK
+
+**Bloquants** : aucun.
+
+Vérifications du périmètre B2b (`_agent-run.yml`, `fr-build-forge-code.yml`, diff `origin/main...HEAD` @ b043c2b) :
+1. `feature` reçu, validé (`^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$`, `isa_path` exigé), scopé (extract ISC/fichiers/évidence dans le prompt, hash `isa-features.sh`).
+2. `fr-build-forge-code` déclare `feature` en `workflow_call` **et** `workflow_dispatch`, le passe à `_agent-run.yml` et `_next.yml` ; schéma identique à `fr-build-engineer.yml` (string, non requis, défaut "").
+3. `job_name` validé par `^[A-Za-z0-9._-]{1,64}$` → aucun `+` autorisé.
+4. Aucun `model` imposé par ce delta : `--model "$oc_model"` ne fait qu'enregistrer le modèle réellement utilisé dans le cache (`verify-verdict.sh put --model`), jamais relu en `get`.
+
+**Mineurs** :
+- `_agent-run.yml:1389-1397` : sur cache hit, `oc-result` vaut `model=cache` (l. 445) et l'étape `always()` réécrit l'entrée avec `model=cache`, écrasant la métadonnée du modèle ayant produit le verdict (sans effet fonctionnel, `model` n'est jamais relu).
+
+YAML des 2 fichiers : parse OK. Aucun `REVIEW-*.md` ajouté sur la branche. Résumé écrit dans `/tmp/task_done.md`.
+
+> build · seaglass-alpha-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd && git rev-parse --show-toplevel && git branch --show-current && git status --short
+/home/runner/work/lifeos-ci/lifeos-ci/target
+/home/runner/work/lifeos-ci/lifeos-ci/target
+cursor/lot-c-verify-parallel-a030
+
+$ git diff --name-only origin/main...HEAD
+.github/workflows/_agent-run.yml
+.github/workflows/fr-build-aditi-ui.yml
+.github/workflows/fr-build-anvil.yml
+.github/workflows/fr-build-engineer.yml
+.github/workflows/fr-build-forge-code.yml
+.github/workflows/fr-fullrun.yml
+.github/workflows/fr-sign-verify.yml
+.github/workflows/fr-verify-parallel.yml
+opencode/pr-review-comment.sh
+opencode/tests/run-all.sh
+opencode/tests/verify-parallel-plan-test.sh
+opencode/verify-parallel-plan.sh
+opencode/verify-verdict.sh
+
+$ git diff origin/main...HEAD
+...output truncated...
+
+Full output saved to: /home/runner/work/_temp/oc-agent/home/.local/share/opencode/tool-output/tool_263de5169001hudEb2qRdqio7z
+
+     uses: ./.github/workflows/fr-verify-silas.yml
+     with:
+       target_repo: ${{ inputs.target_repo }}
+@@ -279,6 +315,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -297,6 +334,7 @@ jobs:
+       - code_review
+       - forge_audit
+       - silas
++      - verify_parallel
+     if: ${{ !cancelled() && (inputs.only == 'max' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')) && (needs.silas.result == 'skipped' || (needs.silas.result == 'success' && needs.silas.outputs.status == 'ok' && needs.silas.outputs.head_sha != '')))) }}
+     uses: ./.github/workflows/fr-close-max.yml
+     with:
+@@ -328,6 +366,7 @@ jobs:
+       - code_review
+       - forge_audit
+       - silas
++      - verify_parallel
+       - max
+     if: ${{ always() && !cancelled() }}
+     runs-on: ubuntu-latest
+@@ -369,6 +408,7 @@ jobs:
+       - code_review
+       - forge_audit
+       - silas
++      - verify_parallel
+       - max
+       - gate
+     if: ${{ !cancelled() && contains(needs.*.result, 'failure') && fromJSON(inputs.attempt) < fromJSON(inputs.max_attempts) }}
+@@ -392,12 +432,17 @@ jobs:
+           IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+           IN_MODEL: ${{ inputs.model }}
+           IN_ONLY: ${{ inputs.only }}
++          IN_FEATURE: ${{ inputs.feature }}
+           IN_ATTEMPT: ${{ inputs.attempt }}
+           IN_MAX: ${{ inputs.max_attempts }}
+         run: |
+           set -euo pipefail
+           next=$(( IN_ATTEMPT + 1 ))
+-          echo "Échec de la chaîne — relance depuis build (tentative ${next}/${IN_MAX})"
++          if [ -n "${IN_FEATURE:-}" ]; then
++            echo "Échec feature ${IN_FEATURE} — relance build mono-feature (tentative ${next}/${IN_MAX}, jamais vera/serena)"
++          else
++            echo "Échec de la chaîne — relance depuis build (tentative ${next}/${IN_MAX})"
++          fi
+           # Même règle que _next.yml : ne transmettre `model` que si le workflow
+           # visé (à la réf dispatchée) déclare l'entrée, sinon HTTP 422.
+           wf_src=$(gh api "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/fr-fullrun.yml?ref=${GITHUB_REF_NAME}" \
+@@ -425,6 +470,7 @@ jobs:
+             -f timeout_minutes="$IN_TIMEOUT_MIN"
+             -f start_phase=build
+             -f only="$IN_ONLY"
++            -f feature="$IN_FEATURE"
+             -f attempt="$next"
+             -f max_attempts="$IN_MAX"
+           )
+diff --git a/.github/workflows/fr-sign-verify.yml b/.github/workflows/fr-sign-verify.yml
+index 71a782c..e70b496 100644
+--- a/.github/workflows/fr-sign-verify.yml
++++ b/.github/workflows/fr-sign-verify.yml
+@@ -48,12 +48,37 @@ on:
+         type: string
+         required: false
+         default: "main"
++  workflow_call:
++    inputs:
++      target_repo:
++        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
++        type: string
++        required: true
++      branch:
++        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
++        type: string
++        required: true
++      isa_path:
++        description: "Chemin de l'ISA sur la branche cible"
++        type: string
++        required: true
++      feature:
++        description: "Feature ou groupe à signer (F1, F2.1, F2+F8 ...)"
++        type: string
++        required: true
++      lifeos_ref:
++        description: "Réf lifeos cloné pour FullRunSignBuild.ts"
++        type: string
++        required: false
++        default: "main"
+ 
+ permissions:
+   contents: read
+ 
+ concurrency:
+-  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
++  # Inclure la feature : plusieurs signatures parallèles (matrice lot C) ne doivent
++  # pas s'annuler mutuellement sur le même groupe repo+branche.
++  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}-sign-${{ inputs.feature }}
+   cancel-in-progress: false
+ 
+ jobs:
+diff --git a/.github/workflows/fr-verify-parallel.yml b/.github/workflows/fr-verify-parallel.yml
+new file mode 100644
+index 0000000..0f1b5e3
+--- /dev/null
++++ b/.github/workflows/fr-verify-parallel.yml
+@@ -0,0 +1,457 @@
++name: FullRun verify-parallel (lifeos-ci)
++run-name: FullRun verify-parallel ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
++
++# Grille feature × {code-review, silas, forge-audit}, lecture seule, même SHA,
++# max-parallel réglable (défaut 3). Porte cache #86 (no_cache + reject_cache_hit).
++# Commentaires complets + récap tableau uniquement sur la PR produit.
++# Feature PASS ⇔ 3 rôles PASS ; BLOCK → dispatch build mono-feature (jamais vera).
++on:
++  workflow_dispatch:
++    inputs:
++      target_repo:
++        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
++        type: choice
++        required: true
++        default: antenly
++        options:
++          - antenly
++          - antenly-ci
++          - galass-ci
++          - Galass_Rider
++          - Galass_Driver
++          - Galass_backend
++          - galass-emu-actions-pub
++          - lifeos
++          - lifeos-ci
++      branch:
++        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
++        type: string
++        required: true
++      isa_path:
++        description: "Chemin de l'ISA sur la branche cible"
++        type: string
++        required: true
++      prompt_path:
++        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
++        type: string
++        required: true
++      job_name:
++        description: "Nom court du job (lettres, chiffres, - _ .)"
++        type: string
++        required: true
++      features:
++        description: "Liste features (F1,F2,F3). Vide = découverte isa-features (groupes)."
++        type: string
++        required: false
++        default: ""
++      max_parallel:
++        description: "Nombre max de jobs verify simultanés (défaut 3)"
++        type: string
++        required: false
++        default: "3"
++      lifeos_ref:
++        description: "Réf lifeos cloné en référence"
++        type: string
++        required: false
++        default: "main"
++      timeout_minutes:
++        description: "Durée max opencode par cellule (défaut 28)"
++        type: string
++        required: false
++        default: "28"
++      retry_blocked:
++        description: "Si true, dispatch fr-fullrun start_phase=build pour chaque feature BLOCK"
++        type: boolean
++        required: false
++        default: true
++      sign_pass:
++        description: "Si true, appelle fr-sign-verify pour chaque feature PASS (3/3)"
++        type: boolean
++        required: false
++        default: true
++  workflow_call:
++    inputs:
++      target_repo:
++        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
++        type: string
++        required: true
++      branch:
++        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
++        type: string
++        required: true
++      isa_path:
++        description: "Chemin de l'ISA sur la branche cible"
++        type: string
++        required: true
++      prompt_path:
++        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
++        type: string
++        required: true
++      job_name:
++        description: "Nom court du job (lettres, chiffres, - _ .)"
++        type: string
++        required: true
++      features:
++        description: "Liste features (F1,F2,F3). Vide = découverte isa-features (groupes)."
++        type: string
++        required: false
++        default: ""
++      max_parallel:
++        description: "Nombre max de jobs verify simultanés (défaut 3)"
++        type: string
++        required: false
++        default: "3"
++      lifeos_ref:
++        description: "Réf lifeos cloné en référence"
++        type: string
++        required: false
++        default: "main"
++      timeout_minutes:
++        description: "Durée max opencode par cellule (défaut 28)"
++        type: string
++        required: false
++        default: "28"
++      retry_blocked:
++        description: "Si true, dispatch fr-fullrun start_phase=build pour chaque feature BLOCK"
++        type: boolean
++        required: false
++        default: true
++      sign_pass:
++        description: "Si true, appelle fr-sign-verify pour chaque feature PASS (3/3)"
++        type: boolean
++        required: false
++        default: true
++    outputs:
++      status:
++        description: "ok si plan+collect ont réussi (pour fr-fullrun gate)"
++        value: ${{ jobs.collect.outputs.status }}
++      head_sha:
++        description: "SHA figé de la grille"
++        value: ${{ jobs.plan.outputs.head_sha }}
++      pr_number:
++        description: "Numéro de la PR produit"
++        value: ${{ jobs.plan.outputs.pr_number }}
++      blocked_features:
++        description: "Features BLOCK (espace-séparées)"
++        value: ${{ jobs.collect.outputs.blocked_features }}
++
++permissions:
++  contents: read
++  actions: write
++  pull-requests: read
++
++jobs:
++  plan:
++    if: github.actor == 'LordThiouk'
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    outputs:
++      matrix: ${{ steps.build.outputs.matrix }}
++      features: ${{ steps.build.outputs.features }}
++      head_sha: ${{ steps.build.outputs.head_sha }}
++      pr_number: ${{ steps.build.outputs.pr_number }}
++      max_parallel: ${{ steps.build.outputs.max_parallel }}
++      product_repo: ${{ steps.build.outputs.product_repo }}
++    env:
++      TARGET_REPO: ${{ inputs.target_repo }}
++      IN_BRANCH: ${{ inputs.branch }}
++      IN_ISA: ${{ inputs.isa_path }}
++      IN_FEATURES: ${{ inputs.features }}
++      IN_MAX: ${{ inputs.max_parallel }}
++      CI_TOKEN: ${{ secrets.CI_TOKEN }}
++      GH_TOKEN: ${{ secrets.CI_TOKEN }}
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          path: tools
++
++      - name: Valider et figer SHA + PR produit
++        id: build
++        run: |
++          set -euo pipefail
++          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
++          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
++          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
++          max="$IN_MAX"
++          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
++          [ "$max" -le 16 ] || max=16
++
++          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
++          echo "::add-mask::$auth"
++          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
++                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
++          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
++          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : $IN_ISA"; exit 1; }
++          head_sha=$(git -C target rev-parse HEAD)
++
++          product_repo="LordThiouk/${TARGET_REPO}"
++          pr=$(bash tools/opencode/pr-review-comment.sh find-pr \
++            --repo "$product_repo" --head "$IN_BRANCH")
++
++          plan=$(bash tools/opencode/verify-parallel-plan.sh matrix \
++            --isa "target/$IN_ISA" --features "$IN_FEATURES" --json)
++          matrix=$(printf '%s' "$plan" | jq -c '.matrix')
++          features=$(printf '%s' "$plan" | jq -r '.features | join(",")')
++          count=$(printf '%s' "$matrix" | jq 'length')
++          [ "$count" -gt 0 ] || { echo "::error::matrice vide"; exit 1; }
++
++          echo "SHA figé=$head_sha PR=#$pr features=$features cellules=$count max-parallel=$max"
++          {
++            printf 'matrix=%s\n' "$matrix"
++            printf 'features=%s\n' "$features"
++            printf 'head_sha=%s\n' "$head_sha"
++            printf 'pr_number=%s\n' "$pr"
++            printf 'max_parallel=%s\n' "$max"
++            printf 'product_repo=%s\n' "$product_repo"
++          } >> "$GITHUB_OUTPUT"
++
++  verify:
++    needs: plan
++    if: github.actor == 'LordThiouk' && needs.plan.result == 'success'
++    strategy:
++      fail-fast: false
++      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
++      matrix:
++        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
++    uses: ./.github/workflows/_agent-run.yml
++    with:
++      agent: ${{ matrix.agent }}
++      target_agent: ${{ matrix.target_agent }}
++      stop_after_step: "5"
++      chain_phase: verify
++      target_repo: ${{ inputs.target_repo }}
++      extra_repos: ""
++      lifeos_write: false
++      branch: ${{ inputs.branch }}
++      prompt_path: ${{ inputs.prompt_path }}
++      isa_path: ${{ inputs.isa_path }}
++      feature: ${{ matrix.feature }}
++      read_only_target: true
++      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
++      lifeos_ref: ${{ inputs.lifeos_ref }}
++      timeout_minutes: ${{ inputs.timeout_minutes }}
++      no_cache: true
++      reject_cache_hit: true
++    secrets: inherit
++
++  collect:
++    needs:
++      - plan
++      - verify
++    if: always() && !cancelled() && needs.plan.result == 'success' && github.actor == 'LordThiouk'
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    outputs:
++      status: ${{ steps.summary.outputs.status }}
++      blocked_features: ${{ steps.summary.outputs.blocked_features }}
++      pass_features: ${{ steps.summary.outputs.pass_features }}
++      pass_features_json: ${{ steps.summary.outputs.pass_features_json }}
++    env:
++      TARGET_REPO: ${{ inputs.target_repo }}
++      IN_BRANCH: ${{ inputs.branch }}
++      IN_ISA: ${{ inputs.isa_path }}
++      IN_FEATURES: ${{ needs.plan.outputs.features }}
++      HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
++      PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
++      PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
++      CI_TOKEN: ${{ secrets.CI_TOKEN }}
++      GH_TOKEN: ${{ secrets.CI_TOKEN }}
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          path: tools
++
++      - name: Charger verdicts verify/* et commenter la PR produit
++        id: summary
++        run: |
++          set -euo pipefail
++          T=tools/opencode
++          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
++          echo "::add-mask::$auth"
++          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
++                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
++          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
++          cur=$(git -C target rev-parse HEAD)
++          if [ "$cur" != "$HEAD_SHA" ]; then
++            echo "::warning::HEAD a bougé pendant la grille ($HEAD_SHA → $cur) ; hash ISC décide encore du PASS"
++          fi
++
++          cache="$RUNNER_TEMP/verdict-cache"
++          mkdir -p "$cache/verdicts"
++          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++
++          IFS=',' read -r -a feats <<< "$IN_FEATURES"
++          for feat in "${feats[@]}"; do
++            [ -n "$feat" ] || continue
++            fslug=$(printf '%s' "$feat" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++            for role in code-review silas forge-audit; do
++              b="verify/$slug/$fslug/$role"
++              if g -C target fetch --no-tags origin "$b" >/dev/null 2>&1; then
++                mkdir -p "$cache/fetch-$feat-$role"
++                git -C target archive FETCH_HEAD | tar -x -C "$cache/fetch-$feat-$role"
++                if [ -d "$cache/fetch-$feat-$role/verdicts" ]; then
++                  cp -a "$cache/fetch-$feat-$role/verdicts/." "$cache/verdicts/"
++                fi
++              else
++                echo "Branche $b absente"
++              fi
++            done
++          done
++
++          role_label() {
++            case "$1" in
++              code-review) printf 'code-reviewer' ;;
++              silas) printf 'Silas' ;;
++              forge-audit) printf 'Forge' ;;
++              *) printf '%s' "$1" ;;
++            esac
++          }
++
++          for feat in "${feats[@]}"; do
++            [ -n "$feat" ] || continue
++            for role in code-review silas forge-audit; do
++              fields="$RUNNER_TEMP/cell-$feat-$role.env"
++              bash "$T/verify-parallel-plan.sh" cell-fields \
++                --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" \
++                --role "$role" --repo target > "$fields"
++              cell_verdict=$(sed -n 's/^verdict=//p' "$fields" | head -1)
++              cell_reason=$(sed -n 's/^reason=//p' "$fields" | head -1)
++              cell_sha=$(sed -n 's/^sha=//p' "$fields" | head -1)
++              cell_model=$(sed -n 's/^model=//p' "$fields" | head -1)
++              blocking=""
++              [ "$cell_verdict" = PASS ] || blocking="${cell_reason:-BLOCK}"
++              if [ "$cell_sha" = "_" ] || [ -z "$cell_sha" ]; then
++                cell_sha="$HEAD_SHA"
++              fi
++              [ "$cell_model" = "_" ] && cell_model=""
++              bash "$T/pr-review-comment.sh" post-cell \
++                --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
++                --feature "$feat" --role "$(role_label "$role")" \
++                --sha "$cell_sha" --model "$cell_model" \
++                --verdict "$cell_verdict" --blocking "$blocking"
++            done
++          done
++
++          bash "$T/verify-parallel-plan.sh" recap-table \
++            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
++            --features "$IN_FEATURES" --sha "$HEAD_SHA" > "$RUNNER_TEMP/recap.md"
++          bash "$T/pr-review-comment.sh" post-recap \
++            --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
++            --sha "$HEAD_SHA" --table-file "$RUNNER_TEMP/recap.md"
++
++          mapfile -t blocked_arr < <(bash "$T/verify-parallel-plan.sh" blocked-features \
++            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
++            --features "$IN_FEATURES")
++          pass_arr=()
++          for feat in "${feats[@]}"; do
++            [ -n "$feat" ] || continue
++            fv=$(bash "$T/verify-parallel-plan.sh" feature-verdict \
++              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" --repo target)
++            if [ "$fv" = PASS ]; then
++              pass_arr+=("$feat")
++            fi
++          done
++          blocked=$(printf '%s ' "${blocked_arr[@]+"${blocked_arr[@]}"}" | sed 's/[[:space:]]*$//')
++          pass=$(printf '%s ' "${pass_arr[@]+"${pass_arr[@]}"}" | sed 's/[[:space:]]*$//')
++          pass_json=$(printf '%s\n' "${pass_arr[@]+"${pass_arr[@]}"}" | jq -R . | jq -sc .)
++          [ "$pass_json" = "[]" ] || [ -n "$pass_json" ] || pass_json='[]'
++          if [ "${#pass_arr[@]}" -eq 0 ]; then
++            pass_json='[]'
++          fi
++          {
++            printf 'status=ok\n'
++            printf 'blocked_features=%s\n' "$blocked"
++            printf 'pass_features=%s\n' "$pass"
++            printf 'pass_features_json=%s\n' "$pass_json"
++          } >> "$GITHUB_OUTPUT"
++          echo "Récap :"
++          cat "$RUNNER_TEMP/recap.md"
++          mkdir -p artifacts
++          cp "$RUNNER_TEMP/recap.md" artifacts/verify-parallel-recap.md
++          printf '%s\n' "$blocked" > artifacts/blocked-features.txt
++          printf '%s\n' "$pass" > artifacts/pass-features.txt
++          printf '%s\n' "$pass_json" > artifacts/pass-features.json
++
++      - uses: actions/upload-artifact@v4
++        with:
++          name: verify-parallel-recap
++          path: artifacts/
++          if-no-files-found: ignore
++
++  sign:
++    needs:
++      - plan
++      - collect
++    if: |
++      always() && !cancelled()
++      && github.actor == 'LordThiouk'
++      && needs.plan.result == 'success'
++      && needs.collect.result == 'success'
++      && inputs.sign_pass
++      && needs.collect.outputs.pass_features_json != '[]'
++      && needs.collect.outputs.pass_features_json != ''
++    strategy:
++      fail-fast: false
++      matrix:
++        feature: ${{ fromJSON(needs.collect.outputs.pass_features_json) }}
++    uses: ./.github/workflows/fr-sign-verify.yml
++    with:
++      target_repo: ${{ inputs.target_repo }}
++      branch: ${{ inputs.branch }}
++      isa_path: ${{ inputs.isa_path }}
++      feature: ${{ matrix.feature }}
++      lifeos_ref: ${{ inputs.lifeos_ref }}
++    secrets: inherit
++
++  retry_blocked:
++    needs:
++      - plan
++      - collect
++    if: |
++      always() && !cancelled()
++      && github.actor == 'LordThiouk'
++      && needs.plan.result == 'success'
++      && needs.collect.result == 'success'
++      && inputs.retry_blocked
++      && needs.collect.outputs.blocked_features != ''
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    permissions:
++      actions: write
++      contents: read
++    env:
++      GH_TOKEN: ${{ secrets.CI_TOKEN }}
++      IN_TARGET: ${{ inputs.target_repo }}
++      IN_BRANCH: ${{ inputs.branch }}
++      IN_PROMPT: ${{ inputs.prompt_path }}
++      IN_ISA: ${{ inputs.isa_path }}
++      IN_JOB: ${{ inputs.job_name }}
++      LIFEOS_REF: ${{ inputs.lifeos_ref }}
++      IN_TIMEOUT: ${{ inputs.timeout_minutes }}
++      BLOCKED: ${{ needs.collect.outputs.blocked_features }}
++    steps:
++      - name: Relancer build mono-feature (jamais vera/serena)
++        run: |
++          set -euo pipefail
++          for feat in $BLOCKED; do
++            [ -n "$feat" ] || continue
++            echo "BLOCK $feat → fr-fullrun start_phase=build feature=$feat"
++            # Slugifier feat (F1+F2 → F1_F2) : job_name refuse « + ».
++            feat_slug=$(printf '%s' "$feat" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' \
++              | sed 's/^_*//; s/_*$//; s/__*/_/g')
++            gh workflow run fr-fullrun.yml \
++              --repo "$GITHUB_REPOSITORY" \
++              --ref "$GITHUB_REF_NAME" \
++              -f target_repo="$IN_TARGET" \
++              -f branch="$IN_BRANCH" \
++              -f prompt_path="$IN_PROMPT" \
++              -f isa_path="$IN_ISA" \
++              -f job_name="${IN_JOB}-retry-${feat_slug}" \
++              -f lifeos_ref="$LIFEOS_REF" \
++              -f timeout_minutes="$IN_TIMEOUT" \
++              -f start_phase=build \
++              -f feature="$feat" \
++              -f attempt=1 \
++              -f max_attempts=3
++            # Intentionnel : pas de -f model (ordre NIX).
++          done
+diff --git a/opencode/pr-review-comment.sh b/opencode/pr-review-comment.sh
+new file mode 100755
+index 0000000..177cc82
+--- /dev/null
++++ b/opencode/pr-review-comment.sh
+@@ -0,0 +1,197 @@
++#!/usr/bin/env bash
++# Commentaires de revue verify sur la PR **produit** uniquement (lot C).
++#
++#   opencode/pr-review-comment.sh post-cell \
++#     --repo OWNER/NAME --pr N --feature F --role R --sha S \
++#     --model M --verdict PASS|BLOCK [--blocking T] [--body-file F] [--dry-run]
++#
++#   opencode/pr-review-comment.sh post-recap \
++#     --repo OWNER/NAME --pr N --sha S --table-file F [--dry-run]
++#
++#   opencode/pr-review-comment.sh find-pr --repo OWNER/NAME --head BRANCH
++#
++#   opencode/pr-review-comment.sh truncate --text-file F [--limit N]
++#
++# Aucun secret affiché. Écrit uniquement via `gh` (GH_TOKEN / CI_TOKEN).
++# Refuse extra_repos : l'appelant doit passer le dépôt produit seul.
++set -euo pipefail
++
++PROG=${0##*/}
++die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
++usage() {
++  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
++  exit 2
++}
++
++# Limite GitHub ~65536 ; marge pour en-tête + footer.
++DEFAULT_LIMIT=60000
++
++require_gh() {
++  command -v gh >/dev/null 2>&1 || die "gh requis"
++}
++
++post_issue_comment() {
++  local repo=$1 pr=$2 body=$3
++  require_gh
++  # Corps via stdin pour éviter les fuites argv / longueur.
++  printf '%s' "$body" | gh api -X POST "repos/${repo}/issues/${pr}/comments" \
++    -F body=@- --jq '{id:.id, html_url:.html_url}'
++}
++
++cmd_find_pr() {
++  local repo="" head=""
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --repo) repo=$2; shift 2 ;;
++      --head) head=$2; shift 2 ;;
++      *) die "find-pr : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$repo" ] && [ -n "$head" ] || die "find-pr : --repo et --head requis"
++  case "$head" in main|master) die "find-pr : branche interdite ($head)" ;; esac
++  require_gh
++  local n
++  n=$(gh pr list --repo "$repo" --head "$head" --state open \
++    --json number --jq '.[0].number // empty' 2>/dev/null || true)
++  [ -n "$n" ] || die "aucune PR ouverte pour $repo@$head — crée/ouvre la PR produit d'abord"
++  printf '%s\n' "$n"
++}
++
++cmd_truncate() {
++  local file="" limit=$DEFAULT_LIMIT
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --text-file) file=$2; shift 2 ;;
++      --limit) limit=$2; shift 2 ;;
++      *) die "truncate : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$file" ] && [ -f "$file" ] || die "truncate : --text-file requis"
++  local size
++  size=$(wc -c < "$file" | tr -d ' ')
++  if [ "$size" -le "$limit" ]; then
++    cat "$file"
++    return 0
++  fi
++  head -c "$limit" "$file"
++  printf '\n\n…[tronqué %s → %s octets ; voir artifact du run]\n' "$size" "$limit"
++}
++
++build_cell_body() {
++  local feature=$1 role=$2 sha=$3 model=$4 verdict=$5 blocking=$6 extra=$7
++  {
++    printf '## Verify parallèle — %s × %s\n\n' "$feature" "$role"
++    printf '| Champ | Valeur |\n| --- | --- |\n'
++    printf '| Fonctionnalité | %s |\n' "\`$feature\`"
++    printf '| Rôle | %s |\n' "\`$role\`"
++    printf '| SHA | %s |\n' "\`$sha\`"
++    printf '| Model | %s |\n' "\`${model:-—(non fourni)}\`"
++    printf '| Verdict | **%s** |\n' "$verdict"
++    printf '\n### Points bloquants\n\n'
++    if [ -n "$blocking" ]; then
++      printf '%s\n' "$blocking"
++    else
++      if [ "$verdict" = PASS ]; then
++        printf '_Aucun._\n'
++      else
++        printf '_Non détaillés (voir logs du job)._\n'
++      fi
++    fi
++    if [ -n "$extra" ]; then
++      printf '\n### Détail\n\n%s\n' "$extra"
++    fi
++    printf '\n---\n_Commentaire automatisé lifeos-ci (lot C) — dépôt produit uniquement._\n'
++  }
++}
++
++cmd_post_cell() {
++  local repo="" pr="" feature="" role="" sha="" model="" verdict="" blocking="" body_file="" dry=0
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --repo) repo=$2; shift 2 ;;
++      --pr) pr=$2; shift 2 ;;
++      --feature) feature=$2; shift 2 ;;
++      --role) role=$2; shift 2 ;;
++      --sha) sha=$2; shift 2 ;;
++      --model) model=$2; shift 2 ;;
++      --verdict) verdict=$2; shift 2 ;;
++      --blocking) blocking=$2; shift 2 ;;
++      --body-file) body_file=$2; shift 2 ;;
++      --dry-run) dry=1; shift ;;
++      *) die "post-cell : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$repo" ] && [ -n "$pr" ] && [ -n "$feature" ] && [ -n "$role" ] \
++    && [ -n "$sha" ] && [ -n "$verdict" ] || die "post-cell : arguments manquants"
++  case "${verdict^^}" in
++    PASS) verdict=PASS ;;
++    BLOCK|FAIL) verdict=BLOCK ;;
++    *) die "post-cell : verdict invalide : $verdict" ;;
++  esac
++  local extra=""
++  if [ -n "$body_file" ]; then
++    [ -f "$body_file" ] || die "post-cell : body-file introuvable"
++    extra=$(cat "$body_file")
++  fi
++  local body
++  body=$(build_cell_body "$feature" "$role" "$sha" "$model" "$verdict" "$blocking" "$extra")
++  local tmp
++  tmp=$(mktemp)
++  printf '%s' "$body" > "$tmp"
++  body=$(cmd_truncate --text-file "$tmp")
++  rm -f "$tmp"
++  if [ "$dry" -eq 1 ]; then
++    printf '%s\n' "$body"
++    return 0
++  fi
++  post_issue_comment "$repo" "$pr" "$body"
++}
++
++cmd_post_recap() {
++  local repo="" pr="" sha="" table_file="" dry=0
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --repo) repo=$2; shift 2 ;;
++      --pr) pr=$2; shift 2 ;;
++      --sha) sha=$2; shift 2 ;;
++      --table-file) table_file=$2; shift 2 ;;
++      --dry-run) dry=1; shift ;;
++      *) die "post-recap : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$repo" ] && [ -n "$pr" ] && [ -n "$sha" ] && [ -n "$table_file" ] \
++    || die "post-recap : arguments manquants"
++  [ -f "$table_file" ] || die "post-recap : table-file introuvable"
++  local body
++  body=$(
++    {
++      printf '## Verify parallèle — récapitulatif\n\n'
++      printf 'SHA figé : %s\n\n' "\`$sha\`"
++      printf 'Une fonctionnalité est **PASS** seulement si ses **3** rôles (code-reviewer, Silas, Forge) sont PASS au hash ISC courant.\n\n'
++      cat "$table_file"
++      printf '\n\n---\n_Commentaire automatisé lifeos-ci (lot C) — dépôt produit uniquement._\n'
++    }
++  )
++  local tmp
++  tmp=$(mktemp)
++  printf '%s' "$body" > "$tmp"
++  body=$(cmd_truncate --text-file "$tmp")
++  rm -f "$tmp"
++  if [ "$dry" -eq 1 ]; then
++    printf '%s\n' "$body"
++    return 0
++  fi
++  post_issue_comment "$repo" "$pr" "$body"
++}
++
++cmd=${1-}
++[ -n "$cmd" ] || usage
++shift || true
++case "$cmd" in
++  post-cell) cmd_post_cell "$@" ;;
++  post-recap) cmd_post_recap "$@" ;;
++  find-pr) cmd_find_pr "$@" ;;
++  truncate) cmd_truncate "$@" ;;
++  -h|--help) usage ;;
++  *) die "commande inconnue : $cmd" ;;
++esac
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index 9b6366d..9be37af 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -35,6 +35,7 @@ TESTS=(
+   verify-mech-checks-test.sh
+   verify-workflow-test.sh
+   reject-cache-hit-test.sh
++  verify-parallel-plan-test.sh
+   split-diff-test.sh
+   subagent-fail-test.sh
+   watchdog-test.sh
+diff --git a/opencode/tests/verify-parallel-plan-test.sh b/opencode/tests/verify-parallel-plan-test.sh
+new file mode 100755
+index 0000000..59c4c87
+--- /dev/null
++++ b/opencode/tests/verify-parallel-plan-test.sh
+@@ -0,0 +1,147 @@
++#!/usr/bin/env bash
++# Tests du planificateur verify parallèle (lot C). Aucun réseau.
++set -euo pipefail
++here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
++root=$(cd "$here/.." && pwd)
++plan="$root/verify-parallel-plan.sh"
++comment="$root/pr-review-comment.sh"
++vv="$root/verify-verdict.sh"
++fail() { echo "FAIL: $*" >&2; exit 1; }
++[ -x "$plan" ] || chmod +x "$plan" "$comment"
++
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++
++# ISA démo 3 features atomiques
++cat > "$tmp/ISA.md" <<'EOF'
++## Features
++
++### F1 · Alpha
++
++- [ ] ISC-A1: claim a1 [app: x]
++- [ ] ISC-A2: claim a2 [app: x]
++
++### F2 · Beta
++
++- [ ] ISC-B1: claim b1 [app: x]
++- [ ] ISC-B2: claim b2 [app: x]
++
++### F3 · Gamma
++
++- [ ] ISC-C1: claim c1 [app: x]
++- [ ] ISC-C2: claim c2 [app: x]
++EOF
++
++mkdir -p "$tmp/repo"
++cp "$tmp/ISA.md" "$tmp/repo/ISA.md"
++git -C "$tmp/repo" init -q
++git -C "$tmp/repo" add ISA.md
++git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q -m init
++
++# Matrix explicite F1,F2,F3 → 9 cellules
++json=$("$plan" matrix --isa "$tmp/ISA.md" --features "F1,F2,F3" --json)
++count=$(printf '%s' "$json" | jq '.matrix | length')
++[ "$count" = 9 ] || fail "attendu 9 cellules, got $count"
++agents=$(printf '%s' "$json" | jq -r '[.matrix[].agent] | unique | sort | join(",")')
++[ "$agents" = "code-review,forge-audit,silas" ] || fail "agents=$agents"
++
++# max-parallel sémantique : 9 cellules, 3 rôles × 3 features
++feats=$(printf '%s' "$json" | jq -r '.features | join(",")')
++[ "$feats" = "F1,F2,F3" ] || fail "features=$feats"
++
++# Groupes F1+F2 : job_suffix sans « + » (valide pour job_name GHA)
++gjson=$("$plan" matrix --isa "$tmp/ISA.md" --features "F1+F2,F3" --json)
++gsuf=$(printf '%s' "$gjson" | jq -r '.matrix[] | select(.feature=="F1+F2") | .job_suffix' | head -1)
++printf '%s' "$gsuf" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' || fail "job_suffix invalide: $gsuf"
++printf '%s' "$gsuf" | grep -q '+' && fail "job_suffix contient encore +: $gsuf"
++printf '%s' "$gsuf" | grep -q 'F1_F2' || fail "attendu slug F1_F2 dans $gsuf"
++
++# Découverte par défaut (fusion <3 ISC) → un groupe ; suffixes slugifiés
++djson=$("$plan" matrix --isa "$tmp/ISA.md" --json)
++dcount=$(printf '%s' "$djson" | jq '.matrix | length')
++[ "$dcount" -ge 3 ] || fail "défaut: attendu ≥3 cellules, got $dcount"
++bad=$(printf '%s' "$djson" | jq -r '.matrix[].job_suffix' | grep -c '+' || true)
++[ "$bad" = 0 ] || fail "défaut: job_suffix avec + ($bad)"
++
++cache="$tmp/cache"
++mkdir -p "$cache"
++h1=$("$root/isa-features.sh" hash "$tmp/ISA.md" --feature F1 --repo "$tmp/repo")
++h2=$("$root/isa-features.sh" hash "$tmp/ISA.md" --feature F2 --repo "$tmp/repo")
++h3=$("$root/isa-features.sh" hash "$tmp/ISA.md" --feature F3 --repo "$tmp/repo")
++
++# F2 et F3 : 3 PASS ; F1 : 2 PASS + 1 BLOCK → feature BLOCK
++for role in code-review silas forge-audit; do
++  "$vv" put --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F2 --role "$role" \
++    --files-hash "$h2" --verdict PASS --sha deadbeef --model "m-test" >/dev/null
++  "$vv" put --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F3 --role "$role" \
++    --files-hash "$h3" --verdict PASS --sha deadbeef --model "m-test" >/dev/null
++done
++"$vv" put --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F1 --role code-review \
++  --files-hash "$h1" --verdict PASS --sha deadbeef --model "m-test" >/dev/null
++"$vv" put --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F1 --role silas \
++  --files-hash "$h1" --verdict PASS --sha deadbeef --model "m-test" >/dev/null
++"$vv" put --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F1 --role forge-audit \
++  --files-hash "$h1" --verdict BLOCK --reason "fail forge" --sha deadbeef --model "m-test" >/dev/null
++
++v1=$("$plan" feature-verdict --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F1 --repo "$tmp/repo")
++v2=$("$plan" feature-verdict --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F2 --repo "$tmp/repo")
++v3=$("$plan" feature-verdict --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F3 --repo "$tmp/repo")
++[ "$v1" = BLOCK ] || fail "F1 devrait BLOCK (2/3), got $v1"
++[ "$v2" = PASS ] || fail "F2 devrait PASS, got $v2"
++[ "$v3" = PASS ] || fail "F3 devrait PASS, got $v3"
++
++blocked=$("$plan" blocked-features --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" --features "F1,F2,F3")
++[ "$blocked" = "F1" ] || fail "blocked=$blocked (attendu F1 seul)"
++
++# Hash ISC inchangé → PASS conservé (relecture get)
++v2b=$("$plan" feature-verdict --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F2 --repo "$tmp/repo")
++[ "$v2b" = PASS ] || fail "F2 PASS non conservé"
++
++# Recap table
++table=$("$plan" recap-table --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" \
++  --features "F1,F2,F3" --sha deadbeef)
++printf '%s\n' "$table" | grep -q '| `F1` | PASS | PASS | BLOCK | \*\*BLOCK\*\*' \
++  || fail "table F1 incorrecte: $table"
++printf '%s\n' "$table" | grep -q '| `F2` | PASS | PASS | PASS | \*\*PASS\*\*' \
++  || fail "table F2 incorrecte"
++
++# Commentaires dry-run
++body=$("$comment" post-cell --repo LordThiouk/antenly --pr 97 --feature F1 --role Forge \
++  --sha deadbeef --model m-test --verdict BLOCK --blocking "fail forge" --dry-run)
++printf '%s\n' "$body" | grep -q 'Fonctionnalité' || fail "cell body incomplet"
++printf '%s\n' "$body" | grep -q 'fail forge' || fail "blocking absent"
++printf '%s\n' "$body" | grep -q 'Forge' || fail "role absent"
++
++printf '%s\n' "$table" > "$tmp/table.md"
++"$comment" post-recap --repo LordThiouk/antenly --pr 97 --sha deadbeef \
++  --table-file "$tmp/table.md" --dry-run | grep -q 'récapitulatif' \
++  || fail "recap dry-run"
++
++# Workflows : présence matrice + porte cache + pas de model forcé
++wf="$root/../.github/workflows"
++vp="$wf/fr-verify-parallel.yml"
++[ -f "$vp" ] || fail "fr-verify-parallel.yml absent"
++grep -q 'max-parallel:' "$vp" || fail "max-parallel manquant"
++grep -q 'reject_cache_hit: true' "$vp" || fail "reject_cache_hit manquant"
++grep -q 'no_cache: true' "$vp" || fail "no_cache manquant"
++grep -q 'pr-review-comment.sh' "$vp" || fail "comment helper manquant"
++# Aucun passage de model: aux runs verify matrice
++if grep -E '^\s+model:' "$vp" | grep -v 'description' | grep -q .; then
++  fail "model ne doit pas être passé aux runs verify-parallel"
++fi
++grep -q 'workflow_call:' "$wf/fr-sign-verify.yml" || fail "fr-sign-verify sans workflow_call"
++grep -q 'sign-.*inputs.feature' "$wf/fr-sign-verify.yml" \
++  || fail "fr-sign-verify concurrency sans feature"
++grep -q 'feature:' "$wf/fr-fullrun.yml" || fail "fr-fullrun sans entrée feature"
++grep -q 'verify_parallel:' "$wf/fr-fullrun.yml" || fail "fr-fullrun sans verify_parallel"
++grep -q 'feature="$IN_FEATURE"' "$wf/fr-fullrun.yml" || fail "loop sans feature"
++grep -q 'feature: ${{ inputs.feature }}' "$wf/fr-build-engineer.yml" \
++  || fail "fr-build-engineer sans feature → _agent-run"
++grep -q 'jobs.collect.outputs.status' "$vp" \
++  || fail "fr-verify-parallel sans output status (gate fullrun)"
++grep -q 'status=ok' "$vp" || fail "collect sans status=ok"
++
++# simulate : dispatch feature=F1 ne touche pas F2 (blocked-features)
++[ "$blocked" = "F1" ] || fail "retry ne doit lister que F1"
++
++echo "PASS verify-parallel-plan-test"
+diff --git a/opencode/verify-parallel-plan.sh b/opencode/verify-parallel-plan.sh
+new file mode 100755
+index 0000000..3dc1802
+--- /dev/null
++++ b/opencode/verify-parallel-plan.sh
+@@ -0,0 +1,311 @@
++#!/usr/bin/env bash
++# Planificateur / collecteur verify parallèle (lot C).
++#
++#   opencode/verify-parallel-plan.sh matrix \
++#     --isa I [--features F1,F2] [--json]
++#     → lignes feature<TAB>agent<TAB>target_agent<TAB>role_label
++#       ou JSON {matrix:[...], features:[...]}
++#
++#   opencode/verify-parallel-plan.sh feature-verdict \
++#     --cache-dir D --isa I --feature F --repo R
++#     → PASS|BLOCK (PASS ssi 3 rôles PASS au hash courant)
++#
++#   opencode/verify-parallel-plan.sh recap-table \
++#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S]
++#     → markdown table + statut par feature
++#
++#   opencode/verify-parallel-plan.sh blocked-features \
++#     --cache-dir D --isa I --repo R [--features F1,F2]
++#     → liste des features BLOCK (une par ligne)
++#
++# Rôles grille : code-review (code-reviewer), silas (Silas), forge-audit (Forge).
++# Branches d'état : verify/<isa>/<feature>/<agent> (réemploi noms existants).
++set -euo pipefail
++
++PROG=${0##*/}
++HERE=$(cd "$(dirname "$0")" && pwd)
++die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
++usage() {
++  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
++  exit 2
++}
++
++# agent | target_agent | role_label (affichage commentaires)
++ROLES=$'code-review\tcode-reviewer\tcode-reviewer\nsilas\tSilas\tSilas\nforge-audit\tForge\tForge\n'
++
++json_escape() {
++  local s=${1-}
++  s=${s//\\/\\\\}
++  s=${s//\"/\\\"}
++  s=${s//$'\n'/\\n}
++  s=${s//$'\r'/\\r}
++  s=${s//$'\t'/\\t}
++  printf '%s' "$s"
++}
++
++normalize_feature_token() {
++  local f=${1-}
++  f=${f^^}
++  f=${f//[[:space:]]/}
++  printf '%s' "$f" | grep -Eq '^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$' \
++    || die "feature invalide : $1"
++  printf '%s\n' "$f"
++}
++
++# job_name GHA : ^[A-Za-z0-9._-]{1,64}$ — le « + » des groupes F1+F2 est interdit.
++slug_job_token() {
++  printf '%s' "${1-}" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//; s/__*/_/g'
++}
++
++parse_features_arg() {
++  local raw=${1-}
++  raw=${raw//,/ }
++  local t
++  for t in $raw; do
++    [ -n "$t" ] || continue
++    normalize_feature_token "$t"
++  done
++}
++
++# Features atomiques (sans fusion <3 ISC) depuis ## Features.
++list_atomic_features() {
++  local isa=$1
++  [ -f "$isa" ] || die "ISA introuvable : $isa"
++  awk '
++    BEGIN { inf = 0 }
++    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
++    inf && /^##[ \t]+/ { inf = 0; next }
++    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
++      line = $0
++      if (match(line, /F[0-9]+(\.[0-9]+)?/)) {
++        print substr(line, RSTART, RLENGTH)
++      }
++    }
++  ' "$isa"
++}
++
++resolve_features() {
++  local isa=$1 features_arg=${2-}
++  if [ -n "$features_arg" ]; then
++    parse_features_arg "$features_arg"
++    return 0
++  fi
++  # Défaut : groupes isa-features (fusion <3 ISC). Fallback atomique si vide.
++  local ids
++  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
++  if [ -z "$ids" ]; then
++    list_atomic_features "$isa"
++  else
++    printf '%s\n' "$ids"
++  fi
++}
++
++cmd_matrix() {
++  local isa="" features_arg="" json=0
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --isa) isa=$2; shift 2 ;;
++      --features) features_arg=$2; shift 2 ;;
++      --json) json=1; shift ;;
++      *) die "matrix : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$isa" ] || die "matrix : --isa requis"
++  command -v jq >/dev/null 2>&1 || die "jq requis"
++
++  local -a feats=()
++  local f
++  while IFS= read -r f; do
++    [ -n "$f" ] || continue
++    feats+=("$f")
++  done < <(resolve_features "$isa" "$features_arg")
++  [ "${#feats[@]}" -gt 0 ] || die "matrix : aucune feature"
++
++  if [ "$json" -eq 1 ]; then
++    printf '{"features":['
++    local first=1
++    for f in "${feats[@]}"; do
++      [ "$first" -eq 1 ] || printf ','
++      first=0
++      printf '"%s"' "$(json_escape "$f")"
++    done
++    printf '],"matrix":['
++    first=1
++    for f in "${feats[@]}"; do
++      while IFS=$'\t' read -r agent target label; do
++        [ -n "$agent" ] || continue
++        [ "$first" -eq 1 ] || printf ','
++        first=0
++        printf '{"feature":"%s","agent":"%s","target_agent":"%s","role_label":"%s","job_suffix":"%s-%s"}' \
++          "$(json_escape "$f")" "$(json_escape "$agent")" \
++          "$(json_escape "$target")" "$(json_escape "$label")" \
++          "$(json_escape "$(slug_job_token "$f")")" "$(json_escape "$(slug_job_token "$agent")")"
++      done <<< "$ROLES"
++    done
++    printf ']}\n'
++    return 0
++  fi
++
++  for f in "${feats[@]}"; do
++    while IFS=$'\t' read -r agent target label; do
++      [ -n "$agent" ] || continue
++      printf '%s\t%s\t%s\t%s\n' "$f" "$agent" "$target" "$label"
++    done <<< "$ROLES"
++  done
++}
++
++role_agents() {
++  printf '%s\n' "code-review" "silas" "forge-audit"
++}
++
++cmd_feature_verdict() {
++  local cache="" isa="" feature="" repo=""
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --cache-dir) cache=$2; shift 2 ;;
++      --isa) isa=$2; shift 2 ;;
++      --feature) feature=$2; shift 2 ;;
++      --repo) repo=$2; shift 2 ;;
++      *) die "feature-verdict : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$repo" ] \
++    || die "feature-verdict : arguments manquants"
++  feature=$(normalize_feature_token "$feature")
++  local hash role v
++  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
++  for role in $(role_agents); do
++    v=$("$HERE/verify-verdict.sh" get \
++      --cache-dir "$cache" --isa "$isa" --feature "$feature" \
++      --role "$role" --files-hash "$hash" 2>/dev/null || true)
++    [ "$v" = PASS ] || { printf 'BLOCK\n'; return 0; }
++  done
++  printf 'PASS\n'
++}
++
++load_cell() {
++  # stdout: verdict|reason|sha|model|files_hash
++  local cache=$1 isa=$2 feature=$3 role=$4 repo=$5
++  local hash f slug fslug rslug
++  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
++  # chemin miroir de verify-verdict.sh verdict_path
++  slug=$(basename "$isa" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++  [ -n "$slug" ] || slug=isa
++  fslug=$(printf '%s' "$feature" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++  rslug=$(printf '%s' "$role" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++  f="$cache/verdicts/$slug/$fslug/$rslug.json"
++  if [ ! -f "$f" ]; then
++    printf 'BLOCK|verdict absent|_|_|%s\n' "$hash"
++    return 0
++  fi
++  if ! jq -e --arg h "$hash" '.files_hash == $h' "$f" >/dev/null 2>&1; then
++    printf 'BLOCK|hash périmé (ISC/files changés)|_|_|%s\n' "$hash"
++    return 0
++  fi
++  jq -r --arg h "$hash" \
++    '[.verdict, (.reason // ""), (.sha // "_"), (.model // "_"), $h] | join("|")' "$f"
++}
++
++cmd_recap_table() {
++  local cache="" isa="" repo="" features_arg="" sha="_"
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --cache-dir) cache=$2; shift 2 ;;
++      --isa) isa=$2; shift 2 ;;
++      --repo) repo=$2; shift 2 ;;
++      --features) features_arg=$2; shift 2 ;;
++      --sha) sha=$2; shift 2 ;;
++      *) die "recap-table : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$repo" ] \
++    || die "recap-table : arguments manquants"
++
++  local -a feats=()
++  local f
++  while IFS= read -r f; do
++    [ -n "$f" ] && feats+=("$f")
++  done < <(resolve_features "$isa" "$features_arg")
++
++  printf '| Feature | code-reviewer | Silas | Forge | Feature |\n'
++  printf '| --- | --- | --- | --- | --- |\n'
++  local feat fv cr si fo line v
++  for feat in "${feats[@]}"; do
++    cr=BLOCK; si=BLOCK; fo=BLOCK
++    line=$(load_cell "$cache" "$isa" "$feat" code-review "$repo")
++    v=${line%%|*}; cr=$v
++    line=$(load_cell "$cache" "$isa" "$feat" silas "$repo")
++    v=${line%%|*}; si=$v
++    line=$(load_cell "$cache" "$isa" "$feat" forge-audit "$repo")
++    v=${line%%|*}; fo=$v
++    fv=BLOCK
++    [ "$cr" = PASS ] && [ "$si" = PASS ] && [ "$fo" = PASS ] && fv=PASS
++    printf '| %s | %s | %s | %s | **%s** |\n' "\`$feat\`" "$cr" "$si" "$fo" "$fv"
++  done
++  printf '\nSHA grille : %s\n' "\`$sha\`"
++}
++
++cmd_blocked_features() {
++  local cache="" isa="" repo="" features_arg=""
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --cache-dir) cache=$2; shift 2 ;;
++      --isa) isa=$2; shift 2 ;;
++      --repo) repo=$2; shift 2 ;;
++      --features) features_arg=$2; shift 2 ;;
++      *) die "blocked-features : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$repo" ] \
++    || die "blocked-features : arguments manquants"
++  local f fv
++  while IFS= read -r f; do
++    [ -n "$f" ] || continue
++    fv=$(cmd_feature_verdict --cache-dir "$cache" --isa "$isa" --feature "$f" --repo "$repo")
++    [ "$fv" = PASS ] || printf '%s\n' "$f"
++  done < <(resolve_features "$isa" "$features_arg")
++}
++
++cmd_cell_fields() {
++  # Pour post-cell : charge verdict/reason/sha/model
++  local cache="" isa="" feature="" role="" repo=""
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --cache-dir) cache=$2; shift 2 ;;
++      --isa) isa=$2; shift 2 ;;
++      --feature) feature=$2; shift 2 ;;
++      --role) role=$2; shift 2 ;;
++      --repo) repo=$2; shift 2 ;;
++      *) die "cell-fields : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] && [ -n "$repo" ] \
++    || die "cell-fields : arguments manquants"
++  feature=$(normalize_feature_token "$feature")
++  local line verdict reason sha model hash
++  line=$(load_cell "$cache" "$isa" "$feature" "$role" "$repo")
++  IFS='|' read -r verdict reason sha model hash <<< "$line"
++  printf 'verdict=%s\n' "$verdict"
++  printf 'reason=%s\n' "$reason"
++  printf 'sha=%s\n' "$sha"
++  printf 'model=%s\n' "$model"
++  printf 'files_hash=%s\n' "$hash"
++}
++
++cmd=${1-}
++[ -n "$cmd" ] || usage
++shift || true
++case "$cmd" in
++  matrix) cmd_matrix "$@" ;;
++  feature-verdict) cmd_feature_verdict "$@" ;;
++  recap-table) cmd_recap_table "$@" ;;
++  blocked-features) cmd_blocked_features "$@" ;;
++  cell-fields) cmd_cell_fields "$@" ;;
++  list-atomic)
++    [ -n "${1-}" ] || die "list-atomic : chemin ISA requis"
++    [ "${1-}" = "--isa" ] && shift
++    list_atomic_features "${1:?}"
++    ;;
++  -h|--help) usage ;;
++  *) die "commande inconnue : $cmd" ;;
++esac
+diff --git a/opencode/verify-verdict.sh b/opencode/verify-verdict.sh
+index 251058c..96d35a5 100755
+--- a/opencode/verify-verdict.sh
++++ b/opencode/verify-verdict.sh
+@@ -4,7 +4,7 @@
+ #   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
+ #   opencode/verify-verdict.sh get --cache-dir D --isa I --feature F --role R --files-hash H
+ #   opencode/verify-verdict.sh put --cache-dir D --isa I --feature F --role R \
+-#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S]
++#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+ #   opencode/verify-verdict.sh from-task-done <fichier>
+ #   opencode/verify-verdict.sh assemble --cache-dir D --isa I [--role R] [--json]
+ #
+@@ -76,7 +76,7 @@ cmd_get() {
+ }
+ 
+ cmd_put() {
+-  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha=""
++  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+   while [ "$#" -gt 0 ]; do
+     case "$1" in
+       --cache-dir) cache=$2; shift 2 ;;
+@@ -87,6 +87,7 @@ cmd_put() {
+       --verdict) verdict=$2; shift 2 ;;
+       --reason) reason=$2; shift 2 ;;
+       --sha) sha=$2; shift 2 ;;
++      --model) model=$2; shift 2 ;;
+       *) die "option inconnue : $1" ;;
+     esac
+   done
+@@ -109,9 +110,10 @@ cmd_put() {
+     --arg verdict "$verdict" \
+     --arg reason "$reason" \
+     --arg sha "$sha" \
++    --arg model "$model" \
+     --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+     '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+-      reason:$reason,sha:$sha,updated_at:$updated_at}' > "$f"
++      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+   printf '%s\n' "$f"
+ }
+
+$ git rev-parse HEAD && git rev-parse origin/main
+b043c2bb91f0abdb0ec2f2647a215921c74b45de
+8b0c1281c5aaa5085778ded8187c86fd9fd3e12d
+
+$ git diff origin/main...HEAD -- .github/workflows/_agent-run.yml .github/workflows/fr-build-forge-code.yml
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index 4e1d729..c0454b9 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -1386,10 +1386,15 @@ jobs:
+           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
++          oc_model=""
++          if [ -s "$STATE_DIR/oc-result" ]; then
++            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
++          fi
+           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+-            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" >/dev/null
++            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
++            --model "$oc_model" >/dev/null
+           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+ 
+       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+diff --git a/.github/workflows/fr-build-forge-code.yml b/.github/workflows/fr-build-forge-code.yml
+index 58dc79f..adcc47c 100644
+--- a/.github/workflows/fr-build-forge-code.yml
++++ b/.github/workflows/fr-build-forge-code.yml
+@@ -43,6 +43,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -96,6 +101,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -149,6 +159,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -170,6 +181,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+
+✱ Grep "feature" in .github/workflows/_agent-run.yml · 100 matches
+✱ Grep "job_name" in .github/workflows/_agent-run.yml · 100 matches
+→ Read .github/workflows/_agent-run.yml
+→ Read .github/workflows/fr-build-forge-code.yml
+→ Read .github/workflows/_agent-run.yml [offset=1320, limit=120]
+
+$ if command -v actionlint >/dev/null 2>&1; then actionlint .github/workflows/_agent-run.yml .github/workflows/fr-build-forge-code.yml; else exit 127; fi
+(no output)
+
+$ git diff --check origin/main...HEAD -- .github/workflows/_agent-run.yml .github/workflows/fr-build-forge-code.yml
+(no output)
+
+→ Read /tmp/task_done.md
