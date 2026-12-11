@@ -14,30 +14,57 @@
 #
 #   opencode/pr-review-comment.sh truncate --text-file F [--limit N]
 #
+#   opencode/pr-review-comment.sh upsert-dashboard \
+#     --repo OWNER/NAME --pr N --marker "<!-- … -->" --body-file F [--dry-run]
+#     → trouve le commentaire portant le marqueur → PATCH ; sinon POST.
+#       Un seul commentaire dashboard vivant (lot P1). Pas d'extra_repos.
+#
 # Aucun secret affiché. Écrit uniquement via `gh` (GH_TOKEN / CI_TOKEN).
 # Refuse extra_repos : l'appelant doit passer le dépôt produit seul.
+# Surcharge tests : PR_REVIEW_GH=/chemin/mock-gh
 set -euo pipefail
 
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 # Limite GitHub ~65536 ; marge pour en-tête + footer.
 DEFAULT_LIMIT=60000
 
+gh_bin() {
+  if [ -n "${PR_REVIEW_GH:-}" ]; then
+    printf '%s' "$PR_REVIEW_GH"
+  else
+    printf 'gh'
+  fi
+}
+
 require_gh() {
-  command -v gh >/dev/null 2>&1 || die "gh requis"
+  local g
+  g=$(gh_bin)
+  if [ "$g" = gh ]; then
+    command -v gh >/dev/null 2>&1 || die "gh requis"
+  else
+    [ -x "$g" ] || die "PR_REVIEW_GH non exécutable : $g"
+  fi
 }
 
 post_issue_comment() {
   local repo=$1 pr=$2 body=$3
   require_gh
   # Corps via stdin pour éviter les fuites argv / longueur.
-  printf '%s' "$body" | gh api -X POST "repos/${repo}/issues/${pr}/comments" \
-    -F body=@- --jq '{id:.id, html_url:.html_url}'
+  printf '%s' "$body" | "$(gh_bin)" api -X POST "repos/${repo}/issues/${pr}/comments" \
+    -F body=@- --jq '{id:.id, html_url:.html_url, action:"created"}'
+}
+
+patch_issue_comment() {
+  local repo=$1 comment_id=$2 body=$3
+  require_gh
+  printf '%s' "$body" | "$(gh_bin)" api -X PATCH "repos/${repo}/issues/comments/${comment_id}" \
+    -F body=@- --jq '{id:.id, html_url:.html_url, action:"updated"}'
 }
 
 cmd_find_pr() {
@@ -55,10 +82,75 @@ cmd_find_pr() {
   case "$head" in main|master) die "find-pr : branche interdite ($head)" ;; esac
   require_gh
   local n
-  n=$(gh pr list --repo "$repo" --head "$head" --state open \
+  n=$("$(gh_bin)" pr list --repo "$repo" --head "$head" --state open \
     --json number --jq '.[0].number // empty' 2>/dev/null || true)
   [ -n "$n" ] || die "aucune PR ouverte pour $repo@$head — crée/ouvre la PR produit d'abord"
   printf '%s\n' "$n"
+}
+
+# Trouve l'id du premier commentaire d'issue contenant le marqueur exact.
+find_comment_id_by_marker() {
+  local repo=$1 pr=$2 marker=$3
+  require_gh
+  command -v jq >/dev/null 2>&1 || die "jq requis pour upsert-dashboard"
+  local g page=1 raw id count
+  g=$(gh_bin)
+  while [ "$page" -le 20 ]; do
+    raw=$("$g" api "repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}" 2>/dev/null || printf '[]')
+    id=$(printf '%s' "$raw" | jq -r --arg m "$marker" \
+      '[.[] | select(.body | type == "string" and contains($m)) | .id][0] // empty')
+    if [ -n "$id" ]; then
+      printf '%s\n' "$id"
+      return 0
+    fi
+    count=$(printf '%s' "$raw" | jq 'length')
+    [ "$count" = 100 ] || break
+    page=$((page + 1))
+  done
+  return 1
+}
+
+cmd_upsert_dashboard() {
+  local repo="" pr="" marker="" body_file="" dry=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repo) repo=$2; shift 2 ;;
+      --pr) pr=$2; shift 2 ;;
+      --marker) marker=$2; shift 2 ;;
+      --body-file) body_file=$2; shift 2 ;;
+      --dry-run) dry=1; shift ;;
+      *) die "upsert-dashboard : option inconnue : $1" ;;
+    esac
+  done
+  if [ -z "$repo" ] || [ -z "$pr" ] || [ -z "$marker" ] || [ -z "$body_file" ]; then
+    die "upsert-dashboard : --repo --pr --marker --body-file requis"
+  fi
+  [ -f "$body_file" ] || die "upsert-dashboard : body-file introuvable"
+  case "$repo" in
+    *,*) die "upsert-dashboard : extra_repos interdit (un seul dépôt produit)" ;;
+  esac
+  # Garantit la présence du marqueur (idempotence / find).
+  if ! grep -Fq -- "$marker" "$body_file"; then
+    die "upsert-dashboard : marqueur absent du body-file"
+  fi
+  local body
+  body=$(cmd_truncate --text-file "$body_file")
+  local existing=""
+  existing=$(find_comment_id_by_marker "$repo" "$pr" "$marker" || true)
+  if [ "$dry" -eq 1 ]; then
+    if [ -n "$existing" ]; then
+      printf 'action=updated\nid=%s\ndry_run=true\n' "$existing"
+    else
+      printf 'action=created\nid=\ndry_run=true\n'
+    fi
+    printf '%s\n' "$body"
+    return 0
+  fi
+  if [ -n "$existing" ]; then
+    patch_issue_comment "$repo" "$existing" "$body"
+  else
+    post_issue_comment "$repo" "$pr" "$body"
+  fi
 }
 
 cmd_truncate() {
@@ -234,6 +326,7 @@ case "$cmd" in
   post-recap) cmd_post_recap "$@" ;;
   find-pr) cmd_find_pr "$@" ;;
   truncate) cmd_truncate "$@" ;;
+  upsert-dashboard) cmd_upsert_dashboard "$@" ;;
   -h|--help) usage ;;
   *) die "commande inconnue : $cmd" ;;
 esac
