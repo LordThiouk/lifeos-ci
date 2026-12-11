@@ -130,9 +130,12 @@ Sur l’**ISA démo 3 features** (décision 8, branche test jamais mergée, **ho
 7. Si une feature revient du verify (décision 7) : **re-build cette feature seule** (nouvelle coupe au SHA courant de la PR), sans vera/serena.
 8. **Rétention `build/*`** (décision 9) : **jamais** de delete auto. Job périodique / manuel : **liste** les `build/*` âgées **> 7 jours** dont la PR produit est **fusionnée** ; suppression seulement après **OK Papa**.
 
+**Note (lot B seulement) :** prévoir un **prompt de build dédié aux reprises** (retry feature après BLOCK verify, distinct du prompt FullRun initial). Le **build par fonctionnalité** doit être **accessible depuis `main`** (déclenchement / orchestration lifeos-ci sur `main`, sans dépendre d’une branche plan éphémère).
+
 ### Fichiers (lot B)
 
-- `.github/workflows/fr-build-parallel.yml`
+- `.github/workflows/fr-build-parallel.yml` (disponible depuis **`main`** une fois mergé)
+- Prompt build **reprises** (chemin `prompts:` dédié, distinct du prompt build nominal)
 - `opencode/feature-overlap.sh`
 - `fr-build-*.yml` : propager entrée `feature` vers `_agent-run` ; `fr-fullrun.yml` appelle la grille
 - Pendant jobs `build/…` : **pas** de `sign_carry_step` **et** **pas** de `pr_for` ; sign + commentaires uniquement sur la branche / PR **produit** après regroupement
