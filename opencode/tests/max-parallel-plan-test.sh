@@ -95,6 +95,10 @@ printf '%s\n' "$table" | grep -q '`F1`' || fail "F1 absent du tableau"
   --files-hash "$h1" --verdict PASS --sha deadbeef --model m >/dev/null
 all2=$("$plan" all-pass --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" --features "F1,F2,F3")
 [ "$all2" = yes ] || fail "all-pass devrait yes, got $all2"
+# Interim collect (fr-max-parallel) : all PASS → --global PENDING avant Max global
+table_pending=$("$plan" recap-table --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" \
+  --features "F1,F2,F3" --sha deadbeef --global PENDING)
+printf '%s\n' "$table_pending" | grep -q 'PENDING' || fail "attendu PENDING global (chemin all-pass avant Max global)"
 table2=$("$plan" recap-table --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" \
   --features "F1,F2,F3" --sha deadbeef --global PASS)
 printf '%s\n' "$table2" | grep -q '\*\*PASS\*\*' || fail "attendu PASS global"

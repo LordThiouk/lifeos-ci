@@ -434,6 +434,19 @@ jobs:
             printf 'cached=false\n' >> "$GITHUB_OUTPUT"
             if [ "${REJECT_CACHE_HIT:-false}" = true ]; then
               echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+              # Invalider le verdict local du rôle : sinon un rejeu raté (sans task-done)
+              # repousse l'ancien PASS et collect le compte encore (lot D revue CODE #2).
+              if [ -n "${IN_FEATURE:-}" ]; then
+                islug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                [ -n "$islug" ] || islug=isa
+                fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                rslug=$(printf '%s' "$IN_AGENT" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                vf="$cache/verdicts/$islug/$fslug/$rslug.json"
+                if [ -f "$vf" ]; then
+                  rm -f "$vf"
+                  echo "reject_cache_hit : verdict périmé supprimé ($islug/$fslug/$rslug)"
+                fi
+              fi
             else
               echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
             fi
@@ -1398,6 +1411,13 @@ jobs:
           mkdir -p "$cache"
           [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+          # Motif pour commentaires BLOCK complets (lot D / lot C) : corps task_done hors 1re ligne.
+          reason=""
+          if [ "$verdict" != PASS ]; then
+            reason=$(sudo tail -n +2 "$STATE_DIR/task-done" 2>/dev/null \
+              | tr '\n' ' ' | tr -s ' ' | head -c 240 | sed 's/[[:space:]]*$//' || true)
+            [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
+          fi
           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
           oc_model=""
@@ -1407,7 +1427,7 @@ jobs:
           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
-            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
+            --verdict "$verdict" --reason "$reason" --sha "$(git -C target rev-parse HEAD)" \
             --model "$oc_model" >/dev/null
           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
 

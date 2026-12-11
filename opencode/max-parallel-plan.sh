@@ -11,8 +11,8 @@
 #     → PASS|BLOCK (PASS ssi rôle max PASS au hash courant)
 #
 #   opencode/max-parallel-plan.sh recap-table \
-#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S] [--global PASS|BLOCK|SKIP]
-#     → markdown : Max/feature + ligne Max global
+#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S] [--global PASS|BLOCK|SKIP|PENDING]
+#     → markdown : Max/feature + ligne Max global (PENDING = all PASS, Max global à lancer)
 #
 #   opencode/max-parallel-plan.sh blocked-features \
 #     --cache-dir D --isa I --repo R [--features F1,F2]
@@ -213,8 +213,8 @@ cmd_recap_table() {
     die "recap-table : arguments manquants"
   fi
   case "${global^^}" in
-    PASS|BLOCK|SKIP) global=${global^^} ;;
-    *) die "recap-table : --global invalide (PASS|BLOCK|SKIP)" ;;
+    PASS|BLOCK|SKIP|PENDING) global=${global^^} ;;
+    *) die "recap-table : --global invalide (PASS|BLOCK|SKIP|PENDING)" ;;
   esac
 
   local -a feats=()
@@ -244,6 +244,7 @@ cmd_recap_table() {
     PASS) printf '| cohérence d'\''ensemble | **PASS** |\n' ;;
     BLOCK) printf '| cohérence d'\''ensemble | **BLOCK** |\n' ;;
     SKIP) printf '| cohérence d'\''ensemble | **SKIP** (au moins un Max feature BLOCK/absent) |\n' ;;
+    PENDING) printf '| cohérence d'\''ensemble | **PENDING** (Max global à lancer) |\n' ;;
   esac
   printf '\nSHA grille : %s\n' "\`$sha\`"
 }
