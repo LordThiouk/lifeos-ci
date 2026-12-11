@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests porte cache lot A′ : reject-cache-hit.sh + branchement workflows.
 # - verify servi par cache (model=cache) → rejeté
-# - verify réel (model≠cache) → accepté
+# - model vide / inconnu → rejeté
+# - verify réel (model identifiable) → accepté
 # - build n'active pas la porte (cache toujours permis)
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -33,12 +34,40 @@ out=$(bash "$R" --enabled true --oc-result "$T/real-result"); rc=$?
 eq "$rc" "0" "2c oc-result réel → code 0"
 eq "$out" "PASS" "2d oc-result réel → PASS"
 
-# --- 3. script : porte inactive → PASS même si cache ---
+# --- 3. script : porte inactive → PASS même si cache / vide ---
 out=$(bash "$R" --enabled false --model cache); rc=$?
 eq "$rc" "0" "3a enabled=false + cache → code 0"
 eq "$out" "PASS" "3b enabled=false + cache → PASS"
 out=$(bash "$R" --model cache); rc=$?
 eq "$rc" "0" "3c enabled omis + cache → PASS (porte inactive)"
+out=$(bash "$R" --enabled false --model ""); rc=$?
+eq "$rc" "0" "3d enabled=false + model vide → PASS"
+
+# --- 3bis. script : model vide ou inconnu → BLOCK (porte active) ---
+out=$(bash "$R" --enabled true --model "" 2>&1); rc=$?
+eq "$rc" "1" "3e model vide + enabled → code 1"
+printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "3f BLOCK model vide" || ko "3f [$out]"
+
+out=$(bash "$R" --enabled true 2>&1); rc=$?
+eq "$rc" "1" "3g model omis + enabled → code 1"
+printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "3h BLOCK model omis" || ko "3h [$out]"
+
+printf 'status=ok\nrc=0\n' > "$T/empty-model"
+out=$(bash "$R" --enabled true --model opencode/ignored --oc-result "$T/empty-model" 2>&1); rc=$?
+eq "$rc" "1" "3i oc-result sans model= → code 1"
+printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "3j oc-result sans model → BLOCK" || ko "3j [$out]"
+
+printf 'status=ok\nmodel=\nrc=0\n' > "$T/blank-model"
+out=$(bash "$R" --enabled true --oc-result "$T/blank-model" 2>&1); rc=$?
+eq "$rc" "1" "3k oc-result model= vide → code 1"
+printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "3l oc-result model= vide → BLOCK" || ko "3l [$out]"
+
+for unk in inconnu unknown '?' '-'; do
+  out=$(bash "$R" --enabled true --model "$unk" 2>&1); rc=$?
+  eq "$rc" "1" "3m model=$unk → code 1"
+  printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' \
+    && ok "3n BLOCK model=$unk" || ko "3n [$out]"
+done
 
 # --- 4. workflows : vera/verify/max forcent no_cache + reject ; build non ---
 python3 - "$WF" <<'PY' || exit 1
@@ -57,6 +86,8 @@ inputs = run[True]["workflow_call"]["inputs"]
 assert "reject_cache_hit" in inputs, "_agent-run sans reject_cache_hit"
 assert inputs["reject_cache_hit"]["type"] == "boolean"
 assert inputs["reject_cache_hit"]["default"] is False
+assert "vide ou inconnu" in inputs["reject_cache_hit"]["description"], \
+    "description reject_cache_hit sans vide/inconnu"
 env = run["jobs"]["run"]["env"]
 assert env.get("REJECT_CACHE_HIT") == "${{ inputs.reject_cache_hit }}"
 steps = run["jobs"]["run"]["steps"]
@@ -81,6 +112,18 @@ for name in forced:
     assert with_run.get("no_cache") is True, "%s no_cache non forcé" % name
     assert with_run.get("reject_cache_hit") is True, "%s reject_cache_hit non forcé" % name
 
+# verify : plus d'input no_cache résiduel (forcé uniquement dans with)
+for name in (
+    "fr-verify-code-review.yml",
+    "fr-verify-silas.yml",
+    "fr-verify-forge-audit.yml",
+):
+    w = load(name)
+    on = w[True]
+    for section in ("workflow_dispatch", "workflow_call"):
+        assert "no_cache" not in on[section]["inputs"], \
+            "%s/%s conserve un input no_cache résiduel" % (name, section)
+
 builds = [
     "fr-build-aditi-ui.yml",
     "fr-build-engineer.yml",
@@ -95,15 +138,15 @@ for name in builds:
     assert with_run.get("no_cache") in (None, False, "${{ inputs.no_cache }}"), \
         "%s ne doit pas forcer no_cache" % name
 
-# fr-fullrun propage no_cache:true aux verify
+# fr-fullrun : no_cache non propagé (wrappers verify forcent déjà)
 full = load("fr-fullrun.yml")
 for job in ("code_review", "forge_audit", "silas"):
-    assert full["jobs"][job]["with"].get("no_cache") is True, \
-        "fr-fullrun/%s sans no_cache:true" % job
+    assert "no_cache" not in full["jobs"][job]["with"], \
+        "fr-fullrun/%s conserve no_cache résiduel" % job
 
-print("OK   workflows porte cache : vera/verify/max forcés ; build/serena sans porte")
+print("OK   workflows porte cache : vera/verify/max forcés ; no_cache résiduel retiré ; build/serena sans porte")
 PY
-ok "4a YAML vera/verify/max forcés, build cache permis"
+ok "4a YAML vera/verify/max forcés, no_cache résiduel retiré, build cache permis"
 
 # --- 5. simulation bout-en-bout locale (oc-result) ---
 # verify servi par cache → rejeté
@@ -119,6 +162,11 @@ eq "$rc" "0" "5b simu verify réel → porte cache PASS"
 printf 'status=ok\nmodel=cache\nrc=0\n' > "$T/oc-result"
 out=$(bash "$R" --enabled false --oc-result "$T/oc-result"); rc=$?
 eq "$rc" "0" "5c simu build (porte off) → cache permis"
+# model vide → rejeté
+printf 'status=ok\nrc=0\n' > "$T/oc-result"
+out=$(bash "$R" --enabled true --oc-result "$T/oc-result" 2>&1); rc=$?
+eq "$rc" "1" "5d simu model absent → rejeté"
+printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "5e simu model absent → BLOCK" || ko "5e [$out]"
 
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

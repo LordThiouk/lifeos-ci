@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Porte cache (lot A′) : refuse un verdict servi par cache quand reject_cache_hit
-# est actif (vera / verify / max).
+# Porte cache (lot A′) : refuse un verdict servi par cache ou sans modèle
+# identifiable quand reject_cache_hit est actif (vera / verify / max).
 #
 #   opencode/reject-cache-hit.sh --enabled true|false --model <nom>
 #                                [--oc-result <fichier>]
 #
 # Sortie : `PASS` (code 0) ou `BLOCK <raison>` (code 1).
 # Si --oc-result est fourni, le model= du fichier prime sur --model.
+# Avec la porte active : model=cache, model vide, ou model inconnu → BLOCK.
 set -euo pipefail
 
 enabled=""
@@ -46,10 +47,18 @@ if [ -n "$oc_result" ]; then
 fi
 
 model=$(printf '%s' "${model:-}" | tr -d '[:space:]')
-if [ "$model" = "cache" ]; then
-  echo "BLOCK model=cache interdit (reject_cache_hit) — rejeu réel requis pour vera/verify/max"
-  exit 1
-fi
+
+# model vide / sentinelles « inconnu » → BLOCK (même régime que model=cache).
+case "$model" in
+  ""|inconnu|unknown|"?"|"-")
+    echo "BLOCK model vide ou inconnu (reject_cache_hit) — modèle identifiable requis pour vera/verify/max"
+    exit 1
+    ;;
+  cache)
+    echo "BLOCK model=cache interdit (reject_cache_hit) — rejeu réel requis pour vera/verify/max"
+    exit 1
+    ;;
+esac
 
 echo "PASS"
 exit 0
