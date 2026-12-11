@@ -1163,3 +1163,509 @@ $ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1230,1350p' .github
           # sinon le verdict réel n'est jamais visible dans le log, même sur un run vert.
           if { [ "$gate_applies" = true ] || [ "${IN_AGENT:-}" = task ]; } && [ -s "$STATE_DIR/task-done" ]; then
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,100p' .github/workflows/fr-fullrun.yml
+name: FullRun assembly (lifeos-ci)
+run-name: FullRun ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }} (depuis ${{ inputs.start_phase }}, tentative ${{ inputs.attempt }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces (vide = aucun)"
+        type: string
+        required: false
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture vers LordThiouk/lifeos (branche + PR uniquement)"
+        type: boolean
+        required: false
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible, déjà poussée (jamais main/master)"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "45"
+      model:
+        description: "Modèle opencode à essayer en premier, ex. opencode/mimo-v2.6-flash-free (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: ""
+      start_phase:
+        description: "Phase de départ du FullRun"
+        type: choice
+        required: false
+        default: plan
+        options:
+          - plan
+          - build
+          - verify
+          - close
+      only:
+        description: "Brick unique à exécuter (vera, serena, aditi-ui, engineer, anvil, forge-code, code-review, forge-audit, silas, max, verify-parallel, max-parallel ; vide = tout)"
+        type: string
+        required: false
+        default: ""
+      feature:
+        description: "Feature ISA (F1, F2.1, F2+F8). Vide = ISA entière. Posé → boucle retry mono-feature (build only)."
+        type: string
+        required: false
+        default: ""
+      attempt:
+        description: "Numéro de tentative courante"
+        type: string
+        required: false
+        default: "1"
+      max_attempts:
+        description: "Nombre maximum de tentatives"
+        type: string
+        required: false
+        default: "3"
+
+permissions:
+  contents: read
+
+# fr-fullrun EST l'assemblage FullRun complet : il orchestre lui-même toutes les
+# briques (needs/gate/loop). Chaque brique est donc appelée avec `chain: false`
+# pour que son job `next` ne double pas l'assemblage. Le chaînage `_next.yml`
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git log --oneline origin/main..HEAD 2>/dev/null | head -20; echo '---'; git diff --stat origin/main...HEAD 2>/dev/null | tail -30
+c17c2c6 fix(lot-d): PENDING global + invalidate reject_cache_hit + reason BLOCK
+18e3869 fix(agent-run): ISA_STAMP_KEY dans l'env du préflight (exemption HT)
+4cb5c86 feat(agent-run): Max parallèle par feature + Max global (lot D)
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+6f49221 fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+ba175b9 feat(agent-run): grille verify parallèle feature×3 (lot C)
+---
+ .github/workflows/_agent-run.yml                  |  57 ++-
+ .github/workflows/fr-build-aditi-ui.yml           |  12 +
+ .github/workflows/fr-build-anvil.yml              |  12 +
+ .github/workflows/fr-build-engineer.yml           |  12 +
+ .github/workflows/fr-build-forge-code.yml         |  12 +
+ .github/workflows/fr-close-max.yml                |  11 +
+ .github/workflows/fr-fullrun.yml                  |  92 +++-
+ .github/workflows/fr-max-parallel.yml             | 542 ++++++++++++++++++++++
+ .github/workflows/fr-sign-verify.yml              |  27 +-
+ .github/workflows/fr-verify-parallel.yml          | 457 ++++++++++++++++++
+ .github/workflows/opencode-fullrun.yml            |   8 +
+ opencode/max-parallel-plan.sh                     | 335 +++++++++++++
+ opencode/pr-review-comment.sh                     | 239 ++++++++++
+ opencode/tests/agent-run-preflight-test.sh        |   8 +-
+ opencode/tests/max-parallel-plan-test.sh          | 144 ++++++
+ opencode/tests/run-all.sh                         |   2 +
+ opencode/tests/upstream-fullrun/preflight-test.sh |   7 +-
+ opencode/tests/verify-parallel-plan-test.sh       | 147 ++++++
+ opencode/verify-parallel-plan.sh                  | 311 +++++++++++++
+ opencode/verify-verdict.sh                        |   8 +-
+ 20 files changed, 2421 insertions(+), 22 deletions(-)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff ba175b9..HEAD -- .github/workflows/_agent-run.yml | sed -n '1,240p'
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index c0454b9..72e492f 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -42,7 +42,7 @@ on:
+         type: string
+         default: ""
+       read_only_target:
+-        description: "Verify en lecture seule : aucun push de la branche cible, état sur verify/*"
++        description: "Lecture seule : aucun push de la branche cible ; état verify/* ou max/<isa>/<feature>"
+         required: false
+         type: boolean
+         default: false
+@@ -399,7 +399,7 @@ jobs:
+           sudo chmod 0644 "$STATE_DIR/bases"
+           echo "État de départ figé (root) dans $STATE_DIR"
+ 
+-      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
++      # Cache des verdicts : verify/<isa>/<feature>/<role> ou max/<isa>/<feature> (lot D), jamais la branche cible.
+       - name: Charger le cache des verdicts (verify)
+         id: verdictcache
+         if: inputs.read_only_target && inputs.isa_path != ''
+@@ -413,7 +413,11 @@ jobs:
+           [ -n "$slug" ] || slug=isa
+           fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+           [ -n "$fslug" ] || fslug=all
+-          state_branch="verify/$slug/$fslug/$IN_AGENT"
++          if [ "$IN_AGENT" = max ]; then
++            state_branch="max/$slug/$fslug"
++          else
++            state_branch="verify/$slug/$fslug/$IN_AGENT"
++          fi
+           auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+           echo "::add-mask::$auth"
+           if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+@@ -430,6 +434,19 @@ jobs:
+             printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+             if [ "${REJECT_CACHE_HIT:-false}" = true ]; then
+               echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
++              # Invalider le verdict local du rôle : sinon un rejeu raté (sans task-done)
++              # repousse l'ancien PASS et collect le compte encore (lot D revue CODE #2).
++              if [ -n "${IN_FEATURE:-}" ]; then
++                islug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++                [ -n "$islug" ] || islug=isa
++                fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++                rslug=$(printf '%s' "$IN_AGENT" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
++                vf="$cache/verdicts/$islug/$fslug/$rslug.json"
++                if [ -f "$vf" ]; then
++                  rm -f "$vf"
++                  echo "reject_cache_hit : verdict périmé supprimé ($islug/$fslug/$rslug)"
++                fi
++              fi
+             else
+               echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
+             fi
+@@ -745,8 +762,15 @@ jobs:
+         id: preflight
+         if: env.IN_ISA != '' && (env.CHAIN_PHASE != '' || env.STOP_AFTER_STEP != '' || env.TARGET_AGENT != '')
+         shell: bash
++        # ISA_STAMP_KEY dans l'ENV du process : FullRunBuildGuard.humanTickExempt lit
++        # humanKeyFromEnv() (process.env seulement, pas le fichier sur disque). Sans cela,
++        # une claim [scope:human] déjà cochée (HT) compte « 1 sans [@sha] » et Max/verify
++        # redescendent à build après human-tick (lot D antenly#97).
++        env:
++          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+         run: |
+           set -euo pipefail
++          set +x
+           agent_home="$RUNNER_TEMP/oc-agent/home"
+           pf="$agent_home/.claude/LIFEOS/TOOLS/FullRunPreflight.ts"
+           if [ ! -f "$pf" ]; then
+@@ -775,6 +799,9 @@ jobs:
+             args+=(--feature "$IN_FEATURE")
+           fi
+           rc=0
++          if [ -n "${ISA_STAMP_KEY:-}" ]; then
++            echo "::add-mask::$ISA_STAMP_KEY"
++          fi
+           HOME="$agent_home" \
+             bun "$pf" "${args[@]}" >"$RUNNER_TEMP/preflight.json" 2>"$RUNNER_TEMP/preflight.err" || rc=$?
+           { echo "### Préflight du lien (code $rc)"; echo '```'; cat "$RUNNER_TEMP/preflight.err"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+@@ -1384,6 +1411,13 @@ jobs:
+           mkdir -p "$cache"
+           [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
++          # Motif pour commentaires BLOCK complets (lot D / lot C) : corps task_done hors 1re ligne.
++          reason=""
++          if [ "$verdict" != PASS ]; then
++            reason=$(sudo tail -n +2 "$STATE_DIR/task-done" 2>/dev/null \
++              | tr '\n' ' ' | tr -s ' ' | head -c 240 | sed 's/[[:space:]]*$//' || true)
++            [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
++          fi
+           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+           oc_model=""
+@@ -1393,7 +1427,7 @@ jobs:
+           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+-            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
++            --verdict "$verdict" --reason "$reason" --sha "$(git -C target rev-parse HEAD)" \
+             --model "$oc_model" >/dev/null
+           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+ 
+@@ -1642,8 +1676,8 @@ jobs:
+             pr_for "$r" "$IN_BRANCH"
+           done < "$STATE_DIR/bases"
+ 
+-          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+-          # la branche de fonctionnalité de la cible.
++          # Verify/Max : état sur verify/<isa>/<feature>/<role> ou max/<isa>/<feature>, jamais
++          # sur la branche de fonctionnalité de la cible.
+           if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+             cache="$RUNNER_TEMP/oc/verdict-cache"
+             if [ -d "$cache/verdicts" ]; then
+@@ -1651,7 +1685,11 @@ jobs:
+               [ -n "$slug" ] || slug=isa
+               fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+               [ -n "$fslug" ] || fslug=all
+-              state_branch="verify/$slug/$fslug/$IN_AGENT"
++              if [ "$IN_AGENT" = max ]; then
++                state_branch="max/$slug/$fslug"
++              else
++                state_branch="verify/$slug/$fslug/$IN_AGENT"
++              fi
+               state_repo="$work/state"
+               state_remote="https://github.com/LordThiouk/$TARGET_REPO.git"
+               git init -q "$state_repo"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'used=' .github/workflows/_agent-run.yml | head -20; grep -n 'model=\|used' .github/workflows/_agent-run.yml | sed -n '1,40p'
+1094:          used=""
+1109:            used="$m"
+55:        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+259:            model=$(printf '%s' "$IN_MODEL" | tr -d '[:space:]')
+262:              *) model="opencode/$model" ;;
+462:              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+1094:          used=""
+1109:            used="$m"
+1276:          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+1279:          echo "opencode : status=$status model=$used rc=${rc:-}"
+1287:          model=""
+1291:            model=$(printf '%s\n' "$res" | sed -n 's/^model=//p' | tail -1)
+1332:          printf 'model=%s\n' "$model" >> "$GITHUB_OUTPUT"
+1335:          echo "Statut recalculé depuis l'état root : status=$status model=$model rc=${rc:-?}"
+1356:      # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
+1423:          oc_model=""
+1425:            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1080,1130p' .github/workflows/_agent-run.yml
+# Journal en direct : le démon lit ce fichier stable (tee), pas les journaux
+          # par modèle dont le nom n'est connu qu'à l'exécution.
+          live_log="$RUNNER_TEMP/oc/opencode.log"
+          mkdir -p "$RUNNER_TEMP/oc"
+          : > "$live_log"
+          # Suivi filtré (comme opencode-fullrun) : mini = toutes les 2 min.
+          OC_START=$(date +%s)
+          export OC_LOG="$live_log" TARGET_DIR="$GITHUB_WORKSPACE/target" OC_START
+          export OC_PROGRESS_INTERVAL=120
+          [ -n "${LIVE_BRANCH:-}" ] && export OC_LIVE_BRANCH="$LIVE_BRANCH"
+          [ -n "${IN_ISA:-}" ] && export OC_ISA_PATH="$GITHUB_WORKSPACE/target/$IN_ISA"
+          /opt/fullrun-tools/progress.sh start || true
+          /opt/fullrun-tools/progress.sh loop & progress_mon=$!
+          status="erreur"
+          used=""
+          # Silence sans sortie → bascule (défaut 180 s). Ne pas brûler le plafond
+          # entier sur un modèle muet (quota free qui se tait sans erreur).
+          # Quota / erreur / unavailable : on enchaîne TOUTE la liste models.txt
+          # tant qu'il reste du temps.
+          SILENCE_SEC="${OC_SILENCE_SEC:-180}"
+          SILENCE_POLL="${OC_SILENCE_POLL:-15}"
+          SILENCE_GRACE="${OC_SILENCE_GRACE:-30}"
+          # Arrêt automatique : task_done.md valide puis courte grâce (30-60 s) pour
+          # finir l'écriture et le commit, ou inactivité après ce signal.
+          AUTOSTOP_GRACE="${OC_AUTOSTOP_GRACE:-45}"
+          AUTOSTOP_IDLE="${OC_AUTOSTOP_IDLE:-45}"
+          AUTOSTOP_POLL="${OC_AUTOSTOP_POLL:-5}"
+          rc=""
+          for m in "${models[@]}"; do
+            used="$m"
+            now=$(date +%s)
+            remaining=$(( deadline - now ))
+            if [ "$remaining" -lt 60 ]; then
+              status="timeout"
+              echo "Temps restant insuffisant ($remaining s) : arrêt avant $m"
+              break
+            fi
+            log="$agent_tmp/run-${m##*/}.log"
+            marker="$agent_tmp/attempt.start"
+            pid_file="$agent_tmp/oc.pid"
+            silence_flag="$agent_tmp/silence.flag"
+            autostop_flag="$agent_tmp/autostop.flag"
+            : > "$agent_tmp/oc-tail"
+            : > "$log"
+            rm -f "$pid_file" "$silence_flag" "$autostop_flag"
+            touch "$marker"
+            set +e
+            # Watchdog silence en parallèle : kill + flag si le journal stagne.
+            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+              --log "$log" \
+              --pid-file "$pid_file" \
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && cat models.txt
+# Modèles opencode gratuits (cost=0), par ordre de priorité.
+# Source : `opencode models opencode --refresh` (2026-11-26).
+# Toute ligne non vide et non commentée = opencode/*-free ou opencode/big-pickle.
+#
+# Probes (IP US Oregon, opencode 1.19.4) : OK sauf tidepool-alpha-free (unavailable).
+# Accès hors US / IP bloquée : secret GitHub OPENCODE_HTTPS_PROXY (http(s)|socks5).
+# Ne sert PAS à multiplier le quota free — uniquement à joindre l'API.
+opencode/deepseek-v4.1-flash-free
+opencode/mimo-v2.6-flash-free
+opencode/iceman-free
+opencode/flint-40b-free
+opencode/beam-free
+opencode/hy4-flash-free
+opencode/nemotron-3.5-lightning-free
+opencode/nemotron-3.5-super-vl-free
+opencode/seaglass-alpha-free
+opencode/big-pickle
+opencode/tidepool-alpha-free
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1140,1250p' .github/workflows/_agent-run.yml
+--task-done /tmp/task_done.md \
+              --pid-file "$pid_file" \
+              --flag "$autostop_flag" \
+              --log "$log" \
+              --live-log "$live_log" \
+              --grace "$AUTOSTOP_GRACE" \
+              --idle "$AUTOSTOP_IDLE" \
+              --poll "$AUTOSTOP_POLL" &
+            autostop_pid=$!
+            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+            # évite bash -c '…$1…' (SC2016 actionlint).
+            (cd target && env -i \
+              PATH="/usr/local/bin:/usr/bin:/bin" \
+              HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
+              CHAIN_PHASE="$CHAIN_PHASE" \
+              "${agent_env[@]}" \
+              "${hf_env[@]}" \
+              "${proxy_env[@]}" \
+              OPENCODE_CONFIG="$RUNNER_TEMP/oc/opencode.json" \
+              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+              opencode run --model "$m" \
+              "${agent_args[@]}" \
+              "Lis $RUNNER_TEMP/oc/prompt.md et exécute-le complètement.") 2>&1 | \
+              tee -a "$live_log" > "$log"
+            rc=${PIPESTATUS[0]}
+            kill "$watch_pid" 2>/dev/null || true
+            wait "$watch_pid" 2>/dev/null || true
+            kill "$autostop_pid" 2>/dev/null || true
+            wait "$autostop_pid" 2>/dev/null || true
+            set -e
+            # Fin de l'agent : opencode a été coupé après un task_done.md valide.
+            # Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
+            autostop_hit=0
+            if [ -f "$autostop_flag" ]; then
+              autostop_hit=1
+              status="ok"
+              echo "Fin de l'agent (task_done.md valide) : opencode arrêté proprement sur $m"
+            fi
+            # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
+            if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
+              status="timeout"
+              echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+              continue
+            fi
+            # Conserve une trace masquée : le brut reste dans RUNNER_TEMP (agent),
+            # la copie root-owned est publiée plus bas pour le statut.
+            if [ -s "$log" ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+                tail -n 200 "$agent_tmp/redacted.log" > "$agent_tmp/oc-tail"
+              else
+                echo "::warning::redaction du journal opencode impossible"
+              fi
+            fi
+            # Arrêt automatique : pas de lecture quota/rc sur un process coupé par
+            # le signal de fin ; on garde status=ok et on va au commit/push.
+            if [ "$autostop_hit" -eq 0 ]; then
+            qrc=0
+            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+              --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
+            if [ "$qrc" -eq 10 ]; then
+              echo "Quota atteint sur $m : bascule vers le modèle suivant"
+              status="quota"
+              continue
+            fi
+            if [ "$qrc" -eq 20 ]; then
+              status="quota"
+              echo "Quota atteint sur $m : plus aucun modèle dans models.txt"
+              break
+            fi
+            if [ "$qrc" -ne 0 ]; then
+              status="erreur"
+              echo "quota.sh next a échoué (qrc=$qrc) : arrêt"
+              break
+            fi
+            if [ "$rc" -eq 124 ]; then
+              status="timeout"
+              break
+            fi
+            if [ "$rc" -ne 0 ]; then
+              # Erreur fournisseur (unavailable, IP/geo, etc.) : enchaîner la liste.
+              status="erreur"
+              echo "opencode a échoué sur $m (rc=$rc) : bascule vers le modèle suivant"
+              continue
+            fi
+            fi
+            new_commits=0
+            while IFS=$'\t' read -r r dir base; do
+              [ -n "$r" ] || continue
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C "$dir" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+            done < "$STATE_DIR/bases"
+            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+              if [ -n "$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -C lifeos status --porcelain 2>/dev/null)" ]; then
+                new_commits=$((new_commits + 1))
+              fi
+            fi
+            if [ "$new_commits" -gt 0 ] || [ -f /tmp/task_done.md ]; then
+              status="ok"
+            elif [ ! -s "$log" ]; then
+              status="vide"
+            else
+              status="erreur"
+            fi
+            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+            # ne survit pas à la fin du job). On ne persiste que le fichier redacté, sous
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && mkdir -p /tmp/emptycache && cp -r /tmp/nope /tmp 2>/dev/null; printf 'ISA absent test:\n'; bash opencode/max-parallel-plan.sh all-pass --cache-dir /tmp/emptycache --isa /tmp/does-not-exist.md --repo . --features F1; echo "rc=$?"; printf 'blocked:\n'; bash opencode/max-parallel-plan.sh blocked-features --cache-dir /tmp/emptycache --isa /tmp/does-not-exist.md --repo . --features F1; echo "rc=$?"
+ISA absent test:
+isa-features.sh: ISA introuvable
+no
+rc=0
+blocked:
+isa-features.sh: ISA introuvable
+F1
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && printf 'all-pass no features:\n'; bash opencode/max-parallel-plan.sh all-pass --cache-dir /tmp/emptycache --isa /tmp/does-not-exist.md --repo .; echo "rc=$?"; printf 'blocked no features:\n'; bash opencode/max-parallel-plan.sh blocked-features --cache-dir /tmp/emptycache --isa /tmp/does-not-exist.md --repo .; echo "rc=$?"
+all-pass no features:
+isa-features.sh: ISA introuvable
+max-parallel-plan.sh: ISA introuvable : /tmp/does-not-exist.md
+yes
+rc=0
+blocked no features:
+isa-features.sh: ISA introuvable
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'head_sha\|clone\|pin\|figé\|SHA' .github/workflows/fr-verify-parallel.yml | head -40
+4:# Grille feature × {code-review, silas, forge-audit}, lecture seule, même SHA,
+128:      head_sha:
+129:        description: "SHA figé de la grille"
+130:        value: ${{ jobs.plan.outputs.head_sha }}
+151:      head_sha: ${{ steps.build.outputs.head_sha }}
+168:      - name: Valider et figer SHA + PR produit
+183:          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+185:          head_sha=$(git -C target rev-parse HEAD)
+198:          echo "SHA figé=$head_sha PR=#$pr features=$features cellules=$count max-parallel=$max"
+202:            printf 'head_sha=%s\n' "$head_sha"
+254:      HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+273:          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+275:          if [ "$cur" != "$HEAD_SHA" ]; then
+276:            echo "::warning::HEAD a bougé pendant la grille ($HEAD_SHA → $cur) ; hash ISC décide encore du PASS"
+324:                cell_sha="$HEAD_SHA"
+337:            --features "$IN_FEATURES" --sha "$HEAD_SHA" > "$RUNNER_TEMP/recap.md"
+340:            --sha "$HEAD_SHA" --table-file "$RUNNER_TEMP/recap.md"
+
