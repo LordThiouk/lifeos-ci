@@ -1,0 +1,246 @@
+name: ISA pipeline
+run-name: isa-pipe → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Assembleur ISA (lots P*) — routeur + chaînage (P2) ; briques réelles = P3.
+# Concurrence par (target_repo, branch, isa_path). Jamais main/master, jamais -f model.
+# 0 minute produit : jobs lifeos-ci only (dispatch CI_TOKEN).
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt produit (liste blanche)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      branch:
+        description: "Branche produit (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin ISA relatif (.md)"
+        type: string
+        required: true
+      job_name:
+        description: "Nom de job / run"
+        type: string
+        required: true
+        default: isa-pipeline
+      max_parallel:
+        description: "max_parallel grilles (défaut Papa = 2)"
+        type: string
+        required: false
+        default: "2"
+      timeout_minutes:
+        description: "timeout cellules opencode (défaut 28)"
+        type: string
+        required: false
+        default: "28"
+      pr_number:
+        description: "PR produit (dash / alerte)"
+        type: string
+        required: false
+        default: ""
+      step_status:
+        description: "Statut étape précédente (ok|timeout|quota|error) — P2 chaînage"
+        type: string
+        required: false
+        default: "ok"
+      next_step:
+        description: "Prochaine étape (stub P2 ; routeur réel = P1/P3)"
+        type: string
+        required: false
+        default: "serena"
+      dry_run:
+        description: "Si true : pas de re-dispatch réel"
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      target_repo:
+        type: string
+        required: true
+      branch:
+        type: string
+        required: true
+      isa_path:
+        type: string
+        required: true
+      job_name:
+        type: string
+        required: true
+      max_parallel:
+        type: string
+        required: false
+        default: "2"
+      timeout_minutes:
+        type: string
+        required: false
+        default: "28"
+      pr_number:
+        type: string
+        required: false
+        default: ""
+      step_status:
+        type: string
+        required: false
+        default: "ok"
+      next_step:
+        type: string
+        required: false
+        default: "serena"
+      dry_run:
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      CI_TOKEN:
+        required: true
+    outputs:
+      status:
+        description: "ok | skipped | error"
+        value: ${{ jobs.advance.outputs.status }}
+      advanced:
+        description: "yes | no"
+        value: ${{ jobs.advance.outputs.advanced }}
+      next_step:
+        description: "Étape retenue"
+        value: ${{ jobs.route.outputs.next_step }}
+
+permissions:
+  contents: read
+  actions: write
+
+# Verrou (target_repo, branch, isa_path) — cancel-in-progress false.
+concurrency:
+  group: isa-pipe-${{ inputs.target_repo }}-${{ inputs.branch }}-${{ inputs.isa_path }}
+  cancel-in-progress: false
+
+jobs:
+  route:
+    if: |
+      (github.event_name == 'workflow_dispatch' && github.actor == 'LordThiouk' && github.triggering_actor == 'LordThiouk')
+      || github.event_name == 'workflow_call'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      next_step: ${{ steps.decide.outputs.next_step }}
+      max_parallel: ${{ steps.decide.outputs.max_parallel }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Valider entrées + next_step (stub P2)
+        id: decide
+        env:
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+          IN_NEXT: ${{ inputs.next_step }}
+          IN_MAX: ${{ inputs.max_parallel }}
+          IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+        run: |
+          fail() { echo "::error::$1" >&2; exit 64; }
+          bash "$GITHUB_WORKSPACE/targets/allowed-repos.sh" check "$IN_TARGET"
+          low="${IN_BRANCH,,}"
+          [[ "$low" != "main" && "$low" != "master" ]] || fail "branch refusée : jamais main/master"
+          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ && "$IN_BRANCH" != *..* ]] \
+            || fail "branch invalide"
+          [[ "$IN_ISA" =~ ^[A-Za-z0-9._/-]+\.md$ && "$IN_ISA" != /* && "$IN_ISA" != *..* ]] \
+            || fail "isa_path invalide"
+          [[ "$IN_MAX" =~ ^[0-9]+$ && "$IN_MAX" -ge 1 ]] || fail "max_parallel invalide"
+          [[ "$IN_TIMEOUT" =~ ^[0-9]+$ && "$IN_TIMEOUT" -ge 1 ]] || fail "timeout_minutes invalide"
+          # Défaut Papa max_parallel=2 si vide (déjà default input).
+          next="$IN_NEXT"
+          [ -n "$next" ] || next="serena"
+          case "$next" in
+            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap) ;;
+            *) fail "next_step inconnu : $next" ;;
+          esac
+          echo "next_step=$next" >> "$GITHUB_OUTPUT"
+          echo "max_parallel=$IN_MAX" >> "$GITHUB_OUTPUT"
+          echo "route stub P2 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT (0 LLM)"
+
+  advance:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      status: ${{ steps.go.outputs.status }}
+      advanced: ${{ steps.go.outputs.advanced }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Chaînage auto (CI_TOKEN, 0 min produit)
+        id: go
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_STATUS: ${{ inputs.step_status }}
+          IN_NEXT: ${{ needs.route.outputs.next_step }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+          IN_JOB: ${{ inputs.job_name }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_MAX: ${{ needs.route.outputs.max_parallel }}
+          IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+          IN_DRY: ${{ inputs.dry_run }}
+        run: |
+          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+          set +e
+          out=$(bash "$ADV" should-advance --status "$IN_STATUS" --next-step "$IN_NEXT")
+          rc=$?
+          set -e
+          echo "$out"
+          if [ "$rc" -ne 0 ]; then
+            echo "pas d'avance ($out)"
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            echo "advanced=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dry_args=()
+          case "${IN_DRY}" in
+            true|True|TRUE) dry_args=(--dry-run) ;;
+          esac
+          ref="${GITHUB_REF_NAME:-}"
+          [ -n "$ref" ] || { echo "::error::réf dispatch introuvable"; exit 1; }
+          dispatch_args=(
+            dispatch
+            --repo "$GITHUB_REPOSITORY"
+            --ref "$ref"
+            --target-repo "$IN_TARGET"
+            --branch "$IN_BRANCH"
+            --isa-path "$IN_ISA"
+            --job-name "$IN_JOB"
+            --max-parallel "$IN_MAX"
+            --timeout-minutes "$IN_TIMEOUT"
+          )
+          if [ -n "${IN_PR:-}" ]; then
+            dispatch_args+=(--pr-number "$IN_PR")
+          fi
+          bash "$ADV" "${dispatch_args[@]}" "${dry_args[@]}"
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+          echo "advanced=yes" >> "$GITHUB_OUTPUT"

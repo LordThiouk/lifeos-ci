@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Chaînage auto assembleur ISA (lot P2) — re-dispatch isa-pipeline.yml via CI_TOKEN.
+#
+#   isa-pipeline-advance.sh should-advance --status S --next-step N
+#   isa-pipeline-advance.sh retry-cap --state FILE --feature F [--max N] [--record]
+#   isa-pipeline-advance.sh dispatch \
+#     --repo OWNER/NAME --ref REF \
+#     --target-repo R --branch B --isa-path I --job-name J \
+#     [--pr-number N] [--max-parallel N] [--timeout-minutes N] [--dry-run]
+#
+# Règles :
+#   - avance seulement si status=ok et next_step ∉ {pause-human,done,error,stop-*}
+#   - jamais -f model
+#   - retry BLOCK / feature : max 2 (défaut) puis pause
+#   - 0 min produit : tout tourne dans lifeos-ci (ce script ne clone pas le produit)
+#
+# GH_BIN (défaut gh) injecte un mock en tests. Aucun secret affiché.
+set -euo pipefail
+
+PROG=${0##*/}
+DEFAULT_MAX_RETRIES=2
+DEFAULT_MAX_PARALLEL=2
+DEFAULT_TIMEOUT_MINUTES=28
+
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+gh_bin() { printf '%s' "${GH_BIN:-gh}"; }
+
+# should-advance → exit 0 oui, 1 non (stdout : yes|no + raison)
+cmd_should_advance() {
+  local status="" next=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --status) status=${2-}; shift 2 ;;
+      --next-step) next=${2-}; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "should-advance : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$status" ] || die "should-advance : --status requis"
+  [ -n "$next" ] || die "should-advance : --next-step requis"
+
+  case "$status" in
+    ok) ;;
+    timeout|quota|limit|oom|error|refuse|"")
+      printf 'no reason=status:%s\n' "${status:-empty}"
+      return 1
+      ;;
+    *)
+      printf 'no reason=status:%s\n' "$status"
+      return 1
+      ;;
+  esac
+
+  case "$next" in
+    pause-human|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom)
+      printf 'no reason=next_step:%s\n' "$next"
+      return 1
+      ;;
+    vera|serena|build-parallel|verify-parallel|max-parallel|max-global|close-prep)
+      printf 'yes reason=ok\n'
+      return 0
+      ;;
+    *)
+      printf 'no reason=next_step_unknown:%s\n' "$next"
+      return 1
+      ;;
+  esac
+}
+
+# retry-cap : lit/écrit .features[F].retries dans l'état JSON.
+# Sans --record : exit 0 si retries < max, 1 si plafond atteint (stdout remaining|pause).
+# Avec --record : incrémente puis même verdict.
+cmd_retry_cap() {
+  local state="" feature="" max=$DEFAULT_MAX_RETRIES record=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state) state=${2-}; shift 2 ;;
+      --feature) feature=${2-}; shift 2 ;;
+      --max) max=${2-}; shift 2 ;;
+      --record) record=1; shift ;;
+      -h|--help) usage ;;
+      *) die "retry-cap : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$state" ] || die "retry-cap : --state fichier requis"
+  [ -f "$state" ] || die "retry-cap : --state fichier requis"
+  [ -n "$feature" ] || die "retry-cap : --feature requis"
+  [[ "$max" =~ ^[0-9]+$ && "$max" -ge 1 ]] || die "retry-cap : --max invalide"
+  command -v jq >/dev/null 2>&1 || die "jq requis"
+
+  local cur
+  cur=$(jq -r --arg f "$feature" '.features[$f].retries // 0' "$state")
+  [[ "$cur" =~ ^[0-9]+$ ]] || cur=0
+
+  if [ "$record" -eq 1 ]; then
+    cur=$((cur + 1))
+    local tmp
+    tmp=$(mktemp)
+    jq --arg f "$feature" --argjson n "$cur" '
+      .features = (.features // {})
+      | .features[$f] = ((.features[$f] // {}) + {retries: $n})
+    ' "$state" > "$tmp"
+    mv "$tmp" "$state"
+  fi
+
+  if [ "$cur" -ge "$max" ]; then
+    printf 'pause retries=%s max=%s\n' "$cur" "$max"
+    return 1
+  fi
+  printf 'continue retries=%s remaining=%s\n' "$cur" "$((max - cur))"
+  return 0
+}
+
+cmd_dispatch() {
+  local repo="" ref="" target="" branch="" isa="" job="" pr=""
+  local max_parallel=$DEFAULT_MAX_PARALLEL timeout_min=$DEFAULT_TIMEOUT_MINUTES
+  local dry=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo) repo=${2-}; shift 2 ;;
+      --ref) ref=${2-}; shift 2 ;;
+      --target-repo) target=${2-}; shift 2 ;;
+      --branch) branch=${2-}; shift 2 ;;
+      --isa-path) isa=${2-}; shift 2 ;;
+      --job-name) job=${2-}; shift 2 ;;
+      --pr-number) pr=${2-}; shift 2 ;;
+      --max-parallel) max_parallel=${2-}; shift 2 ;;
+      --timeout-minutes) timeout_min=${2-}; shift 2 ;;
+      --dry-run) dry=1; shift ;;
+      -h|--help) usage ;;
+      *) die "dispatch : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$repo" ] || die "dispatch : --repo requis"
+  [ -n "$ref" ] || die "dispatch : --ref requis"
+  [ -n "$target" ] || die "dispatch : --target-repo requis"
+  [ -n "$branch" ] || die "dispatch : --branch requis"
+  [ -n "$isa" ] || die "dispatch : --isa-path requis"
+  [ -n "$job" ] || die "dispatch : --job-name requis"
+  [[ "$max_parallel" =~ ^[0-9]+$ ]] || die "dispatch : max_parallel invalide"
+  [[ "$timeout_min" =~ ^[0-9]+$ ]] || die "dispatch : timeout_minutes invalide"
+
+  local low=${branch,,}
+  [[ "$low" != "main" && "$low" != "master" ]] || die "dispatch : branche interdite ($branch)"
+
+  # Jamais -f model (Papa / plan assembleur).
+  local -a args=(
+    workflow run isa-pipeline.yml
+    --repo "$repo"
+    --ref "$ref"
+    -f "target_repo=$target"
+    -f "branch=$branch"
+    -f "isa_path=$isa"
+    -f "job_name=$job"
+    -f "max_parallel=$max_parallel"
+    -f "timeout_minutes=$timeout_min"
+  )
+  if [ -n "$pr" ]; then
+    args+=(-f "pr_number=$pr")
+  fi
+
+  if [ "$dry" -eq 1 ]; then
+    printf 'DRY'
+    local a
+    for a in "${args[@]}"; do printf ' %s' "$a"; done
+    printf '\n'
+    return 0
+  fi
+
+  local attempt=1 out
+  while :; do
+    if out=$("$(gh_bin)" "${args[@]}" 2>&1); then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    printf '%s\n' "$out" >&2
+    if ! printf '%s\n' "$out" | grep -Eq 'HTTP[[:space:]]*5[0-9][0-9]|status code[^0-9]*5[0-9][0-9]'; then
+      echo "::error::dispatch isa-pipeline refusé (non 5xx)" >&2
+      return 1
+    fi
+    if [ "$attempt" -ge 3 ]; then
+      echo "::error::dispatch isa-pipeline toujours en 5xx après 3 tentatives" >&2
+      return 1
+    fi
+    echo "HTTP 5xx : nouvelle tentative dans 30 s (${attempt}/3)" >&2
+    sleep "${ISA_PIPELINE_DISPATCH_SLEEP:-30}"
+    attempt=$((attempt + 1))
+  done
+}
+
+cmd=${1-}
+[ -n "$cmd" ] || usage
+shift
+case "$cmd" in
+  should-advance) cmd_should_advance "$@" ;;
+  retry-cap) cmd_retry_cap "$@" ;;
+  dispatch) cmd_dispatch "$@" ;;
+  -h|--help) usage ;;
+  *) die "commande inconnue : $cmd (should-advance|retry-cap|dispatch)" ;;
+esac
