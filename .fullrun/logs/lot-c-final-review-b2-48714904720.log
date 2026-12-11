@@ -1840,3 +1840,476 @@ $ grep -n "find-pr\|cmd_find\|pr_number\|--head\|gh pr list\|die\|exit" opencode
 193:  find-pr) cmd_find_pr "$@" ;;
 196:  *) die "commande inconnue : $cmd" ;;
 
+$ grep -n "cell-fields\|cmd_cell\|model=\|sha=\|reason=\|verdict=" opencode/verify-parallel-plan.sh | head -40
+210:  local cache="" isa="" repo="" features_arg="" sha="_"
+217:      --sha) sha=$2; shift 2 ;;
+269:cmd_cell_fields() {
+279:      *) die "cell-fields : option inconnue : $1" ;;
+283:    || die "cell-fields : arguments manquants"
+288:  printf 'verdict=%s\n' "$verdict"
+289:  printf 'reason=%s\n' "$reason"
+290:  printf 'sha=%s\n' "$sha"
+291:  printf 'model=%s\n' "$model"
+303:  cell-fields) cmd_cell_fields "$@" ;;
+
+$ git show --stat 6f49221 && git show 6f49221 -- .github/workflows/fr-fullrun.yml | sed -n '1,220p'
+commit 6f49221105e747d77cf401fd676305069bfbee71
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 02:19:01 2026 +0000
+
+    fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+    
+    Corrige les points bloquants revue opencode : suffixes F1+F2 sans +,
+    output status=ok pour fr-fullrun gate, feature passé aux briques build,
+    groupe concurrency sign-verify par feature.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/fr-build-aditi-ui.yml     | 12 ++++++++++++
+ .github/workflows/fr-build-anvil.yml        | 12 ++++++++++++
+ .github/workflows/fr-build-engineer.yml     | 12 ++++++++++++
+ .github/workflows/fr-build-forge-code.yml   | 12 ++++++++++++
+ .github/workflows/fr-fullrun.yml            |  4 ++++
+ .github/workflows/fr-sign-verify.yml        |  4 +++-
+ .github/workflows/fr-verify-parallel.yml    | 10 +++++++++-
+ opencode/pr-review-comment.sh               |  2 +-
+ opencode/tests/verify-parallel-plan-test.sh | 21 +++++++++++++++++++++
+ opencode/verify-parallel-plan.sh            |  9 +++++++--
+ opencode/verify-verdict.sh                  |  2 +-
+ 11 files changed, 94 insertions(+), 6 deletions(-)
+commit 6f49221105e747d77cf401fd676305069bfbee71
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 02:19:01 2026 +0000
+
+    fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+    
+    Corrige les points bloquants revue opencode : suffixes F1+F2 sans +,
+    output status=ok pour fr-fullrun gate, feature passé aux briques build,
+    groupe concurrency sign-verify par feature.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/.github/workflows/fr-fullrun.yml b/.github/workflows/fr-fullrun.yml
+index 4dabf7c..0b93576 100644
+--- a/.github/workflows/fr-fullrun.yml
++++ b/.github/workflows/fr-fullrun.yml
+@@ -149,6 +149,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -169,6 +170,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -189,6 +191,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -209,6 +212,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+
+$ sed -n '1,200p' opencode/tests/verify-workflow-test.sh
+#!/usr/bin/env bash
+# Tests statiques du branchement « verify par feature » dans les workflows :
+# feature/read_only, contrôles mécaniques avant opencode, cache verify/*, quota
+# rouge et propagation _next. Aucun réseau.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+wf="$here/../.github/workflows"
+run="$wf/_agent-run.yml"
+next="$wf/_next.yml"
+for f in "$run" "$next" "$wf/fr-verify-forge-audit.yml" "$wf/fr-verify-silas.yml" "$wf/fr-verify-code-review.yml"; do
+  [ -f "$f" ] || { echo "FAIL fichier absent : $f" >&2; exit 1; }
+done
+
+python3 - "$run" "$next" "$wf" <<'PY'
+import sys, yaml
+
+run_path, next_path, wf = sys.argv[1:4]
+y = yaml.safe_load(open(run_path))
+inputs = y[True]["workflow_call"]["inputs"]
+assert "feature" in inputs, "_agent-run ne déclare pas feature"
+assert "read_only_target" in inputs, "_agent-run ne déclare pas read_only_target"
+assert inputs["read_only_target"]["type"] == "boolean"
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_pre = idx("Préflight du lien")
+i_mech = idx("Contrôles mécaniques")
+i_ffmpeg = idx("Installer ffmpeg")
+i_live = idx("Journal en direct")
+i_oc = idx("Exécuter opencode")
+i_cache = idx("Charger le cache des verdicts")
+i_prompt = idx("Préparer le prompt")
+i_gate = idx("Porte statut verify")
+i_persist = idx("Enregistrer le verdict")
+i_push = idx("Porte gitleaks")
+i_final = idx("Statut final")
+assert i_pre < i_mech < i_ffmpeg < i_live < i_oc, "mécanique doit être après préflight et avant ffmpeg/livelog/opencode"
+assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et opencode"
+assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
+assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
+
+gate = steps[i_gate].get("run", "")
+for needle in ("verify-status-gate.sh", "--status", "require-verdict", "OC_STATUS", "task-done"):
+    assert needle in gate, "porte quota incomplète : %r" % needle
+final = steps[i_final].get("run", "")
+assert "READ_ONLY_TARGET" in final and "quota = rouge" in final, "quota doit être rouge pour un verify"
+assert i_persist < i_push, "verdict doit être enregistré avant le push"
+
+val = steps[idx("Validation des entrées")].get("run", "")
+assert "feature invalide" in val and "read_only_target exige isa_path" in val
+assert "read_only_target est incompatible avec lifeos_write=true" in val
+
+prompt = steps[i_prompt].get("run", "")
+assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
+assert "Preuves citées" in prompt and "Consigne verify" in prompt
+assert "ne modifie pas la cible" in prompt
+
+mech = steps[i_mech].get("run", "")
+for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
+    assert needle in mech, "mécanique incomplet : %r" % needle
+inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
+assert "mech.md" in inject and "prompt.md" in inject
+
+oc = steps[i_oc]
+assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
+
+cache = steps[i_cache].get("run", "")
+for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md"):
+    assert needle in cache, "cache incomplet : %r" % needle
+
+persist = steps[i_persist].get("run", "")
+for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash"):
+    assert needle in persist, "persistance incomplète : %r" % needle
+
+push = steps[i_push].get("run", "")
+assert "READ_ONLY_TARGET" in push, "push ne respecte pas read_only_target"
+assert 'HEAD:refs/heads/$state_branch' in push, "état verify non poussé sur sa branche"
+assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+assert 'verify/$slug' in push or 'verify/' in push
+
+for name in ("Journal en direct", "Push périodique des wip"):
+    st = steps[idx(name)]
+    assert "read_only_target" in str(st.get("if", "")), "%s doit être désactivé en lecture seule" % name
+
+n = yaml.safe_load(open(next_path))
+ni = n[True]["workflow_call"]["inputs"]
+assert "feature" in ni and "read_only_target" in ni
+nrun = n["jobs"]["next"]["steps"][0]["run"]
+for needle in ("IN_FEATURE", "READ_ONLY_TARGET", "declares_feature", "declares_readonly",
+               '-f feature="$IN_FEATURE"', '-F read_only_target="$READ_ONLY_TARGET"'):
+    assert needle in nrun, "_next ne propage pas %r" % needle
+
+for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code-review.yml"):
+    p = wf + "/" + name
+    w = yaml.safe_load(open(p))
+    on = w[True]
+    for section in ("workflow_dispatch", "workflow_call"):
+        ins = on[section]["inputs"]
+        assert "feature" in ins, "%s/%s sans feature" % (name, section)
+        assert ins["timeout_minutes"]["default"] == "15", "%s/%s timeout != 15" % (name, section)
+        assert ins["model"]["default"] == "opencode/deepseek-v4.1-flash-free", "%s/%s modèle != deepseek" % (name, section)
+    with_run = w["jobs"]["run"]["with"]
+    assert with_run["read_only_target"] is True
+    assert with_run["feature"] == "${{ inputs.feature }}"
+    with_next = w["jobs"]["next"]["with"]
+    assert with_next["feature"] == "${{ inputs.feature }}"
+    assert with_next["read_only_target"] is True
+
+print("OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next")
+PY
+
+echo "PASS verify-workflow-test : workflows verify par feature"
+
+$ ls -1 REVIEW* 2>/dev/null; git log --oneline origin/main..HEAD -- .github/workflows; echo ---; git rev-parse HEAD; git status --porcelain
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+6f49221 fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+ba175b9 feat(agent-run): grille verify parallèle feature×3 (lot C)
+---
+cf536e7d025fc13bc6affad39e613fc95584ed7b
+
+$ sed -n '1,60p' REVIEW-PR20.md 2>/dev/null; echo =====; sed -n '1,40p' REVIEW-AGENTS-LOAD.md 2>/dev/null
+VERDICT: OK
+
+# Revue PR #20 — fix/extra-repos-full → main
+
+Revue statique du diff `git diff origin/main...HEAD` (HEAD `a1b543b`, 35 fichiers,
++1152/−91). Aucun problème bloquant.
+
+## Vérifications effectuées
+- YAML : `python3 yaml.safe_load` sur les 17 workflows → OK.
+- actionlint 1.7.12 (`-ignore SC2129`) sur `.github/workflows/*.yml` → rc=0.
+- shellcheck 0.11.0 `-x opencode/*.sh targets/*.sh` → rc=0.
+- `bash -n` sur tous les `*.sh` et sur chaque script `run:` inline des workflows → 0 erreur.
+- Entrées : `chain` défaut `false` dans les 10 workflows d'étape (dispatch + call), propagé au job `next` (`chain: ${{ inputs.chain }}`), gardé par `inputs.chain` (`_next.yml:75`) et re-propagé en `-F chain=true` (`_next.yml:183-188`). `fr-fullrun.yml` appelle toutes les briques avec `chain: false`.
+- HF_TOKEN : exporté vers opencode uniquement si `target_repo ∈ {antenly, antenly-ci}` (`_agent-run.yml:499`), via `hf_env` (`_agent-run.yml:506-509`) ; aucun autre usage. Aucun secret en dur dans le diff.
+- Extra repos : clone complet + fetch de toutes les branches avec jeton éphémère `-c` (`_agent-run.yml:249-267`), puis contrôle d'absence du jeton dans `.git/config` (265-266).
+- Garde-fou extra en lecture seule basé sur `git ls-remote` (réf distante, pas le HEAD local) (`_agent-run.yml:738-750`, 830-840).
+- Pas de régression `task.yml` (inchangé, n'envoie pas `model` → défaut "") ; `fr-fullrun.yml` valide et cohérent (`needs`/`gate`/`loop`).
+- Tests ciblés PASS (rc=0) : `allowed-repos-test.sh`, `allowed-repos-lifeos-test.sh`, `lifeos-chain-test.sh`, `critical-state-isolation-test.sh`, `critical-git-isolation-test.sh`, `critical-frozen-tools-test.sh`, `quota-test.sh`, `redact-test.sh`, `internals-test.sh`, `split-diff-test.sh`, `lifeos-guard-test.sh`, `upstream-fullrun/{extra-repos,stop-after-step,first-link-prompt,chain-step,ffmpeg-install}-test.sh`.
+
+## Problèmes bloquants
+Aucun.
+
+## Problèmes non bloquants
+1. `fr-fullrun.yml:343-359` + `:374` — le job `gate` traite un statut `quota` (job en `success`) comme un échec, donc `loop` relance le FullRun (jusqu'à `max_attempts`) alors que `quota` est une fin propre côté `_next.yml:105-111`. Risque de relances inutiles et coûteuses. Piste : exclure explicitement `status == 'quota'` du gate.
+2. `_agent-run.yml:844-849` + `fr-fullrun.yml:351` — `head_sha` est renseigné même sans nouveau commit (`head_sha="$h"` avant le test `count == 0`), donc le garde-fou « étape réussie sans commit » ne détecte pas réellement l'absence de commit. Un `status=ok` obtenu seulement via `/tmp/task_done.md` (`_agent-run.yml:634`) passe.
+3. `_agent-run.yml:830-840` — le garde-fou extra en lecture seule ne compare que `IN_BRANCH` ; un push ou une suppression sur une autre branche d'un dépôt extra ne serait pas détecté.
+4. `_agent-run.yml:249-257`, `:315`, `:836` — la base extra est le HEAD local du clone ; si le `clone --branch` échoue alors que la branche existe et que le fallback s'exécute, `base` (branche par défaut) diffère de `remote_sha(IN_BRANCH)` → faux positif « référence distante modifiée ».
+5. `_agent-run.yml:265` — `git config --get-all http...` sans `--local`, ce qui dépend de `GIT_CONFIG_GLOBAL=/dev/null` / `GIT_CONFIG_NOSYSTEM=1` (`:241-242`). Ajouter `--local` durcirait le contrôle.
+6. `_agent-run.yml:483-487` — ffmpeg installé via apt, non épinglé et à chaque run (coût/réseau) ; `ci.yml` utilise un binaire épinglé par SHA.
+7. `_agent-run.yml:409` — `oven-sh/setup-bun@v2` non épinglé par SHA, alors que `ci.yml:80` le pin. Incohérence d'hygiène supply-chain.
+8. `opencode/allowed-repos.sh:10` (liste Galass) diverge de `targets/allowed-repos.sh:11-14` (liste lifeos-ci + `acr-senegal`) ; `opencode/extra-repos.sh` (chemin `opencode-fullrun.yml`) n'accepte donc pas `acr-senegal`. Hors périmètre du chemin `_agent-run`, mais divergence à surveiller.
+9. `_agent-run.yml:523` — `$(( (IN_TIMEOUT_MIN - 5) * 60 ))` interprète une valeur à zéro initial (`08`, `09`) comme un octal → erreur arithmétique, alors que la validation `_agent-run.yml:188` accepte `^[0-9]+$`. Cas limite.
+10. Artefacts de process dans la PR : `prompts/*.md`, `FIX-CI.md`, `FIX-VERA-AUDIT.md`, `docs/galass-bugs-isa-locate-2026-11-25.md` — prompts/rapports de run, à retirer ou supprimer après merge (non bloquant).
+
+## Conclusion
+VERDICT: OK — aucune anomalie bloquante ; points ci-dessus à traiter en suivi.
+=====
+VERDICT: PASS
+
+# Revue agents-load — 2026-11-26
+
+Périmètre : `_agent-run.yml`, `opencode/merge-agents.sh`, `opencode/check-agent.sh`,
+`opencode/tests/agents-load-test.sh` (diff vs `origin/main`, commit de base `ef1fcca`).
+B1 (régression des runs `task`) est corrigé et couvert par le test : verdict PASS.
+
+## Points bloquants
+
+### B1. Les runs `task` chargent une config fusionnée qui référence des fichiers absents (corrigé)
+
+Constat initial :
+
+- L'étape « Configurer opencode et git » s'exécute pour **tous** les runs, y compris
+  `agent: task`, et fusionnait tout le bloc `.agent` de la config de référence.
+- Ce bloc référence le prompt `Nix/LifeOS` et toutes les fiches
+  `{file:{env:HOME}/.claude/agents/<Nom>.md}`.
+- Or ces fichiers ne sont copiés que dans l'étape « Préparer le socle ISA inscriptible
+  (agents FullRun) », gardée par `if: ${{ inputs.agent != 'task' }}`.
+- opencode valide les références `{file:...}` **au chargement** de la config (cf. commit
+  `20eef62`) : chaque run `task` échouait en « bad file reference ».
+
+Correctif appliqué (minimal) : la fusion FullRun est conditionnée à
+`IN_AGENT != task` dans « Configurer opencode et git ». Pour `task`, la config
+éphémère ne contient aucun bloc `.agent` et donc aucune référence `{file:...}` ;
+les runs FullRun continuent de fusionner (fiches + prompt Nix déjà préparés).
+Aucune étape `.fullrun` n'est modifiée.
+
+Couverture : `opencode/tests/agents-load-test.sh` vérifie désormais (1) que le
+workflow garde la fusion sous `IN_AGENT != task` et le socle ISA sous
+`inputs.agent != 'task'`, et (2) que la config du chemin `task` ne contient ni
+bloc `.agent` ni référence `{file:...}` (pas de bad file reference).
+
+## Points non bloquants
+
+- **N1** — `check-agent.sh` n'impose pas `mode: primary` ; il l'affiche seulement
+  (`check-agent.sh:21-29`). La garantie « primary » repose uniquement sur la liste
+  `fullrun_agents` de `_agent-run.yml`. Un futur `target_agent` absent de cette liste
+  mais présent en `subagent` dans la config de référence passerait la porte. Échouer si
+
+$ grep -rn '"status":"block"\|status.*block\|VERDICT' prompts opencode 2>/dev/null | grep -i "verify\|block\|verdict" | head -30
+prompts/pr20-review.md:4:Écris le verdict dans REVIEW-PR20.md : en tête une ligne `VERDICT: OK` ou `VERDICT: KO`, puis les problèmes bloquants (fichier:ligne) et non bloquants. Ne corrige rien. Un commit, auteur Papa Diop <76528706+LordThiouk@users.noreply.github.com>. Pas de git push. Pas de merge.
+opencode/verify-verdict.sh:127:    '{"status":"block"}'|'{"status":"fail"}') printf 'BLOCK\n' ;;
+opencode/verify-status-gate.sh:47:    '{"status":"block"}'|'{"status":"fail"}') echo "BLOCK verdict déclaré ${first}"; exit 1 ;;
+opencode/preannot.sh:12:# entier, mais le VERDICT ne lit que le job `preannot-ina` : la conclusion d'un autre
+opencode/tests/verify-verdict-test.sh:55:printf '{"status":"block"}\n' > "$T/block.md"
+opencode/tests/verify-verdict-test.sh:59:printf '{"status":"pass"}\n{"status":"block"}\n' > "$T/multi.md"
+opencode/tests/upstream-fullrun/unit-contract-test.sh:15:TOOLS=$(dirname "$OC_VERDICT_CLI"); PIPE="$TOOLS/FullRunPipeline.ts"
+opencode/tests/upstream-fullrun/done-check-test.sh:74:mkjson "$T/s2" "opencode/v4-flash-free" 7 'VERDICT: PASS' "$ENDP"
+opencode/tests/upstream-fullrun/done-check-test.sh:78:mkstore "$T/s3" "opencode/v4-pro" 42 'VERDICT: PASS' "$ENDP"
+opencode/tests/upstream-fullrun/done-check-test.sh:82:mkstore "$T/s4" "opencode/v4-flash-free" 42 'VERDICT: FAIL' "$ENDP"
+opencode/tests/upstream-fullrun/done-check-test.sh:86:mkstore "$T/s5" "opencode/v4-flash-free" 42 'VERDICT: PASS' "$(( (COMMIT - 60) * 1000 ))"
+opencode/tests/upstream-fullrun/done-check-test.sh:90:mkstore "$T/s6" "opencode/v4-flash-free" 42 'VERDICT: PASS' "$ENDP"
+opencode/tests/upstream-fullrun/done-check-test.sh:120:mkstore "$T/s9c" "opencode/v4-flash-free" 42 'VERDICT: PASS' "$ENDP" Forge
+opencode/tests/upstream-fullrun/done-check-test.sh:160:# 10b (B1) : run-fullrun.sh vide OC_DONE_TEST_MODE / OC_VERDICT_CLI / OC_BUN / OC_VERDICT_TIMEOUT avant d'appeler done_check
+opencode/tests/upstream-fullrun/done-check-test.sh:165:env | grep -E '^(OC_DONE_TEST_MODE|OC_VERDICT_CLI|OC_BUN|OC_VERDICT_TIMEOUT)=' >>"$T/spy.env"
+opencode/tests/upstream-fullrun/done-check-test.sh:174:    OC_DONE_TEST_MODE=1 OC_VERDICT_CLI=/tmp/evil-cli.js OC_BUN=/tmp/evil-bun OC_VERDICT_TIMEOUT=99 \
+opencode/tests/upstream-fullrun/done-check-test.sh:179:# 11. Verdict lu UNIQUEMENT dans une conclusion structurée (JSON final ou dernière ligne VERDICT:), jamais dans le corps
+opencode/tests/upstream-fullrun/done-check-test.sh:181:mkstore "$T/s11a" "opencode/v4-flash-free" 42 $'Le test a fail avant le correctif, le patch reject\u00e9 en v1, l\'ancien chemin \u00e9tait blocked, un FAIL, un BLOCK, REQUEST CHANGES au tour 1.\n\nVERDICT: PASS' "$ENDP"
+opencode/tests/upstream-fullrun/done-check-test.sh:185:mkstore "$T/s11c" "opencode/v4-flash-free" 42 $'VERDICT: FAIL (tour 1)\n...corrig\u00e9...\nVERDICT: PASS' "$ENDP"
+opencode/tests/upstream-fullrun/done-check-test.sh:186:out=$(call "$T/s11c"); [ "$out" = "done_check=ok" ] && ok 11c "la dernière ligne VERDICT décide (FAIL puis PASS)" || ko "11c [$out]"
+opencode/tests/upstream-fullrun/done-check-test.sh:187:mkstore "$T/s11d" "opencode/v4-flash-free" 42 $'VERDICT: PASS (tour 1)\n...r\u00e9gression...\nVERDICT: BLOCKED' "$ENDP"
+opencode/tests/upstream-fullrun/done-check-test.sh:188:out=$(call "$T/s11d"); [ "$out" = "done_check=ko raison=a:verdict" ] && ok 11d "la dernière ligne VERDICT décide (PASS puis BLOCKED)" || ko "11d [$out]"
+opencode/tests/upstream-fullrun/done-check-test.sh:189:for k in "e:PASS sur la forme mais le test FAIL toujours" "f:APPROVE, LGTM, tout est pass" "g:REQUEST CHANGES — trou critique" "h:" "i:{\"foo\":\"bar\"}" "j:{\"verdict\":\"maybe\"}" "k:Le VERDICT: PASS est attendu mais pas rendu, voir ci-dessous"; do
+opencode/tests/upstream-fullrun/done-check-test.sh:194:# 11r. Préfixe emoji/symbole (format de Max : « ✅ VERDICT: pass ») : lu ; un préfixe avec une lettre reste du corps
+opencode/tests/upstream-fullrun/done-check-test.sh:196:for k in "pass:✅ VERDICT: pass — aucun blocage" "pass:✔️ VERDICT: PASS" "pass:🟢 **VERDICT: pass**" "pass:- ✅ VERDICT: pass" "pass:> 🚀 VERDICT : Pass (tour 2)" \
+opencode/tests/upstream-fullrun/done-check-test.sh:197:         "fail:❌ VERDICT: fail — régression sur F3" "fail:⛔ VERDICT: blocked" "fail:tout semble pass"$'\n'"❌ VERDICT: fail"; do
+opencode/tests/upstream-fullrun/done-check-test.sh:204:mkstore "$T/s11s" "opencode/v4-flash-free" 42 $'✅ VERDICT: fail (tour 1)\ncorrigé\n✅ VERDICT: pass' "$ENDP"
+opencode/tests/upstream-fullrun/done-check-test.sh:205:out=$(call "$T/s11s"); [ "$out" = "done_check=ok" ] && ok 11s "la dernière ligne ✅ VERDICT décide (fail puis pass)" || ko "11s [$out]"
+opencode/tests/upstream-fullrun/done-check-test.sh:207:for txt in "Le ✅ VERDICT: pass est attendu" "voir ✅ VERDICT: pass" "1. VERDICT: pass" "✅ VERDICT: concerns — deux réserves" "✅ VERDICT: pass | concerns | fail — avec la phrase qui décide"; do
+opencode/tests/upstream-fullrun/done-check-test.sh:219:mkstore "$T/s11o" "opencode/v4-flash-free" 42 $'Format attendu {"verdict":"fail"} — voir doc.\nVERDICT: PASS' "$ENDP"
+
+$ git show 6f49221^:.github/workflows/fr-verify-parallel.yml | grep -n "status\|blocked_features\|pass_features" | head -30; echo ===; git show 6f49221 -- .github/workflows/fr-verify-parallel.yml
+131:      blocked_features:
+133:        value: ${{ jobs.collect.outputs.blocked_features }}
+242:      blocked_features: ${{ steps.summary.outputs.blocked_features }}
+243:      pass_features: ${{ steps.summary.outputs.pass_features }}
+244:      pass_features_json: ${{ steps.summary.outputs.pass_features_json }}
+358:            printf 'blocked_features=%s\n' "$blocked"
+359:            printf 'pass_features=%s\n' "$pass"
+360:            printf 'pass_features_json=%s\n' "$pass_json"
+386:      && needs.collect.outputs.pass_features_json != '[]'
+387:      && needs.collect.outputs.pass_features_json != ''
+391:        feature: ${{ fromJSON(needs.collect.outputs.pass_features_json) }}
+411:      && needs.collect.outputs.blocked_features != ''
+426:      BLOCKED: ${{ needs.collect.outputs.blocked_features }}
+===
+commit 6f49221105e747d77cf401fd676305069bfbee71
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 02:19:01 2026 +0000
+
+    fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+    
+    Corrige les points bloquants revue opencode : suffixes F1+F2 sans +,
+    output status=ok pour fr-fullrun gate, feature passé aux briques build,
+    groupe concurrency sign-verify par feature.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/.github/workflows/fr-verify-parallel.yml b/.github/workflows/fr-verify-parallel.yml
+index 6feda47..0f1b5e3 100644
+--- a/.github/workflows/fr-verify-parallel.yml
++++ b/.github/workflows/fr-verify-parallel.yml
+@@ -122,6 +122,9 @@ on:
+         required: false
+         default: true
+     outputs:
++      status:
++        description: "ok si plan+collect ont réussi (pour fr-fullrun gate)"
++        value: ${{ jobs.collect.outputs.status }}
+       head_sha:
+         description: "SHA figé de la grille"
+         value: ${{ jobs.plan.outputs.head_sha }}
+@@ -239,6 +242,7 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 15
+     outputs:
++      status: ${{ steps.summary.outputs.status }}
+       blocked_features: ${{ steps.summary.outputs.blocked_features }}
+       pass_features: ${{ steps.summary.outputs.pass_features }}
+       pass_features_json: ${{ steps.summary.outputs.pass_features_json }}
+@@ -355,6 +359,7 @@ jobs:
+             pass_json='[]'
+           fi
+           {
++            printf 'status=ok\n'
+             printf 'blocked_features=%s\n' "$blocked"
+             printf 'pass_features=%s\n' "$pass"
+             printf 'pass_features_json=%s\n' "$pass_json"
+@@ -431,6 +436,9 @@ jobs:
+           for feat in $BLOCKED; do
+             [ -n "$feat" ] || continue
+             echo "BLOCK $feat → fr-fullrun start_phase=build feature=$feat"
++            # Slugifier feat (F1+F2 → F1_F2) : job_name refuse « + ».
++            feat_slug=$(printf '%s' "$feat" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' \
++              | sed 's/^_*//; s/_*$//; s/__*/_/g')
+             gh workflow run fr-fullrun.yml \
+               --repo "$GITHUB_REPOSITORY" \
+               --ref "$GITHUB_REF_NAME" \
+@@ -438,7 +446,7 @@ jobs:
+               -f branch="$IN_BRANCH" \
+               -f prompt_path="$IN_PROMPT" \
+               -f isa_path="$IN_ISA" \
+-              -f job_name="${IN_JOB}-retry-${feat}" \
++              -f job_name="${IN_JOB}-retry-${feat_slug}" \
+               -f lifeos_ref="$LIFEOS_REF" \
+               -f timeout_minutes="$IN_TIMEOUT" \
+               -f start_phase=build \
+
+$ git diff --check origin/main...HEAD; echo "diffcheck=$?"; grep -nE "ghp_|github_pat_|AKIA|BEGIN (RSA|OPENSSH|EC) PRIVATE|password\s*[:=]" .github/workflows/fr-verify-parallel.yml .github/workflows/fr-sign-verify.yml .github/workflows/fr-fullrun.yml || echo "no hardcoded secret"
+diffcheck=0
+no hardcoded secret
+
+$ git config user.name; git config user.email
+Papa Diop
+76528706+LordThiouk@users.noreply.github.com
+
+$ grep -n "status:$\|status=ok\|max-parallel\|no_cache: true\|reject_cache_hit: true\|retry_blocked:\|feat_slug=\|job_name=\"\${IN_JOB}-retry\|feature: \${{ matrix.feature }}\|group: agent-\|SHA figé\|head_sha=" .github/workflows/fr-verify-parallel.yml; echo ===; grep -n "group: agent-\|feature: \${{ inputs.feature }}\|sign_pass\|retry_blocked" .github/workflows/fr-sign-verify.yml .github/workflows/fr-fullrun.yml
+5:# max-parallel réglable (défaut 3). Porte cache #86 (no_cache + reject_cache_hit).
+62:      retry_blocked:
+114:      retry_blocked:
+125:      status:
+129:        description: "SHA figé de la grille"
+185:          head_sha=$(git -C target rev-parse HEAD)
+198:          echo "SHA figé=$head_sha PR=#$pr features=$features cellules=$count max-parallel=$max"
+202:            printf 'head_sha=%s\n' "$head_sha"
+213:      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+228:      feature: ${{ matrix.feature }}
+233:      no_cache: true
+234:      reject_cache_hit: true
+362:            printf 'status=ok\n'
+402:      feature: ${{ matrix.feature }}
+406:  retry_blocked:
+440:            feat_slug=$(printf '%s' "$feat" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' \
+449:              -f job_name="${IN_JOB}-retry-${feat_slug}" \
+===
+.github/workflows/fr-sign-verify.yml:81:  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}-sign-${{ inputs.feature }}
+.github/workflows/fr-fullrun.yml:152:      feature: ${{ inputs.feature }}
+.github/workflows/fr-fullrun.yml:173:      feature: ${{ inputs.feature }}
+.github/workflows/fr-fullrun.yml:194:      feature: ${{ inputs.feature }}
+.github/workflows/fr-fullrun.yml:215:      feature: ${{ inputs.feature }}
+.github/workflows/fr-fullrun.yml:244:      retry_blocked: true
+.github/workflows/fr-fullrun.yml:245:      sign_pass: true
+.github/workflows/fr-fullrun.yml:265:      feature: ${{ inputs.feature }}
+.github/workflows/fr-fullrun.yml:291:      feature: ${{ inputs.feature }}
+.github/workflows/fr-fullrun.yml:318:      feature: ${{ inputs.feature }}
+
+$ grep -n "max=\|max -le\|max_parallel\|product_repo=\|post-cell\|post-recap\|pr-review-comment" .github/workflows/fr-verify-parallel.yml | head -30; echo ===; sed -n '168,180p' .github/workflows/fr-verify-parallel.yml
+47:      max_parallel:
+99:      max_parallel:
+153:      max_parallel: ${{ steps.build.outputs.max_parallel }}
+160:      IN_MAX: ${{ inputs.max_parallel }}
+175:          max="$IN_MAX"
+176:          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+177:          [ "$max" -le 16 ] || max=16
+187:          product_repo="LordThiouk/${TARGET_REPO}"
+188:          pr=$(bash tools/opencode/pr-review-comment.sh find-pr \
+204:            printf 'max_parallel=%s\n' "$max"
+205:            printf 'product_repo=%s\n' "$product_repo"
+213:      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+327:              bash "$T/pr-review-comment.sh" post-cell \
+338:          bash "$T/pr-review-comment.sh" post-recap \
+===
+      - name: Valider et figer SHA + PR produit
+        id: build
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+          max="$IN_MAX"
+          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+          [ "$max" -le 16 ] || max=16
+
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+
