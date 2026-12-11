@@ -50,6 +50,26 @@ on:
         type: string
         required: false
         default: "main"
+      wake_pipeline:
+        description: "Opt-in : après tick ok, réveiller isa-pipeline (défaut false)"
+        type: boolean
+        required: false
+        default: false
+      pipeline_job_name:
+        description: "job_name passé au wake isa-pipeline"
+        type: string
+        required: false
+        default: "isa-pipeline"
+      pipeline_max_parallel:
+        description: "max_parallel wake (défaut Papa = 2)"
+        type: string
+        required: false
+        default: "2"
+      pipeline_timeout_minutes:
+        description: "timeout_minutes wake (défaut 28)"
+        type: string
+        required: false
+        default: "28"
   workflow_call:
     inputs:
       target_repo:
@@ -81,6 +101,26 @@ on:
         description: "Auteur du commentaire / déclencheur (doit être LordThiouk)"
         type: string
         required: true
+      wake_pipeline:
+        description: "Opt-in : après tick ok, réveiller isa-pipeline (défaut false)"
+        type: boolean
+        required: false
+        default: false
+      pipeline_job_name:
+        description: "job_name passé au wake isa-pipeline"
+        type: string
+        required: false
+        default: "isa-pipeline"
+      pipeline_max_parallel:
+        description: "max_parallel wake (défaut Papa = 2)"
+        type: string
+        required: false
+        default: "2"
+      pipeline_timeout_minutes:
+        description: "timeout_minutes wake (défaut 28)"
+        type: string
+        required: false
+        default: "28"
     secrets:
       CI_TOKEN:
         required: true
@@ -95,6 +135,9 @@ on:
       head_sha:
         description: "SHA après push (ou HEAD si rien à pousser)"
         value: ${{ jobs.human-tick.outputs.head_sha }}
+      woke:
+        description: "yes | no — wake isa-pipeline tenté"
+        value: ${{ jobs.human-tick.outputs.woke }}
 
 permissions:
   contents: read
@@ -121,6 +164,7 @@ jobs:
     outputs:
       status: ${{ steps.tick.outputs.status }}
       head_sha: ${{ steps.tick.outputs.head_sha }}
+      woke: ${{ steps.wake.outputs.woke }}
     defaults:
       run:
         shell: bash --noprofile --norc -euo pipefail {0}
@@ -321,3 +365,43 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
           echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
           # Refus contrôlés (auteur/clé/scope) : job vert après commentaire. Erreurs dures déjà exit 1.
+
+      - name: Wake isa-pipeline (opt-in wake_pipeline)
+        id: wake
+        if: ${{ always() && steps.tick.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_STATUS: ${{ steps.tick.outputs.status }}
+          IN_WAKE: ${{ inputs.wake_pipeline }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_JOB: ${{ inputs.pipeline_job_name }}
+          IN_MAX: ${{ inputs.pipeline_max_parallel }}
+          IN_TIMEOUT: ${{ inputs.pipeline_timeout_minutes }}
+        run: |
+          WAKE="$GITHUB_WORKSPACE/ci/opencode/isa-pipeline-wake.sh"
+          set +e
+          out=$(bash "$WAKE" should-wake --status "${IN_STATUS:-}" --wake-pipeline "${IN_WAKE:-false}")
+          rc=$?
+          set -e
+          echo "$out"
+          if [ "$rc" -ne 0 ]; then
+            echo "pas de wake ($out)"
+            echo "woke=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ref="${GITHUB_REF_NAME:-}"
+          [ -n "$ref" ] || { echo "::error::réf wake introuvable"; exit 1; }
+          bash "$WAKE" dispatch \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "$ref" \
+            --target-repo "$IN_TARGET" \
+            --branch "$IN_BRANCH" \
+            --isa-path "$IN_ISA" \
+            --job-name "${IN_JOB:-isa-pipeline}" \
+            --pr-number "$IN_PR" \
+            --max-parallel "${IN_MAX:-2}" \
+            --timeout-minutes "${IN_TIMEOUT:-28}"
+          echo "woke=yes" >> "$GITHUB_OUTPUT"

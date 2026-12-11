@@ -33,6 +33,10 @@ TESTS=(
   build-parallel-plan-test.sh
   build-parallel-e2e-harness-test.sh
   human-tick-pr-test.sh
+  isa-pipeline-concurrency-test.sh
+  isa-pipeline-advance-test.sh
+  isa-pipeline-wake-test.sh
+  isa-pipeline-timeout-test.sh
   verify-verdict-test.sh
   verify-status-gate-test.sh
   verify-mech-checks-test.sh
