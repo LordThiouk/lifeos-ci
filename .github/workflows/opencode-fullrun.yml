@@ -730,7 +730,12 @@ jobs:
         # ~30 s pour détecter un blocage de porte ou d'agent avant les ~20 min d'un run opencode.
         if: (env.OC_START_STEP != '' || env.OC_STOP_AFTER_STEP != '') && env.OC_ISA_PATH != ''
         shell: bash
+        # humanKeyFromEnv() lit process.env.ISA_STAMP_KEY uniquement — sans env, les claims
+        # [scope:human] cochées comptent « sans [@sha] » et Max/verify redescendent à build.
+        env:
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
         run: |
+          set +x
           pf="$HOME/.claude/LIFEOS/TOOLS/FullRunPreflight.ts"
           if [ ! -f "$pf" ]; then
             echo "::error::PRÉFLIGHT NON ÉVALUÉ : lifeos_ref sans FullRunPreflight.ts, la porte de départ n'est pas prédite"
@@ -750,6 +755,9 @@ jobs:
             args+=(--next "$OC_TARGET_AGENT")
           fi
           rc=0
+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+            echo "::add-mask::$ISA_STAMP_KEY"
+          fi
           OC_DONE_AGENTS="${OC_DONE_AGENTS_EFFECTIVE:-${IN_DONE_AGENTS:-Max}}" \
             bun "$pf" "${args[@]}" >"$RUNNER_TEMP/preflight.json" 2>"$RUNNER_TEMP/preflight.err" || rc=$?
           # stderr : compteurs, codes et paramètres de relance seulement (pas d'identifiant de claim, pas de chemin).

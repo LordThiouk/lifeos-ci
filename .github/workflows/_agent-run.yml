@@ -749,8 +749,15 @@ jobs:
         id: preflight
         if: env.IN_ISA != '' && (env.CHAIN_PHASE != '' || env.STOP_AFTER_STEP != '' || env.TARGET_AGENT != '')
         shell: bash
+        # ISA_STAMP_KEY dans l'ENV du process : FullRunBuildGuard.humanTickExempt lit
+        # humanKeyFromEnv() (process.env seulement, pas le fichier sur disque). Sans cela,
+        # une claim [scope:human] déjà cochée (HT) compte « 1 sans [@sha] » et Max/verify
+        # redescendent à build après human-tick (lot D antenly#97).
+        env:
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
         run: |
           set -euo pipefail
+          set +x
           agent_home="$RUNNER_TEMP/oc-agent/home"
           pf="$agent_home/.claude/LIFEOS/TOOLS/FullRunPreflight.ts"
           if [ ! -f "$pf" ]; then
@@ -779,6 +786,9 @@ jobs:
             args+=(--feature "$IN_FEATURE")
           fi
           rc=0
+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+            echo "::add-mask::$ISA_STAMP_KEY"
+          fi
           HOME="$agent_home" \
             bun "$pf" "${args[@]}" >"$RUNNER_TEMP/preflight.json" 2>"$RUNNER_TEMP/preflight.err" || rc=$?
           { echo "### Préflight du lien (code $rc)"; echo '```'; cat "$RUNNER_TEMP/preflight.err"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
