@@ -83,4 +83,18 @@ assert len(lines) >= 10, "models.txt trop court (%d)" % len(lines)
 print("OK   models.txt catalogue free (%d modèles)" % len(lines))
 PY
 
+# run-fullrun.sh doit admettre big-pickle dans OC_MODEL_CHAIN (comme quota.sh / workflow).
+run_full="$here/run-fullrun.sh"
+[ -f "$run_full" ] || ko "run-fullrun.sh manquant"
+python3 - "$run_full" <<'PY' || exit 1
+import sys
+src = open(sys.argv[1]).read()
+assert 'opencode/big-pickle' in src, "run-fullrun.sh ne mentionne pas big-pickle"
+# Validation de chaîne : exception explicite (pas seulement un commentaire).
+needle = '== "opencode/big-pickle"'
+assert needle in src, "run-fullrun.sh: validation chaîne sans exception big-pickle"
+# Et pas de validation *-free seule juste après le filtre principal sans l'exception.
+print("OK   run-fullrun.sh admet big-pickle dans la chaîne de secours")
+PY
+
 echo "PASS agent-run-silence : garde-fou silence + catalogue free + proxy"

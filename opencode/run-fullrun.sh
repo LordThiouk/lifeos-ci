@@ -18,7 +18,7 @@
 #  - le secours est une CHAÎNE (OC_MODEL_CHAIN, séparée par des virgules, renseignée par le garde du
 #    workflow). À la reprise n° i, m = chaîne[(i-1) % longueur], passé en `--model` ET en OC_MODEL_MAIN,
 #    puis réécrit dans $OC_AGENT_DIR/*.md pour que les sous-agents changent aussi ; chaque élément
-#    doit être `opencode/...-free` et différer du principal (sinon code 90) ;
+#    doit être `opencode/...-free` (ou `opencode/big-pickle`) et différer du principal (sinon code 90) ;
 #  - sous-agent muet : le seuil de base est OC_IDLE_MIN*60 (le plafond OC_SUBAGENT_IDLE_SEC, ex. 480 s,
 #    ne s'applique que s'il est posé explicitement et le raccourcit alors) ; un seuil PAR AGENT plus long
 #    (OC_AGENT_IDLE_MIN, défaut Forge=40) prolonge l'attente de l'agent en cours, jamais l'inverse ; la
@@ -122,7 +122,9 @@ if [ -n "$MODEL_CHAIN_RAW" ]; then
     _m="${_m#"${_m%%[![:space:]]*}"}"; _m="${_m%"${_m##*[![:space:]]}"}"
     [ -n "$_m" ] || continue
     [ "$_m" = "$OC_MODEL_MAIN" ] && continue          # le secours diffère toujours du principal
-    [[ "$_m" =~ ^opencode/[a-z0-9.-]+-free$ ]] || { echo "modèle de secours refusé : $_m" >&2; exit 90; }
+    # big-pickle = cost=0 historique sans suffixe -free (aligné quota.sh / opencode-fullrun.yml).
+    [[ "$_m" =~ ^opencode/[a-z0-9.-]+-free$ || "$_m" == "opencode/big-pickle" ]] \
+      || { echo "modèle de secours refusé : $_m" >&2; exit 90; }
     CHAIN+=("$_m")
   done
   unset _chain_raw _m
