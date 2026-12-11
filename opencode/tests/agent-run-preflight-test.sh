@@ -43,7 +43,13 @@ for needle in (
 ):
     assert needle in run, "préflight incomplet : %r absent" % needle
 
-assert "secrets." not in str(pre).lower(), "préflight ne doit pas recevoir de secret"
+# Seul ISA_STAMP_KEY est autorisé (humanKeyFromEnv / exemption [scope:human] post HT).
+# Aucun autre secret dans le step.
+env_block = str(pre.get("env", ""))
+assert "ISA_STAMP_KEY" in env_block and "secrets.ISA_STAMP_KEY" in env_block, \
+    "préflight doit recevoir ISA_STAMP_KEY (exemption human-tick)"
+other = [tok for tok in str(pre).split() if "secrets." in tok.lower() and "ISA_STAMP_KEY" not in tok]
+assert not other, "préflight ne doit pas recevoir d'autre secret : %r" % other
 assert "GITHUB_ENV" not in run, "préflight ne doit pas écrire GITHUB_ENV"
 
 cond = str(pre.get("if", ""))

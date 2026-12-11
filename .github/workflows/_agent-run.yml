@@ -42,7 +42,7 @@ on:
         type: string
         default: ""
       read_only_target:
-        description: "Verify en lecture seule : aucun push de la branche cible, état sur verify/*"
+        description: "Lecture seule : aucun push de la branche cible ; état verify/* ou max/<isa>/<feature>"
         required: false
         type: boolean
         default: false
@@ -399,7 +399,7 @@ jobs:
           sudo chmod 0644 "$STATE_DIR/bases"
           echo "État de départ figé (root) dans $STATE_DIR"
 
-      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+      # Cache des verdicts : verify/<isa>/<feature>/<role> ou max/<isa>/<feature> (lot D), jamais la branche cible.
       - name: Charger le cache des verdicts (verify)
         id: verdictcache
         if: inputs.read_only_target && inputs.isa_path != ''
@@ -413,7 +413,11 @@ jobs:
           [ -n "$slug" ] || slug=isa
           fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
           [ -n "$fslug" ] || fslug=all
-          state_branch="verify/$slug/$fslug/$IN_AGENT"
+          if [ "$IN_AGENT" = max ]; then
+            state_branch="max/$slug/$fslug"
+          else
+            state_branch="verify/$slug/$fslug/$IN_AGENT"
+          fi
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
@@ -430,6 +434,19 @@ jobs:
             printf 'cached=false\n' >> "$GITHUB_OUTPUT"
             if [ "${REJECT_CACHE_HIT:-false}" = true ]; then
               echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+              # Invalider le verdict local du rôle : sinon un rejeu raté (sans task-done)
+              # repousse l'ancien PASS et collect le compte encore (lot D revue CODE #2).
+              if [ -n "${IN_FEATURE:-}" ]; then
+                islug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                [ -n "$islug" ] || islug=isa
+                fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                rslug=$(printf '%s' "$IN_AGENT" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                vf="$cache/verdicts/$islug/$fslug/$rslug.json"
+                if [ -f "$vf" ]; then
+                  rm -f "$vf"
+                  echo "reject_cache_hit : verdict périmé supprimé ($islug/$fslug/$rslug)"
+                fi
+              fi
             else
               echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
             fi
@@ -745,8 +762,15 @@ jobs:
         id: preflight
         if: env.IN_ISA != '' && (env.CHAIN_PHASE != '' || env.STOP_AFTER_STEP != '' || env.TARGET_AGENT != '')
         shell: bash
+        # ISA_STAMP_KEY dans l'ENV du process : FullRunBuildGuard.humanTickExempt lit
+        # humanKeyFromEnv() (process.env seulement, pas le fichier sur disque). Sans cela,
+        # une claim [scope:human] déjà cochée (HT) compte « 1 sans [@sha] » et Max/verify
+        # redescendent à build après human-tick (lot D antenly#97).
+        env:
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
         run: |
           set -euo pipefail
+          set +x
           agent_home="$RUNNER_TEMP/oc-agent/home"
           pf="$agent_home/.claude/LIFEOS/TOOLS/FullRunPreflight.ts"
           if [ ! -f "$pf" ]; then
@@ -775,6 +799,9 @@ jobs:
             args+=(--feature "$IN_FEATURE")
           fi
           rc=0
+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+            echo "::add-mask::$ISA_STAMP_KEY"
+          fi
           HOME="$agent_home" \
             bun "$pf" "${args[@]}" >"$RUNNER_TEMP/preflight.json" 2>"$RUNNER_TEMP/preflight.err" || rc=$?
           { echo "### Préflight du lien (code $rc)"; echo '```'; cat "$RUNNER_TEMP/preflight.err"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
@@ -1384,6 +1411,13 @@ jobs:
           mkdir -p "$cache"
           [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+          # Motif pour commentaires BLOCK complets (lot D / lot C) : corps task_done hors 1re ligne.
+          reason=""
+          if [ "$verdict" != PASS ]; then
+            reason=$(sudo tail -n +2 "$STATE_DIR/task-done" 2>/dev/null \
+              | tr '\n' ' ' | tr -s ' ' | head -c 240 | sed 's/[[:space:]]*$//' || true)
+            [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
+          fi
           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
           oc_model=""
@@ -1393,7 +1427,7 @@ jobs:
           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
-            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
+            --verdict "$verdict" --reason "$reason" --sha "$(git -C target rev-parse HEAD)" \
             --model "$oc_model" >/dev/null
           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
 
@@ -1642,8 +1676,8 @@ jobs:
             pr_for "$r" "$IN_BRANCH"
           done < "$STATE_DIR/bases"
 
-          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
-          # la branche de fonctionnalité de la cible.
+          # Verify/Max : état sur verify/<isa>/<feature>/<role> ou max/<isa>/<feature>, jamais
+          # sur la branche de fonctionnalité de la cible.
           if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
             cache="$RUNNER_TEMP/oc/verdict-cache"
             if [ -d "$cache/verdicts" ]; then
@@ -1651,7 +1685,11 @@ jobs:
               [ -n "$slug" ] || slug=isa
               fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
               [ -n "$fslug" ] || fslug=all
-              state_branch="verify/$slug/$fslug/$IN_AGENT"
+              if [ "$IN_AGENT" = max ]; then
+                state_branch="max/$slug/$fslug"
+              else
+                state_branch="verify/$slug/$fslug/$IN_AGENT"
+              fi
               state_repo="$work/state"
               state_remote="https://github.com/LordThiouk/$TARGET_REPO.git"
               git init -q "$state_repo"

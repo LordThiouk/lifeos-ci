@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Commentaires de revue verify sur la PR **produit** uniquement (lot C).
+# Commentaires de revue verify/Max sur la PR **produit** uniquement (lots C/D).
 #
 #   opencode/pr-review-comment.sh post-cell \
 #     --repo OWNER/NAME --pr N --feature F --role R --sha S \
-#     --model M --verdict PASS|BLOCK [--blocking T] [--body-file F] [--dry-run]
+#     --model M --verdict PASS|BLOCK [--blocking T] [--body-file F] \
+#     [--kind verify|max] [--dry-run]
 #
 #   opencode/pr-review-comment.sh post-recap \
-#     --repo OWNER/NAME --pr N --sha S --table-file F [--dry-run]
+#     --repo OWNER/NAME --pr N --sha S --table-file F \
+#     [--kind verify|max] [--dry-run]
 #
 #   opencode/pr-review-comment.sh find-pr --repo OWNER/NAME --head BRANCH
 #
@@ -19,7 +21,7 @@ set -euo pipefail
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -47,7 +49,9 @@ cmd_find_pr() {
       *) die "find-pr : option inconnue : $1" ;;
     esac
   done
-  [ -n "$repo" ] && [ -n "$head" ] || die "find-pr : --repo et --head requis"
+  if [ -z "$repo" ] || [ -z "$head" ]; then
+    die "find-pr : --repo et --head requis"
+  fi
   case "$head" in main|master) die "find-pr : branche interdite ($head)" ;; esac
   require_gh
   local n
@@ -66,7 +70,9 @@ cmd_truncate() {
       *) die "truncate : option inconnue : $1" ;;
     esac
   done
-  [ -n "$file" ] && [ -f "$file" ] || die "truncate : --text-file requis"
+  if [ -z "$file" ] || [ ! -f "$file" ]; then
+    die "truncate : --text-file requis"
+  fi
   local size
   size=$(wc -c < "$file" | tr -d ' ')
   if [ "$size" -le "$limit" ]; then
@@ -78,9 +84,20 @@ cmd_truncate() {
 }
 
 build_cell_body() {
-  local feature=$1 role=$2 sha=$3 model=$4 verdict=$5 blocking=$6 extra=$7
+  local feature=$1 role=$2 sha=$3 model=$4 verdict=$5 blocking=$6 extra=$7 kind=$8
+  local title lot
+  case "$kind" in
+    max)
+      title="Max parallèle — ${feature}"
+      lot="lot D"
+      ;;
+    *)
+      title="Verify parallèle — ${feature} × ${role}"
+      lot="lot C"
+      ;;
+  esac
   {
-    printf '## Verify parallèle — %s × %s\n\n' "$feature" "$role"
+    printf '## %s\n\n' "$title"
     printf '| Champ | Valeur |\n| --- | --- |\n'
     printf '| Fonctionnalité | %s |\n' "\`$feature\`"
     printf '| Rôle | %s |\n' "\`$role\`"
@@ -100,12 +117,12 @@ build_cell_body() {
     if [ -n "$extra" ]; then
       printf '\n### Détail\n\n%s\n' "$extra"
     fi
-    printf '\n---\n_Commentaire automatisé lifeos-ci (lot C) — dépôt produit uniquement._\n'
+    printf '\n---\n_Commentaire automatisé lifeos-ci (%s) — dépôt produit uniquement._\n' "$lot"
   }
 }
 
 cmd_post_cell() {
-  local repo="" pr="" feature="" role="" sha="" model="" verdict="" blocking="" body_file="" dry=0
+  local repo="" pr="" feature="" role="" sha="" model="" verdict="" blocking="" body_file="" kind=verify dry=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo) repo=$2; shift 2 ;;
@@ -117,12 +134,20 @@ cmd_post_cell() {
       --verdict) verdict=$2; shift 2 ;;
       --blocking) blocking=$2; shift 2 ;;
       --body-file) body_file=$2; shift 2 ;;
+      --kind) kind=$2; shift 2 ;;
       --dry-run) dry=1; shift ;;
       *) die "post-cell : option inconnue : $1" ;;
     esac
   done
-  [ -n "$repo" ] && [ -n "$pr" ] && [ -n "$feature" ] && [ -n "$role" ] \
-    && [ -n "$sha" ] && [ -n "$verdict" ] || die "post-cell : arguments manquants"
+  if [ -z "$repo" ] || [ -z "$pr" ] || [ -z "$feature" ] || [ -z "$role" ] \
+    || [ -z "$sha" ] || [ -z "$verdict" ]; then
+    die "post-cell : arguments manquants"
+  fi
+  case "${kind,,}" in
+    max) kind=max ;;
+    verify|"") kind=verify ;;
+    *) die "post-cell : --kind invalide (verify|max)" ;;
+  esac
   case "${verdict^^}" in
     PASS) verdict=PASS ;;
     BLOCK|FAIL) verdict=BLOCK ;;
@@ -134,7 +159,7 @@ cmd_post_cell() {
     extra=$(cat "$body_file")
   fi
   local body
-  body=$(build_cell_body "$feature" "$role" "$sha" "$model" "$verdict" "$blocking" "$extra")
+  body=$(build_cell_body "$feature" "$role" "$sha" "$model" "$verdict" "$blocking" "$extra" "$kind")
   local tmp
   tmp=$(mktemp)
   printf '%s' "$body" > "$tmp"
@@ -148,28 +173,45 @@ cmd_post_cell() {
 }
 
 cmd_post_recap() {
-  local repo="" pr="" sha="" table_file="" dry=0
+  local repo="" pr="" sha="" table_file="" kind=verify dry=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo) repo=$2; shift 2 ;;
       --pr) pr=$2; shift 2 ;;
       --sha) sha=$2; shift 2 ;;
       --table-file) table_file=$2; shift 2 ;;
+      --kind) kind=$2; shift 2 ;;
       --dry-run) dry=1; shift ;;
       *) die "post-recap : option inconnue : $1" ;;
     esac
   done
-  [ -n "$repo" ] && [ -n "$pr" ] && [ -n "$sha" ] && [ -n "$table_file" ] \
-    || die "post-recap : arguments manquants"
+  if [ -z "$repo" ] || [ -z "$pr" ] || [ -z "$sha" ] || [ -z "$table_file" ]; then
+    die "post-recap : arguments manquants"
+  fi
   [ -f "$table_file" ] || die "post-recap : table-file introuvable"
+  case "${kind,,}" in
+    max) kind=max ;;
+    verify|"") kind=verify ;;
+    *) die "post-recap : --kind invalide (verify|max)" ;;
+  esac
   local body
   body=$(
     {
-      printf '## Verify parallèle — récapitulatif\n\n'
-      printf 'SHA figé : %s\n\n' "\`$sha\`"
-      printf 'Une fonctionnalité est **PASS** seulement si ses **3** rôles (code-reviewer, Silas, Forge) sont PASS au hash ISC courant.\n\n'
+      if [ "$kind" = max ]; then
+        printf '## Max parallèle — récapitulatif\n\n'
+        printf 'SHA figé : %s\n\n' "\`$sha\`"
+        printf 'Max **global** (cohérence) ne tourne que si **tous** les Max feature sont PASS.\n\n'
+      else
+        printf '## Verify parallèle — récapitulatif\n\n'
+        printf 'SHA figé : %s\n\n' "\`$sha\`"
+        printf 'Une fonctionnalité est **PASS** seulement si ses **3** rôles (code-reviewer, Silas, Forge) sont PASS au hash ISC courant.\n\n'
+      fi
       cat "$table_file"
-      printf '\n\n---\n_Commentaire automatisé lifeos-ci (lot C) — dépôt produit uniquement._\n'
+      if [ "$kind" = max ]; then
+        printf '\n\n---\n_Commentaire automatisé lifeos-ci (lot D) — dépôt produit uniquement._\n'
+      else
+        printf '\n\n---\n_Commentaire automatisé lifeos-ci (lot C) — dépôt produit uniquement._\n'
+      fi
     }
   )
   local tmp

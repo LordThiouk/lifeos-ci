@@ -27,7 +27,9 @@ i_run = idx(lambda n: n.startswith("opencode run"))
 i_frozen = idx(lambda n: n.startswith("Outils de contrôle figés"))
 open(sys.argv[3], "w").write(
     f"after_prep={int(i_pre > i_prep)}\nbefore_opencode={int(i_pre < i_run)}\nbefore_frozen={int(i_pre < i_frozen)}\n"
-    f"if={pre.get('if', '')}\nhas_secrets={int('secrets.' in str(pre))}\n"
+    f"if={pre.get('if', '')}\n"
+    f"has_isa_stamp={int('ISA_STAMP_KEY' in str(pre.get('env', {})))}\n"
+    f"has_other_secrets={int(any('secrets.' in t and 'ISA_STAMP_KEY' not in t for t in str(pre).split()))}\n"
     f"writes_github_env={int('GITHUB_ENV' in pre['run'])}\n")
 PY
 chmod +x "$T/pre.sh"
@@ -35,7 +37,8 @@ meta() { rg "^$1=" "$T/meta" | cut -d= -f2-; }
 [ "$(meta after_prep)" = 1 ] && ok "le préflight vient après « Préparer le dépôt antenly et le prompt » (l'ISA et la clé sont en place)" || ko "préflight placé avant la préparation du dépôt"
 [ "$(meta before_opencode)" = 1 ] && [ "$(meta before_frozen)" = 1 ] && ok "le préflight vient avant le gel des outils et avant opencode (rien à dépenser avant)" || ko "préflight placé après opencode ou après le gel"
 meta if | rg -q "OC_START_STEP" && meta if | rg -q "OC_ISA_PATH" && ok "le step ne tourne que si start_step ET isa_path sont donnés" || ko "condition du step: $(meta if)"
-[ "$(meta has_secrets)" = 0 ] && ok "le step ne reçoit aucun secret" || ko "le step référence un secret"
+[ "$(meta has_isa_stamp)" = 1 ] && ok "le préflight reçoit ISA_STAMP_KEY (exemption human-tick)" || ko "ISA_STAMP_KEY absent du préflight"
+[ "$(meta has_other_secrets)" = 0 ] && ok "le préflight ne reçoit aucun autre secret" || ko "le step référence un secret hors ISA_STAMP_KEY"
 [ "$(meta writes_github_env)" = 0 ] && ok "le step n'écrit pas dans GITHUB_ENV (lecture seule, aucune porte influencée)" || ko "le step écrit dans GITHUB_ENV"
 
 # --- 2. Logique du step avec un CLI factice (code, arguments) -----------------------------------------
