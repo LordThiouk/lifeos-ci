@@ -1669,3 +1669,292 @@ $ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'head_sha\|clone\|p
 337:            --features "$IN_FEATURES" --sha "$HEAD_SHA" > "$RUNNER_TEMP/recap.md"
 340:            --sha "$HEAD_SHA" --table-file "$RUNNER_TEMP/recap.md"
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git show --stat c17c2c6 && git show c17c2c6 -- opencode/max-parallel-plan.sh .github/workflows/fr-max-parallel.yml opencode/tests/max-parallel-plan-test.sh | sed -n '1,220p'
+commit c17c2c62be416b22b6d895f2dda5922b8afb0f34
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 05:41:03 2026 +0000
+
+    fix(lot-d): PENDING global + invalidate reject_cache_hit + reason BLOCK
+    
+    - recap-table accepte --global PENDING (chemin all-pass avant Max global)
+    - reject_cache_hit : supprimer le verdict local avant rejeu (pas de PASS périmé)
+    - put verdict : --reason depuis le corps task_done (commentaires BLOCK complets)
+    - tests préflight : ISA_STAMP_KEY autorisé seul ; PENDING couvert
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/_agent-run.yml                  | 22 +++++++++++++++++++++-
+ opencode/max-parallel-plan.sh                     |  9 +++++----
+ opencode/tests/agent-run-preflight-test.sh        |  8 +++++++-
+ opencode/tests/max-parallel-plan-test.sh          |  4 ++++
+ opencode/tests/upstream-fullrun/preflight-test.sh |  7 +++++--
+ 5 files changed, 42 insertions(+), 8 deletions(-)
+commit c17c2c62be416b22b6d895f2dda5922b8afb0f34
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 05:41:03 2026 +0000
+
+    fix(lot-d): PENDING global + invalidate reject_cache_hit + reason BLOCK
+    
+    - recap-table accepte --global PENDING (chemin all-pass avant Max global)
+    - reject_cache_hit : supprimer le verdict local avant rejeu (pas de PASS périmé)
+    - put verdict : --reason depuis le corps task_done (commentaires BLOCK complets)
+    - tests préflight : ISA_STAMP_KEY autorisé seul ; PENDING couvert
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/opencode/max-parallel-plan.sh b/opencode/max-parallel-plan.sh
+index 183d844..fc8df08 100755
+--- a/opencode/max-parallel-plan.sh
++++ b/opencode/max-parallel-plan.sh
+@@ -11,8 +11,8 @@
+ #     → PASS|BLOCK (PASS ssi rôle max PASS au hash courant)
+ #
+ #   opencode/max-parallel-plan.sh recap-table \
+-#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S] [--global PASS|BLOCK|SKIP]
+-#     → markdown : Max/feature + ligne Max global
++#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S] [--global PASS|BLOCK|SKIP|PENDING]
++#     → markdown : Max/feature + ligne Max global (PENDING = all PASS, Max global à lancer)
+ #
+ #   opencode/max-parallel-plan.sh blocked-features \
+ #     --cache-dir D --isa I --repo R [--features F1,F2]
+@@ -213,8 +213,8 @@ cmd_recap_table() {
+     die "recap-table : arguments manquants"
+   fi
+   case "${global^^}" in
+-    PASS|BLOCK|SKIP) global=${global^^} ;;
+-    *) die "recap-table : --global invalide (PASS|BLOCK|SKIP)" ;;
++    PASS|BLOCK|SKIP|PENDING) global=${global^^} ;;
++    *) die "recap-table : --global invalide (PASS|BLOCK|SKIP|PENDING)" ;;
+   esac
+ 
+   local -a feats=()
+@@ -244,6 +244,7 @@ cmd_recap_table() {
+     PASS) printf '| cohérence d'\''ensemble | **PASS** |\n' ;;
+     BLOCK) printf '| cohérence d'\''ensemble | **BLOCK** |\n' ;;
+     SKIP) printf '| cohérence d'\''ensemble | **SKIP** (au moins un Max feature BLOCK/absent) |\n' ;;
++    PENDING) printf '| cohérence d'\''ensemble | **PENDING** (Max global à lancer) |\n' ;;
+   esac
+   printf '\nSHA grille : %s\n' "\`$sha\`"
+ }
+diff --git a/opencode/tests/max-parallel-plan-test.sh b/opencode/tests/max-parallel-plan-test.sh
+index 1469750..b64fc42 100755
+--- a/opencode/tests/max-parallel-plan-test.sh
++++ b/opencode/tests/max-parallel-plan-test.sh
+@@ -95,6 +95,10 @@ printf '%s\n' "$table" | grep -q '`F1`' || fail "F1 absent du tableau"
+   --files-hash "$h1" --verdict PASS --sha deadbeef --model m >/dev/null
+ all2=$("$plan" all-pass --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" --features "F1,F2,F3")
+ [ "$all2" = yes ] || fail "all-pass devrait yes, got $all2"
++# Interim collect (fr-max-parallel) : all PASS → --global PENDING avant Max global
++table_pending=$("$plan" recap-table --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" \
++  --features "F1,F2,F3" --sha deadbeef --global PENDING)
++printf '%s\n' "$table_pending" | grep -q 'PENDING' || fail "attendu PENDING global (chemin all-pass avant Max global)"
+ table2=$("$plan" recap-table --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" \
+   --features "F1,F2,F3" --sha deadbeef --global PASS)
+ printf '%s\n' "$table2" | grep -q '\*\*PASS\*\*' || fail "attendu PASS global"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/reject-cache-hit-test.sh >/tmp/rch.out 2>&1; echo "rc=$?"; tail -5 /tmp/rch.out
+rc=0
+ok 5b simu verify réel → porte cache PASS
+ok 5c simu build (porte off) → cache permis
+ok 5d simu model absent → rejeté
+ok 5e simu model absent → BLOCK
+résumé : 34 ok, 0 ko
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git status --porcelain && git rev-parse HEAD
+c17c2c62be416b22b6d895f2dda5922b8afb0f34
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git show c17c2c6 -- opencode/tests/agent-run-preflight-test.sh opencode/tests/upstream-fullrun/preflight-test.sh
+commit c17c2c62be416b22b6d895f2dda5922b8afb0f34
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 05:41:03 2026 +0000
+
+    fix(lot-d): PENDING global + invalidate reject_cache_hit + reason BLOCK
+    
+    - recap-table accepte --global PENDING (chemin all-pass avant Max global)
+    - reject_cache_hit : supprimer le verdict local avant rejeu (pas de PASS périmé)
+    - put verdict : --reason depuis le corps task_done (commentaires BLOCK complets)
+    - tests préflight : ISA_STAMP_KEY autorisé seul ; PENDING couvert
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/opencode/tests/agent-run-preflight-test.sh b/opencode/tests/agent-run-preflight-test.sh
+index b2affba..a1b724d 100755
+--- a/opencode/tests/agent-run-preflight-test.sh
++++ b/opencode/tests/agent-run-preflight-test.sh
+@@ -43,7 +43,13 @@ for needle in (
+ ):
+     assert needle in run, "préflight incomplet : %r absent" % needle
+ 
+-assert "secrets." not in str(pre).lower(), "préflight ne doit pas recevoir de secret"
++# Seul ISA_STAMP_KEY est autorisé (humanKeyFromEnv / exemption [scope:human] post HT).
++# Aucun autre secret dans le step.
++env_block = str(pre.get("env", ""))
++assert "ISA_STAMP_KEY" in env_block and "secrets.ISA_STAMP_KEY" in env_block, \
++    "préflight doit recevoir ISA_STAMP_KEY (exemption human-tick)"
++other = [tok for tok in str(pre).split() if "secrets." in tok.lower() and "ISA_STAMP_KEY" not in tok]
++assert not other, "préflight ne doit pas recevoir d'autre secret : %r" % other
+ assert "GITHUB_ENV" not in run, "préflight ne doit pas écrire GITHUB_ENV"
+ 
+ cond = str(pre.get("if", ""))
+diff --git a/opencode/tests/upstream-fullrun/preflight-test.sh b/opencode/tests/upstream-fullrun/preflight-test.sh
+index 426d538..b25ac56 100755
+--- a/opencode/tests/upstream-fullrun/preflight-test.sh
++++ b/opencode/tests/upstream-fullrun/preflight-test.sh
+@@ -27,7 +27,9 @@ i_run = idx(lambda n: n.startswith("opencode run"))
+ i_frozen = idx(lambda n: n.startswith("Outils de contrôle figés"))
+ open(sys.argv[3], "w").write(
+     f"after_prep={int(i_pre > i_prep)}\nbefore_opencode={int(i_pre < i_run)}\nbefore_frozen={int(i_pre < i_frozen)}\n"
+-    f"if={pre.get('if', '')}\nhas_secrets={int('secrets.' in str(pre))}\n"
++    f"if={pre.get('if', '')}\n"
++    f"has_isa_stamp={int('ISA_STAMP_KEY' in str(pre.get('env', {})))}\n"
++    f"has_other_secrets={int(any('secrets.' in t and 'ISA_STAMP_KEY' not in t for t in str(pre).split()))}\n"
+     f"writes_github_env={int('GITHUB_ENV' in pre['run'])}\n")
+ PY
+ chmod +x "$T/pre.sh"
+@@ -35,7 +37,8 @@ meta() { rg "^$1=" "$T/meta" | cut -d= -f2-; }
+ [ "$(meta after_prep)" = 1 ] && ok "le préflight vient après « Préparer le dépôt antenly et le prompt » (l'ISA et la clé sont en place)" || ko "préflight placé avant la préparation du dépôt"
+ [ "$(meta before_opencode)" = 1 ] && [ "$(meta before_frozen)" = 1 ] && ok "le préflight vient avant le gel des outils et avant opencode (rien à dépenser avant)" || ko "préflight placé après opencode ou après le gel"
+ meta if | rg -q "OC_START_STEP" && meta if | rg -q "OC_ISA_PATH" && ok "le step ne tourne que si start_step ET isa_path sont donnés" || ko "condition du step: $(meta if)"
+-[ "$(meta has_secrets)" = 0 ] && ok "le step ne reçoit aucun secret" || ko "le step référence un secret"
++[ "$(meta has_isa_stamp)" = 1 ] && ok "le préflight reçoit ISA_STAMP_KEY (exemption human-tick)" || ko "ISA_STAMP_KEY absent du préflight"
++[ "$(meta has_other_secrets)" = 0 ] && ok "le préflight ne reçoit aucun autre secret" || ko "le step référence un secret hors ISA_STAMP_KEY"
+ [ "$(meta writes_github_env)" = 0 ] && ok "le step n'écrit pas dans GITHUB_ENV (lecture seule, aucune porte influencée)" || ko "le step écrit dans GITHUB_ENV"
+ 
+ # --- 2. Logique du step avec un CLI factice (code, arguments) -----------------------------------------
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && command -v rg && bash opencode/tests/agent-run-preflight-test.sh 2>&1 | tail -8; echo "rc=${PIPESTATUS[0]}"
+rc=1
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/agent-run-preflight-test.sh 2>&1 | tail -12; echo "rc=${PIPESTATUS[0]}"
+OK   préflight branché avant ffmpeg/livelog/opencode, lecture seule
+PASS agent-run-preflight : FullRunPreflight branché dans _agent-run.yml
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff ba175b9..HEAD -- .github/workflows/fr-fullrun.yml | sed -n '1,200p'
+diff --git a/.github/workflows/fr-fullrun.yml b/.github/workflows/fr-fullrun.yml
+index 4dabf7c..9f0edb6 100644
+--- a/.github/workflows/fr-fullrun.yml
++++ b/.github/workflows/fr-fullrun.yml
+@@ -72,7 +72,7 @@ on:
+           - verify
+           - close
+       only:
+-        description: "Brick unique à exécuter (vera, serena, aditi-ui, engineer, anvil, forge-code, code-review, forge-audit, silas, max, verify-parallel ; vide = tout)"
++        description: "Brick unique à exécuter (vera, serena, aditi-ui, engineer, anvil, forge-code, code-review, forge-audit, silas, max, verify-parallel, max-parallel ; vide = tout)"
+         type: string
+         required: false
+         default: ""
+@@ -149,6 +149,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -169,6 +170,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -189,6 +191,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -209,6 +212,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -331,7 +335,7 @@ jobs:
+       - forge_audit
+       - silas
+       - verify_parallel
+-    if: ${{ !cancelled() && (inputs.only == 'max' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')) && (needs.silas.result == 'skipped' || (needs.silas.result == 'success' && needs.silas.outputs.status == 'ok' && needs.silas.outputs.head_sha != '')))) }}
++    if: ${{ !cancelled() && inputs.only != 'max-parallel' && (inputs.only == 'max' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')) && (needs.silas.result == 'skipped' || (needs.silas.result == 'success' && needs.silas.outputs.status == 'ok' && needs.silas.outputs.head_sha != '')))) }}
+     uses: ./.github/workflows/fr-close-max.yml
+     with:
+       target_repo: ${{ inputs.target_repo }}
+@@ -347,10 +351,38 @@ jobs:
+       chain: false
+     secrets: inherit
+ 
++  # Grille Max/feature // + Max global (lot D). Activer via only=max-parallel.
++  max_parallel:
++    needs:
++      - vera
++      - serena
++      - aditi_ui
++      - engineer
++      - anvil
++      - forge_code
++      - code_review
++      - forge_audit
++      - silas
++      - verify_parallel
++    if: ${{ !cancelled() && inputs.only == 'max-parallel' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok')) && (needs.silas.result == 'skipped' || (needs.silas.result == 'success' && needs.silas.outputs.status == 'ok')) && (needs.verify_parallel.result == 'skipped' || (needs.verify_parallel.result == 'success' && needs.verify_parallel.outputs.status == 'ok')) }}
++    uses: ./.github/workflows/fr-max-parallel.yml
++    with:
++      target_repo: ${{ inputs.target_repo }}
++      branch: ${{ inputs.branch }}
++      isa_path: ${{ inputs.isa_path }}
++      prompt_path: ${{ inputs.prompt_path }}
++      job_name: ${{ inputs.job_name }}
++      features: ${{ inputs.feature }}
++      lifeos_ref: ${{ inputs.lifeos_ref }}
++      timeout_minutes: ${{ inputs.timeout_minutes }}
++      retry_blocked: true
++      run_global: true
++    secrets: inherit
++
+   # Une étape qui a réussi sans commit ne doit pas laisser la chaîne continuer
+   # silencieusement : ce garde-fou échoue pour que `loop` relance (ou que le run
+   # apparaisse en échec). Les jobs sautés (phase ou `only`) sont ignorés ; `max`
+-  # est la dernière étape, son absence de commit ne bloque plus rien.
++  # / `max_parallel` sont la dernière étape, leur absence de commit ne bloque plus rien.
+   gate:
+     needs:
+       - vera
+@@ -364,6 +396,7 @@ jobs:
+       - silas
+       - verify_parallel
+       - max
++      - max_parallel
+     if: ${{ always() && !cancelled() }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 5
+@@ -381,7 +414,7 @@ jobs:
+               ] | length == 0 )
+             and
+             ( [ to_entries[]
+-                | select(.key != "max")
++                | select(.key != "max" and .key != "max_parallel")
+                 | select(.value.result == "success")
+                 | select((.value.outputs.status // "") != "ok" or (.value.outputs.head_sha // "") == "")
+               ] | length == 0 )
+@@ -406,6 +439,7 @@ jobs:
+       - silas
+       - verify_parallel
+       - max
++      - max_parallel
+       - gate
+     if: ${{ !cancelled() && contains(needs.*.result, 'failure') && fromJSON(inputs.attempt) < fromJSON(inputs.max_attempts) }}
+     runs-on: ubuntu-latest
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n -i 'lot D\|max.parallel\|reject_cache\|PENDING' REPORT.md | head -40
+(no output)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rln -i 'lot D\|max.parallele\|max parallèle' --include='*.md' . | head; grep -rn -i 'lot D' REVIEW*.md FIX*.md 2>/dev/null | head -20
+./README.md
+./docs/galass-bugs-isa-locate-2026-11-25.md
+
