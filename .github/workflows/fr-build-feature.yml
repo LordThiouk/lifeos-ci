@@ -1,0 +1,132 @@
+name: FullRun build-feature (lifeos-ci)
+run-name: FullRun build-feature ${{ inputs.feature }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Enchaîne les 4 agents build (aditi-ui → engineer → anvil → forge-code) sur une
+# branche build/<isa>/<feature>-<run_id>. Pas de signature ni PR mid-flight (lot B).
+on:
+  workflow_call:
+    inputs:
+      target_repo:
+        type: string
+        required: true
+      branch:
+        description: "Branche build/* (jamais main/master ni branche PR)"
+        type: string
+        required: true
+      prompt_path:
+        type: string
+        required: true
+      isa_path:
+        type: string
+        required: true
+      feature:
+        type: string
+        required: true
+      job_name:
+        type: string
+        required: true
+      lifeos_ref:
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        type: string
+        required: false
+        default: "28"
+      extra_repos:
+        type: string
+        required: false
+        default: ""
+      lifeos_write:
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      status:
+        description: "ok si les 4 agents ont réussi"
+        value: ${{ jobs.forge_code.outputs.status }}
+      head_sha:
+        value: ${{ jobs.forge_code.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  aditi_ui:
+    if: github.actor == 'LordThiouk'
+    uses: ./.github/workflows/fr-build-aditi-ui.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      skip_sign_carry: true
+      skip_pr: true
+      job_name: ${{ format('{0}-aditi-ui', inputs.job_name) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: false
+    secrets: inherit
+
+  engineer:
+    needs: aditi_ui
+    if: ${{ !cancelled() && needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && github.actor == 'LordThiouk' }}
+    uses: ./.github/workflows/fr-build-engineer.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      skip_sign_carry: true
+      skip_pr: true
+      job_name: ${{ format('{0}-engineer', inputs.job_name) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: false
+    secrets: inherit
+
+  anvil:
+    needs: engineer
+    if: ${{ !cancelled() && needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && github.actor == 'LordThiouk' }}
+    uses: ./.github/workflows/fr-build-anvil.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      skip_sign_carry: true
+      skip_pr: true
+      job_name: ${{ format('{0}-anvil', inputs.job_name) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: false
+    secrets: inherit
+
+  forge_code:
+    needs: anvil
+    if: ${{ !cancelled() && needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && github.actor == 'LordThiouk' }}
+    uses: ./.github/workflows/fr-build-forge-code.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      skip_sign_carry: true
+      skip_pr: true
+      job_name: ${{ format('{0}-forge-code', inputs.job_name) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: false
+    secrets: inherit

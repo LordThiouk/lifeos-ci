@@ -30,6 +30,7 @@ TESTS=(
   quota-test.sh
   redact-test.sh
   isa-features-test.sh
+  build-parallel-plan-test.sh
   human-tick-pr-test.sh
   verify-verdict-test.sh
   verify-status-gate-test.sh
