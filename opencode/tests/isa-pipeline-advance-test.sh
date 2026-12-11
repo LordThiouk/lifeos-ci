@@ -38,6 +38,16 @@ if bash "$ADV" should-advance --status ok --next-step "done" >/dev/null; then
 fi
 ok "should-advance done → no"
 
+# --- successor carte nominale P3 ---
+[ "$(bash "$ADV" successor --step vera)" = serena ] || ko "vera→serena"
+[ "$(bash "$ADV" successor --step serena)" = build-parallel ] || ko "serena→build"
+[ "$(bash "$ADV" successor --step build-parallel)" = verify-parallel ] || ko "build→verify"
+[ "$(bash "$ADV" successor --step verify-parallel)" = max-parallel ] || ko "verify→max"
+[ "$(bash "$ADV" successor --step max-parallel)" = max-global ] || ko "max→max-global"
+[ "$(bash "$ADV" successor --step max-global)" = close-prep ] || ko "max-global→close-prep"
+[ "$(bash "$ADV" successor --step close-prep)" = done ] || ko "close-prep→done"
+ok "successor carte vera→…→done"
+
 # --- retry-cap max 2 / feature ---
 state="$tmp/state.json"
 printf '{"features":{}}\n' > "$state"
@@ -91,14 +101,19 @@ out=$(bash "$ADV" dispatch \
   --isa-path MEMORY/WORK/demo/ISA.md \
   --job-name isa-pipe-t \
   --max-parallel 2 \
-  --timeout-minutes 28)
+  --timeout-minutes 28 \
+  --next-step serena \
+  --step-status ok \
+  --prompt-path prompts:prompts/brick-fullrun.md)
 echo "$out" | grep -q dispatched || ko "dispatch mock : $out"
 n=$(wc -l < "$tmp/gh.log" | tr -d ' ')
 [ "$n" = 1 ] || ko "un seul re-dispatch attendu (vu $n)"
 grep -q 'workflow run isa-pipeline.yml' "$tmp/gh.log" || ko "workflow isa-pipeline.yml attendu"
 grep -q 'target_repo=antenly' "$tmp/gh.log" || ko "target_repo manquant"
+grep -q 'next_step=serena' "$tmp/gh.log" || ko "next_step manquant"
+grep -q 'step_status=ok' "$tmp/gh.log" || ko "step_status manquant"
 ! grep -E 'model=' "$tmp/gh.log" || ko "model interdit dans dispatch"
-ok "dispatch : un seul re-dispatch sans model"
+ok "dispatch : un seul re-dispatch sans model (+ next_step)"
 
 # dry-run n'appelle pas gh
 : > "$tmp/gh.log"
