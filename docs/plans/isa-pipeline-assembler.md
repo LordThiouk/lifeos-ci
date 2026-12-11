@@ -16,6 +16,7 @@ Interdits figés : jamais `main`/`master`, jamais merge auto, jamais push main, 
 | D3 | Réveil depuis `isa-human-tick` en **opt-in** : input `wake_pipeline` défaut **`false`** ; le dash fournit le lien / dispatch avec `wake_pipeline=true` quand une reprise est voulue. |
 | D4 | `close-prep` **100 % déterministe, sans LLM** (bash + helpers existants ; pas d’appel agent opencode / pas de `fr-close-max` LLM). |
 | D5 | E2E sur **nouvelle** ISA démo antenly : `MEMORY/WORK/2026-12-11-pipeline-demo/ISA.md`, créée via **ISATool**, branche jetable **jamais fusionnée** (antenly#97 human-tick reste référence HT séparée ; ne pas y écrire). |
+| D6 | Timeouts / reprises propres (verrouillés) : early-exit ; idle watchdog **4 min** ; soft-timeout **23 min** (marge 5 sur 28) → DONE ou PARTIAL ; reprise PARTIAL max **2**/cellule puis pause+alerte. Détail § « Gestion des timeouts… ». |
 
 ---
 
@@ -174,6 +175,8 @@ Références = `LordThiouk/lifeos-ci` @ `3502818` sauf mention contraire.
 | --- | --- | --- |
 | 1 | ISA absente / illisible / branche interdite | `error` (stop + alerte PR) |
 | 2 | Pipeline déjà en `close-prep` terminé (ISA 100 % + récap) | `done` (no-op) |
+| 2b | Cellule en **PARTIAL** avec reprises &lt; 2 (D6) | **reprise** de **cette** cellule seulement (run frais) |
+| 2c | Cellule PARTIAL avec reprises ≥ 2 | `pause-human` + alerte PR |
 | 3 | ISC `[scope:human]` ouvertes **et** étapes auto en amont OK pour ces ISC | `pause-human` |
 | 4 | Vera non faite / non PASS (porte cache #86) au HEAD courant (carry/preflight / état agent — pas un SHA figé antérieur) | `vera` |
 | 5 | Serena non faite / non PASS après vera OK (même critère HEAD courant) | `serena` |
@@ -227,15 +230,46 @@ Reprise = le routeur relit l’ISA (ISC cochées) et choisit la **seule** procha
 | Garde-fou | Comportement |
 | --- | --- |
 | Concurrence | `concurrency.group: isa-pipe-${target_repo}-${branch}-${isa_slug}` + `cancel-in-progress: false` ; réutilise aussi les groupes existants human-tick (`isa-human-tick.yml:104`) et `_agent-run` (`:139-141`) |
-| Timeout | `timeout_minutes=28` sur **toutes** les cellules opencode dispatchées par l’assembleur (déjà défaut build-parallel ; imposer aux vera/serena/verify/max via inputs) |
+| Timeout | `timeout_minutes=28` sur **toutes** les cellules opencode ; politique fine = § timeouts (soft 23 / idle 4 / early-exit) — le hard 124 reste filet de sécurité |
 | `max_parallel` | entrée réglable, **défaut 2** (D1) ; propagée telle quelle aux grilles #89/#90/#91 |
-| Pas de `model` | omit input ; bascule = `models.txt` + `quota.sh` |
+| Pas de `model` | omit input ; bascule = `models.txt` + `quota.sh` (aussi via idle watchdog) |
 | BLOCK verify/max | **uniquement** rebuild mono-feature (`fr-fullrun` `feature=` / retry #89-#90) ; **jamais** vera/serena ; autres features gardent PASS si hash ISC inchangé |
 | Essais BLOCK | max **2** tentatives build→verify/max pour une feature ; puis `pause-human` + alerte dash/PR |
-| exit **124** (timeout) | status `timeout` (`_agent-run.yml:1228-1230`) → **stop propre**, cellule exacte sur PR, **ne pas** relancer automatiquement |
+| PARTIAL (soft) | CI non rouge ; **jamais** PASS ; **aucune** ISC cochée sans preuve ; reprise plafonnée (max 2/cellule) — § timeouts |
+| exit **124** (timeout dur) | status `timeout` (`_agent-run.yml:1228-1230`) → **stop propre**, cellule exacte sur PR ; **ne pas** confondre avec PARTIAL soft ; pas de relance auto aveugle |
 | exit **137** / OOM | traiter comme stop propre (même politique 124) |
 | quota / limit | status `quota` (`:1214-1219`, `:1828-1833`) → stop, pas de `_next`, pas de re-dispatch assembleur |
-| Reprise après stop | manuelle ou wake human-tick ; routeur ne rejoue **que** le morceau manquant (features/ISC concernées) |
+| Reprise après stop | PARTIAL → routeur (D6) ; sinon manuelle / wake human-tick opt-in ; ne rejoue **que** le morceau manquant |
+
+---
+
+## Gestion des timeouts et reprises propres (D6 — verrouillé)
+
+Politique **wrapper** autour d’opencode (réemploi / extension de `_agent-run` + chiens de garde existants type `autostop-watch` / silence). Objectif : finir **proprement** avant le hard-kill GHA, garder du travail utile, et laisser le routeur reprendre sans faux PASS.
+
+Pour `timeout_minutes=28` (défaut assembleur) :
+
+| Mécanisme | Règle |
+| --- | --- |
+| **1. Early-exit** | Dès que le **livrable attendu** est **complet et valide** (ex. verdict verify/max complet ; ou build+tests finis selon l’agent), le wrapper **coupe opencode immédiatement** et termine en **succès** (`exit 0` / status harnais `ok` + livrable PASS). Pas d’attente jusqu’à 28. |
+| **2. Chien de garde silence (idle = 4 min)** | **4 minutes** sans écriture dans le log opencode → kill du modèle bloqué, puis **bascule** sur le modèle suivant de `models.txt` (via `quota.sh next`), **dans la limite du temps restant** avant soft-timeout. Pas de param `model` imposé. |
+| **3. Soft-timeout à 23 min** | À **T−5 min** (23 min si plafond 28) : arrêt **propre** (pas 124/137). Si livrable complet/valide → statut cellule **DONE** (succès). Si incomplet **mais** le modèle travaillait encore → **checkpoint** / sauvegarde sur la **branche de travail** (FF, jamais main), fin propre **PARTIAL** : job CI **non rouge**, mais **JAMAIS** considéré PASS et **aucune ISC cochée** sans preuve. |
+| **4. Reprise plafonnée** | Le **routeur** reprend un statut **PARTIAL** sur un **run frais** (même cellule / feature / rôle). Max **2** reprises PARTIAL par cellule ; au-delà → `pause-human` + **alerte** sur la PR (dash + lien cellule). Compteur persisté dans l’état pipeline / dash. |
+
+### Statuts cellule (assembleur)
+
+| Statut | CI job | Compte comme PASS ? | ISC cochées ? | Suite routeur |
+| --- | --- | --- | --- | --- |
+| DONE / PASS | vert | oui | seulement avec preuves/signatures déjà valides | avance |
+| PARTIAL | vert (non rouge) | **non** | **non** | reprise ≤2 puis pause |
+| BLOCK / FAIL | rouge ou gate | non | non | retry build mono-feature ≤2 |
+| TIMEOUT (124) / QUOTA / 137 | rouge ou stop | non | non | stop ; pas de relance auto |
+
+### Interaction avec l’existant
+
+- Soft-timeout **avant** le `timeout-minutes` GHA / plafond interne (`_agent-run.yml:1015-1018`) pour éviter le 124 quand c’est évitable.
+- Idle 4 min s’aligne sur l’esprit autostop/silence déjà présent ; la valeur **4 min** est la règle assembleur (D6), à figer dans le wrapper P2.
+- Early-exit s’appuie sur détection livrable (`task_done` / preuves / critères agent) — coupe dès validité, comme l’autostop actuel mais **dès complet**, pas seulement après grâce post-`task_done`.
 
 ---
 
@@ -253,8 +287,8 @@ Reprise = le routeur relit l’ISA (ISC cochées) et choisit la **seule** procha
    Réutilise `truncate` (`:64-83`) et `find-pr` (`:43-61`). **Interdit** commenter `extra_repos` (décision #84-5).
 3. Contenu dash (mis à jour **en place** à chaque advance) :
    - étape courante / prochaine
-   - matrice features × (build / verify3 / max) PASS|BLOCK|PENDING|TIMEOUT|QUOTA
-   - essais restants
+   - matrice features × (build / verify3 / max) PASS|BLOCK|PARTIAL|PENDING|TIMEOUT|QUOTA|DONE
+   - essais restants (BLOCK **et** reprises PARTIAL / cellule)
    - ISC human ouvertes + lien `/human-tick`
    - **liens** vers les commentaires de revue complets (`post-cell` / `post-recap` #89/#90) et runs lifeos-ci
    - lien de reprise avec `wake_pipeline=true` (D3) quand `pause-human`
@@ -287,14 +321,16 @@ Chaque lot = **PR séparée** (livrable indépendamment reviewable), mais **incr
 | **Acceptation** | tests fixture ISA 3 features : table de décision A vérifiée ; concurrency group posé ; `max_parallel` défaut 2 ; 0 LLM ; CI scripts+gitleaks verts ; gitleaks local OK |
 | **E2E démo** | dry-run routeur en lecture sur `MEMORY/WORK/2026-12-11-pipeline-demo/ISA.md` (ou fixture locale miroir) ; aucun tick réel requis |
 
-### P2 — Chaînage auto + wake human-tick opt-in
+### P2 — Wrapper timeouts/reprises + chaînage + wake opt-in
+
+Lot **wrapper** (D6) **et** chaînage : livrer les 4 mécanismes timeouts **avant** / avec le chaînage auto.
 
 | | |
 | --- | --- |
-| **Fichiers** | `isa-pipeline.yml` (advance dispatch CI_TOKEN) ; delta minimal `isa-human-tick.yml` (input `wake_pipeline` défaut `false` + step wake conditionnel) ; tests dispatch dry |
-| **Réutilise** | pattern `_next.yml:91+` / `fr-fullrun.yml:475-544` (dispatch sans model si absent) |
-| **Acceptation** | fin d’étape fictive verte → un seul re-dispatch ; human-tick `status=ok` + `wake_pipeline=false` → **pas** de wake ; `wake_pipeline=true` → wake ; 124/quota → **pas** de wake ; 0 min produit |
-| **E2E démo** | pipeline dry sur lifeos-ci + commentaire dash (liens) sur branche jetable pipeline-demo |
+| **Fichiers** | wrapper opencode / `_agent-run` (early-exit, idle **4 min**, soft-timeout **23**/28, checkpoint PARTIAL) ; tests dédiés ; `isa-pipeline.yml` (advance dispatch CI_TOKEN + reprise PARTIAL) ; delta minimal `isa-human-tick.yml` (`wake_pipeline` défaut `false`) ; compteur reprises/cellule |
+| **Réutilise** | `models.txt` + `quota.sh next` ; patterns autostop/silence ; `_next.yml:91+` / `fr-fullrun.yml:475-544` (dispatch sans model) ; push FF branche travail (jamais main) |
+| **Acceptation** | (a) early-exit → exit 0 dès livrable valide ; (b) idle 4 min → bascule modèle suivant si temps restant ; (c) soft 23 min + livrable complet → DONE ; incomplet actif → PARTIAL, CI non rouge, **pas** PASS, **0** ISC sans preuve, checkpoint sur branche travail ; (d) routeur reprend PARTIAL max **2**/cellule puis pause+alerte ; (e) chaînage : fin verte → re-dispatch ; `wake_pipeline=false` → pas de wake ; `true` → wake ; 124/quota → pas de wake ; 0 min produit |
+| **E2E démo** | pipeline dry + simulation idle/soft (harness) ; dash liens sur branche jetable pipeline-demo |
 
 ### P3 — Branchement briques réelles (vera→…→max)
 
@@ -344,6 +380,7 @@ Les deux coexistent : FullRun manuel/`only=` pour smoke ; pipeline pour la boucl
 | D3 | Wake human-tick toujours ou opt-in ? | **Opt-in** — `wake_pipeline=false` par défaut ; `true` via lien dash |
 | D4 | `close-prep` avec LLM `fr-close-max` ? | **Sans LLM** — 100 % déterministe |
 | D5 | Chemin ISA démo E2E ? | **Nouvelle** : `MEMORY/WORK/2026-12-11-pipeline-demo/ISA.md` (ISATool, branche jetable jamais fusionnée) |
+| D6 | Timeouts / reprises ? | Early-exit ; idle **4 min** ; soft **23**/28 → DONE\|PARTIAL ; reprise PARTIAL max **2**/cellule |
 
 ### Encore ouvert (non bloquant pour le plan)
 
@@ -356,7 +393,7 @@ Les deux coexistent : FullRun manuel/`only=` pour smoke ; pipeline pour la boucl
 
 - Inventaire §0 : chaque brique citée avec chemin:ligne présent sur `main` @ `3502818`.
 - Aucune duplication prescrite (toute étape = `uses`/script existant).
-- 0 LLM dans le routeur **et** dans `close-prep` (D4) ; timeout 28 ; `max_parallel` défaut 2 ; pas de param model ; stops 124/137/limit sans relance.
-- Lots P1–P4 incrémentaux (P5 hors scope), E2E sur ISA pipeline-demo (D5) only.
+- 0 LLM dans le routeur **et** dans `close-prep` (D4) ; timeout 28 + politique D6 (early-exit / idle 4 / soft 23 / PARTIAL≤2) ; `max_parallel` défaut 2 ; pas de param model ; stops 124/137/limit sans relance aveugle.
+- Lots P1–P4 incrémentaux (P2 = wrapper timeouts + chaînage ; P5 hors scope), E2E sur ISA pipeline-demo (D5) only.
 - Interdits : pas de merge auto, pas de push main, pas de toucher vraies ISA.
 )
