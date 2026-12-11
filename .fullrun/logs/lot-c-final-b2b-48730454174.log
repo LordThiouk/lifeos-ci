@@ -3877,3 +3877,349 @@ cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
 → Read .github/workflows/fr-build-forge-code.yml
 Je vais lire le repository et les deux fichiers concernés pour réaliser la revue.
 → Read .github/workflows/_agent-run.yml [offset=977]
+
+> build · big-pickle
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+> build · flint-v1.1-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+> build · hy4-flash-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd && git rev-parse --show-toplevel && git branch --show-current && git status --short && git rev-parse HEAD
+/home/runner/work/lifeos-ci/lifeos-ci/target
+/home/runner/work/lifeos-ci/lifeos-ci/target
+cursor/lot-c-verify-parallel-a030
+b043c2bb91f0abdb0ec2f2647a215921c74b45de
+
+✗ git diff --stat origin/main...HEAD && echo "===LOG===" && git log --oneline origin/main..HEAD && echo "===REMOTES===" && git remote -v failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ git diff --stat origin/main...HEAD && echo "===LOG===" && git log --oneline origin/main..HEAD
+.github/workflows/_agent-run.yml            |   7 +-
+ .github/workflows/fr-build-aditi-ui.yml     |  12 +
+ .github/workflows/fr-build-anvil.yml        |  12 +
+ .github/workflows/fr-build-engineer.yml     |  12 +
+ .github/workflows/fr-build-forge-code.yml   |  12 +
+ .github/workflows/fr-fullrun.yml            |  56 +++-
+ .github/workflows/fr-sign-verify.yml        |  27 +-
+ .github/workflows/fr-verify-parallel.yml    | 457 ++++++++++++++++++++++++++++
+ opencode/pr-review-comment.sh               | 197 ++++++++++++
+ opencode/tests/run-all.sh                   |   1 +
+ opencode/tests/verify-parallel-plan-test.sh | 147 +++++++++
+ opencode/verify-parallel-plan.sh            | 311 +++++++++++++++++++
+ opencode/verify-verdict.sh                  |   8 +-
+ 13 files changed, 1249 insertions(+), 10 deletions(-)
+===LOG===
+b043c2b chore(lot-c): retirer REVIEW-LOT-C-B.md de la branche
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+6f49221 fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+ba175b9 feat(agent-run): grille verify parallèle feature×3 (lot C)
+
+$ git diff origin/main...HEAD -- .github/workflows/_agent-run.yml .github/workflows/fr-build-forge-code.yml
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index 4e1d729..c0454b9 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -1386,10 +1386,15 @@ jobs:
+           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
++          oc_model=""
++          if [ -s "$STATE_DIR/oc-result" ]; then
++            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
++          fi
+           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+-            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" >/dev/null
++            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
++            --model "$oc_model" >/dev/null
+           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+ 
+       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+diff --git a/.github/workflows/fr-build-forge-code.yml b/.github/workflows/fr-build-forge-code.yml
+index 58dc79f..adcc47c 100644
+--- a/.github/workflows/fr-build-forge-code.yml
++++ b/.github/workflows/fr-build-forge-code.yml
+@@ -43,6 +43,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -96,6 +101,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -149,6 +159,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -170,6 +181,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+
+✱ Grep "feature|IN_FEATURE|oc_model|model|ISC|isa-features" in .github/workflows/_agent-run.yml · 0 matches
+✱ Grep "feature|IN_FEATURE|oc_model|model|ISC|isa-features" in .github/workflows/_agent-run.yml · 100 matches
+→ Read .github/workflows/_agent-run.yml [offset=30, limit=120]
+→ Read .github/workflows/_agent-run.yml [offset=150, limit=160]
+
+$ rg -n 'IN_FEATURE|FEATURE|isa-features|scope|extrait|extrait|ISC|--feature' .github/workflows/_agent-run.yml
+/usr/bin/bash: line 1: rg: command not found
+
+$ grep -nE 'IN_FEATURE|FEATURE|isa-features|scope|ISC|--feature|prompt_scoped|feature' .github/workflows/_agent-run.yml
+39:      feature:
+130:      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+144:      IN_FEATURE: ${{ inputs.feature }}
+238:          if [ -n "$IN_FEATURE" ]; then
+239:            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+240:              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+241:            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+402:      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+414:          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+436:          elif [ -n "$IN_FEATURE" ]; then
+437:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+438:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+441:              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+448:              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+524:          if [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+525:            printf '\n\n## Feature à vérifier : %s\n\n' "$IN_FEATURE" >> "$pfile"
+526:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+527:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+528:              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+529:            printf '\n\n### Fichiers de la feature\n\n' >> "$pfile"
+530:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+531:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+538:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+539:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+546:            printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
+769:          # Décisions Papa (2026-12-02), point A.2 : un verify scopé à une feature (IN_FEATURE, déjà
+770:          # reçu par ce workflow — voir verify-par-feature, PR #54) ne doit comparer que les ISC DE
+771:          # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+772:          # CLI l'ignorait silencieusement : cocher une ISC hors de la feature redescendait quand même
+774:          if [ -n "${IN_FEATURE:-}" ]; then
+775:            args+=(--feature "$IN_FEATURE")
+834:          if [ -n "$IN_FEATURE" ]; then
+835:            args+=(--feature "$IN_FEATURE")
+1382:          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+1387:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+1388:            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+1395:            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+1398:          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+1645:          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+1647:          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+1652:              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+1707:                    commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+
+→ Read .github/workflows/_agent-run.yml [offset=400, limit=160]
+→ Read .github/workflows/_agent-run.yml [offset=1372, limit=35]
+→ Read .github/workflows/fr-build-forge-code.yml
+
+$ echo "===ENGINEER DIFF===" && git diff origin/main...HEAD -- .github/workflows/fr-build-engineer.yml && echo "===VERIFY-VERDICT FLAGS===" && grep -nE -- '--model|model=|case .*model' opencode/verify-verdict.sh
+===ENGINEER DIFF===
+diff --git a/.github/workflows/fr-build-engineer.yml b/.github/workflows/fr-build-engineer.yml
+index a0c8db8..3d02dcb 100644
+--- a/.github/workflows/fr-build-engineer.yml
++++ b/.github/workflows/fr-build-engineer.yml
+@@ -43,6 +43,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -95,6 +100,11 @@ on:
+         type: string
+         required: false
+         default: ""
++      feature:
++        description: "Feature ISA à construire (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
++        type: string
++        required: false
++        default: ""
+       job_name:
+         description: "Nom court du job (lettres, chiffres, - _ .)"
+         type: string
+@@ -144,6 +154,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+@@ -168,6 +179,7 @@ jobs:
+       branch: ${{ inputs.branch }}
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
++      feature: ${{ inputs.feature }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+===VERIFY-VERDICT FLAGS===
+7:#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+79:  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+90:      --model) model=$2; shift 2 ;;
+
+→ Read opencode/verify-verdict.sh [offset=75, limit=70]
+→ Read opencode/tests/run-all.sh
+
+> build · iceman-free
+
+$ ls -la /home/runner/work/_temp/oc/
+total 220
+drwxr-xr-x 2 runner runner   4096 Dec 11 06:43 .
+drwxr-xr-x 9 runner runner   4096 Dec 11 06:43 ..
+-rw-r--r-- 1 runner runner    568 Dec 11 06:43 opencode.json
+-rw-r--r-- 1 runner runner 202903 Dec 11 06:57 opencode.log
+-rw-r--r-- 1 runner runner   2191 Dec 11 06:42 prompt.md
+
+$ sed -n '1,220p' /home/runner/work/_temp/oc/prompt.md
+# Contexte d exécution lifeos-ci
+
+- Job : lot-c-final-b2b
+- Agent : task
+- Dépôt cible : LordThiouk/lifeos-ci
+- Branche : cursor/lot-c-verify-parallel-a030
+- lifeos_write : false
+- lifeos de référence : main
+
+## Règles
+
+- Travaille uniquement dans les dépôts fournis ; committe ton travail validé sur la branche courante.
+- Jamais de push, jamais de merge, jamais gh/ssh/scp ; le workflow pousse et ouvre la PR.
+- Jamais de secret ni de clé en dur. Ne modifie pas main/master.
+- Écris un court résumé factuel (SHA, tests, résultats) dans /tmp/task_done.md.
+- lifeos de référence : lifeos/ (lecture seule si lifeos_write=false).
+- lifeos est en lecture seule : ne tente jamais de le modifier.
+
+## Exécution directe (obligatoire)
+
+- Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.
+- Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.
+- Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.
+- Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.
+
+## Prompt
+
+# Revue finale lot C — B2b (PR #89 lifeos-ci)
+
+Branche `cursor/lot-c-verify-parallel-a030`. Lecture seule, diff `origin/main...HEAD`.
+
+## Périmètre B2b (2 fichiers max)
+- `.github/workflows/_agent-run.yml` (delta lot C / feature / model cache uniquement)
+- `.github/workflows/fr-build-forge-code.yml` (propagation `feature`, comme les autres builds)
+
+N’ouvre pas `fr-fullrun.yml` ni `fr-verify-parallel.yml` (B2a / B1).
+
+## Interdit
+- Aucune modification, commit, push, merge.
+- **Aucun** `REVIEW-*.md` sur la branche.
+- Aucun paramètre `model` forcé. Pas de secret. Pas de `sudo`.
+
+## Points obligatoires
+1. Entrée `feature` reçue / validée / scopée (extract ISC, prompt, hash) dans `_agent-run`.
+2. `fr-build-forge-code` déclare et passe `feature` à `_agent-run` (même schéma que engineer).
+3. Validation `job_name` compatible slugs sans `+`.
+4. Pas d’imposition de model sur les runs verify/build via ce delta.
+
+## Rapport (sans commit)
+Imprime en tête :
+`VERDICT: OK` ou `VERDICT: À CORRIGER`
+puis bloquants et mineurs.
+
+$ git rev-parse --short HEAD
+b043c2b
+
+$ git status --short --branch
+## cursor/lot-c-verify-parallel-a030...origin/cursor/lot-c-verify-parallel-a030
+
+$ git diff --name-status origin/main...HEAD
+M	.github/workflows/_agent-run.yml
+M	.github/workflows/fr-build-aditi-ui.yml
+M	.github/workflows/fr-build-anvil.yml
+M	.github/workflows/fr-build-engineer.yml
+M	.github/workflows/fr-build-forge-code.yml
+M	.github/workflows/fr-fullrun.yml
+M	.github/workflows/fr-sign-verify.yml
+A	.github/workflows/fr-verify-parallel.yml
+A	opencode/pr-review-comment.sh
+M	opencode/tests/run-all.sh
+A	opencode/tests/verify-parallel-plan-test.sh
+A	opencode/verify-parallel-plan.sh
+M	opencode/verify-verdict.sh
+
+
+> build · muse-ember-1.1-free
+
+Lecture du prompt et exécution complète.
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd; git branch --show-current; git log --oneline -10; git status --short; git diff --stat origin/main...HEAD 2>&1 | head -n 100
+/home/runner/work/lifeos-ci/lifeos-ci/target
+cursor/lot-c-verify-parallel-a030
+b043c2b chore(lot-c): retirer REVIEW-LOT-C-B.md de la branche
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+6f49221 fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+ba175b9 feat(agent-run): grille verify parallèle feature×3 (lot C)
+c2df1e8 feat(agent-run): porte cache reject_cache_hit (lot A′) (#86)
+10bcf9d Merge pull request #75 from LordThiouk/cursor/fix-serena-stop-step-618d
+6a9c82d fix(fullrun): start_step serena pour le préflight fr-plan-serena
+ .github/workflows/_agent-run.yml            |   7 +-
+ .github/workflows/fr-build-aditi-ui.yml     |  12 +
+ .github/workflows/fr-build-anvil.yml        |  12 +
+ .github/workflows/fr-build-engineer.yml     |  12 +
+ .github/workflows/fr-build-forge-code.yml   |  12 +
+ .github/workflows/fr-fullrun.yml            |  56 +++-
+ .github/workflows/fr-sign-verify.yml        |  27 +-
+ .github/workflows/fr-verify-parallel.yml    | 457 ++++++++++++++++++++++++++++
+ opencode/pr-review-comment.sh               | 197 ++++++++++++
+ opencode/tests/run-all.sh                   |   1 +
+ opencode/tests/verify-parallel-plan-test.sh | 147 +++++++++
+ opencode/verify-parallel-plan.sh            | 311 +++++++++++++++++++
+ opencode/verify-verdict.sh                  |   8 +-
+ 13 files changed, 1249 insertions(+), 10 deletions(-)
+
+
+> build · nemotron-3.5-lightning-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
