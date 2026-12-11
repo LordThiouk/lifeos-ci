@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# close-prep déterministe (lot P3/P4) — 0 LLM, 0 opencode, 0 merge.
+# close-prep déterministe (lot P4) — 0 LLM, 0 opencode, 0 merge.
 #
 #   isa-pipeline-close-prep.sh check \
 #     --isa I --state S [--repo-dir D]

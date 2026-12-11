@@ -1,10 +1,10 @@
 name: ISA pipeline
 run-name: isa-pipe → ${{ inputs.target_repo }}@${{ inputs.branch }}
 
-# Assembleur ISA (lot P3) — routeur + briques réelles via uses: (aucun fork YAML).
+# Assembleur ISA (lots P3–P4) — routeur + briques via uses: + close-prep + stops durs.
 # Concurrence par (target_repo, branch, isa_path). Jamais main/master, jamais -f model.
 # 0 minute produit : jobs lifeos-ci only (dispatch CI_TOKEN).
-# P2 : timeouts/PARTIAL/wake déjà dans wrapper + isa-human-tick ; P3 branche les briques.
+# P4 : close-prep déterministe ; stop-timeout (124) / stop-oom (137) / stop-quota ; done no-op.
 
 on:
   workflow_dispatch:
@@ -196,7 +196,7 @@ jobs:
           next="$IN_NEXT"
           [ -n "$next" ] || next="vera"
           case "$next" in
-            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap) ;;
+            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) ;;
             *) fail "next_step inconnu : $next" ;;
           esac
           prompt="$IN_PROMPT"
@@ -209,7 +209,7 @@ jobs:
             echo "prompt_path=$prompt"
             echo "dry_run=$dry"
           } >> "$GITHUB_OUTPUT"
-          echo "route P3 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
+          echo "route P4 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
 
   # --- Briques réelles (uses: uniquement ; aucun fork) ---
 
@@ -478,8 +478,9 @@ jobs:
               failure|cancelled) printf 'error' ;;
               success)
                 case "${out:-ok}" in
-                  ok|already-done|"") printf 'ok' ;;
+                  ok|already-done|done|"") printf 'ok' ;;
                   timeout) printf 'timeout' ;;
+                  oom|137) printf 'oom' ;;
                   quota|limit) printf 'quota' ;;
                   partial|PARTIAL) printf 'partial' ;;
                   *) printf 'error' ;;
@@ -497,7 +498,7 @@ jobs:
             max-parallel|max-global) brick=$(map_status "$R_MAX" "$S_MAX") ;;
             pause-human) brick=$(map_status "$R_HUMAN" "${S_HUMAN:-ok}") ;;
             close-prep) brick=$(map_status "$R_CLOSE" "$S_CLOSE") ;;
-            done|error|stop-quota|stop-retry-cap) brick=ok ;;
+            done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) brick=ok ;;
             *) brick=error ;;
           esac
           if [ "$DRY" = true ]; then

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Routeur assembleur ISA (lot P1) — bash pur, 0 LLM, 0 quota.
+# Routeur assembleur ISA (lots P1–P4) — bash pur, 0 LLM, 0 quota.
 #
 #   opencode/isa-pipeline-router.sh decide \
 #     --isa I --state S [--branch B] [--repo-dir D] [--cache-dir C] \
@@ -8,13 +8,16 @@
 # Lit l'ISA, l'état machine (JSON) et optionnellement le cache verify/max.
 # Sortie (stdout) : une seule prochaine action JSON parmi :
 #   vera | serena | build-parallel | verify-parallel | max-parallel |
-#   max-global | pause-human | close-prep | stop-quota | stop-retry-cap
+#   max-global | pause-human | close-prep | done |
+#   stop-quota | stop-retry-cap | stop-timeout | stop-oom
 #
 # Décisions Papa figées :
 #   - max_parallel défaut = 2
 #   - plafond essais BLOCK / feature = 2 → stop-retry-cap
 #   - close-prep = étape déterministe (pas de LLM ici)
-#   - 124/137/limit/quota en état → stop-quota (pas de relance)
+#   - close_prep DONE → done (no-op, pas de re-dispatch)
+#   - quota/limit → stop-quota ; 124/timeout → stop-timeout ; 137/oom → stop-oom
+#     (aucun de ces stops ne relance automatiquement)
 #
 # Aucune écriture dépôt ; aucun appel opencode ; aucun secret.
 # shellcheck disable=SC2015
@@ -241,14 +244,18 @@ cmd_decide() {
   last_stop=$(state_get "$state" '.last_stop' "")
   last_stop=${last_stop,,}
 
-  # --- Stops durs (pas de relance) ---
+  # --- Stops durs (pas de relance) — P4 distingue timeout/oom/quota ---
   case "$last_stop" in
     quota|limit)
       emit_decision stop-quota "last_stop=$last_stop" "" "$max_parallel" "$head_sha"
       return 0
       ;;
-    timeout|oom|124|137)
-      emit_decision stop-quota "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
+    timeout|124)
+      emit_decision stop-timeout "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
+      return 0
+      ;;
+    oom|137)
+      emit_decision stop-oom "hard-stop:$last_stop" "" "$max_parallel" "$head_sha"
       return 0
       ;;
     retry-cap|retry_cap)
@@ -288,7 +295,7 @@ cmd_decide() {
   local close_prep
   close_prep=$(norm_status "$(state_get "$state" '.close_prep' PENDING)")
   if [ "$close_prep" = DONE ]; then
-    emit_decision pause-human "pipeline-complete" "" "$max_parallel" "$head_sha"
+    emit_decision "done" "pipeline-complete" "" "$max_parallel" "$head_sha"
     return 0
   fi
 
@@ -310,18 +317,22 @@ cmd_decide() {
     fi
   fi
 
-  # Quota / timeout sur vera/serena
+  # Quota / timeout / OOM sur vera/serena (P4)
   case "$vera_st" in
     QUOTA)
       emit_decision stop-quota "vera=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
-    TIMEOUT|OOM)
-      emit_decision stop-quota "vera=hard-stop:$vera_st" "" "$max_parallel" "$head_sha"; return 0 ;;
+    TIMEOUT)
+      emit_decision stop-timeout "vera=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+    OOM)
+      emit_decision stop-oom "vera=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
   esac
   case "$serena_st" in
     QUOTA)
       emit_decision stop-quota "serena=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
-    TIMEOUT|OOM)
-      emit_decision stop-quota "serena=hard-stop:$serena_st" "" "$max_parallel" "$head_sha"; return 0 ;;
+    TIMEOUT)
+      emit_decision stop-timeout "serena=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+    OOM)
+      emit_decision stop-oom "serena=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
   esac
 
   if [ "$vera_st" != PASS ]; then
@@ -355,8 +366,10 @@ cmd_decide() {
       PASS) ;;
       QUOTA)
         emit_decision stop-quota "build:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
-      TIMEOUT|OOM)
-        emit_decision stop-quota "build:$f=hard-stop:$bst" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+      TIMEOUT)
+        emit_decision stop-timeout "build:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+      OOM)
+        emit_decision stop-oom "build:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
       *)
         all_build_pass=0
         if [ -z "$need_build" ]; then need_build="$f"; else need_build="$need_build,$f"; fi
@@ -368,8 +381,10 @@ cmd_decide() {
         PASS) ;;
         QUOTA)
           emit_decision stop-quota "verify:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
-        TIMEOUT|OOM)
-          emit_decision stop-quota "verify:$f=hard-stop:$vst" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+        TIMEOUT)
+          emit_decision stop-timeout "verify:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+        OOM)
+          emit_decision stop-oom "verify:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
         *)
           all_verify_pass=0
           if [ -z "$need_verify" ]; then need_verify="$f"; else need_verify="$need_verify,$f"; fi
@@ -384,8 +399,10 @@ cmd_decide() {
         PASS) ;;
         QUOTA)
           emit_decision stop-quota "max:$f=quota" "$f" "$max_parallel" "$head_sha"; return 0 ;;
-        TIMEOUT|OOM)
-          emit_decision stop-quota "max:$f=hard-stop:$mst" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+        TIMEOUT)
+          emit_decision stop-timeout "max:$f=hard-stop:TIMEOUT" "$f" "$max_parallel" "$head_sha"; return 0 ;;
+        OOM)
+          emit_decision stop-oom "max:$f=hard-stop:OOM" "$f" "$max_parallel" "$head_sha"; return 0 ;;
         *)
           all_max_pass=0
           if [ -z "$need_max" ]; then need_max="$f"; else need_max="$need_max,$f"; fi
@@ -423,8 +440,10 @@ cmd_decide() {
     case "$max_global" in
       QUOTA)
         emit_decision stop-quota "max-global=quota" "" "$max_parallel" "$head_sha"; return 0 ;;
-      TIMEOUT|OOM)
-        emit_decision stop-quota "max-global=hard-stop:$max_global" "" "$max_parallel" "$head_sha"; return 0 ;;
+      TIMEOUT)
+        emit_decision stop-timeout "max-global=hard-stop:TIMEOUT" "" "$max_parallel" "$head_sha"; return 0 ;;
+      OOM)
+        emit_decision stop-oom "max-global=hard-stop:OOM" "" "$max_parallel" "$head_sha"; return 0 ;;
       *)
         emit_decision max-global "tous Max/feature PASS ; Max global manquant" "" "$max_parallel" "$head_sha"
         return 0

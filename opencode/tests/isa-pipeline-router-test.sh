@@ -175,7 +175,7 @@ out=$("$R" decide --isa "$ISA100" --state "$tmp/s9.json" --branch feature/p1 \
 [ "$(printf '%s' "$out" | jq -r '.next_step')" = close-prep ] || ko "close-prep attendu : $out"
 ok "close-prep (déterministe, llm=false)"
 
-# --- 10. stop-quota ---
+# --- 10. stop-quota / stop-timeout / stop-oom (P4) ---
 write_state "$tmp/s10.json" "$(jq -nc --arg h "$HEAD" \
   '{head_sha:$h,last_stop:"quota",vera:{status:"PASS",sha:$h}}')"
 # Restaure ISA originale pour les tests suivants qui n'utilisent que l'état
@@ -184,11 +184,24 @@ expect_next "$tmp/s10.json" stop-quota >/dev/null
 
 write_state "$tmp/s10b.json" "$(jq -nc --arg h "$HEAD" \
   '{head_sha:$h,last_stop:"timeout",vera:{status:"PASS",sha:$h}}')"
-expect_next "$tmp/s10b.json" stop-quota >/dev/null
+expect_next "$tmp/s10b.json" stop-timeout >/dev/null
+
+write_state "$tmp/s10b2.json" "$(jq -nc --arg h "$HEAD" \
+  '{head_sha:$h,last_stop:"137",vera:{status:"PASS",sha:$h}}')"
+expect_next "$tmp/s10b2.json" stop-oom >/dev/null
 
 write_state "$tmp/s10c.json" "$(jq -nc --arg h "$HEAD" \
   '{head_sha:$h,vera:{status:"QUOTA"}}')"
 expect_next "$tmp/s10c.json" stop-quota >/dev/null
+
+write_state "$tmp/s10d.json" "$(jq -nc --arg h "$HEAD" \
+  '{head_sha:$h,vera:{status:"TIMEOUT"}}')"
+expect_next "$tmp/s10d.json" stop-timeout >/dev/null
+
+write_state "$tmp/s10e.json" "$(jq -nc --arg h "$HEAD" \
+  '{head_sha:$h,vera:{status:"OOM"}}')"
+expect_next "$tmp/s10e.json" stop-oom >/dev/null
+ok "stops P4 : quota / timeout / oom distincts"
 
 # --- 11. stop-retry-cap (retries >= 2 + BLOCK) ---
 feat_cap='{"build":"BLOCK","code_review":"PENDING","silas":"PENDING","forge":"PENDING","max":"PENDING","retries":2}'
@@ -207,14 +220,15 @@ write_state "$tmp/s11b.json" "$(jq -nc --arg h "$HEAD" --argjson fc "$feat_r1" -
     features:{"F1":$fc,"F2":$fo,"F3":$fo}}')"
 expect_next "$tmp/s11b.json" build-parallel >/dev/null
 
-# --- 12. pipeline complete → pause-human ---
+# --- 12. pipeline complete → done (P4) ---
 write_state "$tmp/s12.json" "$(jq -nc --arg h "$HEAD100" --argjson fp "$feat_max" \
   '{head_sha:$h,close_prep:"DONE",vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
     features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PASS"}')"
 out=$("$R" decide --isa "$ISA100" --state "$tmp/s12.json" --branch feature/p1 --head-sha "$HEAD100")
-[ "$(printf '%s' "$out" | jq -r '.next_step')" = pause-human ] || ko "complete → pause-human : $out"
+[ "$(printf '%s' "$out" | jq -r '.next_step')" = done ] || ko "complete → done : $out"
 [ "$(printf '%s' "$out" | jq -r '.reason')" = pipeline-complete ] || ko "reason pipeline-complete : $out"
-ok "close_prep DONE → pause-human (pipeline-complete)"
+[ "$(printf '%s' "$out" | jq -r '.llm')" = false ] || ko "done llm=false"
+ok "close_prep DONE → done (pipeline-complete, no-op)"
 
 # --- 12b. stop-retry-cap gagne sur close_prep DONE (état incohérent) ---
 write_state "$tmp/s12b.json" "$(jq -nc --arg h "$HEAD" --argjson fc "$feat_cap" --argjson fo "$feat_ok" \
