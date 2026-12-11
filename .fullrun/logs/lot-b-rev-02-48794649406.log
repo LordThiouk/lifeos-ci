@@ -2361,3 +2361,370 @@ $ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rlnE "build-sign-post
 opencode/tests/build-parallel-e2e-harness-test.sh
 opencode/tests/build-parallel-plan-test.sh
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && cat -n opencode/tests/build-parallel-e2e-harness-test.sh
+1	#!/usr/bin/env bash
+     2	# Preuves dédiées lot B (b)(c)(d) — sans opencode, sans push distant.
+     3	set -euo pipefail
+     4	ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+     5	OVERLAP="$ROOT/opencode/feature-overlap.sh"
+     6	PLAN="$ROOT/opencode/build-parallel-plan.sh"
+     7	MERGE="$ROOT/opencode/build-merge-back.sh"
+     8	SIGN="$ROOT/opencode/build-sign-post-merge.sh"
+     9	
+    10	tmp=$(mktemp -d)
+    11	trap 'rm -rf "$tmp"' EXIT
+    12	
+    13	cat > "$tmp/ISA.md" <<'EOF'
+    14	## Test Strategy
+    15	| isc | type | check | threshold | tool | anchors_to |
+    16	|-----|------|-------|-----------|------|------------|
+    17	| ISC-A1 | bash | t | t | bash shared/demo.sh | literal |
+    18	| ISC-A2 | bash | t | t | bash a2.sh | literal |
+    19	| ISC-B1 | bash | t | t | bash shared/demo.sh | literal |
+    20	| ISC-B2 | bash | t | t | bash b2.sh | literal |
+    21	| ISC-C1 | bash | t | t | bash c1.sh | literal |
+    22	| ISC-C2 | bash | t | t | bash c2.sh | literal |
+    23	## Features
+    24	### F1 · Alpha
+    25	- [ ] ISC-A1: a [app: x · preuve: shared/demo.sh]
+    26	- [ ] ISC-A2: a2 [app: x · preuve: a2.sh]
+    27	### F2 · Beta
+    28	- [ ] ISC-B1: b [app: x · preuve: shared/demo.sh]
+    29	- [ ] ISC-B2: b2 [app: x · preuve: b2.sh]
+    30	### F3 · Gamma
+    31	- [ ] ISC-C1: c [app: x · preuve: c1.sh]
+    32	- [ ] ISC-C2: c2 [app: x · preuve: c2.sh]
+    33	EOF
+    34	
+    35	# (b) sérialisation quand 2 features touchent le même fichier
+    36	waves=$("$OVERLAP" waves --isa "$tmp/ISA.md" --features F1,F2,F3 --json)
+    37	echo "$waves" | jq -e '.waves[0].features == ["F1","F3"]' >/dev/null
+    38	echo "$waves" | jq -e '.waves[1].features == ["F2"]' >/dev/null
+    39	echo "PASS (b) overlap waves"
+    40	
+    41	# (d) conflit → exit 10, script sans force
+    42	repo_d="$tmp/d"
+    43	mkdir -p "$repo_d" && cd "$repo_d"
+    44	git init -q
+    45	git config user.email t@t.t
+    46	git config user.name t
+    47	echo base > file.txt
+    48	cp "$tmp/ISA.md" ISA.md
+    49	git add . && git commit -q -m init
+    50	git branch -M feature/pr
+    51	PARENT=$(git rev-parse HEAD)
+    52	b1=$("$PLAN" branch-name --isa ISA.md --feature F1 --run-id harnessd)
+    53	b2=$("$PLAN" branch-name --isa ISA.md --feature F2 --run-id harnessd)
+    54	git branch "$b1" "$PARENT"
+    55	git branch "$b2" "$PARENT"
+    56	git checkout -q "$b1" && echo f1 > file.txt && git add file.txt && git commit -q -m f1
+    57	git checkout -q "$b2" && echo f2 > file.txt && git add file.txt && git commit -q -m f2
+    58	git checkout -q feature/pr
+    59	set +e
+    60	err=$("$MERGE" merge --repo-dir . --pr-branch feature/pr --order F1,F2 \
+    61	  --run-id harnessd --isa ISA.md --no-push 2>&1)
+    62	rc=$?
+    63	set -e
+    64	[ "$rc" -eq 10 ]
+    65	echo "$err" | grep -q 'CONFLICT feature=F2'
+    66	# Interdit : options force actives (ignore commentaires « jamais --force »)
+    67	! grep -E '^[^#]*((git +push|push) +.*--force|--force-with-lease| push -f )' "$MERGE"
+    68	echo "PASS (d) conflict exit 10"
+    69	
+    70	# (c) merge-back propre + isc-plan sur SHA final
+    71	repo_c="$tmp/c"
+    72	mkdir -p "$repo_c" && cd "$repo_c"
+    73	git init -q
+    74	git config user.email t@t.t
+    75	git config user.name t
+    76	echo base > a.txt
+    77	echo base > b.txt
+    78	cp "$tmp/ISA.md" ISA.md
+    79	git add . && git commit -q -m init
+    80	git branch -M feature/pr
+    81	PARENT=$(git rev-parse HEAD)
+    82	b1=$("$PLAN" branch-name --isa ISA.md --feature F1 --run-id harnessc)
+    83	b3=$("$PLAN" branch-name --isa ISA.md --feature F3 --run-id harnessc)
+    84	git branch "$b1" "$PARENT"
+    85	git branch "$b3" "$PARENT"
+    86	git checkout -q "$b1" && echo f1 > a.txt && git add a.txt && git commit -q -m f1
+    87	git checkout -q "$b3" && echo f3 > b.txt && git add b.txt && git commit -q -m f3
+    88	git checkout -q feature/pr
+    89	out=$("$MERGE" merge --repo-dir . --pr-branch feature/pr --order F1,F3 \
+    90	  --run-id harnessc --isa ISA.md --no-push)
+    91	final=$(printf '%s\n' "$out" | awk -F= '/^FINAL_SHA=/{print $2}')
+    92	[ -n "$final" ] || final=$(git rev-parse HEAD)
+    93	"$SIGN" assert-final-sha --repo-dir . --expected "$final" >/dev/null
+    94	plan=$("$SIGN" isc-plan --isa ISA.md --json)
+    95	echo "$plan" | jq -e '.' >/dev/null
+    96	echo "PASS (c) merge-back + isc-plan FINAL_SHA=$final"
+    97	
+    98	echo "PASS build-parallel-e2e-harness-test"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '200,280p' opencode/build-parallel-plan.sh
+esac
+  done
+  [ -n "$isa" ] && [ -n "$run_id" ] && [ -n "$wave" ] \
+    || die "wave-matrix : --isa --run-id --wave requis"
+  [[ "$wave" =~ ^[0-9]+$ ]] || die "wave-matrix : wave invalide"
+  if [ "$features_only" -eq 1 ]; then
+    local full
+    full=$(emit_matrix_json "$isa" "$run_id" "$features_arg" "$wave")
+    # Une cellule par feature (agents enchaînés dans fr-build-feature.yml).
+    printf '%s' "$full" | jq -c --argjson wave "$wave" '{
+      wave: $wave,
+      features: ([.matrix[].feature] | unique),
+      matrix: (
+        [.matrix[] | {feature, build_branch, wave, job_suffix: (.job_suffix | split("-")[0])}]
+        | unique_by(.feature)
+      ),
+      empty: (([.matrix[].feature] | unique | length) == 0)
+    }'
+    return 0
+  fi
+  emit_matrix_json "$isa" "$run_id" "$features_arg" "$wave"
+}
+
+cmd_assert_no_mid_sign() {
+  local wf=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --workflow) wf=$2; shift 2 ;;
+      *) die "assert-no-mid-sign : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$wf" ] && [ -f "$wf" ] || die "assert-no-mid-sign : --workflow requis"
+  local dir feature_wf
+  dir=$(cd "$(dirname "$wf")" && pwd)
+  feature_wf="$dir/fr-build-feature.yml"
+  # Grille : fr-build-feature force skip_sign_carry + skip_pr ; parallel signe seulement en sign_post.
+  if [ -f "$feature_wf" ]; then
+    grep -q 'skip_sign_carry: true' "$feature_wf" || die "manque skip_sign_carry: true dans fr-build-feature.yml"
+    grep -q 'skip_pr: true' "$feature_wf" || die "manque skip_pr: true dans fr-build-feature.yml"
+  else
+    grep -q 'skip_sign_carry: true' "$wf" || die "manque skip_sign_carry: true dans $wf"
+    grep -q 'skip_pr: true' "$wf" || die "manque skip_pr: true dans $wf"
+  fi
+  grep -q 'fr-build-feature.yml' "$wf" || die "fr-build-parallel doit appeler fr-build-feature"
+  # Signature uniquement dans sign_post (après merge_back), jamais dans les waves.
+  if awk '
+    /^  [a-z0-9_]+:/ { job=$1; sub(/:$/, "", job) }
+    /build-sign-post-merge|FullRunSignBuild/ {
+      if (job != "sign_post") { bad=1 }
+    }
+    END { exit bad ? 1 : 0 }
+  ' "$wf"; then
+    :
+  else
+    die "signature hors job sign_post dans $wf"
+  fi
+  grep -q 'sign_post:' "$wf" || die "manque job sign_post"
+  grep -q 'merge_back:' "$wf" || die "manque job merge_back"
+  printf 'ok\n'
+}
+
+main() {
+  [ "$#" -ge 1 ] || usage
+  local cmd=$1
+  shift
+  case "$cmd" in
+    matrix) cmd_matrix "$@" ;;
+    wave-matrix) cmd_wave_matrix "$@" ;;
+    branch-name) cmd_branch_name "$@" ;;
+    agents) cmd_agents "$@" ;;
+    assert-no-mid-sign) cmd_assert_no_mid_sign "$@" ;;
+    -h|--help|help) usage ;;
+    *) die "commande inconnue : $cmd" ;;
+  esac
+}
+
+main "$@"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash -n opencode/build-merge-back.sh && bash -n opencode/build-sign-post-merge.sh && echo "bash-n OK"; command -v shellcheck >/dev/null && shellcheck -S warning opencode/build-merge-back.sh opencode/build-sign-post-merge.sh; echo "SC_EXIT=$?"; command -v jq >/dev/null && echo jq=$(jq --version)
+bash-n OK
+SC_EXIT=0
+jq=jq-1.8.1
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/build-parallel-e2e-harness-test.sh 2>&1 | tail -20; echo "EXIT=${PIPESTATUS[0]}"
+PASS (b) overlap waves
+PASS (d) conflict exit 10
+PASS (c) merge-back + isc-plan FINAL_SHA=a26f0447dd4092cdd71b026e63f7cd2d2f970572
+PASS build-parallel-e2e-harness-test
+EXIT=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/build-sign-post-merge.sh isc-plan --isa opencode/tests/fixtures/isa-backend-lot.md --json | jq . | head -60; echo "EXIT=${PIPESTATUS[0]}"
+{
+  "target": "isc-per-isc",
+  "transition": "FullRunSignBuild --feature/--agents (step 5 verify) jusqu au lot LifeOS ISC-strict",
+  "build_sign_step": 4,
+  "build_sign_note": "step 4 signe le SHA final PR apres merge-back ; pas de sign sur build/*",
+  "features": [
+    {
+      "id": "F0",
+      "iscs": [
+        "ISC-1",
+        "ISC-2",
+        "ISC-3"
+      ]
+    },
+    {
+      "id": "F1",
+      "iscs": [
+        "ISC-4",
+        "ISC-5",
+        "ISC-6"
+      ]
+    },
+    {
+      "id": "F2+F2.1",
+      "iscs": [
+        "ISC-10",
+        "ISC-7",
+        "ISC-8",
+        "ISC-9"
+      ]
+    },
+    {
+      "id": "F3",
+      "iscs": [
+        "ISC-11",
+        "ISC-12",
+        "ISC-13"
+      ]
+    },
+    {
+      "id": "F4",
+      "iscs": [
+        "ISC-14",
+        "ISC-15",
+        "ISC-16"
+      ]
+    },
+    {
+      "id": "F5",
+      "iscs": [
+        "ISC-17",
+        "ISC-18",
+        "ISC-19"
+      ]
+    },
+    {
+      "id": "F6",
+      "iscs": [
+        "ISC-20",
+        "ISC-21",
+EXIT=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/build-merge-back.sh conflict-body --feature F2 --build-branch build/x/F2-1 --pr-branch feat/x --sha abc123 | head -30; echo "EXIT=${PIPESTATUS[0]}"; echo "=== help ==="; bash opencode/build-merge-back.sh help 2>&1 | tail -8; echo "=== sign help ==="; bash opencode/build-sign-post-merge.sh help 2>&1 | tail -8
+## Build parallèle — conflit merge-back
+
+Regroupement **interrompu** (pas de force-push, pas de merge auto).
+
+| Champ | Valeur |
+| --- | --- |
+| Feature | `F2` |
+| Branche build | `build/x/F2-1` |
+| Branche PR | `feat/x` |
+| SHA parent (figé) | `abc123` |
+
+### Détail
+
+_Conflit git lors du merge-back. Résoudre manuellement puis relancer la feature._
+
+_Commentaire uniquement sur la PR produit (pas d'extra_repos)._
+EXIT=0
+=== help ===
+  opencode/build-merge-back.sh post-conflict \
+    --repo OWNER/NAME --pr N --feature F --build-branch BB \
+    --pr-branch B --sha S [--detail T] [--dry-run]
+
+Interdits : push main/master, force-push, delete build/*.
+shellcheck disable=SC2015  # garde [a] && [b] || die (idiome dépôt)
+set -euo pipefail
+
+=== sign help ===
+  opencode/build-sign-post-merge.sh assert-final-sha \
+    --repo-dir D --expected S
+    → échoue si HEAD != S (garde anti signature mid-flight)
+
+Interdits : signer sans merge-back ; force ; main/master.
+shellcheck disable=SC2015  # garde [a] && [b] || die (idiome dépôt)
+set -euo pipefail
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git log --all --oneline -- opencode/build-merge-back.sh opencode/build-sign-post-merge.sh | head -30
+db60176 feat(agent-run): grille build parallèle par feature (lot B)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin | grep -E 'sign|merge|carry|build-guard'); do echo "== $b =="; git ls-tree -r --name-only "$b" 2>/dev/null | grep -E 'build-(merge-back|sign-post-merge)' || true; done
+== origin/cursor/e3-backend-carry-e410 ==
+== origin/cursor/e3-carry-build-papa-e410 ==
+== origin/cursor/e3-disable-wip-carry-e410 ==
+== origin/cursor/e3-lot-carry-pf2-e410 ==
+== origin/cursor/fix-sign-verify-carry-2033 ==
+== origin/cursor/lot-signup-relaunch-e410 ==
+== origin/cursor/precommit-carry-fail-closed-e048 ==
+== origin/cursor/rescue-merge-push-e410 ==
+== origin/fix/agent-run-carry-auto-sign ==
+== origin/fix/autosave-carry-scope-isa ==
+== origin/fix/build-guard-before-sign-carry ==
+== origin/fix/sign-verify-feature-group ==
+== origin/fullrun-logs/e3-task-push-rescue-merge-46248882878 ==
+
+$ set -e
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+ROOT=/home/runner/work/lifeos-ci/lifeos-ci/target
+# fake repo
+R="$T/repo"; mkdir -p "$R/.claude/PAI/MEMORY/WORK"
+cd "$R"; git init -q; git config user.email t@t.t; git config user.name t
+echo isa > .claude/PAI/MEMORY/WORK/ISA.md
+echo x > f; git add .; git commit -q -m init; git branch -M feature/pr
+# fake bun: creates fullrun-carry.json next to ISA
+mkdir -p "$T/bin"
+cat > "$T/bin/bun" <<'EOF'
+#!/usr/bin/env bash
+set -e
+isa=""
+while [ $# -gt 0 ]; do case "$1" in --isa) isa=$2; shift 2;; *) shift;; esac; done
+d=$(dirname "$isa"); printf '{"signed":true}\n' > "$d/fullrun-carry.json"
+echo "STUB bun signed $isa"
+EOF
+chmod +x "$T/bin/bun"
+export PATH="$T/bin:$PATH"
+export LIFEOS_SIGN_BUILD="$T/fake-sign.ts"; echo x > "$LIFEOS_SIGN_BUILD"
+export ISA_STAMP_KEY=dummy
+echo "=== sign on PR branch ==="
+out=$("$ROOT/opencode/build-sign-post-merge.sh" sign --repo-dir "$R" --isa-rel .claude/PAI/MEMORY/WORK/ISA.md)
+echo "$out"; git -C "$R" log --oneline -3
+echo "=== sign on build/* (must fail rc2) ==="
+git -C "$R" branch build/x/F1-1
+git -C "$R" checkout -q build/x/F1-1
+set +e; "$ROOT/opencode/build-sign-post-merge.sh" sign --repo-dir "$R" --isa-rel .claude/PAI/MEMORY/WORK/ISA.md; echo "rc=$?"; set -e
+echo "=== sign on main (must fail rc2) ==="
+git -C "$R" checkout -q feature/pr; git -C "$R" branch -M main
+set +e; "$ROOT/opencode/build-sign-post-merge.sh" sign --repo-dir "$R" --isa-rel .claude/PAI/MEMORY/WORK/ISA.md; echo "rc=$?"; set -e
+echo "=== assert-final-sha mismatch (must fail rc2) ==="
+git -C "$R" branch -m main feature/pr; set +e
+"$ROOT/opencode/build-sign-post-merge.sh" assert-final-sha --repo-dir "$R" --expected deadbeef; echo "rc=$?"; set -e
+
+=== sign on PR branch ===
+STUB bun signed /home/runner/work/_temp/oc-agent/tmp.UzPt2Q6jSw/repo/.claude/PAI/MEMORY/WORK/ISA.md
+SIGNED_SHA=173c0ca1593ed2ef1a4d3bf453663a0efe1b0e63
+173c0ca fullrun(build-parallel): signature carry post-merge-back [skip ci]
+a142426 init
+=== sign on build/* (must fail rc2) ===
+build-sign-post-merge.sh: sign : refus sur branche build/* (build/x/F1-1) — signature seulement après merge-back
+rc=2
+=== sign on main (must fail rc2) ===
+build-sign-post-merge.sh: sign : refus sur main
+rc=2
+=== assert-final-sha mismatch (must fail rc2) ===
+build-sign-post-merge.sh: SHA final divergé : head=173c0ca1593ed2ef1a4d3bf453663a0efe1b0e63 expected=deadbeef
+rc=2
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn "build-merge-back\|build-sign-post-merge\|merge-back\|ISC-par-ISC\|isc-plan\|assert-final-sha" --include=*.md . | head -80
+./prompts/brick-build-retry.md:18:4. Ne **pas** signer le carry toi-même : la signature est faite **après merge-back** par le workflow (`build-sign-post-merge`), sur le SHA final PR.
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn "lot B\|lot-b\|Lot B\|merge-back\|post-merge\|rev-02\|rev 02" --include=*.md . | head -80
+./prompts/brick-build-retry.md:1:# Build reprise (lot B) — après BLOCK verify
+./prompts/brick-build-retry.md:18:4. Ne **pas** signer le carry toi-même : la signature est faite **après merge-back** par le workflow (`build-sign-post-merge`), sur le SHA final PR.
+
