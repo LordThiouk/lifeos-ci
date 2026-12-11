@@ -1706,3 +1706,429 @@ jobs:
       chain: false
     secrets: inherit
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/verify-parallel-plan-test.sh 2>&1 | tail -40
+PASS verify-parallel-plan-test
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+import yaml,glob
+for f in ['.github/workflows/fr-fullrun.yml','.github/workflows/fr-build-aditi-ui.yml','.github/workflows/fr-build-anvil.yml','.github/workflows/fr-build-engineer.yml','.github/workflows/fr-build-forge-code.yml','.github/workflows/_agent-run.yml','.github/workflows/fr-verify-parallel.yml']:
+    try:
+        yaml.safe_load(open(f))
+        print('OK',f)
+    except Exception as e:
+        print('ERR',f,e)
+PY
+OK .github/workflows/fr-fullrun.yml
+OK .github/workflows/fr-build-aditi-ui.yml
+OK .github/workflows/fr-build-anvil.yml
+OK .github/workflows/fr-build-engineer.yml
+OK .github/workflows/fr-build-forge-code.yml
+OK .github/workflows/_agent-run.yml
+OK .github/workflows/fr-verify-parallel.yml
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "feature:\|workflow_dispatch:\|workflow_call:\|job_name:" .github/workflows/fr-build-anvil.yml | head -20; echo "=== _agent-run feature passed to build? check fr-build chain ==="; grep -n "_agent-run\|feature" .github/workflows/fr-build-anvil.yml
+6:  workflow_dispatch:
+46:      feature:
+51:      job_name:
+75:  workflow_call:
+104:      feature:
+109:      job_name:
+162:      feature: ${{ inputs.feature }}
+163:      job_name: ${{ inputs.job_name }}
+184:      feature: ${{ inputs.feature }}
+185:      job_name: ${{ inputs.job_name }}
+=== _agent-run feature passed to build? check fr-build chain ===
+46:      feature:
+104:      feature:
+150:    uses: ./.github/workflows/_agent-run.yml
+162:      feature: ${{ inputs.feature }}
+184:      feature: ${{ inputs.feature }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '140,196p' .github/workflows/fr-build-anvil.yml
+value: ${{ jobs.run.outputs.model }}
+      head_sha:
+        description: "SHA poussé par le run"
+        value: ${{ jobs.run.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: anvil
+      target_agent: Anvil
+      stop_after_step: "4"
+      chain_phase: build
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+    secrets: inherit
+
+  next:
+    needs: run
+    if: inputs.chain && needs.run.outputs.status == 'ok'
+    uses: ./.github/workflows/_next.yml
+    with:
+      agent: anvil
+      status: ${{ needs.run.outputs.status }}
+      model: ${{ needs.run.outputs.model }}
+      head_sha: ${{ needs.run.outputs.head_sha }}
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: ${{ inputs.chain }}
+    secrets: inherit
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "workflow_call:\|inputs:\|feature:\|job_name:" .github/workflows/_next.yml | head -40
+9:  workflow_call:
+10:    inputs:
+50:      feature:
+60:      job_name:
+169:              wd && /^    inputs:[[:space:]]*(#.*)?$/ { ini=1; next }
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && for f in fr-verify-code-review fr-verify-forge-audit fr-verify-silas; do echo "== $f =="; grep -n "feature:" .github/workflows/$f.yml | head -5; done
+== fr-verify-code-review ==
+46:      feature:
+104:      feature:
+162:      feature: ${{ inputs.feature }}
+187:      feature: ${{ inputs.feature }}
+== fr-verify-forge-audit ==
+46:      feature:
+104:      feature:
+162:      feature: ${{ inputs.feature }}
+187:      feature: ${{ inputs.feature }}
+== fr-verify-silas ==
+46:      feature:
+104:      feature:
+162:      feature: ${{ inputs.feature }}
+187:      feature: ${{ inputs.feature }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1240,1315p' .github/workflows/_agent-run.yml; echo "=== STATE_DIR def ==="; grep -n "STATE_DIR" .github/workflows/_agent-run.yml | head
+kill "$progress_mon" 2>/dev/null || true
+          wait "$progress_mon" 2>/dev/null || true
+          /opt/fullrun-tools/progress.sh once fin "$stop_prog" || true
+          if [ -s "$agent_tmp/oc-tail" ]; then
+            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+          else
+            sudo rm -f "$STATE_DIR/oc-tail"
+          fi
+          res="$RUNNER_TEMP/oc-result.$$"
+          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+          rm -f "$res"
+          echo "opencode : status=$status model=$used rc=${rc:-}"
+
+      - name: Statut opencode (publié hors de portée de l'agent)
+        id: oc
+        if: always()
+        run: |
+          set -euo pipefail
+          status="erreur"
+          model=""
+          rc=""
+          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+            s=$(printf '%s\n' "$res" | sed -n 's/^status=//p' | tail -1)
+            model=$(printf '%s\n' "$res" | sed -n 's/^model=//p' | tail -1)
+            rc=$(printf '%s\n' "$res" | sed -n 's/^rc=//p' | tail -1)
+            case "$s" in
+              ok|quota|timeout|vide|erreur) status="$s" ;;
+            esac
+          fi
+          # Verdict read-only (étape verify du pipeline FullRun : code-reviewer, Silas,
+          # Forge audit — prompts/galass/f6-verify-fullrun.md — et étape close/Max, qui
+          # suit le même protocole, ex. prompts/galass/max-driver-ms-fullrun.md). Un
+          # statut harnais "ok" (commit ou task_done.md présent) ne veut pas dire PASS :
+          # on lit la 1re ligne JSON stricte de task_done.md, jamais le corps, jamais un
+          # repli silencieux.
+          gate_applies=false
+          if [ "${CHAIN_PHASE:-}" = "verify" ]; then
+            gate_applies=true
+          elif [ "${CHAIN_PHASE:-}" = "close" ] && [ "${TARGET_AGENT:-}" = "Max" ]; then
+            gate_applies=true
+          fi
+          verdict=""
+          verdict_reason=""
+          if [ "$status" = "ok" ] && [ "$gate_applies" = true ]; then
+            if td=$(sudo cat "$STATE_DIR/task-done" 2>/dev/null); then
+              first_line=$(printf '%s\n' "$td" | head -n1)
+              case "$first_line" in
+                '{"status":"pass"}') verdict="pass" ;;
+                '{"status":"fail"}') verdict="fail"; verdict_reason="verdict déclaré fail" ;;
+                *) verdict_reason="1re ligne non conforme : ${first_line:0:80}" ;;
+              esac
+            else
+              verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
+            fi
+            if [ "$verdict" != "pass" ]; then
+              status="verdict_fail"
+              echo "::error::verdict non PASS (${verdict_reason:-raison inconnue}) — un statut harnais \"ok\" ne vaut pas PASS"
+            fi
+            { echo "### Verdict ($CHAIN_PHASE, $TARGET_AGENT)"
+              echo "- Statut harnais : ok (task_done.md ou commit présent)"
+              echo "- Verdict réel (1re ligne de task_done.md) : ${verdict:-absent/invalide}${verdict_reason:+ — $verdict_reason}"
+            } >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
+          printf 'model=%s\n' "$model" >> "$GITHUB_OUTPUT"
+          printf 'rc=%s\n' "$rc" >> "$GITHUB_OUTPUT"
+          printf 'verdict=%s\n' "$verdict" >> "$GITHUB_OUTPUT"
+          echo "Statut recalculé depuis l'état root : status=$status model=$model rc=${rc:-?}"
+          if [ "$status" = "erreur" ]; then
+            if [ -s "$STATE_DIR/oc-tail" ]; then
+              echo "::group::Dernières lignes opencode (masquées)"
+              sudo cat "$STATE_DIR/oc-tail" || true
+              echo "::endgroup::"
+            else
+              echo "::warning::Aucune sortie opencode conservée pour ce run"
+=== STATE_DIR def ===
+120:  STATE_DIR: /opt/lifeos-ci-state
+178:          sudo rm -rf "$T" "$STATE_DIR"
+179:          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+204:          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+205:          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+372:      # C3 : les SHA de départ sont écrits en root dans STATE_DIR avant opencode.
+391:          sudo install -o root -g root -m 0644 "$tmp" "$STATE_DIR/bases"
+396:            sudo install -o root -g root -m 0644 "$ltmp" "$STATE_DIR/lifeos-base"
+399:          sudo chmod 0644 "$STATE_DIR/bases"
+400:          echo "État de départ figé (root) dans $STATE_DIR"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '118,140p' .github/workflows/_agent-run.yml
+TOOLS_DIR: /opt/lifeos-ci-tools
+  # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
+  STATE_DIR: /opt/lifeos-ci-state
+
+jobs:
+  run:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+    env:
+      IN_AGENT: ${{ inputs.agent }}
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_EXTRA: ${{ inputs.extra_repos }}
+      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git --no-pager show --stat 6f49221; echo "=== message ==="; git --no-pager log -1 --format='%B' 6f49221
+commit 6f49221105e747d77cf401fd676305069bfbee71
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Fri Dec 11 02:19:01 2026 +0000
+
+    fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+    
+    Corrige les points bloquants revue opencode : suffixes F1+F2 sans +,
+    output status=ok pour fr-fullrun gate, feature passé aux briques build,
+    groupe concurrency sign-verify par feature.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/fr-build-aditi-ui.yml     | 12 ++++++++++++
+ .github/workflows/fr-build-anvil.yml        | 12 ++++++++++++
+ .github/workflows/fr-build-engineer.yml     | 12 ++++++++++++
+ .github/workflows/fr-build-forge-code.yml   | 12 ++++++++++++
+ .github/workflows/fr-fullrun.yml            |  4 ++++
+ .github/workflows/fr-sign-verify.yml        |  4 +++-
+ .github/workflows/fr-verify-parallel.yml    | 10 +++++++++-
+ opencode/pr-review-comment.sh               |  2 +-
+ opencode/tests/verify-parallel-plan-test.sh | 21 +++++++++++++++++++++
+ opencode/verify-parallel-plan.sh            |  9 +++++++--
+ opencode/verify-verdict.sh                  |  2 +-
+ 11 files changed, 94 insertions(+), 6 deletions(-)
+=== message ===
+fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+
+Corrige les points bloquants revue opencode : suffixes F1+F2 sans +,
+output status=ok pour fr-fullrun gate, feature passé aux briques build,
+groupe concurrency sign-verify par feature.
+
+Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "model" .github/workflows/fr-verify-parallel.yml; echo "=== fullrun verify_parallel with block ==="; sed -n '224,250p' .github/workflows/fr-fullrun.yml
+320:              cell_model=$(sed -n 's/^model=//p' "$fields" | head -1)
+326:              [ "$cell_model" = "_" ] && cell_model=""
+330:                --sha "$cell_sha" --model "$cell_model" \
+456:            # Intentionnel : pas de -f model (ordre NIX).
+=== fullrun verify_parallel with block ===
+  # Les features encore PASS (hash ISC inchangé) restent sur verify/*.
+  verify_parallel:
+    needs:
+      - vera
+      - serena
+      - aditi_ui
+      - engineer
+      - anvil
+      - forge_code
+    if: ${{ !cancelled() && inputs.only == 'verify-parallel' && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok')) }}
+    uses: ./.github/workflows/fr-verify-parallel.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ inputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.feature }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      retry_blocked: true
+      sign_pass: true
+    secrets: inherit
+
+  code_review:
+    needs:
+      - vera
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "^on:\|workflow_dispatch:\|workflow_call:" .github/workflows/fr-fullrun.yml | head; echo "=== feature input occurrence fullrun ==="; grep -n "feature:" .github/workflows/fr-fullrun.yml
+4:on:
+5:  workflow_dispatch:
+452:              /^  workflow_dispatch:[[:space:]]*(#.*)?$/ { wd=1; ini=0; next }
+=== feature input occurrence fullrun ===
+79:      feature:
+152:      feature: ${{ inputs.feature }}
+173:      feature: ${{ inputs.feature }}
+194:      feature: ${{ inputs.feature }}
+215:      feature: ${{ inputs.feature }}
+265:      feature: ${{ inputs.feature }}
+291:      feature: ${{ inputs.feature }}
+318:      feature: ${{ inputs.feature }}
+
+$ command -v actionlint || true; command -v shellcheck || true; cd /home/runner/work/lifeos-ci/lifeos-ci/target && git status --short
+/usr/bin/shellcheck
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && shellcheck -S warning opencode/verify-parallel-plan.sh opencode/verify-verdict.sh opencode/pr-review-comment.sh 2>&1 | head -40; echo "rc=$?"
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,80p' opencode/tests/run-all.sh
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-concurrency-test.sh
+  agent-autostop-test.sh
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-wippush-test.sh
+  agent-run-silence-test.sh
+  silence-watch-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  isa-features-test.sh
+  verify-verdict-test.sh
+  verify-status-gate-test.sh
+  verify-mech-checks-test.sh
+  verify-workflow-test.sh
+  reject-cache-hit-test.sh
+  verify-parallel-plan-test.sh
+  split-diff-test.sh
+  subagent-fail-test.sh
+  watchdog-test.sh
+  upstream-fullrun/agent-idle-test.sh
+  upstream-fullrun/allowed-repos-cwd-test.sh
+  upstream-fullrun/chain-step-test.sh
+  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+  upstream-fullrun/done-check-test.sh
+  upstream-fullrun/extra-repos-test.sh
+  upstream-fullrun/ffmpeg-install-test.sh
+  upstream-fullrun/first-link-prompt-test.sh
+  upstream-fullrun/hmac-state-test.sh
+  upstream-fullrun/hook-profile-install-test.sh
+  upstream-fullrun/leaklog-test.sh
+  upstream-fullrun/livelog-test.sh
+  upstream-fullrun/merge-signed-carry-test.sh
+  upstream-fullrun/oc-deadline-test.sh
+  upstream-fullrun/preannot-test.sh
+  upstream-fullrun/preflight-test.sh
+  upstream-fullrun/prompt-contract-test.sh
+  upstream-fullrun/stall-resume-test.sh
+  upstream-fullrun/start-step-test.sh
+  upstream-fullrun/stop-after-step-test.sh
+  upstream-fullrun/stop-step-target-agent-test.sh
+  upstream-fullrun/turn-end-test.sh
+  upstream-fullrun/unit-contract-test.sh
+  upstream-fullrun/wippush-test.sh
+  upstream-fullrun/with-emulators-test.sh
+)
+
+failed=0
+ran=0
+for name in "${TESTS[@]}"; do
+  t="$here/$name"
+  if [ ! -f "$t" ]; then
+    echo "::error::test listé mais absent : $t"
+    failed=1
+    continue
+  fi
+  ran=$((ran + 1))
+  echo "==> $name"
+  if bash "$t"; then
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rln "verify_parallel\|verify-parallel\|start_phase=build\|fr-fullrun" opencode/tests | head -20
+opencode/tests/reject-cache-hit-test.sh
+opencode/tests/run-all.sh
+opencode/tests/verify-parallel-plan-test.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/reject-cache-hit-test.sh 2>&1 | tail -20; echo "rc=$?"
+ok 3i oc-result sans model= → code 1
+ok 3j oc-result sans model → BLOCK
+ok 3k oc-result model= vide → code 1
+ok 3l oc-result model= vide → BLOCK
+ok 3m model=inconnu → code 1
+ok 3n BLOCK model=inconnu
+ok 3m model=unknown → code 1
+ok 3n BLOCK model=unknown
+ok 3m model=? → code 1
+ok 3n BLOCK model=?
+ok 3m model=- → code 1
+ok 3n BLOCK model=-
+OK   workflows porte cache : vera/verify/max forcés ; no_cache résiduel retiré ; build/serena sans porte
+ok 4a YAML vera/verify/max forcés, no_cache résiduel retiré, build cache permis
+ok 5a simu cache hit → rejeté
+ok 5b simu verify réel → porte cache PASS
+ok 5c simu build (porte off) → cache permis
+ok 5d simu model absent → rejeté
+ok 5e simu model absent → BLOCK
+résumé : 34 ok, 0 ko
+rc=0
+
