@@ -49,6 +49,20 @@ agents=$(printf '%s' "$json" | jq -r '[.matrix[].agent] | unique | sort | join("
 feats=$(printf '%s' "$json" | jq -r '.features | join(",")')
 [ "$feats" = "F1,F2,F3" ] || fail "features=$feats"
 
+# Groupes F1+F2 : job_suffix sans « + » (valide pour job_name GHA)
+gjson=$("$plan" matrix --isa "$tmp/ISA.md" --features "F1+F2,F3" --json)
+gsuf=$(printf '%s' "$gjson" | jq -r '.matrix[] | select(.feature=="F1+F2") | .job_suffix' | head -1)
+printf '%s' "$gsuf" | grep -Eq '^[A-Za-z0-9._-]{1,64}$' || fail "job_suffix invalide: $gsuf"
+printf '%s' "$gsuf" | grep -q '+' && fail "job_suffix contient encore +: $gsuf"
+printf '%s' "$gsuf" | grep -q 'F1_F2' || fail "attendu slug F1_F2 dans $gsuf"
+
+# Découverte par défaut (fusion <3 ISC) → un groupe ; suffixes slugifiés
+djson=$("$plan" matrix --isa "$tmp/ISA.md" --json)
+dcount=$(printf '%s' "$djson" | jq '.matrix | length')
+[ "$dcount" -ge 3 ] || fail "défaut: attendu ≥3 cellules, got $dcount"
+bad=$(printf '%s' "$djson" | jq -r '.matrix[].job_suffix' | grep -c '+' || true)
+[ "$bad" = 0 ] || fail "défaut: job_suffix avec + ($bad)"
+
 cache="$tmp/cache"
 mkdir -p "$cache"
 h1=$("$root/isa-features.sh" hash "$tmp/ISA.md" --feature F1 --repo "$tmp/repo")
@@ -116,9 +130,16 @@ if grep -E '^\s+model:' "$vp" | grep -v 'description' | grep -q .; then
   fail "model ne doit pas être passé aux runs verify-parallel"
 fi
 grep -q 'workflow_call:' "$wf/fr-sign-verify.yml" || fail "fr-sign-verify sans workflow_call"
+grep -q 'sign-.*inputs.feature' "$wf/fr-sign-verify.yml" \
+  || fail "fr-sign-verify concurrency sans feature"
 grep -q 'feature:' "$wf/fr-fullrun.yml" || fail "fr-fullrun sans entrée feature"
 grep -q 'verify_parallel:' "$wf/fr-fullrun.yml" || fail "fr-fullrun sans verify_parallel"
 grep -q 'feature="$IN_FEATURE"' "$wf/fr-fullrun.yml" || fail "loop sans feature"
+grep -q 'feature: ${{ inputs.feature }}' "$wf/fr-build-engineer.yml" \
+  || fail "fr-build-engineer sans feature → _agent-run"
+grep -q 'jobs.collect.outputs.status' "$vp" \
+  || fail "fr-verify-parallel sans output status (gate fullrun)"
+grep -q 'status=ok' "$vp" || fail "collect sans status=ok"
 
 # simulate : dispatch feature=F1 ne touche pas F2 (blocked-features)
 [ "$blocked" = "F1" ] || fail "retry ne doit lister que F1"

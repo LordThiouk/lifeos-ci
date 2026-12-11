@@ -26,7 +26,7 @@ PROG=${0##*/}
 HERE=$(cd "$(dirname "$0")" && pwd)
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -50,6 +50,11 @@ normalize_feature_token() {
   printf '%s' "$f" | grep -Eq '^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$' \
     || die "feature invalide : $1"
   printf '%s\n' "$f"
+}
+
+# job_name GHA : ^[A-Za-z0-9._-]{1,64}$ — le « + » des groupes F1+F2 est interdit.
+slug_job_token() {
+  printf '%s' "${1-}" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//; s/__*/_/g'
 }
 
 parse_features_arg() {
@@ -134,7 +139,7 @@ cmd_matrix() {
         printf '{"feature":"%s","agent":"%s","target_agent":"%s","role_label":"%s","job_suffix":"%s-%s"}' \
           "$(json_escape "$f")" "$(json_escape "$agent")" \
           "$(json_escape "$target")" "$(json_escape "$label")" \
-          "$(json_escape "$f")" "$(json_escape "$agent")"
+          "$(json_escape "$(slug_job_token "$f")")" "$(json_escape "$(slug_job_token "$agent")")"
       done <<< "$ROLES"
     done
     printf ']}\n'

@@ -122,6 +122,9 @@ on:
         required: false
         default: true
     outputs:
+      status:
+        description: "ok si plan+collect ont réussi (pour fr-fullrun gate)"
+        value: ${{ jobs.collect.outputs.status }}
       head_sha:
         description: "SHA figé de la grille"
         value: ${{ jobs.plan.outputs.head_sha }}
@@ -239,6 +242,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      status: ${{ steps.summary.outputs.status }}
       blocked_features: ${{ steps.summary.outputs.blocked_features }}
       pass_features: ${{ steps.summary.outputs.pass_features }}
       pass_features_json: ${{ steps.summary.outputs.pass_features_json }}
@@ -355,6 +359,7 @@ jobs:
             pass_json='[]'
           fi
           {
+            printf 'status=ok\n'
             printf 'blocked_features=%s\n' "$blocked"
             printf 'pass_features=%s\n' "$pass"
             printf 'pass_features_json=%s\n' "$pass_json"
@@ -431,6 +436,9 @@ jobs:
           for feat in $BLOCKED; do
             [ -n "$feat" ] || continue
             echo "BLOCK $feat → fr-fullrun start_phase=build feature=$feat"
+            # Slugifier feat (F1+F2 → F1_F2) : job_name refuse « + ».
+            feat_slug=$(printf '%s' "$feat" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' \
+              | sed 's/^_*//; s/_*$//; s/__*/_/g')
             gh workflow run fr-fullrun.yml \
               --repo "$GITHUB_REPOSITORY" \
               --ref "$GITHUB_REF_NAME" \
@@ -438,7 +446,7 @@ jobs:
               -f branch="$IN_BRANCH" \
               -f prompt_path="$IN_PROMPT" \
               -f isa_path="$IN_ISA" \
-              -f job_name="${IN_JOB}-retry-${feat}" \
+              -f job_name="${IN_JOB}-retry-${feat_slug}" \
               -f lifeos_ref="$LIFEOS_REF" \
               -f timeout_minutes="$IN_TIMEOUT" \
               -f start_phase=build \

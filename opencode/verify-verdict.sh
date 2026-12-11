@@ -4,7 +4,7 @@
 #   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
 #   opencode/verify-verdict.sh get --cache-dir D --isa I --feature F --role R --files-hash H
 #   opencode/verify-verdict.sh put --cache-dir D --isa I --feature F --role R \
-#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S]
+#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
 #   opencode/verify-verdict.sh from-task-done <fichier>
 #   opencode/verify-verdict.sh assemble --cache-dir D --isa I [--role R] [--json]
 #
