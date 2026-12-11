@@ -1497,3 +1497,346 @@ ok 5e simu model absent → BLOCK
 résumé : 34 ok, 0 ko
 RC3=0
 
+$ python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]; print('YAML OK')" .github/workflows/fr-verify-parallel.yml .github/workflows/fr-fullrun.yml .github/workflows/fr-sign-verify.yml .github/workflows/_agent-run.yml .github/workflows/fr-build-aditi-ui.yml .github/workflows/fr-build-anvil.yml .github/workflows/fr-build-engineer.yml .github/workflows/fr-build-forge-code.yml 2>&1 | tail -5
+YAML OK
+
+$ grep -n "verdict\|BLOCK\|PASS\|exit 1\|fail \"" .github/workflows/_agent-run.yml | sed -n '1,120p'
+50:        description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+177:            || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+203:            || { echo "::error::bench-capped absent du PATH"; exit 1; }
+211:            || { echo "::error::des outils figés appartiennent encore au runner"; exit 1; }
+213:            || { echo "::error::des outils du journal en direct appartiennent encore au runner"; exit 1; }
+222:          fail() { echo "::error::$1"; exit 1; }
+223:          [ -n "${CI_TOKEN:-}" ] || fail "secret CI_TOKEN absent"
+224:          [[ "$IN_AGENT" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || fail "agent invalide"
+225:          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "branche invalide"
+228:              fail "branche interdite : seule une branche de fonctionnalité est acceptée" ;;
+230:          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+232:            || fail "prompt_path invalide (prompts:<chemin> ou target:<chemin>)"
+233:          [[ "${IN_PROMPT#*:}" != /* ]] || fail "prompt_path doit être relatif"
+236:              || fail "isa_path invalide"
+240:              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+241:            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+244:            fail "read_only_target exige isa_path"
+247:            fail "read_only_target est incompatible avec lifeos_write=true"
+249:          [[ "$LIFEOS_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "lifeos_ref invalide"
+251:            refs/*|*..*|*/|*.lock) fail "lifeos_ref invalide" ;;
+254:            || fail "timeout_minutes doit être entre 10 et 90"
+265:              || fail "model invalide : '$IN_MODEL' (attendu opencode/<nom>-free)"
+272:              || fail "model absent de models.txt : '$model' (reçu '$IN_MODEL' ; modèles : $list)"
+276:            || fail "target_repo ou extra_repos invalide"
+279:            || fail "garde-fou lifeos_write"
+281:            || fail "models.txt invalide"
+331:              || { echo "::error::jeton présent dans extra/$r/.git/config"; exit 1; }
+353:            [ -n "${CI_TOKEN:-}" ] || { echo "::error::clone lifeos impossible"; exit 1; }
+387:            [ -d "extra/$r/.git" ] || { echo "::error::dépôt extra absent : $r"; exit 1; }
+402:      # Cache des verdicts : état uniquement sur verify/<isa>/<feature>/<role>, jamais sur la branche cible.
+403:      - name: Charger le cache des verdicts (verify)
+404:        id: verdictcache
+410:          cache="$RUNNER_TEMP/oc/verdict-cache"
+432:              echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+434:              echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
+439:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+442:            if [ "$verdict" = PASS ]; then
+448:              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+511:                || { echo "::error::branche fullrun-prompts introuvable sur lifeos-ci"; exit 1; }
+513:                || { echo "::error::prompt introuvable sur fullrun-prompts : $rel"; exit 1; }
+517:                || { echo "::error::prompt introuvable sur la branche cible : $rel"; exit 1; }
+521:              exit 1
+528:              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+552:              || { echo "::error::ISA introuvable : $IN_ISA"; exit 1; }
+568:          [ "$v" = "$OPENCODE_VERSION" ] || { echo "::error::opencode $v au lieu de $OPENCODE_VERSION"; exit 1; }
+606:          command -v bun >/dev/null || { echo "::error::bun absent après installation"; exit 1; }
+665:          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::secret ISA_STAMP_KEY absent (acte Papa requis)"; exit 1; }
+671:          [ "$(tr -d '\n' < "$K" | wc -c)" -ge 64 ] || { echo "::error::ISA_STAMP_KEY trop courte (64 hex attendus)"; exit 1; }
+786:              exit 1 ;;
+789:              exit 1 ;;
+848:          [ -s "$RUNNER_TEMP/oc/mech.md" ] || { echo "::error::rapport mécanique absent"; exit 1; }
+975:        if: steps.verdictcache.outputs.cached != 'true'
+1010:                exit 1
+1024:          [ "${#models[@]}" -gt 0 ] || { echo "::error::models.txt vide"; exit 1; }
+1273:          # statut harnais "ok" (commit ou task_done.md présent) ne veut pas dire PASS :
+1282:          verdict=""
+1283:          verdict_reason=""
+1288:                '{"status":"pass"}') verdict="pass" ;;
+1289:                '{"status":"fail"}') verdict="fail"; verdict_reason="verdict déclaré fail" ;;
+1290:                *) verdict_reason="1re ligne non conforme : ${first_line:0:80}" ;;
+1293:              verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
+1295:            if [ "$verdict" != "pass" ]; then
+1296:              status="verdict_fail"
+1297:              echo "::error::verdict non PASS (${verdict_reason:-raison inconnue}) — un statut harnais \"ok\" ne vaut pas PASS"
+1301:              echo "- Verdict réel (1re ligne de task_done.md) : ${verdict:-absent/invalide}${verdict_reason:+ — $verdict_reason}"
+1307:          printf 'verdict=%s\n' "$verdict" >> "$GITHUB_OUTPUT"
+1318:          # Rapport task_done.md : toujours surfacé quand la porte verdict s'applique,
+1319:          # PASS compris, pour qu'un reviewer puisse relire le rapport complet même sur
+1322:          # sinon le verdict réel n'est jamais visible dans le log, même sur un run vert.
+1324:            echo "::group::task_done.md (masqué, verdict=${verdict:-absent/invalide})"
+1329:      # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
+1350:            PASS) ;;
+1351:            BLOCK*)
+1353:              exit 1
+1357:              exit 1
+1362:      # vert que si le statut est `ok` ET que task_done.md porte un verdict PASS
+1373:            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+1378:      - name: Enregistrer le verdict dans le cache (verify)
+1382:          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+1383:          cache="$RUNNER_TEMP/oc/verdict-cache"
+1385:          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+1386:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+1393:          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+1396:            --verdict "$verdict" --sha "$(git -C target rev-parse HEAD)" \
+1398:          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+1422:          fail() { echo "::error::$1"; exit 1; }
+1432:              GIT_ASKPASS=/bin/false \
+1447:                || fail "$r : commit du travail partiel impossible"
+1469:            [ -d "$dir/.git" ] || fail "$r : dépôt absent"
+1471:              || fail "$r : branche $branch modifiée par l'agent"
+1488:                || fail "$r : fetch origin $branch impossible"
+1491:                fail "$r : rebase sur origin/$branch impossible (conflit), push annulé"
+1496:              || fail "$r : historique réécrit depuis le SHA de départ"
+1510:              || fail "$r : copie locale incohérente"
+1619:                || fail "$r : lecture de la référence distante $IN_BRANCH impossible"
+1621:                fail "$r : référence distante $IN_BRANCH modifiée (extra en lecture seule)"
+1633:            sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+1645:          # Verify : l'état (verdicts) va uniquement sur verify/<isa>/<feature>/<role>, jamais sur
+1648:            cache="$RUNNER_TEMP/oc/verdict-cache"
+1649:            if [ -d "$cache/verdicts" ]; then
+1687:                  fail "$TARGET_REPO : ls-remote $state_branch impossible (réseau/auth), push annulé"
+1697:                    || fail "$TARGET_REPO : fetch $state_branch impossible (branche distante existe mais fetch en erreur), push annulé"
+1707:                    commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+1731:                || fail "$TARGET_REPO : push $state_branch impossible après $max_attempts tentatives (non-fast-forward persistant), push annulé"
+1770:                echo "::error::verify : quota = rouge (aucun verdict PASS)"
+1771:                exit 1
+1777:              exit 1
+
+→ Read .github/workflows/_agent-run.yml [offset=1325, limit=80]
+
+$ sed -n '1,140p' opencode/verify-verdict.sh
+#!/usr/bin/env bash
+# Cache et assemblage des verdicts verify, sans modèle.
+#
+#   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
+#   opencode/verify-verdict.sh get --cache-dir D --isa I --feature F --role R --files-hash H
+#   opencode/verify-verdict.sh put --cache-dir D --isa I --feature F --role R \
+#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+#   opencode/verify-verdict.sh from-task-done <fichier>
+#   opencode/verify-verdict.sh assemble --cache-dir D --isa I [--role R] [--json]
+#
+# Clé : (ISA, feature, rôle, hash des fichiers de la feature). Un PASS n'est
+# réutilisé que si le hash est identique ; si seuls l'ISA ou le carry changent,
+# les fichiers n'ont pas bougé et le PASS reste valide. Un BLOCK n'est jamais
+# réutilisé comme PASS.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+
+slug() {
+  local s=${1-}
+  printf '%s' "$s" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//'
+}
+
+isa_slug() {
+  local p=${1-}
+  p=${p##*/}
+  p=${p%.md}
+  [ -n "$p" ] || p=isa
+  slug "$p"
+}
+
+key() {
+  printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$3" "$4" | sha256sum | awk '{print $1}'
+}
+
+verdict_path() {
+  local cache=$1 isa=$2 feature=$3 role=$4
+  printf '%s/verdicts/%s/%s/%s.json\n' "$cache" "$(isa_slug "$isa")" "$(slug "$feature")" "$(slug "$role")"
+}
+
+cmd_get() {
+  local cache="" isa="" feature="" role="" hash=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --files-hash) hash=$2; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] && [ -n "$hash" ] \
+    || die "get : arguments manquants"
+  local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  [ -f "$f" ] || return 1
+  command -v jq >/dev/null 2>&1 || die "jq requis pour lire le cache"
+  jq -e --arg h "$hash" '.files_hash == $h and .verdict == "PASS"' "$f" >/dev/null 2>&1 || return 1
+  jq -r '.verdict' "$f"
+}
+
+cmd_put() {
+  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --files-hash) hash=$2; shift 2 ;;
+      --verdict) verdict=$2; shift 2 ;;
+      --reason) reason=$2; shift 2 ;;
+      --sha) sha=$2; shift 2 ;;
+      --model) model=$2; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] \
+    && [ -n "$hash" ] && [ -n "$verdict" ] || die "put : arguments manquants"
+  case "${verdict^^}" in
+    PASS) verdict=PASS ;;
+    BLOCK|FAIL) verdict=BLOCK ;;
+    *) die "verdict invalide : $verdict (PASS ou BLOCK)" ;;
+  esac
+  command -v jq >/dev/null 2>&1 || die "jq requis pour écrire le cache"
+  local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  mkdir -p "$(dirname "$f")"
+  jq -n \
+    --arg isa "$isa" \
+    --arg feature "$feature" \
+    --arg role "$role" \
+    --arg files_hash "$hash" \
+    --arg verdict "$verdict" \
+    --arg reason "$reason" \
+    --arg sha "$sha" \
+    --arg model "$model" \
+    --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+  printf '%s\n' "$f"
+}
+
+cmd_from_task_done() {
+  local file=${1-}
+  [ -n "$file" ] && [ -f "$file" ] || die "from-task-done : fichier introuvable"
+  local first
+  first=$(head -n1 "$file" | tr -d '\r')
+  case "$first" in
+    '{"status":"pass"}') printf 'PASS\n' ;;
+    '{"status":"block"}'|'{"status":"fail"}') printf 'BLOCK\n' ;;
+    *) printf 'BLOCK\n' ;;
+  esac
+}
+
+cmd_assemble() {
+  local cache="" isa="" role="" json=0 repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      --json) json=1; shift ;;
+
+$ grep -n "^permissions:\|  contents:\|  actions:\|  pull-requests:\|  issues:\|secrets: inherit\|uses: ./.github/workflows/_agent-run.yml\|no_cache\|reject_cache_hit\|read_only_target\|stop_after_step\|chain_phase\|job_name:" .github/workflows/fr-verify-code-review.yml
+51:      job_name:
+109:      job_name:
+145:permissions:
+146:  contents: read
+150:    uses: ./.github/workflows/_agent-run.yml
+154:      stop_after_step: "5"
+155:      chain_phase: verify
+163:      read_only_target: true
+164:      job_name: ${{ inputs.job_name }}
+168:      no_cache: true
+169:      reject_cache_hit: true
+170:    secrets: inherit
+188:      read_only_target: true
+189:      job_name: ${{ inputs.job_name }}
+193:    secrets: inherit
+
+$ sed -n '140,280p' .github/workflows/fr-sign-verify.yml
+[ "$v" = PASS ] || { echo "::error::$role : pas de PASS au hash $hash (BLOCK ou périmé), rien n'est signé"; exit 1; }
+            echo "$role : PASS ($hash)"
+          done
+
+      - name: Signer l'étape 5 (verify) de la feature et pousser en fast-forward
+        run: |
+          set -euo pipefail
+          sb="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
+          [ -f "$sb" ] || { echo "::error::FullRunSignBuild.ts absent"; exit 1; }
+          if ! grep -q -- '--feature' "$sb" || ! grep -q -- '--agents' "$sb"; then
+            echo "::error::lifeos_ref ne sait pas signer par feature (--feature/--agents) : aucune signature sur toute l'ISA"
+            exit 1
+          fi
+          case "$IN_FEATURE" in
+            *+*) grep -q 'FEATURE_SPEC_RE' "$sb" || {
+                   echo "::error::lifeos_ref ne sait pas signer une feature groupe ($IN_FEATURE) : rien n'est signé"
+                   exit 1
+                 } ;;
+          esac
+          home="$RUNNER_TEMP/sign"
+          mkdir -p "$home/.claude/LIFEOS/MEMORY/STATE"
+          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+          HOME="$home" bun "$sb" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --step 5 \
+            --feature "$IN_FEATURE" --agents "code-reviewer,forge,silas"
+          carry="$(dirname "$IN_ISA")/fullrun-carry.json"
+          if [ -z "$(git -C target status --porcelain -- "$carry")" ]; then
+            echo "Carry déjà à jour"; exit 0
+          fi
+          git -C target add -- "$carry"
+          git -C target -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+            commit --no-verify -q -m "fullrun(sign-verify ${IN_FEATURE}): signature carry verify [skip ci]"
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -C target -c core.hooksPath=/dev/null \
+            -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+            push origin "HEAD:refs/heads/$IN_BRANCH"
+
+→ Read opencode/tests/verify-parallel-plan-test.sh
+
+$ grep -n "model" .github/workflows/fr-verify-parallel.yml
+320:              cell_model=$(sed -n 's/^model=//p' "$fields" | head -1)
+326:              [ "$cell_model" = "_" ] && cell_model=""
+330:                --sha "$cell_sha" --model "$cell_model" \
+456:            # Intentionnel : pas de -f model (ordre NIX).
+
+$ grep -n "find-pr\|cmd_find\|pr_number\|--head\|gh pr list\|die\|exit" opencode/pr-review-comment.sh | head -60
+11:#   opencode/pr-review-comment.sh find-pr --repo OWNER/NAME --head BRANCH
+20:die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+23:  exit 2
+30:  command -v gh >/dev/null 2>&1 || die "gh requis"
+41:cmd_find_pr() {
+46:      --head) head=$2; shift 2 ;;
+47:      *) die "find-pr : option inconnue : $1" ;;
+50:  [ -n "$repo" ] && [ -n "$head" ] || die "find-pr : --repo et --head requis"
+51:  case "$head" in main|master) die "find-pr : branche interdite ($head)" ;; esac
+54:  n=$(gh pr list --repo "$repo" --head "$head" --state open \
+56:  [ -n "$n" ] || die "aucune PR ouverte pour $repo@$head — crée/ouvre la PR produit d'abord"
+66:      *) die "truncate : option inconnue : $1" ;;
+69:  [ -n "$file" ] && [ -f "$file" ] || die "truncate : --text-file requis"
+121:      *) die "post-cell : option inconnue : $1" ;;
+125:    && [ -n "$sha" ] && [ -n "$verdict" ] || die "post-cell : arguments manquants"
+129:    *) die "post-cell : verdict invalide : $verdict" ;;
+133:    [ -f "$body_file" ] || die "post-cell : body-file introuvable"
+159:      *) die "post-recap : option inconnue : $1" ;;
+163:    || die "post-recap : arguments manquants"
+164:  [ -f "$table_file" ] || die "post-recap : table-file introuvable"
+193:  find-pr) cmd_find_pr "$@" ;;
+196:  *) die "commande inconnue : $cmd" ;;
+
