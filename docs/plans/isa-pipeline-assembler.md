@@ -175,7 +175,7 @@ Références = `LordThiouk/lifeos-ci` @ `3502818` sauf mention contraire.
 | --- | --- | --- |
 | 1 | ISA absente / illisible / branche interdite | `error` (stop + alerte PR) |
 | 2 | Pipeline déjà en `close-prep` terminé (ISA 100 % + récap) | `done` (no-op) |
-| 2b | Cellule en **PARTIAL** avec reprises &lt; 2 (D6) | **reprise** de **cette** cellule seulement (run frais) |
+| 2b | Cellule en **PARTIAL** avec moins de 2 reprises déjà consommées (D6) | **reprise** de **cette** cellule seulement (run frais) |
 | 2c | Cellule PARTIAL avec reprises ≥ 2 | `pause-human` + alerte PR |
 | 3 | ISC `[scope:human]` ouvertes **et** étapes auto en amont OK pour ces ISC | `pause-human` |
 | 4 | Vera non faite / non PASS (porte cache #86) au HEAD courant (carry/preflight / état agent — pas un SHA figé antérieur) | `vera` |
