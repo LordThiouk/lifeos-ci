@@ -3519,3 +3519,361 @@ index 251058c..96d35a5 100755
    printf '%s\n' "$f"
  }
 
+$ grep -rn "oc-result" .github/workflows/ opencode/ | head -30; echo ===; grep -n "model" .github/workflows/_agent-run.yml | head -40
+.github/workflows/_agent-run.yml:446:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+.github/workflows/_agent-run.yml:1248:          res="$RUNNER_TEMP/oc-result.$$"
+.github/workflows/_agent-run.yml:1250:          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+.github/workflows/_agent-run.yml:1262:          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+.github/workflows/_agent-run.yml:1337:          oc="$RUNNER_TEMP/oc/oc-result.gate"
+.github/workflows/_agent-run.yml:1338:          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+.github/workflows/_agent-run.yml:1342:            --oc-result "$oc")
+.github/workflows/_agent-run.yml:1390:          if [ -s "$STATE_DIR/oc-result" ]; then
+.github/workflows/_agent-run.yml:1391:            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+opencode/tests/reject-cache-hit-test.sh:23:out=$(bash "$R" --enabled true --model opencode/ignored --oc-result "$T/cached-result" 2>&1); rc=$?
+opencode/tests/reject-cache-hit-test.sh:24:eq "$rc" "1" "1c oc-result model=cache → code 1"
+opencode/tests/reject-cache-hit-test.sh:25:printf '%s' "$out" | grep -q '^BLOCK model=cache' && ok "1d oc-result → BLOCK" || ko "1d [$out]"
+opencode/tests/reject-cache-hit-test.sh:33:out=$(bash "$R" --enabled true --oc-result "$T/real-result"); rc=$?
+opencode/tests/reject-cache-hit-test.sh:34:eq "$rc" "0" "2c oc-result réel → code 0"
+opencode/tests/reject-cache-hit-test.sh:35:eq "$out" "PASS" "2d oc-result réel → PASS"
+opencode/tests/reject-cache-hit-test.sh:56:out=$(bash "$R" --enabled true --model opencode/ignored --oc-result "$T/empty-model" 2>&1); rc=$?
+opencode/tests/reject-cache-hit-test.sh:57:eq "$rc" "1" "3i oc-result sans model= → code 1"
+opencode/tests/reject-cache-hit-test.sh:58:printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "3j oc-result sans model → BLOCK" || ko "3j [$out]"
+opencode/tests/reject-cache-hit-test.sh:61:out=$(bash "$R" --enabled true --oc-result "$T/blank-model" 2>&1); rc=$?
+opencode/tests/reject-cache-hit-test.sh:62:eq "$rc" "1" "3k oc-result model= vide → code 1"
+opencode/tests/reject-cache-hit-test.sh:63:printf '%s' "$out" | grep -q '^BLOCK model vide ou inconnu' && ok "3l oc-result model= vide → BLOCK" || ko "3l [$out]"
+opencode/tests/reject-cache-hit-test.sh:151:# --- 5. simulation bout-en-bout locale (oc-result) ---
+opencode/tests/reject-cache-hit-test.sh:153:printf 'status=ok\nmodel=cache\nrc=0\n' > "$T/oc-result"
+opencode/tests/reject-cache-hit-test.sh:155:out=$(bash "$R" --enabled true --oc-result "$T/oc-result" 2>&1); rc=$?
+opencode/tests/reject-cache-hit-test.sh:158:printf 'status=ok\nmodel=opencode/gpt-test-free\nrc=0\n' > "$T/oc-result"
+opencode/tests/reject-cache-hit-test.sh:159:out=$(bash "$R" --enabled true --oc-result "$T/oc-result"); rc=$?
+opencode/tests/reject-cache-hit-test.sh:162:printf 'status=ok\nmodel=cache\nrc=0\n' > "$T/oc-result"
+opencode/tests/reject-cache-hit-test.sh:163:out=$(bash "$R" --enabled false --oc-result "$T/oc-result"); rc=$?
+opencode/tests/reject-cache-hit-test.sh:166:printf 'status=ok\nrc=0\n' > "$T/oc-result"
+opencode/tests/reject-cache-hit-test.sh:167:out=$(bash "$R" --enabled true --oc-result "$T/oc-result" 2>&1); rc=$?
+===
+55:        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+73:      model:
+74:        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+100:      model:
+102:        value: ${{ jobs.run.outputs.model }}
+134:      model: ${{ steps.oc.outputs.model }}
+151:      IN_MODEL: ${{ inputs.model }}
+182:          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+255:          model_norm=""
+259:            model=$(printf '%s' "$IN_MODEL" | tr -d '[:space:]')
+260:            case "$model" in
+262:              *) model="opencode/$model" ;;
+264:            [[ "$model" =~ ^opencode/[a-z0-9.-]+-free$ ]] \
+265:              || fail "model invalide : '$IN_MODEL' (attendu opencode/<nom>-free)"
+266:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+270:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+271:              | grep -xF -- "$model" >/dev/null \
+272:              || fail "model absent de models.txt : '$model' (reçu '$IN_MODEL' ; modèles : $list)"
+273:            model_norm="$model"
+280:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+281:            || fail "models.txt invalide"
+284:          echo "model_norm=$model_norm" >> "$GITHUB_OUTPUT"
+445:              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+985:          MODEL_NORM: ${{ steps.validate.outputs.model_norm }}
+1023:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+1024:          [ "${#models[@]}" -gt 0 ] || { echo "::error::models.txt vide"; exit 1; }
+1026:          model_input="${MODEL_NORM:-$IN_MODEL}"
+1027:          if [ -n "$model_input" ]; then
+1028:            ordered=("$model_input")
+1029:            for m in "${models[@]}"; do
+1030:              [ "$m" = "$model_input" ] || ordered+=("$m")
+1032:            models=("${ordered[@]}")
+1070:          # Quota / erreur / unavailable : on enchaîne TOUTE la liste models.txt
+1081:          for m in "${models[@]}"; do
+1133:              opencode run --model "$m" \
+1171:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1180:              echo "Quota atteint sur $m : plus aucun modèle dans models.txt"
+1249:          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+1252:          echo "opencode : status=$status model=$used rc=${rc:-}"
+1260:          model=""
+
+$ grep -n "model" .github/workflows/fr-build-forge-code.yml .github/workflows/fr-build-engineer.yml | head; echo ===; grep -rn "verify-verdict.sh" .github/workflows/*.yml | head -20
+.github/workflows/fr-build-forge-code.yml:65:      model:
+.github/workflows/fr-build-forge-code.yml:66:        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+.github/workflows/fr-build-forge-code.yml:123:      model:
+.github/workflows/fr-build-forge-code.yml:124:        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+.github/workflows/fr-build-forge-code.yml:138:      model:
+.github/workflows/fr-build-forge-code.yml:140:        value: ${{ jobs.run.outputs.model }}
+.github/workflows/fr-build-forge-code.yml:166:      model: ${{ inputs.model }}
+.github/workflows/fr-build-forge-code.yml:176:      model: ${{ needs.run.outputs.model }}
+.github/workflows/fr-build-engineer.yml:65:      model:
+.github/workflows/fr-build-engineer.yml:66:        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+===
+.github/workflows/_agent-run.yml:439:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+.github/workflows/_agent-run.yml:1386:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+.github/workflows/_agent-run.yml:1393:          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+.github/workflows/fr-sign-verify.yml:138:            v=$(bash "$T/verify-verdict.sh" get --cache-dir cache --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+
+→ Read .github/workflows/fr-build-forge-code.yml
+
+$ sed -n 140,200p .github/workflows/fr-build-engineer.yml; echo ====; grep -c "" .github/workflows/fr-build-forge-code.yml .github/workflows/fr-build-engineer.yml; diff <(grep -n "feature\|uses:\|job_name\|name:" .github/workflows/fr-build-forge-code.yml) <(grep -n "feature\|uses:\|job_name\|name:" .github/workflows/fr-build-engineer.yml) | head -60
+description: "SHA poussé par le run"
+        value: ${{ jobs.run.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: engineer
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+      target_agent: Engineer
+      stop_after_step: "4"
+      chain_phase: build
+    secrets: inherit
+
+  next:
+    needs: run
+    if: inputs.chain && needs.run.outputs.status == 'ok'
+    uses: ./.github/workflows/_next.yml
+    with:
+      agent: engineer
+      status: ${{ needs.run.outputs.status }}
+      model: ${{ needs.run.outputs.model }}
+      head_sha: ${{ needs.run.outputs.head_sha }}
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: ${{ inputs.chain }}
+    secrets: inherit
+====
+.github/workflows/fr-build-forge-code.yml:189
+.github/workflows/fr-build-engineer.yml:187
+1,2c1,2
+< 1:name: FullRun build-forge-code (lifeos-ci)
+< 2:run-name: FullRun build-forge-code ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+---
+> 1:name: FullRun build-engineer (lifeos-ci)
+> 2:run-name: FullRun build-engineer ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+5,12c5,12
+< 104:      feature:
+< 109:      job_name:
+< 150:    uses: ./.github/workflows/_agent-run.yml
+< 162:      feature: ${{ inputs.feature }}
+< 163:      job_name: ${{ inputs.job_name }}
+< 172:    uses: ./.github/workflows/_next.yml
+< 184:      feature: ${{ inputs.feature }}
+< 185:      job_name: ${{ inputs.job_name }}
+---
+> 103:      feature:
+> 108:      job_name:
+> 148:    uses: ./.github/workflows/_agent-run.yml
+> 157:      feature: ${{ inputs.feature }}
+> 158:      job_name: ${{ inputs.job_name }}
+> 170:    uses: ./.github/workflows/_next.yml
+> 182:      feature: ${{ inputs.feature }}
+> 183:      job_name: ${{ inputs.job_name }}
+
+$ grep -n "feature" .github/workflows/_next.yml | head -20; echo ===; grep -rn "\.model\|model\b" opencode/verify-verdict.sh | sed -n 1,40p; echo ===; grep -rn "verify-verdict.sh\" assemble\|verdict.*model\|\.model" .github/workflows/*.yml opencode/*.sh | head -20
+50:      feature:
+102:          IN_FEATURE: ${{ inputs.feature }}
+179:          declares_feature=0
+180:          wf_declares feature && declares_feature=1
+199:          if [ "$declares_feature" -eq 1 ] && [ -n "$IN_FEATURE" ]; then
+200:            dispatch_args+=(-f feature="$IN_FEATURE")
+===
+7:#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+79:  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+90:      --model) model=$2; shift 2 ;;
+113:    --arg model "$model" \
+116:      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+===
+.github/workflows/_agent-run.yml:102:        value: ${{ jobs.run.outputs.model }}
+.github/workflows/_agent-run.yml:134:      model: ${{ steps.oc.outputs.model }}
+.github/workflows/_agent-run.yml:151:      IN_MODEL: ${{ inputs.model }}
+.github/workflows/_agent-run.yml:985:          MODEL_NORM: ${{ steps.validate.outputs.model_norm }}
+.github/workflows/_agent-run.yml:1333:          OC_MODEL: ${{ steps.oc.outputs.model }}
+.github/workflows/_agent-run.yml:1796:          OC_MODEL: ${{ steps.oc.outputs.model }}
+.github/workflows/_next.yml:107:          IN_MODEL: ${{ inputs.model }}
+.github/workflows/fr-build-aditi-ui.yml:140:        value: ${{ jobs.run.outputs.model }}
+.github/workflows/fr-build-aditi-ui.yml:166:      model: ${{ inputs.model }}
+.github/workflows/fr-build-aditi-ui.yml:176:      model: ${{ needs.run.outputs.model }}
+.github/workflows/fr-build-anvil.yml:140:        value: ${{ jobs.run.outputs.model }}
+.github/workflows/fr-build-anvil.yml:166:      model: ${{ inputs.model }}
+.github/workflows/fr-build-anvil.yml:176:      model: ${{ needs.run.outputs.model }}
+.github/workflows/fr-build-engineer.yml:138:        value: ${{ jobs.run.outputs.model }}
+.github/workflows/fr-build-engineer.yml:161:      model: ${{ inputs.model }}
+.github/workflows/fr-build-engineer.yml:174:      model: ${{ needs.run.outputs.model }}
+.github/workflows/fr-build-forge-code.yml:140:        value: ${{ jobs.run.outputs.model }}
+.github/workflows/fr-build-forge-code.yml:166:      model: ${{ inputs.model }}
+.github/workflows/fr-build-forge-code.yml:176:      model: ${{ needs.run.outputs.model }}
+.github/workflows/fr-close-max.yml:140:        value: ${{ jobs.run.outputs.model }}
+
+$ grep -rn "REVIEW-" <(git diff --name-only origin/main...HEAD) ; git status --porcelain; ls REVIEW-*.md 2>/dev/null; git log origin/main..HEAD --oneline --name-status | head -40
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+b043c2b chore(lot-c): retirer REVIEW-LOT-C-B.md de la branche
+D	REVIEW-LOT-C-B.md
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+M	REVIEW-LOT-C-B.md
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+M	REVIEW-LOT-C-B.md
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+A	REVIEW-LOT-C-B.md
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+M	opencode/pr-review-comment.sh
+M	opencode/verify-parallel-plan.sh
+6f49221 fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+M	.github/workflows/fr-build-aditi-ui.yml
+M	.github/workflows/fr-build-anvil.yml
+M	.github/workflows/fr-build-engineer.yml
+M	.github/workflows/fr-build-forge-code.yml
+M	.github/workflows/fr-fullrun.yml
+M	.github/workflows/fr-sign-verify.yml
+M	.github/workflows/fr-verify-parallel.yml
+M	opencode/pr-review-comment.sh
+M	opencode/tests/verify-parallel-plan-test.sh
+M	opencode/verify-parallel-plan.sh
+M	opencode/verify-verdict.sh
+ba175b9 feat(agent-run): grille verify parallèle feature×3 (lot C)
+M	.github/workflows/_agent-run.yml
+M	.github/workflows/fr-fullrun.yml
+M	.github/workflows/fr-sign-verify.yml
+A	.github/workflows/fr-verify-parallel.yml
+A	opencode/pr-review-comment.sh
+M	opencode/tests/run-all.sh
+A	opencode/tests/verify-parallel-plan-test.sh
+A	opencode/verify-parallel-plan.sh
+M	opencode/verify-verdict.sh
+
+$ grep -n "isa-features.sh\|extract\|--feature" .github/workflows/_agent-run.yml | sed -n 1,80p; echo ===; grep -n "chmod\|oc-result" .github/workflows/_agent-run.yml | head -20
+437:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+438:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+441:              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+526:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+527:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+530:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+531:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+538:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+539:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+771:          # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+775:            args+=(--feature "$IN_FEATURE")
+835:            args+=(--feature "$IN_FEATURE")
+1387:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+1388:            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+1395:            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+===
+175:          sudo chmod go-w /opt
+205:          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+206:          sudo find "$T" -type f -exec chmod 0644 {} +
+207:          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+208:          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+367:            chmod -R a-w lifeos
+399:          sudo chmod 0644 "$STATE_DIR/bases"
+446:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+639:          chmod u+w "$agent_home/.local/share/opencode-lifeos/nix-lifeos.prompt.md"
+640:          chmod -R u+w "$agent_home/.claude"
+886:            sudo chmod 0644 "$T/gitleaks.toml"
+1248:          res="$RUNNER_TEMP/oc-result.$$"
+1250:          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+1262:          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+1337:          oc="$RUNNER_TEMP/oc/oc-result.gate"
+1338:          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+1342:            --oc-result "$oc")
+1390:          if [ -s "$STATE_DIR/oc-result" ]; then
+1391:            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+
+$ grep -rn "model" opencode/verify-verdict.sh | sed -n 1,10p; echo ===; grep -rn "get\b.*model\|model.*cache" opencode/*.sh | head; echo ===; ls opencode/tests/; 
+7:#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+79:  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+90:      --model) model=$2; shift 2 ;;
+113:    --arg model "$model" \
+116:      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+===
+opencode/done_check.sh:247:                   and str(m.get('modelID') or '').endswith('-free')
+opencode/notify.sh:27:  message="${extra:-${job} (${target}@${branch}) : status=${status} opencode=${opencode_status} model=${model} sha=${sha} — ${run_url}}"
+opencode/reject-cache-hit.sh:10:# Avec la porte active : model=cache, model vide, ou model inconnu → BLOCK.
+opencode/reject-cache-hit.sh:51:# model vide / sentinelles « inconnu » → BLOCK (même régime que model=cache).
+opencode/reject-cache-hit.sh:54:    echo "BLOCK model vide ou inconnu (reject_cache_hit) — modèle identifiable requis pour vera/verify/max"
+opencode/reject-cache-hit.sh:58:    echo "BLOCK model=cache interdit (reject_cache_hit) — rejeu réel requis pour vera/verify/max"
+===
+agent-autostop-test.sh
+agent-run-concurrency-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+internals-test.sh
+isa-features-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+reject-cache-hit-test.sh
+run-all.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+verify-mech-checks-test.sh
+verify-parallel-plan-test.sh
+verify-status-gate-test.sh
+verify-verdict-test.sh
+verify-workflow-test.sh
+watchdog-test.sh
+
+$ command -v actionlint shellcheck yamllint python3; echo ---; python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in ['.github/workflows/_agent-run.yml','.github/workflows/fr-build-forge-code.yml']]; print('yaml ok')" 2>&1 | tail -3
+/usr/bin/shellcheck
+/usr/bin/python3
+---
+yaml ok
+
+
+> build · nemotron-3.5-super-vl-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ git status && git branch --show-current && git log --oneline -5
+On branch cursor/lot-c-verify-parallel-a030
+Your branch is up to date with 'origin/cursor/lot-c-verify-parallel-a030'.
+
+nothing to commit, working tree clean
+cursor/lot-c-verify-parallel-a030
+b043c2b chore(lot-c): retirer REVIEW-LOT-C-B.md de la branche
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+
+→ Read .github/workflows/_agent-run.yml
+→ Read .github/workflows/fr-build-forge-code.yml
+Je vais lire le repository et les deux fichiers concernés pour réaliser la revue.
+→ Read .github/workflows/_agent-run.yml [offset=977]
