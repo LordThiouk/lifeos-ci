@@ -3,6 +3,8 @@ run-name: FullRun build-feature ${{ inputs.feature }} → ${{ inputs.target_repo
 
 # Enchaîne les 4 agents build (aditi-ui → engineer → anvil → forge-code) sur une
 # branche build/<isa>/<feature>-<run_id>. Pas de signature ni PR mid-flight (lot B).
+# Appelle _agent-run directement (pas fr-build-*) pour rester ≤4 niveaux de
+# workflows réutilisables : fullrun → build-parallel → build-feature → _agent-run.
 on:
   workflow_call:
     inputs:
@@ -54,8 +56,12 @@ permissions:
 jobs:
   aditi_ui:
     if: github.actor == 'LordThiouk'
-    uses: ./.github/workflows/fr-build-aditi-ui.yml
+    uses: ./.github/workflows/_agent-run.yml
     with:
+      agent: aditi-ui
+      target_agent: Designer
+      stop_after_step: "4"
+      chain_phase: build
       target_repo: ${{ inputs.target_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
@@ -68,14 +74,17 @@ jobs:
       job_name: ${{ format('{0}-aditi-ui', inputs.job_name) }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
-      chain: false
     secrets: inherit
 
   engineer:
     needs: aditi_ui
     if: ${{ !cancelled() && needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && github.actor == 'LordThiouk' }}
-    uses: ./.github/workflows/fr-build-engineer.yml
+    uses: ./.github/workflows/_agent-run.yml
     with:
+      agent: engineer
+      target_agent: Engineer
+      stop_after_step: "4"
+      chain_phase: build
       target_repo: ${{ inputs.target_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
@@ -88,14 +97,17 @@ jobs:
       job_name: ${{ format('{0}-engineer', inputs.job_name) }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
-      chain: false
     secrets: inherit
 
   anvil:
     needs: engineer
     if: ${{ !cancelled() && needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && github.actor == 'LordThiouk' }}
-    uses: ./.github/workflows/fr-build-anvil.yml
+    uses: ./.github/workflows/_agent-run.yml
     with:
+      agent: anvil
+      target_agent: Anvil
+      stop_after_step: "4"
+      chain_phase: build
       target_repo: ${{ inputs.target_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
@@ -108,14 +120,17 @@ jobs:
       job_name: ${{ format('{0}-anvil', inputs.job_name) }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
-      chain: false
     secrets: inherit
 
   forge_code:
     needs: anvil
     if: ${{ !cancelled() && needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && github.actor == 'LordThiouk' }}
-    uses: ./.github/workflows/fr-build-forge-code.yml
+    uses: ./.github/workflows/_agent-run.yml
     with:
+      agent: forge-code
+      target_agent: Forge
+      stop_after_step: "4"
+      chain_phase: build
       target_repo: ${{ inputs.target_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
@@ -128,5 +143,4 @@ jobs:
       job_name: ${{ format('{0}-forge-code', inputs.job_name) }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
-      chain: false
     secrets: inherit
