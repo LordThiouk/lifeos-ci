@@ -1958,3 +1958,112 @@ $ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rln -i 'lot D\|max.pa
 ./README.md
 ./docs/galass-bugs-isa-locate-2026-11-25.md
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && printf 'all-pass invalid feature:\n'; bash opencode/max-parallel-plan.sh all-pass --cache-dir /tmp/emptycache --isa opencode/tests/fixtures/../..//README.md --repo . --features 'BAD' ; echo "rc=$?"; printf 'blocked invalid feature:\n'; bash opencode/max-parallel-plan.sh blocked-features --cache-dir /tmp/emptycache --isa README.md --repo . --features 'BAD'; echo "rc=$?"
+all-pass invalid feature:
+max-parallel-plan.sh: feature invalide : BAD
+yes
+rc=0
+blocked invalid feature:
+max-parallel-plan.sh: feature invalide : BAD
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'name: ' .github/workflows/_agent-run.yml | sed -n '1,45p'
+1:name: Agent run (lifeos-ci)
+157:      - name: Checkout lifeos-ci (outils)
+169:      - name: Outils de confiance figés (root, avant opencode)
+216:      - name: Validation des entrées
+287:      - name: Checkout du dépôt cible
+297:      - name: Checkout des dépôts supplémentaires
+335:      - name: Clone lifeos (lecture seule ou non selon lifeos_write)
+375:      - name: Enregistrer l'état de départ (root, hors portée de l'agent)
+403:      - name: Charger le cache des verdicts (verify)
+473:      - name: Préparer le prompt (préambule + prompt + ISA)
+580:      - name: Installer opencode et gitleaks
+601:      - name: Installer age (journal en direct chiffré)
+613:      - name: Installer bun (FullRun + ISATool pour task)
+619:      - name: Préparer le socle ISA inscriptible (agents FullRun)
+671:      - name: Clé d'empreinte ISA (ISATool tick/verify ; carry/preflight)
+696:      - name: Configurer opencode et git
+761:      - name: Préflight du lien (porte de départ, agent imposé)
+823:      - name: Détecter le type de dépôt (verify)
+839:      - name: Installer Flutter 3.44.8 (verify)
+847:      - name: Contrôles mécaniques (sans modèle)
+871:      - name: Injecter les contrôles mécaniques dans le prompt
+884:      - name: Installer ffmpeg
+891:      - name: Journal en direct (démon root, jeton hors d'opencode)
+941:      - name: Push périodique des wip (démon root, jeton hors d'opencode)
+983:      - name: Protection mémoire (OOM, best-effort)
+1001:      - name: Exécuter opencode (quota/erreur, bascule bornée)
+1281:      - name: Statut opencode (publié hors de portée de l'agent)
+1357:      - name: Porte reject cache hit
+1391:      - name: Porte statut verify (quota = rouge)
+1405:      - name: Enregistrer le verdict dans le cache (verify)
+1434:      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+1795:      - name: Statut final
+1821:      - name: Notification de fin
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'max_feature\|needs\.' .github/workflows/fr-max-parallel.yml
+241:  max_feature:
+243:    if: github.actor == 'LordThiouk' && needs.plan.result == 'success'
+246:      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+248:        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+274:      - max_feature
+275:    if: always() && !cancelled() && needs.plan.result == 'success' && github.actor == 'LordThiouk'
+288:      IN_FEATURES: ${{ needs.plan.outputs.features }}
+289:      HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+290:      PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
+291:      PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
+420:      && needs.plan.result == 'success'
+421:      && needs.collect.result == 'success'
+423:      && needs.collect.outputs.all_pass == 'true'
+430:      prompt_path: ${{ needs.plan.outputs.global_prompt }}
+445:    if: always() && !cancelled() && needs.plan.result == 'success' && needs.collect.result == 'success' && github.actor == 'LordThiouk'
+451:      ALL_PASS: ${{ needs.collect.outputs.all_pass }}
+453:      GLOBAL_RESULT: ${{ needs.max_global.result }}
+454:      GLOBAL_STATUS: ${{ needs.max_global.outputs.status }}
+455:      PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
+456:      PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
+457:      HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+499:      && needs.plan.result == 'success'
+500:      && needs.collect.result == 'success'
+502:      && needs.collect.outputs.blocked_features != ''
+517:      BLOCKED: ${{ needs.collect.outputs.blocked_features }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff ba175b9..HEAD -- .github/workflows/fr-close-max.yml
+diff --git a/.github/workflows/fr-close-max.yml b/.github/workflows/fr-close-max.yml
+index fea90e7..36bef34 100644
+--- a/.github/workflows/fr-close-max.yml
++++ b/.github/workflows/fr-close-max.yml
+@@ -72,6 +72,11 @@ on:
+         type: boolean
+         required: false
+         default: false
++      read_only_target:
++        description: "Max lecture seule (lot D Max global court / feature) : état max/<isa>/<feature>"
++        type: boolean
++        required: false
++        default: false
+   workflow_call:
+     inputs:
+       target_repo:
+@@ -130,6 +135,11 @@ on:
+         type: boolean
+         required: false
+         default: false
++      read_only_target:
++        description: "Max lecture seule (lot D Max global court / feature) : état max/<isa>/<feature>"
++        type: boolean
++        required: false
++        default: false
+ 
+     outputs:
+       status:
+@@ -161,6 +171,7 @@ jobs:
+       prompt_path: ${{ inputs.prompt_path }}
+       isa_path: ${{ inputs.isa_path }}
+       feature: ${{ inputs.feature }}
++      read_only_target: ${{ inputs.read_only_target }}
+       job_name: ${{ inputs.job_name }}
+       lifeos_ref: ${{ inputs.lifeos_ref }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+
