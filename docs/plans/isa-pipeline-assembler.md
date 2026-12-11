@@ -5,7 +5,17 @@
 **Appui :** plan parallèle #84 `docs/plans/agent-run-parallel.md` (PR ouverte, **non** sur main) — **ne pas le remplacer** ; ce document assemble les briques déjà livrées (#85–#91 + vera/serena/close/ISATool).  
 **Objectif :** un routeur déterministe (bash pur, 0 LLM, 0 quota) qui enchaîne vera → serena → build-parallel → verify-parallel → max-parallel → max-global → pause-human → close-prep, avec reprise humaine et tableau de bord PR unique.
 
-Interdits figés : jamais `main`/`master`, jamais merge auto, jamais push main, jamais param `model` imposé, jamais secret affiché, jamais toucher les vraies ISA (démo = antenly#97 / ISA human-tick).
+Interdits figés : jamais `main`/`master`, jamais merge auto, jamais push main, jamais param `model` imposé, jamais secret affiché, jamais toucher les vraies ISA.
+
+### Décisions Papa verrouillées (2026-12-11)
+
+| # | Décision |
+| --- | --- |
+| D1 | `max_parallel` défaut = **2** (entrée réglable). |
+| D2 | Tableau de bord = **un** commentaire mis à jour **en place**, avec **liens** vers les revues ; **n’absorbe jamais** les revues complètes (`post-cell` / `post-recap` restent). **P5 hors périmètre**. |
+| D3 | Réveil depuis `isa-human-tick` en **opt-in** : input `wake_pipeline` défaut **`false`** ; le dash fournit le lien / dispatch avec `wake_pipeline=true` quand une reprise est voulue. |
+| D4 | `close-prep` **100 % déterministe, sans LLM** (bash + helpers existants ; pas d’appel agent opencode / pas de `fr-close-max` LLM). |
+| D5 | E2E sur **nouvelle** ISA démo antenly : `MEMORY/WORK/2026-12-11-pipeline-demo/ISA.md`, créée via **ISATool**, branche jetable **jamais fusionnée** (antenly#97 human-tick reste référence HT séparée ; ne pas y écrire). |
 
 ---
 
@@ -24,7 +34,7 @@ Références = `LordThiouk/lifeos-ci` @ `3502818` sauf mention contraire.
 | Helper parse/tick/preuve | `opencode/human-tick-pr.sh:2-21` (API), `:43` authorize, `:58-82` parse-comment, `:85` candidates, `:112` evidence, `:136` tick, `:170` `cmd_comment_body` |
 | Template caller produit | `docs/templates/product-isa-human-tick-caller.yml:13-93` (`issue_comment` → `uses: …/isa-human-tick.yml@main`) |
 | Tests | `opencode/tests/human-tick-pr-test.sh:1-204` ; fixture `opencode/tests/fixtures/human-tick-isatool/ISATool.ts:66-134` (`human-tick` / `human-verify`) |
-| Démo E2E (hors lifeos-ci) | antenly#97 — **OK** pour E2E futur ; ne pas cocher HT-3 ni toucher vraies ISA |
+| Démo HT (hors assembleur) | antenly#97 — preuve `/human-tick` ; **ne pas y écrire** pour E2E pipeline (D5 = nouvelle ISA) |
 
 ### #86 — porte cache `reject_cache_hit`
 
@@ -128,10 +138,10 @@ Références = `LordThiouk/lifeos-ci` @ `3502818` sauf mention contraire.
                     │  max-global | pause-human | close-prep   │
                     └───────────────┬─────────────────────────┘
                                     │ dispatch / workflow_call
-          ┌─────────┬─────────┬─────┴──────┬──────────┬─────────┐
-          ▼         ▼         ▼            ▼          ▼         ▼
-     fr-plan-    fr-plan-  fr-build-   fr-verify-  fr-max-   fr-close-
-     vera.yml    serena    parallel    parallel    parallel  max.yml
+          ┌─────────┬─────────┬─────┴──────┬──────────┬──────────────┐
+          ▼         ▼         ▼            ▼          ▼              ▼
+     fr-plan-    fr-plan-  fr-build-   fr-verify-  fr-max-    close-prep
+     vera.yml    serena    parallel    parallel    parallel   (bash, 0 LLM)
                  .yml      .yml        .yml        .yml
                           (+ feature) (+ #89)   (+ max-global)
 ```
@@ -182,12 +192,12 @@ Zéro appel opencode dans le routeur. Sortie machine : une ligne `next_step=…`
 | --- | --- |
 | `vera` | `workflow_call`/`dispatch` `fr-plan-vera.yml` — `timeout_minutes=28`, **sans** `model`, `reject_cache_hit` déjà forcé, `chain=false` |
 | `serena` | `fr-plan-serena.yml` — idem timeout 28, sans model, `chain=false` |
-| `build-parallel` | `fr-build-parallel.yml` — `timeout_minutes=28`, `max_parallel` entrée assembleur (défaut **2** ou **3**, réglable), features filtrées |
+| `build-parallel` | `fr-build-parallel.yml` — `timeout_minutes=28`, `max_parallel` entrée assembleur (**défaut 2**, réglable — D1), features filtrées |
 | `verify-parallel` | `fr-verify-parallel.yml` — idem, porte cache déjà on |
 | `max-parallel` | `fr-max-parallel.yml` avec `run_global=false` si étape dédiée max-feature ; puis |
 | `max-global` | même workflow `run_global=true` **ou** job global déjà prévu dans #90 — **ne pas** inventer un 3ᵉ Max |
-| `pause-human` | met à jour dash + stop (attente `/human-tick`) |
-| `close-prep` | `fr-close-max.yml` en mode récap/clôture **sans** merge ; puis stop |
+| `pause-human` | met à jour dash + stop (attente `/human-tick` ; wake opt-in D3) |
+| `close-prep` | récap/clôture **déterministe sans LLM** (D4) — dash `DONE`, stop ; **sans** merge |
 
 ---
 
@@ -205,7 +215,7 @@ Zéro appel opencode dans le routeur. Sortie machine : une ligne `next_step=…`
 | Hook | Conception |
 | --- | --- |
 | Aujourd’hui | `isa-human-tick.yml` s’arrête après preuve PR (`outputs.status=ok`) — **pas** de wake pipeline |
-| Lot P2+ | Après `status=ok`, step optionnel `wake-pipeline` : `gh workflow run isa-pipeline.yml` (CI_TOKEN) **si** input/flag `wake_pipeline=true` ou détection marker dash « paused-human » sur la PR |
+| Lot P2+ (D3) | Input `wake_pipeline` (**défaut `false`**). Après `status=ok`, step wake **seulement si** `wake_pipeline=true` → `gh workflow run isa-pipeline.yml` (CI_TOKEN). Le dash expose le lien / paramètres avec `wake_pipeline=true` pour la reprise humaine. **Pas** de wake automatique sur marker seul. |
 | Caller produit | `docs/templates/product-isa-human-tick-caller.yml` reste le déclencheur `/human-tick` ; **ne pas** modifier galass |
 
 Reprise = le routeur relit l’ISA (ISC cochées) et choisit la **seule** prochaine étape (souvent `verify-parallel` / `max-parallel` / `close-prep`), jamais un FullRun depuis vera.
@@ -218,7 +228,7 @@ Reprise = le routeur relit l’ISA (ISC cochées) et choisit la **seule** procha
 | --- | --- |
 | Concurrence | `concurrency.group: isa-pipe-${target_repo}-${branch}-${isa_slug}` + `cancel-in-progress: false` ; réutilise aussi les groupes existants human-tick (`isa-human-tick.yml:104`) et `_agent-run` (`:139-141`) |
 | Timeout | `timeout_minutes=28` sur **toutes** les cellules opencode dispatchées par l’assembleur (déjà défaut build-parallel ; imposer aux vera/serena/verify/max via inputs) |
-| `max_parallel` | entrée réglable, défaut **2** ou **3** (trancher Papa — voir §Questions) ; propagée telle quelle aux grilles #89/#90/#91 |
+| `max_parallel` | entrée réglable, **défaut 2** (D1) ; propagée telle quelle aux grilles #89/#90/#91 |
 | Pas de `model` | omit input ; bascule = `models.txt` + `quota.sh` |
 | BLOCK verify/max | **uniquement** rebuild mono-feature (`fr-fullrun` `feature=` / retry #89-#90) ; **jamais** vera/serena ; autres features gardent PASS si hash ISC inchangé |
 | Essais BLOCK | max **2** tentatives build→verify/max pour une feature ; puis `pause-human` + alerte dash/PR |
@@ -236,7 +246,7 @@ Reprise = le routeur relit l’ISA (ISC cochées) et choisit la **seule** procha
 - `pr-review-comment.sh` poste **un nouveau** commentaire par cellule / récap (`post_issue_comment` POST only `:35-41`).
 - human-tick poste aussi des commentaires par ISC.
 
-### Cible assembleur
+### Cible assembleur (D2)
 
 1. **Un** commentaire PR produit, identifié par marqueur HTML stable ex. `<!-- isa-pipeline-dashboard:v1:${isa_slug} -->`.
 2. Extension minimale du helper (lot P1) : `upsert-dashboard --repo --pr --marker --body-file` = find comment by marker → PATCH, sinon POST.  
@@ -246,69 +256,65 @@ Reprise = le routeur relit l’ISA (ISC cochées) et choisit la **seule** procha
    - matrice features × (build / verify3 / max) PASS|BLOCK|PENDING|TIMEOUT|QUOTA
    - essais restants
    - ISC human ouvertes + lien `/human-tick`
-   - SHA figé, run lifeos-ci
-4. Les `post-cell` / `post-recap` #89/#90 peuvent rester pour le détail **ou** être progressivement absorbés dans le dash (trancher Papa) — l’assembleur ne doit pas doubler le bruit sans décision.
+   - **liens** vers les commentaires de revue complets (`post-cell` / `post-recap` #89/#90) et runs lifeos-ci
+   - lien de reprise avec `wake_pipeline=true` (D3) quand `pause-human`
+   - SHA figé
+4. **Ne jamais absorber** les revues complètes dans le dash (D2). `post-cell` / `post-recap` restent des commentaires séparés ; le dash ne fait que les **lier**. **P5 hors périmètre.**
 
 ---
 
-## E. `close-prep`
+## E. `close-prep` (D4 — sans LLM)
 
 | Règle | Détail |
 | --- | --- |
 | Préconditions | routeur : ISA 100 % (toutes ISC `[x]` + signatures cohérentes) ; Max global PASS ; plus de `[scope:human]` ouvert |
-| Action | appelle `fr-close-max.yml` (réemploi) pour récap final / close agent ; met dash → `DONE` |
+| Action | **bash pur** : vérifier complétude via `isa-features.sh` / signatures / états ; écrire récap markdown déterministe ; upsert dash → `DONE`. **Aucun** opencode, **aucun** `fr-close-max` LLM |
 | Stop | **aucun** merge, **aucun** push `main`/`master`, **aucune** suppression `build/*` |
-| Sortie | commentaire final + `next_step=done` ; nouveaux dispatches no-op |
+| Sortie | commentaire dash final + `next_step=done` ; nouveaux dispatches no-op |
 
 ---
 
-## F. Lots incrémentaux (P1, P2, P3…) — PR séparées
+## F. Lots incrémentaux (P1–P4) — PR séparées
 
-Chaque lot = **PR séparée** (livrable indépendamment reviewable), mais **incrémental** en code (P2+ s’appuie sur le squelette P1). Critères testables, E2E sur **ISA démo** uniquement (antenly#97 / chemin démo human-tick — **pas** #40/#41/#50/#52/#53).
+Chaque lot = **PR séparée** (livrable indépendamment reviewable), mais **incrémental** en code (P2+ s’appuie sur le squelette P1). Critères testables. E2E sur **nouvelle** ISA démo (D5) : `MEMORY/WORK/2026-12-11-pipeline-demo/ISA.md` (ISATool, branche jetable jamais fusionnée) — **pas** les vraies ISA (#40/#41/#50/#52/#53) ; antenly#97 HT reste hors écriture.
 
 ### P1 — Routeur + skeleton `isa-pipeline.yml`
 
 | | |
 | --- | --- |
-| **Fichiers** | `opencode/isa-pipeline-router.sh` (nouveau) ; `opencode/tests/isa-pipeline-router-test.sh` ; `.github/workflows/isa-pipeline.yml` (dispatch+call, job route → echo décision ; **stubs** d’appel ou dry-run) ; éventuellement `opencode/pr-review-comment.sh` + `upsert-dashboard` |
+| **Fichiers** | `opencode/isa-pipeline-router.sh` (nouveau) ; `opencode/tests/isa-pipeline-router-test.sh` ; `.github/workflows/isa-pipeline.yml` (dispatch+call, job route → echo décision ; **stubs** d’appel ou dry-run) ; `opencode/pr-review-comment.sh` + `upsert-dashboard` (dash liens seulement) |
 | **Réutilise** | `isa-features.sh`, `human-tick-pr.sh candidates`, `verify/max/build-*-plan.sh` en lecture |
-| **Acceptation** | tests fixture ISA 3 features : table de décision A vérifiée ; concurrency group posé ; 0 LLM ; CI scripts+gitleaks verts ; gitleaks local OK |
-| **E2E démo** | dry-run routeur sur checkout antenly#97 ISA démo (lecture) ; aucun tick réel requis |
+| **Acceptation** | tests fixture ISA 3 features : table de décision A vérifiée ; concurrency group posé ; `max_parallel` défaut 2 ; 0 LLM ; CI scripts+gitleaks verts ; gitleaks local OK |
+| **E2E démo** | dry-run routeur en lecture sur `MEMORY/WORK/2026-12-11-pipeline-demo/ISA.md` (ou fixture locale miroir) ; aucun tick réel requis |
 
-### P2 — Chaînage auto + wake human-tick
+### P2 — Chaînage auto + wake human-tick opt-in
 
 | | |
 | --- | --- |
-| **Fichiers** | `isa-pipeline.yml` (advance dispatch CI_TOKEN) ; delta minimal `isa-human-tick.yml` (step wake optionnel) ; tests dispatch dry |
+| **Fichiers** | `isa-pipeline.yml` (advance dispatch CI_TOKEN) ; delta minimal `isa-human-tick.yml` (input `wake_pipeline` défaut `false` + step wake conditionnel) ; tests dispatch dry |
 | **Réutilise** | pattern `_next.yml:91+` / `fr-fullrun.yml:475-544` (dispatch sans model si absent) |
-| **Acceptation** | fin d’étape fictive verte → un seul re-dispatch ; human-tick `status=ok` → wake ; 124/quota → **pas** de wake ; 0 min produit |
-| **E2E démo** | pipeline dry sur lifeos-ci + commentaire dash sur antenly#97 |
+| **Acceptation** | fin d’étape fictive verte → un seul re-dispatch ; human-tick `status=ok` + `wake_pipeline=false` → **pas** de wake ; `wake_pipeline=true` → wake ; 124/quota → **pas** de wake ; 0 min produit |
+| **E2E démo** | pipeline dry sur lifeos-ci + commentaire dash (liens) sur branche jetable pipeline-demo |
 
 ### P3 — Branchement briques réelles (vera→…→max)
 
 | | |
 | --- | --- |
 | **Fichiers** | `isa-pipeline.yml` jobs `uses:` vers `fr-plan-vera`, `fr-plan-serena`, `fr-build-parallel`, `fr-verify-parallel`, `fr-max-parallel` ; **aucun** fork de ces YAML |
-| **Acceptation** | une passe démo : vera→serena→build→verify avec `timeout_minutes=28`, sans model ; BLOCK feature → ≤2 retries puis pause ; dash à jour |
-| **E2E démo** | antenly#97 ; HT-3 reste `[ ]` sauf tick Papa |
+| **Acceptation** | une passe démo : vera→serena→build→verify avec `timeout_minutes=28`, `max_parallel=2`, sans model ; BLOCK feature → ≤2 retries puis pause ; dash à jour avec liens (revues non absorbées) |
+| **E2E démo** | ISA `MEMORY/WORK/2026-12-11-pipeline-demo/ISA.md` sur branche jetable jamais fusionnée |
 
-### P4 — close-prep + politique stop 124/137/limit
-
-| | |
-| --- | --- |
-| **Fichiers** | branchement `fr-close-max.yml` ; doc runbook stop/reprise ; tests routeur `done` |
-| **Acceptation** | close-prep seulement si 100 % ; simulation timeout → stop + cellule ; pas de merge |
-| **E2E démo** | close-prep sur ISA démo **complétée** (copie locale / branche test) |
-
-### P5 (optionnel) — Unification commentaires dash
+### P4 — close-prep déterministe + politique stop 124/137/limit
 
 | | |
 | --- | --- |
-| **Fichiers** | `pr-review-comment.sh` upsert ; adapter collect #89/#90 pour écrire dans le dash |
-| **Acceptation** | 1 seul commentaire dash vivant ; truncate OK ; pas d’extra_repos |
+| **Fichiers** | script/job `close-prep` bash (récap + dash DONE) ; **pas** de branchement LLM `fr-close-max` ; doc runbook stop/reprise ; tests routeur `done` |
+| **Acceptation** | close-prep seulement si 100 % ; 0 appel opencode ; simulation timeout → stop + cellule ; pas de merge |
+| **E2E démo** | close-prep sur ISA pipeline-demo **complétée** (branche jetable) |
 
-### Hors lots (rappels #84)
+### Hors périmètre / rappels
 
+- **P5** (unifier / absorber revues dans le dash) — **hors périmètre** (D2).
 - Lot LifeOS ISC-strict (retirer transition `--feature/--agents`) — dépendance amont signature.
 - Migration galass `isa-human-tick` — **interdite** tant que preuve Antenly insuffisante.
 - Delete `build/*` — listing #91 only ; delete = OK Papa.
@@ -327,13 +333,22 @@ Les deux coexistent : FullRun manuel/`only=` pour smoke ; pipeline pour la boucl
 
 ---
 
-## Questions à trancher par Papa
+## Questions / décisions
 
-1. **Défaut `max_parallel`** assembleur : **2** ou **3** ?
-2. Dash : **absorber** les commentaires cellule #89/#90 dans le commentaire unique, ou les **garder** + dash résumé ?
-3. Wake human-tick : flag input `wake_pipeline` (opt-in) ou **toujours** si marker dash `paused-human` ?
-4. `close-prep` : suffit-il `fr-close-max` tel quel, ou faut-il un mode `recap-only` sans agent LLM ?
-5. Chemin ISA démo canonique pour E2E P3+ (toujours antenly#97 `MEMORY/WORK/2026-12-10-human-tick-demo/ISA.md` ?)
+### Verrouillées (Papa, 2026-12-11) — plus rien à trancher ici
+
+| # | Question ouverte (ancienne) | Décision |
+| --- | --- | --- |
+| D1 | Défaut `max_parallel` 2 ou 3 ? | **2** (réglable en entrée) |
+| D2 | Absorber revues #89/#90 dans le dash ? | **Non** — 1 dash upsert **avec liens** ; revues complètes inchangées ; **P5 hors périmètre** |
+| D3 | Wake human-tick toujours ou opt-in ? | **Opt-in** — `wake_pipeline=false` par défaut ; `true` via lien dash |
+| D4 | `close-prep` avec LLM `fr-close-max` ? | **Sans LLM** — 100 % déterministe |
+| D5 | Chemin ISA démo E2E ? | **Nouvelle** : `MEMORY/WORK/2026-12-11-pipeline-demo/ISA.md` (ISATool, branche jetable jamais fusionnée) |
+
+### Encore ouvert (non bloquant pour le plan)
+
+- Calendrier lot LifeOS ISC-strict (retirer transition `--feature/--agents`).
+- Qui crée / pousse la branche jetable pipeline-demo et scaffold ISATool (lot E2E dédié).
 
 ---
 
@@ -341,7 +356,7 @@ Les deux coexistent : FullRun manuel/`only=` pour smoke ; pipeline pour la boucl
 
 - Inventaire §0 : chaque brique citée avec chemin:ligne présent sur `main` @ `3502818`.
 - Aucune duplication prescrite (toute étape = `uses`/script existant).
-- 0 LLM dans le routeur ; timeout 28 ; pas de param model ; stops 124/137/limit sans relance.
-- Lots P1–P4 indépendants, E2E démo only.
+- 0 LLM dans le routeur **et** dans `close-prep` (D4) ; timeout 28 ; `max_parallel` défaut 2 ; pas de param model ; stops 124/137/limit sans relance.
+- Lots P1–P4 incrémentaux (P5 hors scope), E2E sur ISA pipeline-demo (D5) only.
 - Interdits : pas de merge auto, pas de push main, pas de toucher vraies ISA.
 )
