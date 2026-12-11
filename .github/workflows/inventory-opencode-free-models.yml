@@ -1,0 +1,228 @@
+name: Inventory opencode free models (disposable probe)
+
+# Sonde de preuve pour models.txt (ordre du fichier, sans -f model).
+# Ne change pas le défaut. PR brouillon uniquement.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "models.txt"
+      - ".github/workflows/inventory-opencode-free-models.yml"
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  OPENCODE_VERSION: "1.19.6"
+  PROBE_TIMEOUT_SEC: "120"
+  PROBE_PROMPT: "Réponds uniquement avec le nombre entier 42, sans autre texte."
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Installer opencode (même pin que _agent-run)
+        run: |
+          set -euo pipefail
+          npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" >/dev/null 2>&1
+          v=$(opencode --version | awk '{print $NF}')
+          echo "opencode_version=$v" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$v" = "$OPENCODE_VERSION" ] || { echo "::error::opencode $v au lieu de $OPENCODE_VERSION"; exit 1; }
+
+      - name: Configurer opencode (minimal, sans secrets)
+        env:
+          OPENCODE_HTTPS_PROXY: ${{ secrets.OPENCODE_HTTPS_PROXY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oc" "$RUNNER_TEMP/oc-home" "$RUNNER_TEMP/oc-out"
+          cat > "$RUNNER_TEMP/oc/opencode.json" <<'CFG'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "autoupdate": false,
+            "share": "disabled",
+            "mcp": {},
+            "permission": {
+              "doom_loop": "deny",
+              "read": { "*": "allow" },
+              "edit": { "*": "deny" },
+              "bash": { "*": "deny" },
+              "external_directory": { "*": "deny" }
+            }
+          }
+          CFG
+          {
+            echo "OPENCODE_CONFIG=$RUNNER_TEMP/oc/opencode.json"
+            echo "HOME=$RUNNER_TEMP/oc-home"
+            echo "OUT_DIR=$RUNNER_TEMP/oc-out"
+          } >> "$GITHUB_ENV"
+          if [ -n "${OPENCODE_HTTPS_PROXY:-}" ]; then
+            case "$OPENCODE_HTTPS_PROXY" in
+              http://*|https://*|socks5://*|socks5h://*) ;;
+              *)
+                echo "::error::OPENCODE_HTTPS_PROXY invalide"
+                exit 1
+                ;;
+            esac
+            {
+              echo "HTTPS_PROXY=$OPENCODE_HTTPS_PROXY"
+              echo "HTTP_PROXY=$OPENCODE_HTTPS_PROXY"
+              echo "ALL_PROXY=$OPENCODE_HTTPS_PROXY"
+              echo "https_proxy=$OPENCODE_HTTPS_PROXY"
+              echo "http_proxy=$OPENCODE_HTTPS_PROXY"
+              echo "all_proxy=$OPENCODE_HTTPS_PROXY"
+            } >> "$GITHUB_ENV"
+            echo "Proxy opencode activé (schéma $(printf '%s' "$OPENCODE_HTTPS_PROXY" | cut -d: -f1))"
+          else
+            echo "Aucun OPENCODE_HTTPS_PROXY"
+          fi
+
+      - name: Charger models.txt (chaîne à sonder, sans param model)
+        run: |
+          set -euo pipefail
+          out="$OUT_DIR"
+          bash opencode/quota.sh list models.txt | tee "$out/probe-models.txt"
+          n=$(wc -l < "$out/probe-models.txt")
+          echo "probe_count=$n" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## models.txt (ordre)"
+            cat "$out/probe-models.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$n" -ge 1 ] || { echo "::error::models.txt vide"; exit 1; }
+
+      - name: Sonder chaque modèle de models.txt (timeout 2 min)
+        run: |
+          set -euo pipefail
+          out="$OUT_DIR"
+          results="$out/results.tsv"
+          printf 'model\tresponds\tlatency_sec\trc\terror\tnote\n' > "$results"
+          stop_reason=""
+          fail_any=0
+
+          redact() {
+            sed -E 's/(Bearer |token=|api[_-]?key=|sk-[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)[^[:space:]]*/\1[REDACTED]/gi'
+          }
+
+          # FD 3 + </dev/null : opencode run consomme sinon le stdin de la boucle.
+          while IFS= read -r model <&3 || [ -n "$model" ]; do
+            [ -n "$model" ] || continue
+            echo "::group::probe $model"
+            log="$out/probe-${model##*/}.log"
+            : > "$log"
+            t0=$(date +%s)
+            set +e
+            timeout --signal=TERM --kill-after=15s "$PROBE_TIMEOUT_SEC" \
+              env HOME="$HOME" OPENCODE_CONFIG="$OPENCODE_CONFIG" \
+              HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" ALL_PROXY="${ALL_PROXY:-}" \
+              https_proxy="${https_proxy:-}" http_proxy="${http_proxy:-}" all_proxy="${all_proxy:-}" \
+              opencode run --model "$model" "$PROBE_PROMPT" \
+              </dev/null >"$log" 2>&1
+            rc=$?
+            set -e
+            t1=$(date +%s)
+            latency=$((t1 - t0))
+            body=$(redact < "$log" | tr '\n' ' ' | head -c 4000)
+            err=""
+            responds="no"
+            note=""
+
+            if [ "$rc" -eq 124 ]; then
+              err="timeout (${PROBE_TIMEOUT_SEC}s) exit 124"
+              stop_reason="exit_124 on $model"
+            elif grep -qiE 'limit reached|free[[:space:]_-]?usage[[:space:]_-]?limit|FreeUsageLimitError' "$log"; then
+              err=$(redact < "$log" | grep -iE 'limit reached|free[[:space:]_-]?usage[[:space:]_-]?limit|FreeUsageLimitError|quota|429|rate.?limit' | head -3 | tr '\n' ' ' | head -c 500)
+              [ -n "$err" ] || err="limit reached"
+              stop_reason="limit_reached on $model"
+            elif grep -qiE 'model.?not.?found|unknown model|introuvable|does not exist|unavailable|not available' "$log"; then
+              err=$(redact < "$log" | grep -iE 'model.?not.?found|unknown model|introuvable|does not exist|unavailable|not available|error' | head -5 | tr '\n' ' ' | head -c 500)
+              [ -n "$err" ] || err="model unavailable/not found"
+              fail_any=1
+            elif [ "$rc" -ne 0 ]; then
+              err=$(redact < "$log" | grep -iE 'error|fail|quota|429|rate.?limit|unauthorized|forbidden|refused' | head -5 | tr '\n' ' ' | head -c 500)
+              [ -n "$err" ] || err="rc=$rc (voir log)"
+              fail_any=1
+            fi
+
+            if printf '%s' "$body" | grep -Eq '(^|[^0-9])42([^0-9]|$)'; then
+              responds="yes"
+              note="answer_contains_42"
+            elif [ "$rc" -eq 0 ] && [ -s "$log" ] && [ -z "$err" ]; then
+              responds="no"
+              note="rc0_but_answer_not_42"
+              err="réponse non vérifiable (42 absent)"
+              fail_any=1
+            fi
+
+            if [ "$model" = "opencode/deepseek-v4.1-flash-free" ]; then
+              note="${note:+$note;}current_default"
+            fi
+
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+              "$model" "$responds" "$latency" "$rc" "${err:-}" "${note:-}" >> "$results"
+            echo "model=$model responds=$responds latency=${latency}s rc=$rc err=${err:-none}"
+            echo "::endgroup::"
+
+            if [ "$responds" != "yes" ] && [ -z "$stop_reason" ]; then
+              fail_any=1
+            fi
+
+            if [ -n "$stop_reason" ]; then
+              echo "::warning::Arrêt demandé : $stop_reason"
+              echo "STOP_REASON=$stop_reason" >> "$GITHUB_ENV"
+              break
+            fi
+          done 3< "$out/probe-models.txt"
+
+          export STOP_REASON="${stop_reason:-}"
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os
+          out = os.environ["OUT_DIR"]
+          stop = os.environ.get("STOP_REASON", "")
+          print()
+          print("## Résultats sonde models.txt")
+          print()
+          print("| modèle | répond | latence_s | rc | erreur | note |")
+          print("|---|---|---:|---:|---|---|")
+          with open(f"{out}/results.tsv", errors="replace") as f:
+              next(f, None)
+              for line in f:
+                  parts = line.rstrip("\n").split("\t")
+                  while len(parts) < 6:
+                      parts.append("")
+                  m, r, lat, rc, e, n = parts[:6]
+                  e = e.replace("|", "\\|") or "—"
+                  n = n.replace("|", "\\|") or "—"
+                  print(f"| `{m}` | {r} | {lat} | {rc} | {e} | {n} |")
+          if stop:
+              print()
+              print(f"**Arrêt anticipé :** {stop}")
+          PY
+
+          if [ -n "${stop_reason:-}" ]; then
+            echo "$stop_reason" > "$out/STOP_REASON.txt"
+            echo "PROBE_SHOULD_FAIL=1" >> "$GITHUB_ENV"
+          elif [ "$fail_any" -ne 0 ]; then
+            echo "PROBE_SHOULD_FAIL=1" >> "$GITHUB_ENV"
+            echo "STOP_REASON=one_or_more_models_failed" >> "$GITHUB_ENV"
+          fi
+
+      - name: Publier l'artefact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-models-txt-probe
+          path: |
+            ${{ runner.temp }}/oc-out/
+          if-no-files-found: warn
+
+      - name: Échec si sonde incomplète (124 / limit / non-réponse)
+        if: env.PROBE_SHOULD_FAIL == '1'
+        run: |
+          echo "::error::Sonde models.txt non verte : ${STOP_REASON:-échec}"
+          exit 1
