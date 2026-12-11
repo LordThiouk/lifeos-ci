@@ -17,11 +17,11 @@ Références = `LordThiouk/lifeos-ci` @ `3502818` sauf mention contraire.
 
 | Élément | Où |
 | --- | --- |
-| Workflow `workflow_call` + `workflow_dispatch` | `.github/workflows/isa-human-tick.yml:1`, `:15-79` (dispatch), `:53-97` (call + outputs `status`/`head_sha`) |
+| Workflow `workflow_call` + `workflow_dispatch` | `.github/workflows/isa-human-tick.yml:1`, `:15-52` (dispatch), `:53-97` (call + outputs `status`/`head_sha`) |
 | Concurrency | `:103-105` — `isa-human-tick-${{ target_repo }}-${{ branch }}` |
 | Garde acteur LordThiouk | `:116-118` |
 | Appel helper + ISATool | `:191-208` (`human-tick-pr.sh`, `LIFEOS/TOOLS/ISATool.ts`) |
-| Helper parse/tick/preuve | `opencode/human-tick-pr.sh:2-21` (API), `:43` authorize, `:58-82` parse-comment, `:85` candidates, `:112` evidence, `:136` tick, `:188+` comment-body |
+| Helper parse/tick/preuve | `opencode/human-tick-pr.sh:2-21` (API), `:43` authorize, `:58-82` parse-comment, `:85` candidates, `:112` evidence, `:136` tick, `:170` `cmd_comment_body` |
 | Template caller produit | `docs/templates/product-isa-human-tick-caller.yml:13-93` (`issue_comment` → `uses: …/isa-human-tick.yml@main`) |
 | Tests | `opencode/tests/human-tick-pr-test.sh:1-204` ; fixture `opencode/tests/fixtures/human-tick-isatool/ISATool.ts:66-134` (`human-tick` / `human-verify`) |
 | Démo E2E (hors lifeos-ci) | antenly#97 — **OK** pour E2E futur ; ne pas cocher HT-3 ni toucher vraies ISA |
@@ -77,7 +77,7 @@ Références = `LordThiouk/lifeos-ci` @ `3502818` sauf mention contraire.
 | Élément | Où |
 | --- | --- |
 | Orchestrateur | `.github/workflows/fr-build-parallel.yml:1-10`, `:73+` `workflow_call`, timeout défaut 28 / `max_parallel` |
-| Cellule 4 agents | `.github/workflows/fr-build-feature.yml:1-145` → `_agent-run` × aditi-ui/engineer/anvil/forge-code |
+| Cellule 4 agents | `.github/workflows/fr-build-feature.yml:1-146` → `_agent-run` × aditi-ui/engineer/anvil/forge-code |
 | Plan / vagues | `opencode/build-parallel-plan.sh:1-25` (`matrix`, `wave-matrix`, `branch-name`, `agents`) |
 | Overlap fichiers | `opencode/feature-overlap.sh` (vagues sérialisées) |
 | Merge-back | `opencode/build-merge-back.sh` (refuse `--force`, exit 10 conflit) |
@@ -165,8 +165,8 @@ Références = `LordThiouk/lifeos-ci` @ `3502818` sauf mention contraire.
 | 1 | ISA absente / illisible / branche interdite | `error` (stop + alerte PR) |
 | 2 | Pipeline déjà en `close-prep` terminé (ISA 100 % + récap) | `done` (no-op) |
 | 3 | ISC `[scope:human]` ouvertes **et** étapes auto en amont OK pour ces ISC | `pause-human` |
-| 4 | Vera non faite / non PASS (porte cache #86) pour cet ISA@SHA | `vera` |
-| 5 | Serena non faite / non PASS après vera OK | `serena` |
+| 4 | Vera non faite / non PASS (porte cache #86) au HEAD courant (carry/preflight / état agent — pas un SHA figé antérieur) | `vera` |
+| 5 | Serena non faite / non PASS après vera OK (même critère HEAD courant) | `serena` |
 | 6 | Features sans build signé à jour (hash ISC changé ou pas de sign post-merge) | `build-parallel` (évent. sous-ensemble features) |
 | 7 | Features build OK sans verify 3/3 PASS au hash courant | `verify-parallel` |
 | 8 | Verify PASS, Max/feature manquant ou BLOCK | `max-parallel` |
@@ -262,9 +262,9 @@ Reprise = le routeur relit l’ISA (ISC cochées) et choisit la **seule** procha
 
 ---
 
-## F. Lots indépendants (P1, P2, P3…)
+## F. Lots incrémentaux (P1, P2, P3…) — PR séparées
 
-Chaque lot = PR séparée, critères testables, E2E sur **ISA démo** uniquement (antenly#97 / chemin démo human-tick — **pas** #40/#41/#50/#52/#53).
+Chaque lot = **PR séparée** (livrable indépendamment reviewable), mais **incrémental** en code (P2+ s’appuie sur le squelette P1). Critères testables, E2E sur **ISA démo** uniquement (antenly#97 / chemin démo human-tick — **pas** #40/#41/#50/#52/#53).
 
 ### P1 — Routeur + skeleton `isa-pipeline.yml`
 
