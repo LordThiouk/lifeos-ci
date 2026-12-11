@@ -95,6 +95,12 @@ write_state "$tmp/s3.json" "$(jq -nc --arg h "$HEAD" \
   '{head_sha:$h,vera:{status:"PASS",sha:"deadbeef"},serena:{status:"PASS",sha:"deadbeef"},features:{}}')"
 expect_next "$tmp/s3.json" vera >/dev/null
 
+# --- 3b. vera PASS avec sha vide invalidé si head_sha fourni ---
+write_state "$tmp/s3b.json" "$(jq -nc --arg h "$HEAD" \
+  '{head_sha:$h,vera:{status:"PASS",sha:""},serena:{status:"PASS",sha:$h},features:{}}')"
+expect_next "$tmp/s3b.json" vera >/dev/null
+ok "vera PASS sans sha → PENDING (ancre HEAD)"
+
 # --- 4. build-parallel ---
 feat_pending='{"build":"PENDING","code_review":"PENDING","silas":"PENDING","forge":"PENDING","max":"PENDING","retries":0}'
 write_state "$tmp/s4.json" "$(jq -nc --arg h "$HEAD" --argjson fp "$feat_pending" \
@@ -209,6 +215,13 @@ out=$("$R" decide --isa "$ISA100" --state "$tmp/s12.json" --branch feature/p1 --
 [ "$(printf '%s' "$out" | jq -r '.next_step')" = pause-human ] || ko "complete → pause-human : $out"
 [ "$(printf '%s' "$out" | jq -r '.reason')" = pipeline-complete ] || ko "reason pipeline-complete : $out"
 ok "close_prep DONE → pause-human (pipeline-complete)"
+
+# --- 12b. stop-retry-cap gagne sur close_prep DONE (état incohérent) ---
+write_state "$tmp/s12b.json" "$(jq -nc --arg h "$HEAD" --argjson fc "$feat_cap" --argjson fo "$feat_ok" \
+  '{head_sha:$h,close_prep:"DONE",vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
+    features:{"F1":$fc,"F2":$fo,"F3":$fo}}')"
+expect_next "$tmp/s12b.json" stop-retry-cap >/dev/null
+ok "stop-retry-cap avant close_prep DONE"
 
 # --- 13. max_parallel réglable ---
 write_state "$tmp/s13.json" "$(jq -nc --arg h "$HEAD" \

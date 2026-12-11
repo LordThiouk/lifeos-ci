@@ -257,13 +257,6 @@ cmd_decide() {
       ;;
   esac
 
-  local close_prep
-  close_prep=$(norm_status "$(state_get "$state" '.close_prep' PENDING)")
-  if [ "$close_prep" = DONE ]; then
-    emit_decision pause-human "pipeline-complete" "" "$max_parallel" "$head_sha"
-    return 0
-  fi
-
   local -a feats=()
   local f
   while IFS= read -r f; do
@@ -272,7 +265,7 @@ cmd_decide() {
   done < <(feature_list "$isa")
   [ "${#feats[@]}" -gt 0 ] || die "decide : aucune feature dans l'ISA"
 
-  # Plafond retries : toute feature encore BLOCK avec retries >= max → stop-retry-cap
+  # Plafond retries avant close_prep DONE (stops durs > pipeline-complete)
   local capped_csv=""
   for f in "${feats[@]}"; do
     local retries st_build st_v st_m
@@ -292,18 +285,29 @@ cmd_decide() {
     return 0
   fi
 
-  # Vera / Serena au HEAD courant (sha d'état doit matcher head_sha si fourni)
+  local close_prep
+  close_prep=$(norm_status "$(state_get "$state" '.close_prep' PENDING)")
+  if [ "$close_prep" = DONE ]; then
+    emit_decision pause-human "pipeline-complete" "" "$max_parallel" "$head_sha"
+    return 0
+  fi
+
+  # Vera / Serena au HEAD courant : PASS exige sha ancré == head_sha (si fourni)
   local vera_st serena_st vera_sha serena_sha
   vera_st=$(norm_status "$(state_get "$state" '.vera.status' PENDING)")
   serena_st=$(norm_status "$(state_get "$state" '.serena.status' PENDING)")
   vera_sha=$(state_get "$state" '.vera.sha' "")
   serena_sha=$(state_get "$state" '.serena.sha' "")
 
-  if [ -n "$head_sha" ] && [ -n "$vera_sha" ] && [ "$vera_sha" != "$head_sha" ]; then
-    vera_st=PENDING
+  if [ -n "$head_sha" ] && [ "$vera_st" = PASS ]; then
+    if [ -z "$vera_sha" ] || [ "$vera_sha" != "$head_sha" ]; then
+      vera_st=PENDING
+    fi
   fi
-  if [ -n "$head_sha" ] && [ -n "$serena_sha" ] && [ "$serena_sha" != "$head_sha" ]; then
-    serena_st=PENDING
+  if [ -n "$head_sha" ] && [ "$serena_st" = PASS ]; then
+    if [ -z "$serena_sha" ] || [ "$serena_sha" != "$head_sha" ]; then
+      serena_st=PENDING
+    fi
   fi
 
   # Quota / timeout sur vera/serena
