@@ -1130,3 +1130,311 @@ $ cd /home/runner/work/lifeos-ci/lifeos-ci/target && echo "=== _agent-run 1820-1
 188:      agent: max
 198:      job_name: ${{ inputs.job_name }}
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && echo "=== max reject_cache ===" && grep -n -E 'reject_cache_hit|no_cache' .github/workflows/fr-max-parallel.yml && echo "=== build-merge-back ===" && grep -n -E 'force|exit 10|conflit|main|master' opencode/build-merge-back.sh | head -20 && echo "=== build-sign ===" && grep -n -E 'sign|SHA|merge' opencode/build-sign-post-merge.sh | head -15 && echo "=== fixture ISATool ===" && ls -la opencode/tests/fixtures/human-tick-isatool/ 2>/dev/null && echo "=== caller template ===" && sed -n '1,20p' docs/templates/product-isa-human-tick-caller.yml
+=== max reject_cache ===
+5:# réglable (défaut 3). Porte cache #86 (no_cache + reject_cache_hit).
+267:      no_cache: true
+268:      reject_cache_hit: true
+=== build-merge-back ===
+8:#       Conflit → code 10 + message CONFLICT ; jamais --force ; jamais main/master.
+21:# Interdits : push main/master, force-push, delete build/*.
+46:    main|master|'') die "branche interdite : ${1:-vide}" ;;
+65:    printf '## Build parallèle — conflit merge-back\n\n'
+66:    printf 'Regroupement **interrompu** (pas de force-push, pas de merge auto).\n\n'
+177:    # Merge sans FF obligatoire (conserve l'historique des builds) ; jamais --force.
+198:  # Push FF uniquement de la branche PR (jamais main).
+203:main() {
+217:main "$@"
+=== build-sign ===
+2:# Signature carry **après** merge-back réussi (lot B).
+4:#   opencode/build-sign-post-merge.sh sign \
+6:#     → signe le carry sur le SHA HEAD actuel de la branche PR (jamais sur build/*).
+7:#       Étape 4 (build) : pas de --feature (API LifeOS actuelle) ; SHA final PR.
+9:#   opencode/build-sign-post-merge.sh isc-plan \
+13:#       qui étendra la signature build ISC-stricte.
+15:#   opencode/build-sign-post-merge.sh assert-final-sha \
+17:#     → échoue si HEAD != S (garde anti signature mid-flight)
+19:# Interdits : signer sans merge-back ; force ; main/master.
+53:  [ "$head" = "$expected" ] || die "SHA final divergé : head=$head expected=$expected"
+89:    printf '{"target":"isc-per-isc","transition":"FullRunSignBuild --feature/--agents (step 5 verify) jusqu au lot LifeOS ISC-strict","build_sign_step":4,"build_sign_note":"step 4 signe le SHA final PR apres merge-back ; pas de sign sur build/*","features":['
+108:cmd_sign() {
+116:      *) die "sign : option inconnue : $1" ;;
+119:  [ -n "$repo_dir" ] && [ -n "$isa_rel" ] || die "sign : --repo-dir et --isa-rel requis"
+120:  [ -d "$repo_dir/.git" ] || die "sign : pas un dépôt : $repo_dir"
+=== fixture ISATool ===
+total 40
+drwxr-xr-x 2 runner runner  4096 Dec 11 17:04 .
+drwxr-xr-x 3 runner runner  4096 Dec 11 17:04 ..
+-rw-r--r-- 1 runner runner   375 Dec 11 17:04 FullRunBuildGuard.ts
+-rw-r--r-- 1 runner runner  4544 Dec 11 17:04 HumanTick.ts
+-rw-r--r-- 1 runner runner 13978 Dec 11 17:04 ISATool.ts
+-rw-r--r-- 1 runner runner   680 Dec 11 17:04 IsaFeatures.ts
+=== caller template ===
+# Modèle d'appel produit — à copier dans <dépôt-produit>/.github/workflows/isa-human-tick-caller.yml
+#
+# Chemin principal (décision Papa) :
+#   commentaire PR produit `/human-tick [isa_path.md] ISC-…`
+#   → ce workflow (issue_comment) → workflow_call LordThiouk/lifeos-ci isa-human-tick.yml
+#
+# Prérequis secrets sur le dépôt produit (passés au réutilisable) :
+#   CI_TOKEN, ISA_STAMP_KEY  (+ LIFEOS_READ_TOKEN optionnel)
+#
+# Remplacer DEFAULT_ISA_PATH si le commentaire n'inclut pas de chemin .md.
+# Ne commente / ne pousse que le dépôt produit (pas extra_repos).
+
+name: /human-tick (caller → lifeos-ci)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && echo "=== verify-parallel-plan lines 1-25 ===" && sed -n '1,25p' opencode/verify-parallel-plan.sh && echo "=== pr-review usage 1-35 ===" && sed -n '1,35p' opencode/pr-review-comment.sh && echo "=== fullrun 405-420 ===" && sed -n '405,420p' .github/workflows/fr-fullrun.yml && echo "=== fullrun 470-480 ===" && sed -n '470,480p' .github/workflows/fr-fullrun.yml
+=== verify-parallel-plan lines 1-25 ===
+#!/usr/bin/env bash
+# Planificateur / collecteur verify parallèle (lot C).
+#
+#   opencode/verify-parallel-plan.sh matrix \
+#     --isa I [--features F1,F2] [--json]
+#     → lignes feature<TAB>agent<TAB>target_agent<TAB>role_label
+#       ou JSON {matrix:[...], features:[...]}
+#
+#   opencode/verify-parallel-plan.sh feature-verdict \
+#     --cache-dir D --isa I --feature F --repo R
+#     → PASS|BLOCK (PASS ssi 3 rôles PASS au hash courant)
+#
+#   opencode/verify-parallel-plan.sh recap-table \
+#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S]
+#     → markdown table + statut par feature
+#
+#   opencode/verify-parallel-plan.sh blocked-features \
+#     --cache-dir D --isa I --repo R [--features F1,F2]
+#     → liste des features BLOCK (une par ligne)
+#
+# Rôles grille : code-review (code-reviewer), silas (Silas), forge-audit (Forge).
+# Branches d'état : verify/<isa>/<feature>/<agent> (réemploi noms existants).
+set -euo pipefail
+
+PROG=${0##*/}
+=== pr-review usage 1-35 ===
+#!/usr/bin/env bash
+# Commentaires de revue verify/Max sur la PR **produit** uniquement (lots C/D).
+#
+#   opencode/pr-review-comment.sh post-cell \
+#     --repo OWNER/NAME --pr N --feature F --role R --sha S \
+#     --model M --verdict PASS|BLOCK [--blocking T] [--body-file F] \
+#     [--kind verify|max] [--dry-run]
+#
+#   opencode/pr-review-comment.sh post-recap \
+#     --repo OWNER/NAME --pr N --sha S --table-file F \
+#     [--kind verify|max] [--dry-run]
+#
+#   opencode/pr-review-comment.sh find-pr --repo OWNER/NAME --head BRANCH
+#
+#   opencode/pr-review-comment.sh truncate --text-file F [--limit N]
+#
+# Aucun secret affiché. Écrit uniquement via `gh` (GH_TOKEN / CI_TOKEN).
+# Refuse extra_repos : l'appelant doit passer le dépôt produit seul.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+# Limite GitHub ~65536 ; marge pour en-tête + footer.
+DEFAULT_LIMIT=60000
+
+require_gh() {
+  command -v gh >/dev/null 2>&1 || die "gh requis"
+}
+
+post_issue_comment() {
+=== fullrun 405-420 ===
+    secrets: inherit
+
+  # Une étape qui a réussi sans commit ne doit pas laisser la chaîne continuer
+  # silencieusement : ce garde-fou échoue pour que `loop` relance (ou que le run
+  # apparaisse en échec). Les jobs sautés (phase ou `only`) sont ignorés ; `max`
+  # / `max_parallel` sont la dernière étape, leur absence de commit ne bloque plus rien.
+  gate:
+    needs:
+      - vera
+      - serena
+      - aditi_ui
+      - engineer
+      - anvil
+      - forge_code
+      - build_parallel
+      - code_review
+=== fullrun 470-480 ===
+      - gate
+    if: ${{ !cancelled() && contains(needs.*.result, 'failure') && fromJSON(inputs.attempt) < fromJSON(inputs.max_attempts) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Relancer le FullRun depuis build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && echo "=== fixture ISATool 60-70 / 130-140 ===" && sed -n '60,70p;130,140p' opencode/tests/fixtures/human-tick-isatool/ISATool.ts && echo "=== test counts ===" && wc -l opencode/tests/human-tick-pr-test.sh opencode/tests/reject-cache-hit-test.sh opencode/tests/verify-parallel-plan-test.sh opencode/tests/max-parallel-plan-test.sh opencode/tests/build-parallel-plan-test.sh opencode/tests/build-parallel-e2e-harness-test.sh && echo "=== close prompt+stale ===" && ls -la prompts/brick-close-max.md prompts/brick-build-retry.md .github/workflows/list-stale-build-branches.yml opencode/list-stale-build-branches.sh opencode/feature-overlap.sh
+=== fixture ISATool 60-70 / 130-140 ===
+  t = fmSet(t, "isa_stamp", "PENDING"); const s = computeStamp(t, k)!; t = t.replace(/^isa_stamp:.*$/m, `isa_stamp: ${s}`);
+  logScopeTags(path, op, unstamped(existsSync(path) ? readFileSync(path, "utf8") : ""), t);
+  mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, t);
+  appendFileSync(LEDGER, JSON.stringify({ ts: new Date().toISOString(), op, path: realpathSync(path), stamp: s, by: process.env.LIFEOS_HOST ?? (process.env.LIFEOS_SESSION_ID?.startsWith("ses_") ? "opencode" : "claude"), session: process.env.LIFEOS_SESSION_ID ?? "" }) + "\n");
+  console.log(`ISATool ${op} ok → ${path} (progress ${progress(t)}, ${s.slice(0, 24)}…)`);
+}
+// ── human-tick : coche d'une claim `[scope:human — raison]` par le principal, signée ─────────────────────────
+// Logique (clé, signature, format de la ligne) déplacée dans HumanTick.ts : FullRunBuildGuard.ts doit pouvoir la
+// reconnaître (exemption `[@sha]` d'une coche humaine valide) sans créer de cycle d'import avec ce fichier (qui
+// importe déjà `headShort` depuis FullRunBuildGuard.ts). Voir HumanTick.ts pour le détail et les codes de sortie.
+const args = process.argv.slice(2); const [cmd, path] = args;
+    const payload: HumanTickPayload = { v: 1, op: "human-tick", isa: isaSlug(t, path), isc, claim: lines[idx]!.trim(), evidence, by, at };
+    const line = `- ${isc}: HUMAIN — ${evidence} (par ${by}, ${at}) [human-sig:${humanSig(payload, k)}]`;
+    const re2 = /(^## Verification\s*$)([\s\S]*?)(?=^## |(?![\s\S]))/m;
+    t = re2.test(t) ? t.replace(re2, (_m, h, b) => `${h}${b.replace(/\n+$/, "")}\n${line}\n\n`) : `${t.trimEnd()}\n\n## Verification\n\n${line}\n`;
+    save(path, t, `human-tick:${isc}`);
+  } else if (cmd === "set") { save(path, fmSet(readIsa(), need(opt("field"), "field"), need(opt("value"), "value")), `set:${opt("field")}`);
+  } else if (cmd === "replace") { const t = readIsa(), o = need(opt("old"), "old"); if (t.split(o).length !== 2) { console.error("old doit apparaître exactement une fois"); process.exit(1); } save(path, t.replace(o, need(opt("new"), "new")), "replace");
+  } else if (cmd === "adopt") { save(path, readIsa(), "adopt", true); // empreinte seule : contenu inchangé
+  } else if (cmd === "verify") { const r = verifyStamp(readIsa()); console.log(r.ok ? "✅ provenance ok" : `❌ [${r.code}] ${r.message}`); process.exit(r.ok ? 0 : 2);
+  } else { console.error(`commande inconnue: ${cmd}`); process.exit(1); }
+}
+=== test counts ===
+  204 opencode/tests/human-tick-pr-test.sh
+  172 opencode/tests/reject-cache-hit-test.sh
+  147 opencode/tests/verify-parallel-plan-test.sh
+  162 opencode/tests/max-parallel-plan-test.sh
+  230 opencode/tests/build-parallel-plan-test.sh
+   98 opencode/tests/build-parallel-e2e-harness-test.sh
+ 1013 total
+=== close prompt+stale ===
+-rw-r--r-- 1 runner runner 2286 Dec 11 17:04 .github/workflows/list-stale-build-branches.yml
+-rwxr-xr-x 1 runner runner 6315 Dec 11 17:04 opencode/feature-overlap.sh
+-rwxr-xr-x 1 runner runner 7375 Dec 11 17:04 opencode/list-stale-build-branches.sh
+-rw-r--r-- 1 runner runner 1239 Dec 11 17:04 prompts/brick-build-retry.md
+-rw-r--r-- 1 runner runner 1119 Dec 11 17:04 prompts/brick-close-max.md
+
+✗ cd /home/runner/work/lifeos-ci/lifeos-ci/target && echo "=== human-tick 230-323 ===" && sed -n '230,323p' .github/workflows/isa-human-tick.yml | grep -n -E 'status=|head_sha=|outputs|wake|pipeline|done' | head -30 && echo "=== check current diff only plan ===" && git diff --name-only origin/main...HEAD && echo "=== merge-base ===" && git merge-base HEAD origin/main failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+Revue terminée. `VERDICT: PLAN OK`. Rapport écrit dans `/tmp/task_done.md` (aucune modification du dépôt, aucun git write).
+
+> build · subq-savant-1.4-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ ls
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+TESTS-DIAG.md
+docs
+models.txt
+opencode
+prompts
+targets
+
+$ git status && git log --oneline -5 && git branch -a | head -30
+On branch cursor/isa-pipeline-assembler-plan-b11a
+Your branch is up to date with 'origin/cursor/isa-pipeline-assembler-plan-b11a'.
+
+nothing to commit, working tree clean
+d5cf6d7 docs(plans): plan assembleur ISA (isa-pipeline)
+3502818 feat(agent-run): grille build parallèle par feature (lot B) (#91)
+9e6810d Merge pull request #90 from LordThiouk/cursor/lot-d-max-parallel-9b4b
+6316786 fix(lot-d): SC2016 actionlint — pas de backticks dans printf single-quoted
+9aeda4f fix(lot-d): anti PASS périmé + all-pass fail-closed + SKIP si run_global=false
+* cursor/isa-pipeline-assembler-plan-b11a
+  remotes/origin/cursor/agent-idle-push-e410
+  remotes/origin/cursor/agent-run-parallel-plan-8312
+  remotes/origin/cursor/driver-f5-19-prompt-e410
+  remotes/origin/cursor/driver-f6-prompts-e410
+  remotes/origin/cursor/e3-accel-forge-e410
+  remotes/origin/cursor/e3-backend-carry-e410
+  remotes/origin/cursor/e3-carry-build-papa-e410
+  remotes/origin/cursor/e3-disable-wip-carry-e410
+  remotes/origin/cursor/e3-disable-wip-on-fix-e410
+  remotes/origin/cursor/e3-forge-ms-mimo-e410
+  remotes/origin/cursor/e3-isa-stamp-seed-e410
+  remotes/origin/cursor/e3-lot-carry-pf2-e410
+  remotes/origin/cursor/e3-serena-key-hint-e410
+  remotes/origin/cursor/essai5-smoke-prep-e410
+  remotes/origin/cursor/etape-a-isa-replace-e410
+  remotes/origin/cursor/etape-a-slice-a1a8-e410
+  remotes/origin/cursor/f4-21-forge-prompt-e410
+  remotes/origin/cursor/f4-23-forge-prompt-e410
+  remotes/origin/cursor/f4-24-forge-prompt-e410
+  remotes/origin/cursor/f421-finish-prompt-e410
+  remotes/origin/cursor/f427-verify-prompt-e410
+  remotes/origin/cursor/f428-finish-prompt-e410
+  remotes/origin/cursor/f428-prompt-e410
+  remotes/origin/cursor/f430-finish-prompt-e410
+  remotes/origin/cursor/fix-serena-stop-step-618d
+  remotes/origin/cursor/fix-sign-verify-carry-2033
+  remotes/origin/cursor/fr-completeness-pre-618d
+  remotes/origin/cursor/fr01-build-maison-serena-618d
+  remotes/origin/cursor/fr01-s12-and-verify-prompts-618d
+
+✗ git diff --stat origin/main...HEAD && git rev-parse HEAD origin/main && git merge-base --is-ancestor 3502818 HEAD && echo "3502818 is ancestor" failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ wc -l docs/plans/isa-pipeline-assembler.md INVENTAIRE.md
+347 docs/plans/isa-pipeline-assembler.md
+  446 INVENTAIRE.md
+  793 total
+
+$ git diff --stat origin/main...HEAD && git rev-parse HEAD origin/main
+docs/plans/isa-pipeline-assembler.md | 347 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 347 insertions(+)
+d5cf6d7462bab2d5406a1bf461fb14a6235863e2
+35028186f159b586eac0f3050d365aea4ccdc34e
+
+→ Read docs/plans/isa-pipeline-assembler.md
+
+$ wc -l .github/workflows/isa-human-tick.yml .github/workflows/_agent-run.yml .github/workflows/fr-plan-vera.yml .github/workflows/fr-plan-serena.yml .github/workflows/fr-verify-parallel.yml .github/workflows/fr-max-parallel.yml .github/workflows/fr-build-parallel.yml .github/workflows/fr-build-feature.yml .github/workflows/fr-close-max.yml .github/workflows/fr-fullrun.yml opencode/human-tick-pr.sh opencode/reject-cache-hit.sh opencode/verify-parallel-plan.sh opencode/max-parallel-plan.sh opencode/build-parallel-plan.sh opencode/isa-features.sh opencode/pr-review-comment.sh models.txt 2>&1
+323 .github/workflows/isa-human-tick.yml
+  1862 .github/workflows/_agent-run.yml
+   174 .github/workflows/fr-plan-vera.yml
+   176 .github/workflows/fr-plan-serena.yml
+   457 .github/workflows/fr-verify-parallel.yml
+   559 .github/workflows/fr-max-parallel.yml
+   511 .github/workflows/fr-build-parallel.yml
+   146 .github/workflows/fr-build-feature.yml
+   202 .github/workflows/fr-close-max.yml
+   562 .github/workflows/fr-fullrun.yml
+   227 opencode/human-tick-pr.sh
+    64 opencode/reject-cache-hit.sh
+   311 opencode/verify-parallel-plan.sh
+   344 opencode/max-parallel-plan.sh
+   276 opencode/build-parallel-plan.sh
+   659 opencode/isa-features.sh
+   239 opencode/pr-review-comment.sh
+    20 models.txt
+  7112 total
+
+$ ls .github/workflows | tr '\n' ' '; echo; ls opencode | tr '\n' ' '; echo; ls prompts | tr '\n' ' '
+_agent-run.yml _next.yml ci.yml fr-build-aditi-ui.yml fr-build-anvil.yml fr-build-engineer.yml fr-build-feature.yml fr-build-forge-code.yml fr-build-parallel.yml fr-close-max.yml fr-completeness-pre.yml fr-fullrun.yml fr-max-parallel.yml fr-plan-serena.yml fr-plan-vera.yml fr-sign-verify.yml fr-verify-code-review.yml fr-verify-forge-audit.yml fr-verify-parallel.yml fr-verify-silas.yml inventory-opencode-free-models.yml isa-human-tick.yml list-stale-build-branches.yml opencode-fullrun.yml pipeline.yml task.yml 
+allowed-repos.sh autosave-deny.txt autosave.sh autostop-watch.sh bench-capped build-merge-back.sh build-parallel-plan.sh build-sign-post-merge.sh check-agent.sh checkpoint.sh ci-preamble.md config done-check-call.sh done_check.sh emu-e2e.sh extra-repos.sh feature-overlap.sh human-tick-pr.sh install-hook-profile.sh isa-features.sh leaklog.sh lifeos-guard.sh list-stale-build-branches.sh livelog.sh log-recipient.txt max-parallel-plan.sh merge-agents.sh merge-signed-carry.sh notify.sh oc-wrap.sh pr-review-comment.sh preannot.sh progress.sh quota.sh redact-log.sh reject-cache-hit.sh run-fullrun.sh sign-completeness-pre.mjs silence-watch.sh split-diff.sh step-agents.sh tests verify-mech-checks.sh verify-parallel-plan.sh verify-status-gate.sh verify-verdict.sh wippush.sh 
+agent-run-inputs.md allow-acr.md assemble.md brick-build-aditi-ui.md brick-build-anvil.md brick-build-engineer.md brick-build-forge-code.md brick-build-retry.md brick-close-max.md brick-fullrun.md brick-plan-serena.md brick-verify-code-review.md brick-verify-forge-audit.md brick-verify-silas.md chain-inputs.md extra-fetch.md extra-fetch2.md find-bugs-isa.md fix-ci.md fix-push.md fr303.md hf-ffmpeg.md no-auto-next.md pipeline.md pr20-review.md pushfix.md review-assemble.md review20.md serena-fix.md startup.md timeout-fix.md vera-audit-fix.md
+
+Autostop : task_done.md valide, grâce 45s écoulée (pid=5085)
