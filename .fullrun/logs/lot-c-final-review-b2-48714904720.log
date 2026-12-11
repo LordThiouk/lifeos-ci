@@ -5492,3 +5492,384 @@ Index: /home/runner/work/lifeos-ci/lifeos-ci/target/REVIEW-LOT-C-B.md
    `collect` se contente d'avertir si HEAD a bougé (`fr-verify-parallel.yml:274-277`).
 
 
+$ grep -n "only != 'verify-parallel'" .github/workflows/fr-fullrun.yml; grep -n "Porte statut verify" .github/workflows/_agent-run.yml; sed -n 1364,1375p .github/workflows/_agent-run.yml
+256:    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'code-review' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+282:    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'forge-audit' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+309:    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'silas' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+1364:      - name: Porte statut verify (quota = rouge)
+      - name: Porte statut verify (quota = rouge)
+        if: always() && inputs.read_only_target && !cancelled()
+        env:
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+        run: |
+          set -euo pipefail
+          td="$RUNNER_TEMP/oc/task-done.gate"
+          sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
+          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+
+      # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
+
+← Edit REVIEW-LOT-C-B.md
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/REVIEW-LOT-C-B.md
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/REVIEW-LOT-C-B.md
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/REVIEW-LOT-C-B.md
+@@ -22,9 +22,9 @@
+    `outputs.head_sha != ''` (`fr-fullrun.yml:377-398`) ; `head_sha` est exposé
+    par la grille (`fr-verify-parallel.yml:128-130`, figé `:185`, `:202`).
+    Chemin nominal `only=verify-parallel` : plan + cells vertes → `status=ok` →
+    `gate` vert, `code_review`/`forge_audit`/`silas`/`max` exclus par
+-   `inputs.only != 'verify-parallel'` / `only=='max'` (`:256`, `:282`, `:310`,
++   `inputs.only != 'verify-parallel'` / `only=='max'` (   `:256`, `:282`, `:309`,
+    `:338`) → pas de boucle. (Cas BLOCK : M1.)
+ 2. **Retry BLOCK mono-feature** — `retry_blocked` (`fr-verify-parallel.yml:406-457`)
+    redispatche `fr-fullrun` avec `start_phase=build` (`:452`) et `feature="$feat"`
+    (`:453`), sans `model` (`:456`). `feature` est déclarée dans `fr-fullrun`
+
+
+$ git status --porcelain && git diff --stat && git log --oneline -3
+M REVIEW-LOT-C-B.md
+ REVIEW-LOT-C-B.md | 167 +++++++++++++++++++++++++++++++-----------------------
+ 1 file changed, 95 insertions(+), 72 deletions(-)
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+
+$ git diff -- REVIEW-LOT-C-B.md | head -30; file REVIEW-LOT-C-B.md
+diff --git a/REVIEW-LOT-C-B.md b/REVIEW-LOT-C-B.md
+index e0e5c40..af2fa37 100644
+--- a/REVIEW-LOT-C-B.md
++++ b/REVIEW-LOT-C-B.md
+@@ -1,47 +1,62 @@
+ VERDICT: OK
+ 
+-# Revue finale lot C — partie B : workflows
++# Revue finale lot C — partie B : workflows (lecture seule)
+ 
+ - PR #89, branche `cursor/lot-c-verify-parallel-a030`, commit de la PR `cf536e7`
+-  (le HEAD local `4c89d12` n'ajoute que ce rapport).
++  (le HEAD local n'ajoute que ce rapport).
+ - Base de comparaison : `origin/main`.
+ - Périmètre relu : `.github/workflows/fr-verify-parallel.yml`,
+-  `fr-fullrun.yml`, `fr-sign-verify.yml`, `fr-build-*.yml` (aditi-ui, anvil,
+-  engineer, forge-code) et `_agent-run.yml` (delta lié).
+-- Revue **lecture seule** ; aucune modification hors ce rapport, aucun push.
++  `fr-fullrun.yml` (delta verify-parallel / feature / gate / loop),
++  `fr-sign-verify.yml`, `fr-build-*.yml` (aditi-ui, anvil, engineer, forge-code)
++  et `_agent-run.yml` (delta lié : `--model` au cache verdict).
++- Aucune modification hors rapport, aucun push, aucun secret affiché, pas de `sudo`.
+ 
+ ## Points obligatoires
+ 
+-1. **Output `status` de la grille** — présent : `fr-verify-parallel.yml:124-127`
+-   (output `workflow_call` sur `jobs.collect.outputs.status`), `:246`
+-   (output du job `collect`), `:361-366` (`status=ok` écrit dans `$GITHUB_OUTPUT`
+-   en fin de collecte). `fr-fullrun` le consomme via le job réutilisable
+-   `verify_parallel` (`fr-fullrun.yml:225-247`) et `gate` exige
+REVIEW-LOT-C-B.md: Unicode text, UTF-8 text
+
+$ git add REVIEW-LOT-C-B.md && git commit -q -m "docs(review): revue finale lot C partie B (workflows) B2 — verdict OK" && git log --oneline -3 && git status -sb
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+## cursor/lot-c-verify-parallel-a030...origin/cursor/lot-c-verify-parallel-a030 [ahead 3]
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+Revue partie B terminée — `REVIEW-LOT-C-B.md` écrit et committé (`0362195`, pas de push).
+
+- **VERDICT: OK** — 6 points obligatoires satisfaits, 0 bloquant, 6 mineurs (M1 boucle BLOCK/gate, M2 course de push entre signatures parallèles, M3 retry sans `extra_repos`/`lifeos_write`, M4 longueur `job_name`, M5 commentaires avant outputs, M6 SHA figé déclaratif).
+- Tests : yaml 8 workflows OK ; `verify-parallel-plan`, `verify-workflow`, `verify-status-gate` 25/0, `reject-cache-hit` 34/0, `verify-verdict` 28/0 — tous PASS ; diff propre, aucun secret/sudo ajouté.
+- `/tmp/task_done.md` rédigé ; lifeos et `main` non modifiés.
+
+> build · nemotron-3.5-super-vl-free
+
+$ ls -la /home/runner/work/_temp/oc/prompt.md 2>&1; echo "---"; ls -la /home/runner/work/_temp/oc/ 2>&1
+-rw-r--r-- 1 runner runner 2846 Dec 11 04:39 /home/runner/work/_temp/oc/prompt.md
+---
+total 312
+drwxr-xr-x 2 runner runner   4096 Dec 11 04:40 .
+drwxr-xr-x 9 runner runner   4096 Dec 11 04:40 ..
+-rw-r--r-- 1 runner runner    568 Dec 11 04:40 opencode.json
+-rw-r--r-- 1 runner runner 299641 Dec 11 05:02 opencode.log
+-rw-r--r-- 1 runner runner   2846 Dec 11 04:39 prompt.md
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd; echo "---"; ls -la; echo "---GIT---"; git status 2>&1 | head -20; echo "---BRANCH---"; git branch -a 2>&1 | head; echo "---LOG---"; git log --oneline -5 2>&1
+/home/runner/work/lifeos-ci/lifeos-ci/target
+---
+total 324
+drwxr-xr-x 8 runner runner   4096 Dec 11 04:47 .
+drwxr-xr-x 5 runner runner   4096 Dec 11 04:39 ..
+drwxr-xr-x 7 runner runner   4096 Dec 11 05:01 .git
+drwxr-xr-x 3 runner runner   4096 Dec 11 04:39 .github
+-rw-r--r-- 1 runner runner   3308 Dec 11 04:39 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 11 04:39 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 11 04:39 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 11 04:39 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  10768 Dec 11 04:39 README.md
+-rw-r--r-- 1 runner runner 145083 Dec 11 04:39 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec 11 04:39 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec 11 04:39 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner   7641 Dec 11 05:01 REVIEW-LOT-C-B.md
+-rw-r--r-- 1 runner runner  12386 Dec 11 04:39 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec 11 04:39 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec 11 04:39 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec 11 04:39 TESTS-DIAG.md
+drwxr-xr-x 2 runner runner   4096 Dec 11 04:39 docs
+-rw-r--r-- 1 runner runner    760 Dec 11 04:39 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec 11 04:39 opencode
+drwxr-xr-x 2 runner runner   4096 Dec 11 04:39 prompts
+drwxr-xr-x 2 runner runner   4096 Dec 11 04:39 targets
+---GIT---
+On branch cursor/lot-c-verify-parallel-a030
+Your branch is ahead of 'origin/cursor/lot-c-verify-parallel-a030' by 3 commits.
+  (use "git push" to publish your local commits)
+
+nothing to commit, working tree clean
+---BRANCH---
+* cursor/lot-c-verify-parallel-a030
+  remotes/origin/cursor/agent-idle-push-e410
+  remotes/origin/cursor/agent-run-parallel-plan-8312
+  remotes/origin/cursor/driver-f5-19-prompt-e410
+  remotes/origin/cursor/driver-f6-prompts-e410
+  remotes/origin/cursor/e3-accel-forge-e410
+  remotes/origin/cursor/e3-backend-carry-e410
+  remotes/origin/cursor/e3-carry-build-papa-e410
+  remotes/origin/cursor/e3-disable-wip-carry-e410
+  remotes/origin/cursor/e3-disable-wip-on-fix-e410
+---LOG---
+0362195 docs(review): revue finale lot C partie B (workflows) B2 — verdict OK
+335b35d docs(review): revue finale lot C partie B (workflows) B2
+4c89d12 docs(review): revue finale lot C partie B (workflows)
+cf536e7 fix(lot-c): silence SC2016 shellcheck 0.11 sur printf markdown
+6f49221 fix(lot-c): slug job_suffix, status gate, feature build, sign concurrency
+
+$ ls -la .github/workflows/; echo "---REPORT EXISTING---"; cat REVIEW-LOT-C-B.md
+total 420
+drwxr-xr-x 2 runner runner   4096 Dec 11 04:39 .
+drwxr-xr-x 3 runner runner   4096 Dec 11 04:39 ..
+-rw-r--r-- 1 runner runner  95336 Dec 11 04:39 _agent-run.yml
+-rw-r--r-- 1 runner runner   7922 Dec 11 04:39 _next.yml
+-rw-r--r-- 1 runner runner   8114 Dec 11 04:39 ci.yml
+-rw-r--r-- 1 runner runner   6202 Dec 11 04:39 fr-build-aditi-ui.yml
+-rw-r--r-- 1 runner runner   6208 Dec 11 04:39 fr-build-anvil.yml
+-rw-r--r-- 1 runner runner   6085 Dec 11 04:39 fr-build-engineer.yml
+-rw-r--r-- 1 runner runner   6277 Dec 11 04:39 fr-build-forge-code.yml
+-rw-r--r-- 1 runner runner   6325 Dec 11 04:39 fr-close-max.yml
+-rw-r--r-- 1 runner runner   8042 Dec 11 04:39 fr-completeness-pre.yml
+-rw-r--r-- 1 runner runner  24895 Dec 11 04:39 fr-fullrun.yml
+-rw-r--r-- 1 runner runner   5688 Dec 11 04:39 fr-plan-serena.yml
+-rw-r--r-- 1 runner runner   5614 Dec 11 04:39 fr-plan-vera.yml
+-rw-r--r-- 1 runner runner   8173 Dec 11 04:39 fr-sign-verify.yml
+-rw-r--r-- 1 runner runner   6410 Dec 11 04:39 fr-verify-code-review.yml
+-rw-r--r-- 1 runner runner   6406 Dec 11 04:39 fr-verify-forge-audit.yml
+-rw-r--r-- 1 runner runner  17825 Dec 11 04:39 fr-verify-parallel.yml
+-rw-r--r-- 1 runner runner   6427 Dec 11 04:39 fr-verify-silas.yml
+-rw-r--r-- 1 runner runner 149291 Dec 11 04:39 opencode-fullrun.yml
+-rw-r--r-- 1 runner runner   1621 Dec 11 04:39 pipeline.yml
+-rw-r--r-- 1 runner runner   2833 Dec 11 04:39 task.yml
+---REPORT EXISTING---
+VERDICT: OK
+
+# Revue finale lot C — partie B : workflows (lecture seule)
+
+- PR #89, branche `cursor/lot-c-verify-parallel-a030`, commit de la PR `cf536e7`
+  (le HEAD local n'ajoute que ce rapport).
+- Base de comparaison : `origin/main`.
+- Périmètre relu : `.github/workflows/fr-verify-parallel.yml`,
+  `fr-fullrun.yml` (delta verify-parallel / feature / gate / loop),
+  `fr-sign-verify.yml`, `fr-build-*.yml` (aditi-ui, anvil, engineer, forge-code)
+  et `_agent-run.yml` (delta lié : `--model` au cache verdict).
+- Aucune modification hors rapport, aucun push, aucun secret affiché, pas de `sudo`.
+
+## Points obligatoires
+
+1. **Output `status` de `fr-verify-parallel`** — présent et branché :
+   output `workflow_call` `status` (`fr-verify-parallel.yml:124-127`) alimenté par
+   `jobs.collect.outputs.status` (`:245`), `status=ok` écrit en fin de collecte
+   (`:361-366`). `fr-fullrun` appelle la grille en job réutilisable
+   (`fr-fullrun.yml:225-246`) et `gate` exige, pour tout job sauf `max`,
+   `result ∈ {success, skipped}` **et** `outputs.status == ok` +
+   `outputs.head_sha != ''` (`fr-fullrun.yml:377-398`) ; `head_sha` est exposé
+   par la grille (`fr-verify-parallel.yml:128-130`, figé `:185`, `:202`).
+   Chemin nominal `only=verify-parallel` : plan + cells vertes → `status=ok` →
+   `gate` vert, `code_review`/`forge_audit`/`silas`/`max` exclus par
+   `inputs.only != 'verify-parallel'` / `only=='max'` (   `:256`, `:282`, `:309`,
+   `:338`) → pas de boucle. (Cas BLOCK : M1.)
+2. **Retry BLOCK mono-feature** — `retry_blocked` (`fr-verify-parallel.yml:406-457`)
+   redispatche `fr-fullrun` avec `start_phase=build` (`:452`) et `feature="$feat"`
+   (`:453`), sans `model` (`:456`). `feature` est déclarée dans `fr-fullrun`
+   (`fr-fullrun.yml:79-83`), propagée aux 4 briques build (`:152`, `:173`,
+   `:194`, `:215`) et aux 3 briques verify (`:265`, `:291`, `:318`), puis à
+   `_agent-run.yml` (entrée `:39`, validation `:238-241`, extraction/prompt
+   scopé `:526-539`, hash ISC `:775`, `:835`). `start_phase=build` exclut
+   `vera`/`serena` (`fr-fullrun.yml:104`, `:123`) : pas de rebuild d'ISA entière
+   hors scope.
+3. **Concurrency `fr-sign-verify`** — groupe incluant la feature :
+   `agent-<repo>-<branch>-sign-<feature>` avec `cancel-in-progress: false`
+   (`fr-sign-verify.yml:78-82`). Les signatures de features différentes ne
+   s'annulent plus mutuellement (les inputs `feature` existent bien en
+   `workflow_dispatch` et `workflow_call`, `:41-46` et `:63-68`).
+4. **Slug retry `job_name`** — `feat_slug` remplace `+` et purifie
+   (`F1+F2` → `F1_F2`) avant `-f job_name` (`fr-verify-parallel.yml:440-441`,
+   `:449`) ; la matrice slugifie aussi `job_suffix`
+   (`opencode/verify-parallel-plan.sh:55-58`, `:139`), donc aucun `+` n'atteint
+   la regex `^[A-Za-z0-9._-]{1,64}$` de `_agent-run.yml:230`.
+5. **max-parallel / cache / commentaires** — `max_parallel` borné 1..16 avec
+   défaut 3 (`fr-verify-parallel.yml:175-177`), appliqué à la stratégie
+   (`:213`, `fromJSON`) ; `no_cache: true` + `reject_cache_hit: true` sur
+   chaque cellule (`:233-234`) ; commentaires et récap postés uniquement sur la
+   PR du dépôt produit (`PRODUCT_REPO`, `:187-188`, `:327-340`), jamais sur
+   lifeos-ci.
+6. **Matrice SHA figé + rôles** — SHA mémorisé une seule fois au plan
+   (`:185`), exposé (`:128-130`, `:202`) et comparé au HEAD courant en
+   collecte (`:274-277`) ; rôles limités à `code-review`, `silas`, `forge-audit`
+   (`opencode/verify-parallel-plan.sh:34`, `:139`) ; aucun `-f model` ni input
+   `model` dans la grille (`fr-verify-parallel.yml` : seul `--model` affiche le
+   modèle lu dans le cache de verdict, `:320-330` ; intention documentée
+   `:456`).
+
+## Bloquants
+
+Aucun.
+
+## Mineurs
+
+- **M1 — BLOCK → `gate` rouge → boucle bornée.** Une cellule BLOCK fait échouer
+  le job `verify` (`_agent-run.yml:1364-1373`, `verify-status-gate.sh
+  --require-verdict`), donc le job réutilisable `verify_parallel` ressort en
+  `failure` même quand `collect` écrit `status=ok`. `gate` échoue alors sur
+  `result != success` (`fr-fullrun.yml:383-386`) et `loop` (`:400-414`)
+  redispatche `only=verify-parallel` + `start_phase=build` en parallèle du
+  build mono-feature de `retry_blocked` : la grille relancée re-vérifie sans
+  rebuild (même BLOCK) jusqu'à `max_attempts`. Piste : neutraliser
+  `verify_parallel` dans `gate` quand `only=verify-parallel`, ou exposer un
+  verdict BLOCK sans rendre la cellule rouge.
+- **M2 — courses d'écriture entre signatures parallèles.** La matrice `sign`
+  (`fr-verify-parallel.yml:381-404`) lance une signature par feature PASS ;
+  avec le groupe par feature (`fr-sign-verify.yml:81`) elles tournent en
+  **parallèle** sur la même branche, chacune cloneant au démarrage
+  (`:119`) et poussant en fast-forward sans refetch/rebase ni retry
+  (`:168-175`). Avec ≥ 2 features PASS, le second push est rejeté
+  (non-fast-forward) → job `sign` rouge → `verify_parallel` rouge → `gate`/`loop`
+  (auto-réparé à la tentative suivante, mais coût d'une grille entière).
+  Piste : sérialiser les pushes (groupe commun + `cancel-in-progress: false`
+  avec un seul pending, ou verreille distante), ou `fetch --rebase` + retry.
+- **M3 — contexte partiel du retry.** `retry_blocked` ne transmet ni
+  `extra_repos`, ni `lifeos_write`, ni `model` (`fr-verify-parallel.yml:442-455`)
+  : un rebuild mono-feature déclenché depuis une grille multi-repos perd ces
+  entrées et ne peut pas carry vers les autres dépôts.
+- **M4 — longueur de `job_name`.** `"${IN_JOB}-retry-${feat_slug}"`
+  (`fr-verify-parallel.yml:449`) ou `"{job_name}-{job_suffix}"` (`:230`) peut
+  dépasser les 64 caractères validés par `_agent-run.yml:230` et faire échouer
+  toutes les cellules/retries du lot. Piste : tronquer à 64 (ou valider
+  `job_name` au plan).
+- **M5 — commentaires sur le chemin critique.** `collect` poste les cellules
+  puis le récap (`fr-verify-parallel.yml:327-340`) **avant** d'écrire
+  `status`/`blocked_features` (`:361-366`) sous `set -euo pipefail` : une erreur
+  `gh` (rate limit, réseau) empêche les outputs → `collect` rouge → `gate`
+  échoue alors que les verdicts existent. (L'absence de PR est déjà refusée au
+  plan par `find-pr`, `pr-review-comment.sh:56`.) Piste : écrire les outputs
+  d'abord ou commenter en best-effort.
+- **M6 — SHA « figé » déclaratif.** Le SHA est mémorisé/exposé mais chaque
+  cellule clone la branche au moment du run (`_agent-run.yml:1645-1731`) et
+  `collect` se contente d'avertir si HEAD a bougé (`fr-verify-parallel.yml:274-277`).
+  Le PASS reste protégé par le hash ISC, mais la grille ne garantit pas
+  strictement le même commit. Piste : checkout du `$HEAD_SHA` dans les cellules
+  ou échec si HEAD a bougé.
+
+## Tests exécutés
+
+- `python3 yaml.safe_load` sur les 8 workflows du périmètre → OK.
+- `bash opencode/tests/verify-parallel-plan-test.sh` → PASS.
+- `bash opencode/tests/verify-workflow-test.sh` → PASS.
+- `bash opencode/tests/verify-status-gate-test.sh` → 25 ok / 0 ko.
+- `bash opencode/tests/reject-cache-hit-test.sh` → 34 ok / 0 ko.
+- `bash opencode/tests/verify-verdict-test.sh` → 28 ok / 0 ko.
+- `git diff --check origin/main...HEAD` → propre ; aucun secret en dur, aucun
+  `sudo` ajouté dans le delta workflows.
+
+## Conclusion
+
+VERDICT: OK — les six points obligatoires sont implémentés et testés. M1–M6 sont
+des risques de robustesse (concurrence des signatures, double boucle BLOCK,
+longueur de nom, commentaires bloquants) à traiter en suivi, sans blocage de la
+PR #89.
+
+→ Read .github/workflows/fr-verify-parallel.yml
+Le rapport existe déjà et est commité (VERDICT: OK). Je vais vérifier indépendamment les 6 points obligatoires sur les workflows avant de conclure. Je lis les fichiers du périmètre.
+→ Read .github/workflows/fr-fullrun.yml [offset=220, limit=200]
+→ Read .github/workflows/fr-sign-verify.yml
+→ Read .github/workflows/fr-fullrun.yml [limit=170, offset=60]
+Vérifions la propagation `feature` dans les briques build de `fr-fullrun` et `_agent-run` (point 2), puis le `job_name` validation dans `_agent-run`.
+Tous les 6 points obligatoires sont vérifiés dans les fichiers sources :
+
+1. ✅ `status` output (`fr-verify-parallel.yml:124-130`) alimenté par `collect` (`status=ok` ligne 362) ; `gate` exige `status==ok` + `head_sha != ''` (`fr-fullrun.yml:382-392`) ; `verify_parallel` exclu hors `only=verify-parallel` (line 233) → pas de boucle.
+2. ✅ `retry_blocked` → `fr-fullrun` avec `start_phase=build` (line 452) + `feature="$feat"` (line 453), sans `-f model` (line 456) ; `feature` déclaré (line 79) et propagé aux 4 briques build (152, 173, 194, 215) ; `start_phase=build` exclut vera/serena (104, 123).
+3. ✅ Concurrence `fr-sign-verify` groupe `agent-<repo>-<branch>-sign-<feature>` (line 81), `cancel-in-progress: false` (line 82).
+4. ✅ `feat_slug` remplace `+` (line 440-441) ; pas de `+` dans `job_name`.
+5. ✅ `max_parallel` borné 1..16 (175-177) ; `no_cache: true` + `reject_cache_hit: true` (233-234) ; commentaires/récap uniquement sur `PRODUCT_REPO` (187-188, 327-340).
+6. ✅ SHA figé (185), exposé (128-130, 202), comparé (274-277) ; rôles `code-review/silas/forge-audit` ; aucun `-f model` dans la grille.
+
+Le rapport `REVIEW-LOT-C-B.md` (VERDICT: OK) est déjà commité localement. Je lance les tests pour confirmer, puis j'écris `/tmp/task_done.md`.
+
+$ ls opencode/tests/ 2>&1; echo "---"; for t in verify-parallel-plan-test verify-workflow-test verify-status-gate-test reject-cache-hit-test verify-verdict-test; do echo "== $t =="; bash "opencode/tests/$t.sh" 2>&1 | tail -3; done
+agent-autostop-test.sh
+agent-run-concurrency-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+internals-test.sh
+isa-features-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+reject-cache-hit-test.sh
+run-all.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+verify-mech-checks-test.sh
+verify-parallel-plan-test.sh
+verify-status-gate-test.sh
+verify-verdict-test.sh
+verify-workflow-test.sh
+watchdog-test.sh
+---
+== verify-parallel-plan-test ==
+PASS verify-parallel-plan-test
+== verify-workflow-test ==
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next
+PASS verify-workflow-test : workflows verify par feature
+== verify-status-gate-test ==
+ok 6a quota simulé -> échec
+ok 6b quota simulé -> BLOCK quota
+résumé : 25 ok, 0 ko
+== reject-cache-hit-test ==
+ok 5d simu model absent → rejeté
+ok 5e simu model absent → BLOCK
+résumé : 34 ok, 0 ko
+== verify-verdict-test ==
+ok 7 cache vide -> code 1
+ok 7b ISA absente -> code 2
+résumé : 28 ok, 0 ko
+
