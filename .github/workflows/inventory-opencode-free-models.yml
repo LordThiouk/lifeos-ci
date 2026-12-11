@@ -1,0 +1,266 @@
+name: Inventory opencode free models (disposable probe)
+
+# Sonde jetable : version opencode + liste free + probe court par modèle.
+# Ne change aucun défaut. Branche jetable, workflow_dispatch uniquement, non mergé.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  OPENCODE_VERSION: "1.19.6"
+  CURRENT_DEFAULT: "opencode/deepseek-v4.1-flash-free"
+  PROBE_TIMEOUT_SEC: "120"
+  PROBE_PROMPT: "Réponds uniquement avec le nombre entier 42, sans autre texte."
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Installer opencode (même pin que _agent-run)
+        run: |
+          set -euo pipefail
+          npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" >/dev/null 2>&1
+          v=$(opencode --version | awk '{print $NF}')
+          echo "opencode_version=$v" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$v" = "$OPENCODE_VERSION" ] || { echo "::error::opencode $v au lieu de $OPENCODE_VERSION"; exit 1; }
+
+      - name: Configurer opencode (minimal, sans secrets)
+        env:
+          OPENCODE_HTTPS_PROXY: ${{ secrets.OPENCODE_HTTPS_PROXY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oc" "$RUNNER_TEMP/oc-home" "$RUNNER_TEMP/oc-out"
+          cat > "$RUNNER_TEMP/oc/opencode.json" <<'CFG'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "autoupdate": false,
+            "share": "disabled",
+            "mcp": {},
+            "permission": {
+              "doom_loop": "deny",
+              "read": { "*": "allow" },
+              "edit": { "*": "deny" },
+              "bash": { "*": "deny" },
+              "external_directory": { "*": "deny" }
+            }
+          }
+          CFG
+          {
+            echo "OPENCODE_CONFIG=$RUNNER_TEMP/oc/opencode.json"
+            echo "HOME=$RUNNER_TEMP/oc-home"
+            echo "OUT_DIR=$RUNNER_TEMP/oc-out"
+            if [ -n "${OPENCODE_HTTPS_PROXY:-}" ]; then
+              case "$OPENCODE_HTTPS_PROXY" in
+                http://*|https://*|socks5://*|socks5h://*) ;;
+                *)
+                  echo "::error::OPENCODE_HTTPS_PROXY invalide"
+                  exit 1
+                  ;;
+              esac
+              echo "HTTPS_PROXY=$OPENCODE_HTTPS_PROXY"
+              echo "HTTP_PROXY=$OPENCODE_HTTPS_PROXY"
+              echo "ALL_PROXY=$OPENCODE_HTTPS_PROXY"
+              echo "https_proxy=$OPENCODE_HTTPS_PROXY"
+              echo "http_proxy=$OPENCODE_HTTPS_PROXY"
+              echo "all_proxy=$OPENCODE_HTTPS_PROXY"
+              echo "Proxy opencode activé (schéma $(printf '%s' "$OPENCODE_HTTPS_PROXY" | cut -d: -f1))"
+            else
+              echo "Aucun OPENCODE_HTTPS_PROXY"
+            fi
+          } >> "$GITHUB_ENV"
+
+      - name: Lister les modèles gratuits
+        run: |
+          set -euo pipefail
+          out="$OUT_DIR"
+          {
+            echo "## Version"
+            opencode --version
+            echo
+            echo "## opencode models opencode --refresh"
+            set +e
+            opencode models opencode --refresh >"$out/models-refresh.txt" 2>"$out/models-refresh.err"
+            rc=$?
+            set -e
+            echo "rc=$rc"
+            cat "$out/models-refresh.txt" || true
+            if [ -s "$out/models-refresh.err" ]; then
+              echo
+              echo "## stderr (models --refresh)"
+              # Ne pas afficher d'éventuels secrets ; masquer les tokens/Bearer.
+              sed -E 's/(Bearer |token=|api[_-]?key=)[^[:space:]]+/\1[REDACTED]/gi' "$out/models-refresh.err"
+            fi
+          } | tee "$out/models-listing.txt" >> "$GITHUB_STEP_SUMMARY"
+
+          # Extraire les IDs free : lignes opencode/*-free ou opencode/big-pickle, ou cost=0.
+          python3 - <<'PY'
+          import os, re
+          out = os.environ["OUT_DIR"]
+          raw = open(f"{out}/models-refresh.txt", errors="replace").read()
+          models = []
+          seen = set()
+          for line in raw.splitlines():
+              s = line.strip()
+              if not s or s.startswith("#"):
+                  continue
+              # Formats possibles : "opencode/foo-free", "opencode/foo-free ..."
+              m = re.search(r"\b(opencode/[A-Za-z0-9._-]+)\b", s)
+              if not m:
+                  continue
+              mid = m.group(1)
+              low = s.lower()
+              is_free = (
+                  mid.endswith("-free")
+                  or mid == "opencode/big-pickle"
+                  or "cost=0" in low
+                  or "cost: 0" in low
+                  or " cost 0" in low
+                  or "(free)" in low
+              )
+              if is_free and mid not in seen:
+                  seen.add(mid)
+                  models.append(mid)
+          # Garantir le défaut courant même s'il n'apparaît plus dans la liste free.
+          default = os.environ.get("CURRENT_DEFAULT", "")
+          path = f"{out}/free-models.txt"
+          with open(path, "w") as f:
+              for mid in models:
+                  f.write(mid + "\n")
+          extra = []
+          if default and default not in seen:
+              extra.append(default)
+          with open(f"{out}/probe-models.txt", "w") as f:
+              for mid in models + extra:
+                  f.write(mid + "\n")
+          print(f"free_count={len(models)}")
+          print(f"probe_count={len(models) + len(extra)}")
+          if extra:
+              print(f"extra_current_default={extra[0]}")
+          for mid in models + extra:
+              print(mid)
+          PY
+
+      - name: Sonder chaque modèle (timeout 2 min)
+        run: |
+          set -euo pipefail
+          out="$OUT_DIR"
+          results="$out/results.tsv"
+          printf 'model\tresponds\tlatency_sec\trc\terror\tnote\n' > "$results"
+          stop_reason=""
+
+          redact() {
+            sed -E 's/(Bearer |token=|api[_-]?key=|sk-[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)[^[:space:]]*/\1[REDACTED]/gi'
+          }
+
+          while IFS= read -r model || [ -n "$model" ]; do
+            [ -n "$model" ] || continue
+            echo "::group::probe $model"
+            log="$out/probe-${model##*/}.log"
+            : > "$log"
+            t0=$(date +%s)
+            set +e
+            timeout --signal=TERM --kill-after=15s "$PROBE_TIMEOUT_SEC" \
+              env HOME="$HOME" OPENCODE_CONFIG="$OPENCODE_CONFIG" \
+              HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" ALL_PROXY="${ALL_PROXY:-}" \
+              https_proxy="${https_proxy:-}" http_proxy="${http_proxy:-}" all_proxy="${all_proxy:-}" \
+              opencode run --model "$model" "$PROBE_PROMPT" \
+              >"$log" 2>&1
+            rc=$?
+            set -e
+            t1=$(date +%s)
+            latency=$((t1 - t0))
+            body=$(redact < "$log" | tr '\n' ' ' | head -c 4000)
+            err=""
+            responds="no"
+            note=""
+
+            if [ "$rc" -eq 124 ]; then
+              err="timeout (${PROBE_TIMEOUT_SEC}s) exit 124"
+              stop_reason="exit_124 on $model"
+            elif grep -qiE 'limit reached|free[[:space:]_-]?usage[[:space:]_-]?limit|FreeUsageLimitError' "$log"; then
+              err=$(redact < "$log" | grep -iE 'limit reached|free[[:space:]_-]?usage[[:space:]_-]?limit|FreeUsageLimitError|quota|429|rate.?limit' | head -3 | tr '\n' ' ' | head -c 500)
+              [ -n "$err" ] || err="limit reached"
+              stop_reason="limit_reached on $model"
+            elif grep -qiE 'model.?not.?found|unknown model|introuvable|does not exist|unavailable|not available' "$log"; then
+              err=$(redact < "$log" | grep -iE 'model.?not.?found|unknown model|introuvable|does not exist|unavailable|not available|error' | head -5 | tr '\n' ' ' | head -c 500)
+              [ -n "$err" ] || err="model unavailable/not found"
+            elif [ "$rc" -ne 0 ]; then
+              err=$(redact < "$log" | grep -iE 'error|fail|quota|429|rate.?limit|unauthorized|forbidden|refused' | head -5 | tr '\n' ' ' | head -c 500)
+              [ -n "$err" ] || err="rc=$rc (voir log)"
+            fi
+
+            if printf '%s' "$body" | grep -Eq '(^|[^0-9])42([^0-9]|$)'; then
+              responds="yes"
+              note="answer_contains_42"
+            elif [ "$rc" -eq 0 ] && [ -s "$log" ] && [ -z "$err" ]; then
+              # Sortie non vide sans erreur claire, mais réponse non vérifiable.
+              responds="no"
+              note="rc0_but_answer_not_42"
+              err="réponse non vérifiable (42 absent)"
+            fi
+
+            # Marquer le défaut courant.
+            if [ "$model" = "$CURRENT_DEFAULT" ]; then
+              note="${note:+$note;}current_default"
+            fi
+
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+              "$model" "$responds" "$latency" "$rc" "${err:-}" "${note:-}" >> "$results"
+            echo "model=$model responds=$responds latency=${latency}s rc=$rc err=${err:-none}"
+            echo "::endgroup::"
+
+            if [ -n "$stop_reason" ]; then
+              echo "::warning::Arrêt demandé : $stop_reason"
+              echo "STOP_REASON=$stop_reason" >> "$GITHUB_ENV"
+              break
+            fi
+          done < "$out/probe-models.txt"
+
+          {
+            echo
+            echo "## Résultats sonde"
+            echo
+            echo '| modèle | répond | latence_s | rc | erreur | note |'
+            echo '|---|---|---:|---:|---|---|'
+            tail -n +2 "$results" | while IFS=$'\t' read -r m r lat rc e n; do
+              e=${e//|/\\|}; n=${n//|/\\|}
+              echo "| \`$m\` | $r | $lat | $rc | ${e:-—} | ${n:-—} |"
+            done
+            if [ -n "${STOP_REASON:-}" ]; then
+              echo
+              echo "**Arrêt anticipé :** ${STOP_REASON}"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # Copie lisible pour l'artefact
+          cp "$results" "$out/results.tsv"
+          if [ -n "${STOP_REASON:-}" ]; then
+            echo "$STOP_REASON" > "$out/STOP_REASON.txt"
+            # Signal clair sans faire échouer le job avant upload d'artefact :
+            # l'étape suivante publie, puis on échoue.
+            echo "PROBE_SHOULD_FAIL=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Publier l'artefact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-free-models-probe
+          path: |
+            ${{ runner.temp }}/oc-out/
+          if-no-files-found: warn
+
+      - name: Échec si arrêt forcé (124 / limit reached)
+        if: env.PROBE_SHOULD_FAIL == '1'
+        run: |
+          echo "::error::Sonde arrêtée : ${STOP_REASON}"
+          exit 1
