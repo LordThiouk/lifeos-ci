@@ -11193,3 +11193,123 @@ $ sed -n '260,520p' .github/workflows/fr-verify-parallel.yml
             # Intentionnel : pas de -f model (ordre NIX).
           done
 
+$ sed -n '520,560p' .github/workflows/fr-fullrun.yml
+(no output)
+
+$ sed -n '120,200p' .github/workflows/fr-verify-parallel.yml
+description: "Si true, appelle fr-sign-verify pour chaque feature PASS (3/3)"
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      status:
+        description: "ok si plan+collect ont réussi (pour fr-fullrun gate)"
+        value: ${{ jobs.collect.outputs.status }}
+      head_sha:
+        description: "SHA figé de la grille"
+        value: ${{ jobs.plan.outputs.head_sha }}
+      pr_number:
+        description: "Numéro de la PR produit"
+        value: ${{ jobs.plan.outputs.pr_number }}
+      blocked_features:
+        description: "Features BLOCK (espace-séparées)"
+        value: ${{ jobs.collect.outputs.blocked_features }}
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  plan:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      features: ${{ steps.build.outputs.features }}
+      head_sha: ${{ steps.build.outputs.head_sha }}
+      pr_number: ${{ steps.build.outputs.pr_number }}
+      max_parallel: ${{ steps.build.outputs.max_parallel }}
+      product_repo: ${{ steps.build.outputs.product_repo }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURES: ${{ inputs.features }}
+      IN_MAX: ${{ inputs.max_parallel }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Valider et figer SHA + PR produit
+        id: build
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+          max="$IN_MAX"
+          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+          [ "$max" -le 16 ] || max=16
+
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : $IN_ISA"; exit 1; }
+          head_sha=$(git -C target rev-parse HEAD)
+
+          product_repo="LordThiouk/${TARGET_REPO}"
+          pr=$(bash tools/opencode/pr-review-comment.sh find-pr \
+            --repo "$product_repo" --head "$IN_BRANCH")
+
+          plan=$(bash tools/opencode/verify-parallel-plan.sh matrix \
+            --isa "target/$IN_ISA" --features "$IN_FEATURES" --json)
+          matrix=$(printf '%s' "$plan" | jq -c '.matrix')
+          features=$(printf '%s' "$plan" | jq -r '.features | join(",")')
+          count=$(printf '%s' "$matrix" | jq 'length')
+          [ "$count" -gt 0 ] || { echo "::error::matrice vide"; exit 1; }
+
+          echo "SHA figé=$head_sha PR=#$pr features=$features cellules=$count max-parallel=$max"
+          {
+            printf 'matrix=%s\n' "$matrix"
+
+$ sed -n '139,170p' opencode/verify-parallel-plan.sh
+printf '{"feature":"%s","agent":"%s","target_agent":"%s","role_label":"%s","job_suffix":"%s-%s"}' \
+          "$(json_escape "$f")" "$(json_escape "$agent")" \
+          "$(json_escape "$target")" "$(json_escape "$label")" \
+          "$(json_escape "$(slug_job_token "$f")")" "$(json_escape "$(slug_job_token "$agent")")"
+      done <<< "$ROLES"
+    done
+    printf ']}\n'
+    return 0
+  fi
+
+  for f in "${feats[@]}"; do
+    while IFS=$'\t' read -r agent target label; do
+      [ -n "$agent" ] || continue
+      printf '%s\t%s\t%s\t%s\n' "$f" "$agent" "$target" "$label"
+    done <<< "$ROLES"
+  done
+}
+
+role_agents() {
+  printf '%s\n' "code-review" "silas" "forge-audit"
+}
+
+cmd_feature_verdict() {
+  local cache="" isa="" feature="" repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      *) die "feature-verdict : option inconnue : $1" ;;
+    esac
+
