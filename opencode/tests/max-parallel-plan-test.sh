@@ -88,7 +88,7 @@ table=$("$plan" recap-table --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tm
   --features "F1,F2,F3" --sha deadbeef --global SKIP)
 printf '%s\n' "$table" | grep -q 'Max global' || fail "table sans Max global"
 printf '%s\n' "$table" | grep -q 'SKIP' || fail "attendu SKIP global quand feature BLOCK"
-printf '%s\n' "$table" | grep -q '`F1`' || fail "F1 absent du tableau"
+printf '%s\n' "$table" | grep -Fq '| `F1` |' || fail "F1 absent du tableau"
 
 # Tous PASS → all-pass=yes ; global peut tourner
 "$vv" put --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F1 --role max \
@@ -129,11 +129,29 @@ if grep -E '^\s+model:' "$mp" | grep -v 'description' | grep -q .; then
   fail "model ne doit pas être passé aux runs max-parallel"
 fi
 grep -q 'read_only_target:' "$wf/fr-close-max.yml" || fail "fr-close-max sans read_only_target"
-grep -q 'max_parallel:' "$wf/fr-fullrun.yml" || fail "fr-fullrun sans max_parallel"
-grep -q 'max-parallel' "$wf/fr-fullrun.yml" || fail "fr-fullrun only sans max-parallel"
+# Job max_parallel (not an inputs.* knob) : branche fr-max-parallel.yml
+grep -q 'uses: ./.github/workflows/fr-max-parallel.yml' "$wf/fr-fullrun.yml" \
+  || fail "fr-fullrun sans appel fr-max-parallel.yml"
+grep -q "only == 'max-parallel'" "$wf/fr-fullrun.yml" || fail "fr-fullrun without only=max-parallel gate"
 grep -q 'state_branch="max/' "$wf/_agent-run.yml" || fail "_agent-run sans branche max/"
 grep -q 'jobs.collect.outputs.status' "$mp" || fail "fr-max-parallel sans output status"
 grep -q 'status=ok' "$mp" || fail "collect sans status=ok"
+grep -q 'MAX_FEATURE_RESULT' "$mp" || fail "collect sans porte max_feature.result"
+grep -q 'needs.max_feature.result' "$mp" || fail "max_global sans garde max_feature.result"
+grep -q 'RUN_GLOBAL' "$mp" || fail "collect sans RUN_GLOBAL (SKIP si run_global=false)"
+
+# all-pass ne doit PAS échouer ouvert (fail-open → yes) sur feature/ISA invalide
+if "$plan" all-pass --cache-dir "$cache" --isa "$tmp/ISA.md" --repo "$tmp/repo" --features BAD >/dev/null 2>"$tmp/all-pass.err"; then
+  fail "all-pass BAD aurait dû échouer (pas yes)"
+fi
+grep -qi 'feature invalide\|resolve_features\|blocked-features' "$tmp/all-pass.err" \
+  || fail "all-pass BAD : message d'erreur attendu"
+ap_missing_rc=0
+ap_missing=$("$plan" all-pass --cache-dir "$cache" --isa /tmp/does-not-exist-lot-d.md \
+  --repo "$tmp/repo" --features F1 2>"$tmp/all-pass2.err") || ap_missing_rc=$?
+# Jamais fail-open : rc≠0 ou « no » — jamais « yes » sur ISA absente.
+[ "$ap_missing_rc" -ne 0 ] || [ "$ap_missing" = no ] \
+  || fail "all-pass ISA absente ne doit jamais yes (got rc=$ap_missing_rc out=$ap_missing)"
 
 # BLOCK F1 seul → retry ne liste que F1
 "$vv" put --cache-dir "$cache" --isa "$tmp/ISA.md" --feature F1 --role max \

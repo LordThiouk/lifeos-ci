@@ -165,8 +165,10 @@ load_cell() {
     printf 'BLOCK|hash périmé (ISC/files changés)|_|_|%s\n' "$hash"
     return 0
   fi
+  # Sanitizer reason : un « | » dans le motif (tableau Markdown task_done) cassait
+  # le split cell-fields / récap (sha/model décalés).
   jq -r --arg h "$hash" \
-    '[.verdict, (.reason // ""), (.sha // "_"), (.model // "_"), $h] | join("|")' "$f"
+    '[.verdict, ((.reason // "") | gsub("\\|"; "/")), (.sha // "_"), (.model // "_"), $h] | join("|")' "$f"
 }
 
 cmd_feature_verdict() {
@@ -263,12 +265,17 @@ cmd_blocked_features() {
   if [ -z "$cache" ] || [ -z "$isa" ] || [ -z "$repo" ]; then
     die "blocked-features : arguments manquants"
   fi
-  local f fv
+  [ -f "$isa" ] || die "blocked-features : ISA introuvable : $isa"
+  # Capturer resolve_features hors process-sub : un die dans < <(...) est sinon
+  # avalé et blocked-features / all-pass concluent à tort « aucun BLOCK ».
+  local feat_list f fv
+  feat_list=$(resolve_features "$isa" "$features_arg") \
+    || die "blocked-features : resolve_features a échoué"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     fv=$(cmd_feature_verdict --cache-dir "$cache" --isa "$isa" --feature "$f" --repo "$repo")
     [ "$fv" = PASS ] || printf '%s\n' "$f"
-  done < <(resolve_features "$isa" "$features_arg")
+  done <<< "$feat_list"
 }
 
 cmd_all_pass() {
@@ -285,9 +292,11 @@ cmd_all_pass() {
   if [ -z "$cache" ] || [ -z "$isa" ] || [ -z "$repo" ]; then
     die "all-pass : arguments manquants"
   fi
+  # Ne jamais avaler l'échec : une erreur de calcul ne doit pas ouvrir Max global.
   local blocked
   blocked=$(cmd_blocked_features --cache-dir "$cache" --isa "$isa" --repo "$repo" \
-    --features "$features_arg" || true)
+    --features "$features_arg") \
+    || die "all-pass : blocked-features a échoué"
   if [ -z "$blocked" ]; then
     printf 'yes\n'
   else

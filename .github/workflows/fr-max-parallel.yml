@@ -289,6 +289,10 @@ jobs:
       HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
       PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
       PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
+      # Porte anti-PASS-périmé : si un job Max feature a échoué avant d'écraser
+      # l'état distant, ne jamais ouvrir Max global sur d'anciens max.json PASS.
+      MAX_FEATURE_RESULT: ${{ needs.max_feature.result }}
+      RUN_GLOBAL: ${{ inputs.run_global }}
       CI_TOKEN: ${{ secrets.CI_TOKEN }}
       GH_TOKEN: ${{ secrets.CI_TOKEN }}
     steps:
@@ -358,8 +362,17 @@ jobs:
           all=$(bash "$T/max-parallel-plan.sh" all-pass \
             --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
             --features "$IN_FEATURES")
-          if [ "$all" = yes ]; then
-            global_hint=PENDING
+          if [ "$MAX_FEATURE_RESULT" != success ]; then
+            echo "::warning::max_feature.result=$MAX_FEATURE_RESULT — all_pass forcé à false (anti PASS périmé)"
+            global_hint=SKIP
+            all_pass=false
+          elif [ "$all" = yes ]; then
+            if [ "$RUN_GLOBAL" = true ]; then
+              global_hint=PENDING
+            else
+              # run_global=false : aucun Max global ne viendra — ne pas laisser PENDING.
+              global_hint=SKIP
+            fi
             all_pass=true
           else
             global_hint=SKIP
@@ -413,11 +426,13 @@ jobs:
   max_global:
     needs:
       - plan
+      - max_feature
       - collect
     if: |
       always() && !cancelled()
       && github.actor == 'LordThiouk'
       && needs.plan.result == 'success'
+      && needs.max_feature.result == 'success'
       && needs.collect.result == 'success'
       && inputs.run_global
       && needs.collect.outputs.all_pass == 'true'
@@ -475,6 +490,8 @@ jobs:
           if [ "$RUN_GLOBAL" != true ]; then
             echo "Max global désactivé (run_global=false)"
             printf 'global_status=skipped\n' >> "$GITHUB_OUTPUT"
+            body=$(printf '## Max parallèle — Max global\n\n**SKIP** : `run_global=false` (tous les Max feature PASS, Max global non demandé).\n\nSHA : %s\n\n---\n_Commentaire automatisé lifeos-ci (lot D) — dépôt produit uniquement._\n' "\`$HEAD_SHA\`")
+            printf '%s' "$body" | gh api -X POST "repos/${PRODUCT_REPO}/issues/${PR_NUMBER}/comments" -F body=@- >/dev/null
             exit 0
           fi
           if [ "$GLOBAL_RESULT" = success ] && [ "${GLOBAL_STATUS:-}" = ok ]; then
