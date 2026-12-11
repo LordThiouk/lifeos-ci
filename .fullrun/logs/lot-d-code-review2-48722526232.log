@@ -404,3 +404,552 @@ $ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'model\|reject_cach
 .github/workflows/fr-close-max.yml:180:      reject_cache_hit: true
 .github/workflows/fr-close-max.yml:190:      model: ${{ needs.run.outputs.model }}
 
+$ command -v shellcheck || echo no-shellcheck; command -v actionlint || echo no-actionlint; command -v jq || echo no-jq; command -v bun || echo no-bun
+/usr/bin/shellcheck
+no-actionlint
+/usr/bin/jq
+/usr/local/bin/bun
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/max-parallel-plan-test.sh; echo "rc=$?"
+PASS max-parallel-plan-test
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && shellcheck -x opencode/max-parallel-plan.sh opencode/pr-review-comment.sh opencode/reject-cache-hit.sh opencode/tests/max-parallel-plan-test.sh opencode/tests/run-all.sh; echo "rc=$?"
+In opencode/tests/max-parallel-plan-test.sh line 91:
+printf '%s\n' "$table" | grep -q '`F1`' || fail "F1 absent du tableau"
+                                 ^----^ SC2016 (info): Expressions don't expand in single quotes, use double quotes for that.
+
+For more information:
+  https://www.shellcheck.net/wiki/SC2016 -- Expressions don't expand in singl...
+rc=1
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+import yaml,sys
+for f in ['.github/workflows/fr-max-parallel.yml','.github/workflows/fr-close-max.yml','.github/workflows/fr-fullrun.yml','.github/workflows/_agent-run.yml']:
+    try:
+        yaml.safe_load(open(f))
+        print('OK',f)
+    except Exception as e:
+        print('ERR',f,e)
+PY
+OK .github/workflows/fr-max-parallel.yml
+OK .github/workflows/fr-close-max.yml
+OK .github/workflows/fr-fullrun.yml
+OK .github/workflows/_agent-run.yml
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn 'shellcheck' .github/workflows/ opencode/ README.md docs/ 2>/dev/null | head -40
+.github/workflows/ci.yml:44:          if ! command -v shellcheck >/dev/null 2>&1; then
+.github/workflows/ci.yml:46:            sudo apt-get install -y --no-install-recommends shellcheck
+.github/workflows/ci.yml:48:          shellcheck --version | head -2
+.github/workflows/ci.yml:53:          shellcheck -x opencode/*.sh targets/*.sh
+.github/workflows/opencode-fullrun.yml:608:          # shellcheck disable=SC2153 # IN_BRANCH vient de l'env du job
+.github/workflows/opencode-fullrun.yml:634:          # shellcheck disable=SC2016 # liste de variables pour envsubst, pas une expansion
+.github/workflows/opencode-fullrun.yml:1041:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1083:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1201:          # shellcheck disable=SC2016 # $OC_LOG est évalué par le shell interne de la sonde
+.github/workflows/opencode-fullrun.yml:1655:          # shellcheck disable=SC1091
+.github/workflows/opencode-fullrun.yml:1728:          # shellcheck disable=SC1091
+.github/workflows/_agent-run.yml:920:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:962:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:1785:              # shellcheck disable=SC2086
+opencode/allowed-repos.sh:14:  # shellcheck disable=SC2086
+opencode/allowed-repos.sh:22:  # shellcheck disable=SC2086
+opencode/lifeos-guard.sh:64:  # shellcheck disable=SC2086
+opencode/run-fullrun.sh:271:  # shellcheck disable=SC2086 # champs volontairement découpés
+opencode/run-fullrun.sh:419:  # shellcheck disable=SC2068 # liste de PID volontairement découpée
+opencode/run-fullrun.sh:432:  # shellcheck disable=SC2086
+opencode/run-fullrun.sh:435:  # shellcheck disable=SC2086
+opencode/run-fullrun.sh:439:  # shellcheck disable=SC2086
+opencode/run-fullrun.sh:472:# shellcheck source=done-check-call.sh
+opencode/run-fullrun.sh:473:# shellcheck disable=SC1091
+opencode/run-fullrun.sh:709:# shellcheck disable=SC2317,SC2329 # appelée par trap
+opencode/preannot.sh:271:    # shellcheck disable=SC2016
+opencode/preannot.sh:289:    # shellcheck disable=SC2154 # s_job est produit par l eval ci-dessus
+opencode/verify-mech-checks.sh:51:# shellcheck disable=SC2329 # appelée par trap
+opencode/verify-mech-checks.sh:274:  # shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+opencode/verify-mech-checks.sh:323:# shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+opencode/verify-mech-checks.sh:384:  # shellcheck disable=SC2016 # backticks affichés, pas exécutés
+opencode/tests/agent-run-preflight-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/memcap-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-lifeos-test.sh:12:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-lifeos-test.sh:14:# shellcheck source=targets/allowed-repos.sh
+opencode/tests/agents-load-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-test.sh:17:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-test.sh:19:# shellcheck source=targets/allowed-repos.sh
+opencode/tests/agent-run-wippush-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-livelog-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn 'shellcheck\|actionlint' . --include='*.yml' --include='*.yaml' --include='*.sh' --include='*.md' 2>/dev/null | grep -v '^./REPORT.md' | head -60
+./INVENTAIRE.md:127:- `preannot.sh` — À garder : **seed** (`40317d227e10`, 340 l.) : 2 commentaires `shellcheck` (`SC2016`, `SC2154`) en plus. antonly (`686e1585d884`, 338 l.) est sinon identique.
+./INVENTAIRE.md:208:| `ci.yml` | 16 steps | 5 steps | 14 steps | **Rôles différents** : antenly = CI de l'app (Postgres/RLS/preannot) ; galass = tests opencode ; seed = shellcheck/actionlint + tests shell |
+./INVENTAIRE.md:266:    `Installer ripgrep (tests shell)`, `Installer actionlint (binaire officiel épinglé)`,
+./INVENTAIRE.md:347:- seed `ci.yml` (14 steps) = shellcheck + actionlint + bun + ffmpeg + tests shell.
+./targets/allowed-repos.sh:18:  # shellcheck disable=SC2086
+./targets/allowed-repos.sh:38:  # shellcheck disable=SC2086
+./targets/allowed-repos.sh:50:  # shellcheck disable=SC2086
+./targets/allowed-repos.sh:63:  # shellcheck disable=SC2086
+./REVIEW-AGENTS-LOAD.md:76:- `shellcheck -x` sur les 3 scripts : exit 0.
+./REVIEW-PR20.md:10:- actionlint 1.7.12 (`-ignore SC2129`) sur `.github/workflows/*.yml` → rc=0.
+./REVIEW-PR20.md:11:- shellcheck 0.11.0 `-x opencode/*.sh targets/*.sh` → rc=0.
+./opencode/allowed-repos.sh:14:  # shellcheck disable=SC2086
+./opencode/allowed-repos.sh:22:  # shellcheck disable=SC2086
+./opencode/lifeos-guard.sh:64:  # shellcheck disable=SC2086
+./opencode/run-fullrun.sh:271:  # shellcheck disable=SC2086 # champs volontairement découpés
+./opencode/run-fullrun.sh:419:  # shellcheck disable=SC2068 # liste de PID volontairement découpée
+./opencode/run-fullrun.sh:432:  # shellcheck disable=SC2086
+./opencode/run-fullrun.sh:435:  # shellcheck disable=SC2086
+./opencode/run-fullrun.sh:439:  # shellcheck disable=SC2086
+./opencode/run-fullrun.sh:472:# shellcheck source=done-check-call.sh
+./opencode/run-fullrun.sh:473:# shellcheck disable=SC1091
+./opencode/run-fullrun.sh:709:# shellcheck disable=SC2317,SC2329 # appelée par trap
+./opencode/preannot.sh:271:    # shellcheck disable=SC2016
+./opencode/preannot.sh:289:    # shellcheck disable=SC2154 # s_job est produit par l eval ci-dessus
+./opencode/verify-mech-checks.sh:51:# shellcheck disable=SC2329 # appelée par trap
+./opencode/verify-mech-checks.sh:274:  # shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+./opencode/verify-mech-checks.sh:323:# shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+./opencode/verify-mech-checks.sh:384:  # shellcheck disable=SC2016 # backticks affichés, pas exécutés
+./opencode/tests/agent-run-preflight-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/memcap-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/allowed-repos-lifeos-test.sh:12:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/allowed-repos-lifeos-test.sh:14:# shellcheck source=targets/allowed-repos.sh
+./opencode/tests/agents-load-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/allowed-repos-test.sh:17:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/allowed-repos-test.sh:19:# shellcheck source=targets/allowed-repos.sh
+./opencode/tests/agent-run-wippush-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/agent-run-livelog-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/critical-state-isolation-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/watchdog-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/critical-git-isolation-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/autosave-test.sh:13:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/agent-run-silence-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/critical-frozen-tools-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/preannot-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/unit-contract-test.sh:13:# shellcheck source=opencode/tests/verdict-cli.lib
+./opencode/tests/upstream-fullrun/hook-profile-install-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/ffmpeg-install-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/leaklog-test.sh:10:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/livelog-test.sh:10:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/done-check-test.sh:10:# shellcheck source=verdict-cli.lib
+./opencode/tests/upstream-fullrun/merge-signed-carry-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/extra-repos-test.sh:10:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/extra-repos-test.sh:331:# shellcheck disable=SC2016
+./opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:23:rel=$(grep -n '\. .*allowed-repos\.sh' "$yml" | grep -v 'shellcheck source' || true)
+./opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:142:# shellcheck source=opencode/allowed-repos.sh
+./opencode/tests/upstream-fullrun/wippush-test.sh:10:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/checkpoint-watchdog-verdict-test.sh:16:# shellcheck source=verdict-cli.lib
+./opencode/tests/upstream-fullrun/with-emulators-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+./opencode/tests/upstream-fullrun/with-emulators-test.sh:10:# shellcheck source=opencode/allowed-repos.sh
+
+→ Read .github/workflows/ci.yml [limit=40, offset=35]
+
+$ cd /tmp && (curl -sSfL --max-time 30 -o al.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz && tar -xzf al.tgz actionlint && ./actionlint -version) 2>&1 | tail -5 || echo "actionlint fetch failed"
+1.7.12
+installed by downloading from release page
+built with go1.26.1 compiler for linux/amd64
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '74,100p' .github/workflows/ci.yml
+- name: Actionlint
+        run: |
+          set -euo pipefail
+          actionlint -ignore 'SC2129' .github/workflows/*.yml
+
+      - name: Setup bun (épinglé par SHA)
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      # Chiffrement du journal opencode quand les contrôles refusent le push : sans age, le
+      # journal disparaît avec le runner et personne ne sait ce que l'agent a fait.
+      - name: Installer age (épinglé, sha256 vérifié)
+        run: |
+          f="$RUNNER_TEMP/age.tgz"
+          curl -sSfL -o "$f" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $f" | sha256sum -c --quiet
+          tar -xzf "$f" -C "$RUNNER_TEMP" age/age age/age-keygen
+          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+          age --version
+
+      # Marqueur root (non inscriptible) sans lequel done_check.sh refuse le mode test sous GITHUB_ACTIONS :
+      # posé ici pour la seule suite de tests, jamais par opencode-fullrun.yml.
+      - name: Marqueur root du mode test (suite de tests seulement)
+        run: sudo install -o root -g root -m 0644 /dev/null /etc/fullrun-done-test-mode
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && /tmp/actionlint -ignore 'SC2129' .github/workflows/fr-max-parallel.yml .github/workflows/fr-close-max.yml .github/workflows/fr-fullrun.yml .github/workflows/_agent-run.yml; echo "rc=$?"
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && shellcheck -x opencode/*.sh targets/*.sh; echo "rc=$?"
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "hash\|feature\|+'" opencode/isa-features.sh | head -60
+2:# Découpe un ISA en features vérifiables, sans modèle.
+4:#   opencode/isa-features.sh list <isa> [--json]
+5:#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+6:#   opencode/isa-features.sh files <isa> --feature <id>
+7:#   opencode/isa-features.sh evidence <isa> --feature <id>
+8:#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+9:#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+10:#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+16:# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+19:# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+20:# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+64:uniq_lines() { awk 'NF && !seen[$0]++'; }
+67:normalize_feature() {
+78:feature_set() {
+82:  IFS='+' read -r -a parts <<< "$raw"
+85:    normalize_feature "$part" || die "feature invalide : $part"
+89:# Extrait les features sources dans un dossier temporaire. Écrit index.tsv
+90:# (id<TAB>nom) et <id>.body. Retourne 0 même si aucune feature : l'appelant
+92:parse_features() {
+157:feature_files() {
+161:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+166:  parse_features "$isa" "$tmp/feat"
+199:# Empreinte de l'état coché/décoché des ISC de la feature (indépendante des
+201:# cmd_hash pour qu'un PASS en cache ne soit jamais réutilisé si une case de
+202:# la feature a changé, même quand aucun fichier de code n'a bougé.
+203:feature_isc_states() {
+207:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+212:  parse_features "$isa" "$tmp/feat"
+246:feature_evidence() {
+250:  parse_features "$isa" "$tmp/feat"
+258:    done < <(feature_set "$wanted")
+262:# Construit les groupes (fusion des features < 3 ISC) et expose :
+268:  parse_features "$isa" "$tmp/feat"
+287:    # Test Strategy : les lignes de cette feature portent souvent le chemin du test.
+371:  printf '{"isa":"%s","features":[' "$(json_escape "$isa")"
+400:  local isa="" feature="" format=text
+403:      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+410:  [ -n "$feature" ] || die "--feature requis"
+414:  parse_features "$isa" "$tmp/feat"
+419:  while IFS= read -r s; do [ -n "$s" ] && wanted+=("$s"); done < <(feature_set "$feature")
+428:      out_files+=("$(feature_files "$isa" "$id")")
+431:  [ "$found" -eq 1 ] || die "feature absente de l'ISA : $feature"
+435:    printf '"feature":"%s","blocks":[' "$(json_escape "$feature")"
+460:  local isa="" feature=""
+463:      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+469:  [ -n "$feature" ] || die "--feature requis"
+470:  feature_files "$isa" "$feature"
+474:  local isa="" feature=""
+477:      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+483:  [ -n "$feature" ] || die "--feature requis"
+484:  feature_evidence "$isa" "$feature"
+487:cmd_hash() {
+488:  local isa="" feature="" repo=""
+491:      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+498:  [ -n "$feature" ] || die "--feature requis"
+508:      blob=$(git -C "$repo" hash-object "$repo/$p" 2>/dev/null || true)
+513:  done < <(feature_files "$isa" "$feature")
+515:  # Empreinte des cases ISC de la feature : jamais de PASS en cache réutilisé
+521:  done < <(feature_isc_states "$isa" "$feature" 2>/dev/null || true)
+536:  local isa="" feature="" repo="" base=main
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn 'task_done\|status.*pass\|lot-d-code-review' .github/workflows/*.yml opencode/done_check.sh opencode/verify-verdict.sh | head -60
+.github/workflows/_agent-run.yml:460:              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+.github/workflows/_agent-run.yml:492:            printf -- '- Écris un court résumé factuel (SHA, tests, résultats) dans /tmp/task_done.md.\n'
+.github/workflows/_agent-run.yml:519:            printf -- '- Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.\n'
+.github/workflows/_agent-run.yml:565:            printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+.github/workflows/_agent-run.yml:1102:          # Arrêt automatique : task_done.md valide puis courte grâce (30-60 s) pour
+.github/workflows/_agent-run.yml:1137:            # Arrêt automatique : coupe opencode dès que task_done.md est valide
+.github/workflows/_agent-run.yml:1140:              --task-done /tmp/task_done.md \
+.github/workflows/_agent-run.yml:1170:            # Fin de l'agent : opencode a été coupé après un task_done.md valide.
+.github/workflows/_agent-run.yml:1176:              echo "Fin de l'agent (task_done.md valide) : opencode arrêté proprement sur $m"
+.github/workflows/_agent-run.yml:1242:            if [ "$new_commits" -gt 0 ] || [ -f /tmp/task_done.md ]; then
+.github/workflows/_agent-run.yml:1249:            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+.github/workflows/_agent-run.yml:1252:            if [ -f /tmp/task_done.md ]; then
+.github/workflows/_agent-run.yml:1254:                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+.github/workflows/_agent-run.yml:1255:                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+.github/workflows/_agent-run.yml:1300:          # statut harnais "ok" (commit ou task_done.md présent) ne veut pas dire PASS :
+.github/workflows/_agent-run.yml:1301:          # on lit la 1re ligne JSON stricte de task_done.md, jamais le corps, jamais un
+.github/workflows/_agent-run.yml:1315:                '{"status":"pass"}') verdict="pass" ;;
+.github/workflows/_agent-run.yml:1320:              verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
+.github/workflows/_agent-run.yml:1327:              echo "- Statut harnais : ok (task_done.md ou commit présent)"
+.github/workflows/_agent-run.yml:1328:              echo "- Verdict réel (1re ligne de task_done.md) : ${verdict:-absent/invalide}${verdict_reason:+ — $verdict_reason}"
+.github/workflows/_agent-run.yml:1345:          # Rapport task_done.md : toujours surfacé quand la porte verdict s'applique,
+.github/workflows/_agent-run.yml:1351:            echo "::group::task_done.md (masqué, verdict=${verdict:-absent/invalide})"
+.github/workflows/_agent-run.yml:1389:      # vert que si le statut est `ok` ET que task_done.md porte un verdict PASS
+.github/workflows/_agent-run.yml:1412:          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+.github/workflows/_agent-run.yml:1414:          # Motif pour commentaires BLOCK complets (lot D / lot C) : corps task_done hors 1re ligne.
+.github/workflows/_agent-run.yml:1419:            [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
+.github/workflows/opencode-fullrun.yml:930:          [ "$(printf '{"status":"pass"}' | "$T/bun" --config="$T/bunfig.toml" "$T/FullRunVerdict.js")" = pass ] \
+opencode/verify-verdict.sh:120:cmd_from_task_done() {
+opencode/verify-verdict.sh:126:    '{"status":"pass"}') printf 'PASS\n' ;;
+opencode/verify-verdict.sh:228:    from-task-done) cmd_from_task_done "$@" ;;
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn 'CODE OK\|À CORRIGER\|BLOQUANT\|"status":"fail"' . --include='*.md' --include='*.sh' --include='*.yml' 2>/dev/null | grep -v REPORT.md | head -40; ls -la /tmp/task_done.md 2>/dev/null || echo no-task-done
+./opencode/verify-verdict.sh:127:    '{"status":"block"}'|'{"status":"fail"}') printf 'BLOCK\n' ;;
+./opencode/verify-status-gate.sh:47:    '{"status":"block"}'|'{"status":"fail"}') echo "BLOCK verdict déclaré ${first}"; exit 1 ;;
+./opencode/tests/verify-verdict-test.sh:57:printf '{"status":"fail"}\n' > "$T/fail.md"
+./opencode/tests/upstream-fullrun/done-check-test.sh:228:mkstore "$T/s11p4" "opencode/v4-flash-free" 42 $'VERDICT: PASS\nExemple de sortie attendue : {"status":"fail"}' "$ENDP"
+./opencode/tests/upstream-fullrun/done-check-test.sh:230:mkstore "$T/s11p5" "opencode/v4-flash-free" 42 $'Exemple : {"status":"fail"}\nVERDICT: PASS' "$ENDP"
+./opencode/tests/upstream-fullrun/done-check-test.sh:239:for k in 'ok:{"verdict":"pass","status":"fail"}' 'ko:{"verdict":"fail","status":"pass"}' 'ok:{"status":"pass","result":"fail"}' 'ko:{"result":"fail"}' 'ko:{"verdict":"maybe","status":"pass"}'; do
+./opencode/tests/upstream-fullrun/done-check-test.sh:525:# Revue 3 (PR #40) : BLOQUANT #1 — le RED doit être un test COMMITÉ, pas une vérification manuelle.
+./opencode/tests/upstream-fullrun/done-check-test.sh:562:# 16a1 (RED, BLOQUANT #1, commité) : l'ANCIEN validateur, en dur, pas un texte réécrit pour l'occasion
+./opencode/tests/verify-status-gate-test.sh:44:printf '{"status":"fail"}\n' > "$T/fail.md"
+./opencode/autostop-watch.sh:5:# ({"status":"pass"} ou {"status":"fail"}), c'est-à-dire le format déjà lu par la
+./prompts/review-assemble.md:7:3. Write `REVIEW-ASSEMBLE.md` (25 lines max): verdict `MERGE OK` or `BLOQUANT`, with problems listed as file:line. Commit with the message "review: assemblage". Stop.
+./REVIEW.md:211:VERDICT: À CORRIGER
+./.github/workflows/_agent-run.yml:565:            printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+./.github/workflows/_agent-run.yml:1316:                '{"status":"fail"}') verdict="fail"; verdict_reason="verdict déclaré fail" ;;
+no-task-done
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '485,575p' .github/workflows/_agent-run.yml
+printf -- '- Branche : %s\n' "$IN_BRANCH"
+            printf -- '- lifeos_write : %s\n' "$LIFEOS_WRITE"
+            printf -- '- lifeos de référence : %s\n\n' "$LIFEOS_REF"
+            printf '## Règles\n\n'
+            printf -- '- Travaille uniquement dans les dépôts fournis ; committe ton travail validé sur la branche courante.\n'
+            printf -- '- Jamais de push, jamais de merge, jamais gh/ssh/scp ; le workflow pousse et ouvre la PR.\n'
+            printf -- '- Jamais de secret ni de clé en dur. Ne modifie pas main/master.\n'
+            printf -- '- Écris un court résumé factuel (SHA, tests, résultats) dans /tmp/task_done.md.\n'
+            printf -- '- lifeos de référence : lifeos/ (lecture seule si lifeos_write=false).\n'
+            if [ "$LIFEOS_WRITE" = false ]; then
+              printf -- '- lifeos est en lecture seule : ne tente jamais de le modifier.\n'
+            else
+              printf -- '- lifeos/ est modifiable : le workflow committe tes changements sur une branche dédiée et ouvre la PR ; ne pousse jamais toi-même.\n'
+            fi
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              printf -- '- Run verify en lecture seule : ne modifie pas la cible, ne committe pas, aucun push.\n'
+            fi
+            if [ -n "$EXTRA_NORM" ]; then
+              printf '\n## Dépôts supplémentaires\n\n'
+              IFS=',' read -r -a extra_list <<< "$EXTRA_NORM"
+              for e in "${extra_list[@]}"; do
+                [ -n "$e" ] || continue
+                printf -- '- LordThiouk/%s : extra/%s\n' "$e" "$e"
+              done
+            fi
+            # Duplication volontaire de la consigne « Exécution directe » de
+            # opencode/ci-preamble.md (lu tel quel par opencode-fullrun.yml/antenly,
+            # pas ici : ses variables $OC_REPORT/$OC_MODEL_MAX/... ne correspondent
+            # pas au contrat de ce workflow). Toute modification de cette consigne
+            # doit être répercutée dans les deux fichiers.
+            printf '\n## Exécution directe (obligatoire)\n\n'
+            printf -- '- Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.\n'
+            printf -- '- Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.\n'
+            printf -- '- Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.\n'
+            printf -- '- Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.\n'
+            printf '\n## Prompt\n\n'
+          } > "$pfile"
+          scheme="${IN_PROMPT%%:*}"
+          rel="${IN_PROMPT#*:}"
+          case "$scheme" in
+            prompts)
+              git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C ci fetch --depth 1 origin fullrun-prompts >/dev/null 2>&1 \
+                || { echo "::error::branche fullrun-prompts introuvable sur lifeos-ci"; exit 1; }
+              git -C ci show "FETCH_HEAD:$rel" >> "$pfile" \
+                || { echo "::error::prompt introuvable sur fullrun-prompts : $rel"; exit 1; }
+              ;;
+            target)
+              git -C target show "HEAD:$rel" >> "$pfile" \
+                || { echo "::error::prompt introuvable sur la branche cible : $rel"; exit 1; }
+              ;;
+            *)
+              echo "::error::schéma de prompt inconnu : $scheme"
+              exit 1
+              ;;
+          esac
+          if [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+            printf '\n\n## Feature à vérifier : %s\n\n' "$IN_FEATURE" >> "$pfile"
+            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+            printf '\n\n### Fichiers de la feature\n\n' >> "$pfile"
+            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+            if [ -n "$files" ]; then
+              printf '%s\n' "$files" | sed 's/^/- /' >> "$pfile"
+            else
+              printf -- '- (aucun fichier mappé)\n' >> "$pfile"
+            fi
+            printf '\n### Preuves citées\n\n' >> "$pfile"
+            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+            if [ -n "$evidence" ]; then
+              printf '%s\n' "$evidence" | sed 's/^/- /' >> "$pfile"
+            else
+              printf -- '- (aucune preuve fichier citée)\n' >> "$pfile"
+            fi
+            printf '\n### Consigne verify\n\n' >> "$pfile"
+            printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
+            printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
+            printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+          elif [ -n "$IN_ISA" ]; then
+            printf '\n\n## ISA\n\n' >> "$pfile"
+            git -C target show "HEAD:$IN_ISA" >> "$pfile" \
+              || { echo "::error::ISA introuvable : $IN_ISA"; exit 1; }
+          elif grep -q 'MEMORY/WORK/' "$pfile"; then
+            echo "::warning::le prompt référence un dossier ISA mais isa_path est vide"
+          fi
+          # Reprise : checkpoint versionné sur la branche (copie figée, comme opencode-fullrun).
+          if [ -s "target/.fullrun/${IN_JOB}_checkpoint.json" ] \
+            && [ ! -L "target/.fullrun" ] \
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'allowed-repos\|IN_TARGET\|target_repo' .github/workflows/_agent-run.yml | head -40
+12:      target_repo:
+13:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+130:      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+138:      TARGET_REPO: ${{ inputs.target_repo }}
+184:          # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+197:            ci/targets/allowed-repos.sh "$FT/"
+275:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+276:            || fail "target_repo ou extra_repos invalide"
+290:          repository: LordThiouk/${{ inputs.target_repo }}
+1008:          HF_TOKEN: ${{ (inputs.target_repo == 'antenly' || inputs.target_repo == 'antenly-ci') && secrets.HF_TOKEN || '' }}
+1832:          OC_TARGET_REPO: ${{ inputs.target_repo }}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'allowed-repos\|TARGET_REPO' .github/workflows/fr-max-parallel.yml .github/workflows/fr-close-max.yml .github/workflows/fr-fullrun.yml | head -40
+.github/workflows/fr-max-parallel.yml:13:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+.github/workflows/fr-max-parallel.yml:86:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+.github/workflows/fr-max-parallel.yml:184:      TARGET_REPO: ${{ inputs.target_repo }}
+.github/workflows/fr-max-parallel.yml:215:          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+.github/workflows/fr-max-parallel.yml:219:          product_repo="LordThiouk/${TARGET_REPO}"
+.github/workflows/fr-max-parallel.yml:285:      TARGET_REPO: ${{ inputs.target_repo }}
+.github/workflows/fr-max-parallel.yml:308:          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+.github/workflows/fr-close-max.yml:9:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+.github/workflows/fr-close-max.yml:83:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+.github/workflows/fr-fullrun.yml:8:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,140p' opencode/verify-verdict.sh
+#!/usr/bin/env bash
+# Cache et assemblage des verdicts verify, sans modèle.
+#
+#   opencode/verify-verdict.sh key <isa> <feature> <role> <files_hash>
+#   opencode/verify-verdict.sh get --cache-dir D --isa I --feature F --role R --files-hash H
+#   opencode/verify-verdict.sh put --cache-dir D --isa I --feature F --role R \
+#                                  --files-hash H --verdict PASS|BLOCK [--reason T] [--sha S] [--model M]
+#   opencode/verify-verdict.sh from-task-done <fichier>
+#   opencode/verify-verdict.sh assemble --cache-dir D --isa I [--role R] [--json]
+#
+# Clé : (ISA, feature, rôle, hash des fichiers de la feature). Un PASS n'est
+# réutilisé que si le hash est identique ; si seuls l'ISA ou le carry changent,
+# les fichiers n'ont pas bougé et le PASS reste valide. Un BLOCK n'est jamais
+# réutilisé comme PASS.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+
+slug() {
+  local s=${1-}
+  printf '%s' "$s" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//'
+}
+
+isa_slug() {
+  local p=${1-}
+  p=${p##*/}
+  p=${p%.md}
+  [ -n "$p" ] || p=isa
+  slug "$p"
+}
+
+key() {
+  printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$3" "$4" | sha256sum | awk '{print $1}'
+}
+
+verdict_path() {
+  local cache=$1 isa=$2 feature=$3 role=$4
+  printf '%s/verdicts/%s/%s/%s.json\n' "$cache" "$(isa_slug "$isa")" "$(slug "$feature")" "$(slug "$role")"
+}
+
+cmd_get() {
+  local cache="" isa="" feature="" role="" hash=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --files-hash) hash=$2; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] && [ -n "$hash" ] \
+    || die "get : arguments manquants"
+  local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  [ -f "$f" ] || return 1
+  command -v jq >/dev/null 2>&1 || die "jq requis pour lire le cache"
+  jq -e --arg h "$hash" '.files_hash == $h and .verdict == "PASS"' "$f" >/dev/null 2>&1 || return 1
+  jq -r '.verdict' "$f"
+}
+
+cmd_put() {
+  local cache="" isa="" feature="" role="" hash="" verdict="" reason="" sha="" model=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --files-hash) hash=$2; shift 2 ;;
+      --verdict) verdict=$2; shift 2 ;;
+      --reason) reason=$2; shift 2 ;;
+      --sha) sha=$2; shift 2 ;;
+      --model) model=$2; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$role" ] \
+    && [ -n "$hash" ] && [ -n "$verdict" ] || die "put : arguments manquants"
+  case "${verdict^^}" in
+    PASS) verdict=PASS ;;
+    BLOCK|FAIL) verdict=BLOCK ;;
+    *) die "verdict invalide : $verdict (PASS ou BLOCK)" ;;
+  esac
+  command -v jq >/dev/null 2>&1 || die "jq requis pour écrire le cache"
+  local f
+  f=$(verdict_path "$cache" "$isa" "$feature" "$role")
+  mkdir -p "$(dirname "$f")"
+  jq -n \
+    --arg isa "$isa" \
+    --arg feature "$feature" \
+    --arg role "$role" \
+    --arg files_hash "$hash" \
+    --arg verdict "$verdict" \
+    --arg reason "$reason" \
+    --arg sha "$sha" \
+    --arg model "$model" \
+    --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{isa:$isa,feature:$feature,role:$role,files_hash:$files_hash,verdict:$verdict,
+      reason:$reason,sha:$sha,model:$model,updated_at:$updated_at}' > "$f"
+  printf '%s\n' "$f"
+}
+
+cmd_from_task_done() {
+  local file=${1-}
+  [ -n "$file" ] && [ -f "$file" ] || die "from-task-done : fichier introuvable"
+  local first
+  first=$(head -n1 "$file" | tr -d '\r')
+  case "$first" in
+    '{"status":"pass"}') printf 'PASS\n' ;;
+    '{"status":"block"}'|'{"status":"fail"}') printf 'BLOCK\n' ;;
+    *) printf 'BLOCK\n' ;;
+  esac
+}
+
+cmd_assemble() {
+  local cache="" isa="" role="" json=0 repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --role) role=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      --json) json=1; shift ;;
+
