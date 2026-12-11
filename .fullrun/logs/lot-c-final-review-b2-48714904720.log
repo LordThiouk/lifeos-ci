@@ -3240,3 +3240,184 @@ jobs:
           g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
           g clone --depth 1 --branch "$LIFEOS_REF" "https://github.com/LordThiouk/lifeos.git" lifeos >/dev/null
 
+→ Read .github/workflows/fr-sign-verify.yml [offset=50, limit=50]
+→ Read .github/workflows/fr-sign-verify.yml [offset=100, limit=76]
+
+$ ls opencode/tests/ | head -40; command -v actionlint || true; command -v python3
+agent-autostop-test.sh
+agent-run-concurrency-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+internals-test.sh
+isa-features-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+reject-cache-hit-test.sh
+run-all.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+verify-mech-checks-test.sh
+verify-parallel-plan-test.sh
+verify-status-gate-test.sh
+verify-verdict-test.sh
+verify-workflow-test.sh
+watchdog-test.sh
+/usr/bin/python3
+
+$ python3 - <<'EOF'
+import yaml, glob
+for f in sorted(glob.glob('.github/workflows/*.yml')):
+    try:
+        yaml.safe_load(open(f))
+    except Exception as e:
+        print('FAIL', f, e)
+print('yaml done')
+EOF
+yaml done
+
+$ for t in verify-parallel-plan-test.sh verify-workflow-test.sh verify-status-gate-test.sh reject-cache-hit-test.sh verify-verdict-test.sh; do echo "== $t"; bash "opencode/tests/$t" >/tmp/t.out 2>&1 && tail -2 /tmp/t.out || { echo FAIL; tail -15 /tmp/t.out; }; done
+== verify-parallel-plan-test.sh
+PASS verify-parallel-plan-test
+== verify-workflow-test.sh
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next
+PASS verify-workflow-test : workflows verify par feature
+== verify-status-gate-test.sh
+ok 6b quota simulé -> BLOCK quota
+résumé : 25 ok, 0 ko
+== reject-cache-hit-test.sh
+ok 5e simu model absent → BLOCK
+résumé : 34 ok, 0 ko
+== verify-verdict-test.sh
+ok 7b ISA absente -> code 2
+résumé : 28 ok, 0 ko
+
+$ grep -n "pr\b\|--pr\|find-pr\|post-cell\|post-recap" opencode/pr-review-comment.sh | head -30; sed -n '1,40p' opencode/pr-review-comment.sh
+4:#   opencode/pr-review-comment.sh post-cell \
+5:#     --repo OWNER/NAME --pr N --feature F --role R --sha S \
+8:#   opencode/pr-review-comment.sh post-recap \
+9:#     --repo OWNER/NAME --pr N --sha S --table-file F [--dry-run]
+11:#   opencode/pr-review-comment.sh find-pr --repo OWNER/NAME --head BRANCH
+13:#   opencode/pr-review-comment.sh truncate --text-file F [--limit N]
+34:  local repo=$1 pr=$2 body=$3
+37:  printf '%s' "$body" | gh api -X POST "repos/${repo}/issues/${pr}/comments" \
+41:cmd_find_pr() {
+47:      *) die "find-pr : option inconnue : $1" ;;
+50:  [ -n "$repo" ] && [ -n "$head" ] || die "find-pr : --repo et --head requis"
+51:  case "$head" in main|master) die "find-pr : branche interdite ($head)" ;; esac
+54:  n=$(gh pr list --repo "$repo" --head "$head" --state open \
+108:  local repo="" pr="" feature="" role="" sha="" model="" verdict="" blocking="" body_file="" dry=0
+112:      --pr) pr=$2; shift 2 ;;
+121:      *) die "post-cell : option inconnue : $1" ;;
+124:  [ -n "$repo" ] && [ -n "$pr" ] && [ -n "$feature" ] && [ -n "$role" ] \
+125:    && [ -n "$sha" ] && [ -n "$verdict" ] || die "post-cell : arguments manquants"
+129:    *) die "post-cell : verdict invalide : $verdict" ;;
+133:    [ -f "$body_file" ] || die "post-cell : body-file introuvable"
+147:  post_issue_comment "$repo" "$pr" "$body"
+151:  local repo="" pr="" sha="" table_file="" dry=0
+155:      --pr) pr=$2; shift 2 ;;
+159:      *) die "post-recap : option inconnue : $1" ;;
+162:  [ -n "$repo" ] && [ -n "$pr" ] && [ -n "$sha" ] && [ -n "$table_file" ] \
+163:    || die "post-recap : arguments manquants"
+164:  [ -f "$table_file" ] || die "post-recap : table-file introuvable"
+184:  post_issue_comment "$repo" "$pr" "$body"
+191:  post-cell) cmd_post_cell "$@" ;;
+192:  post-recap) cmd_post_recap "$@" ;;
+#!/usr/bin/env bash
+# Commentaires de revue verify sur la PR **produit** uniquement (lot C).
+#
+#   opencode/pr-review-comment.sh post-cell \
+#     --repo OWNER/NAME --pr N --feature F --role R --sha S \
+#     --model M --verdict PASS|BLOCK [--blocking T] [--body-file F] [--dry-run]
+#
+#   opencode/pr-review-comment.sh post-recap \
+#     --repo OWNER/NAME --pr N --sha S --table-file F [--dry-run]
+#
+#   opencode/pr-review-comment.sh find-pr --repo OWNER/NAME --head BRANCH
+#
+#   opencode/pr-review-comment.sh truncate --text-file F [--limit N]
+#
+# Aucun secret affiché. Écrit uniquement via `gh` (GH_TOKEN / CI_TOKEN).
+# Refuse extra_repos : l'appelant doit passer le dépôt produit seul.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+# Limite GitHub ~65536 ; marge pour en-tête + footer.
+DEFAULT_LIMIT=60000
+
+require_gh() {
+  command -v gh >/dev/null 2>&1 || die "gh requis"
+}
+
+post_issue_comment() {
+  local repo=$1 pr=$2 body=$3
+  require_gh
+  # Corps via stdin pour éviter les fuites argv / longueur.
+  printf '%s' "$body" | gh api -X POST "repos/${repo}/issues/${pr}/comments" \
+    -F body=@- --jq '{id:.id, html_url:.html_url}'
+}
+
+$ grep -n "feature:" .github/workflows/fr-build-aditi-ui.yml .github/workflows/fr-build-anvil.yml .github/workflows/fr-build-engineer.yml .github/workflows/fr-build-forge-code.yml
+.github/workflows/fr-build-aditi-ui.yml:46:      feature:
+.github/workflows/fr-build-aditi-ui.yml:104:      feature:
+.github/workflows/fr-build-aditi-ui.yml:162:      feature: ${{ inputs.feature }}
+.github/workflows/fr-build-aditi-ui.yml:184:      feature: ${{ inputs.feature }}
+.github/workflows/fr-build-anvil.yml:46:      feature:
+.github/workflows/fr-build-anvil.yml:104:      feature:
+.github/workflows/fr-build-anvil.yml:162:      feature: ${{ inputs.feature }}
+.github/workflows/fr-build-anvil.yml:184:      feature: ${{ inputs.feature }}
+.github/workflows/fr-build-engineer.yml:46:      feature:
+.github/workflows/fr-build-engineer.yml:103:      feature:
+.github/workflows/fr-build-engineer.yml:157:      feature: ${{ inputs.feature }}
+.github/workflows/fr-build-engineer.yml:182:      feature: ${{ inputs.feature }}
+.github/workflows/fr-build-forge-code.yml:46:      feature:
+.github/workflows/fr-build-forge-code.yml:104:      feature:
+.github/workflows/fr-build-forge-code.yml:162:      feature: ${{ inputs.feature }}
+.github/workflows/fr-build-forge-code.yml:184:      feature: ${{ inputs.feature }}
+
+$ grep -n "feature:\|verify_parallel:\|features: \${{ inputs.feature }}\|max_parallel" .github/workflows/fr-fullrun.yml | head; grep -n "verify_parallel\|verify-parallel" .github/workflows/fr-fullrun.yml
+79:      feature:
+152:      feature: ${{ inputs.feature }}
+173:      feature: ${{ inputs.feature }}
+194:      feature: ${{ inputs.feature }}
+215:      feature: ${{ inputs.feature }}
+225:  verify_parallel:
+241:      features: ${{ inputs.feature }}
+265:      feature: ${{ inputs.feature }}
+291:      feature: ${{ inputs.feature }}
+318:      feature: ${{ inputs.feature }}
+75:        description: "Brick unique à exécuter (vera, serena, aditi-ui, engineer, anvil, forge-code, code-review, forge-audit, silas, max, verify-parallel ; vide = tout)"
+223:  # Grille verify parallèle (lot C). Activer via only=verify-parallel.
+225:  verify_parallel:
+233:    if: ${{ !cancelled() && inputs.only == 'verify-parallel' && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok')) }}
+234:    uses: ./.github/workflows/fr-verify-parallel.yml
+256:    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'code-review' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+282:    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'forge-audit' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+309:    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'silas' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+337:      - verify_parallel
+369:      - verify_parallel
+411:      - verify_parallel
+
