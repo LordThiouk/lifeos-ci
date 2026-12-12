@@ -2004,3 +2004,742 @@ let t = readIsa(); const sec = need(opt("section"), "section"); const add = from
   } else { console.error(`commande inconnue: ${cmd}`); process.exit(1); }
 }
 
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+## Revue R1 — Max global `preflight_feature` fail-closed (PR #99)
+
+**VERDICT: OK AVEC RÉSIDUS** (aucun bloquant)
+
+### Preuves
+
+**Porte `max-global-preflight-gate.sh`**
+- Couverture complète des features + refus si section `## Features` sans atomique : `opencode/max-global-preflight-gate.sh:112-142` (échec union incomplète `:140-142`, couverture vacuée refusée `:135-138`).
+- Scan ISA entière des claims, tiret ET astérisque, bold/sans espace : `opencode/max-global-preflight-gate.sh:56-91`.
+- Refus claim auto ouverte et `[scope:human]` ouverte : `opencode/max-global-preflight-gate.sh:167-172`.
+- Refus `[scope:human]` cochée sans signature : `opencode/max-global-preflight-gate.sh:93-97` + `:174-181`.
+- Marqueur `scope:human` ligne OU titre `###` : `opencode/max-global-preflight-gate.sh:24`, `:62-66`.
+
+**Branchement `_agent-run.yml`**
+- Porte appelée uniquement si `IN_FEATURE` vide **et** `PREFLIGHT_FEATURE` non vide : `.github/workflows/_agent-run.yml:827-837`.
+- `--feature` reçoit bien `PREFLIGHT_FEATURE` (et non `IN_FEATURE`) : `.github/workflows/_agent-run.yml:825-826`, `:838-840`.
+- Max global conserve `feature=""` + `preflight_feature` union : `.github/workflows/fr-max-parallel.yml:452-453`, relayé par `fr-close-max.yml:174-184`.
+- Le préflight tourne à `start_step=max` (`fr-close-max.yml:176`) : `proveStart` (t>4) rejoue `buildGuard` sur **l’ISA entière** — donc les ISC cochées « non prouvées / périmées » hors union ne sont pas masquées : `lifeos/LIFEOS/TOOLS/FullRunCarry.ts:670-679`, `FullRunBuildGuard.ts:213-264`.
+- Un refus de la porte ou un code préflight 4/5 coupe le job avant opencode : `_agent-run.yml:833-836`, `:849-853`.
+
+**Tests (exécutés, PASS)**
+- `opencode/tests/max-global-preflight-gate-test.sh` → PASS (F3 omis, ISC ouverte autre feature, ANTI ouverte/bold/sans espace, human ouverte, human sans sig, `* [ ]`, `## Features (…)`, scope sur `###`).
+- `opencode/tests/max-global-preflight-feature-test.sh` → PASS.
+- `opencode/tests/agent-run-preflight-test.sh` → PASS.
+
+### Bloquants
+Aucun : le scénario « F3 hors union » est bloqué par la couverture (toute feature atomique doit figurer dans l’union), et les ISC cochées invalides restent couvertes par `buildGuard` ISA entière à `max`.
+
+### Résidus mineurs
+1. `HUMAN_SIG_RE` ne valide que la **forme** (8+ hex), pas l’HMAC (`max-global-preflight-gate.sh:27`) ; la validation cryptographique réelle est faite plus loin par `buildGuard`/`verifyHumanTick` pour les ISC (`FullRunBuildGuard.ts:52-61`, `:245`), si `ISA_STAMP_KEY` est présent.
+2. `scan_claims` exige un ID commençant par une lettre (`:71`, `:80`) : une ligne `- [ ]` hors union commençant par un chiffre, `(` ou un backtick échappe à la porte, alors que `openClaimIds` du préflight compte toute ligne `- [ ]` (`lifeos/.../FullRunPreflight.ts:102-116`). Hors ISC/ANTI en pratique.
+3. Reconnaissance `## Features` / `### F…` légèrement divergente de `isa-features.sh` sur CRLF/heading malformé ; les autres contrôles restent fail-closed pour ISC/ANTI/human.
+4. La porte est placée après le `if pf absent -> exit 0` (`_agent-run.yml:794-798`) : si `FullRunPreflight.ts` manque, elle ne tourne pas — mais aucun `--feature` de préflight n’est alors appliqué (pas de masquage par ce vecteur).
+
+Aucun fichier modifié (arbre git propre), aucun commit/push.
+
+{"status":"pass"}
+
+> build · subq-savant-1.4-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd; ls -la; git status --short --branch; git log --oneline -5
+/home/runner/work/lifeos-ci/lifeos-ci/target
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 12 12:36 .
+drwxr-xr-x 5 runner runner   4096 Dec 12 12:36 ..
+drwxr-xr-x 7 runner runner   4096 Dec 12 12:45 .git
+drwxr-xr-x 3 runner runner   4096 Dec 12 12:36 .github
+-rw-r--r-- 1 runner runner   3308 Dec 12 12:36 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 12 12:36 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 12 12:36 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 12 12:36 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 12 12:36 README.md
+-rw-r--r-- 1 runner runner 145083 Dec 12 12:36 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec 12 12:36 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec 12 12:36 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec 12 12:36 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec 12 12:36 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec 12 12:36 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec 12 12:36 TESTS-DIAG.md
+drwxr-xr-x 5 runner runner   4096 Dec 12 12:36 docs
+-rw-r--r-- 1 runner runner    929 Dec 12 12:36 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec 12 12:36 opencode
+drwxr-xr-x 2 runner runner   4096 Dec 12 12:36 prompts
+drwxr-xr-x 2 runner runner   4096 Dec 12 12:36 targets
+## cursor/fix-max-global-dash-f30c...origin/cursor/fix-max-global-dash-f30c
+c28a35f fix(max-global): détecte claims * [ ] (CRITERIA_RE LifeOS)
+2458760 fix(max-global): ferme fail-opens porte preflight (R1)
+0f2e87c fix(max-global): porte fail-closed preflight_feature (R1)
+e376a0d fix(isa-pipeline): Max global préflight + dash vivant
+f5917ed fix(isa-pipeline): pause-human avant max-global + gardes E2E (#98)
+
+✱ Glob "**/_agent-run.yml" 0 matches
+✱ Glob "**/max-global-preflight-gate.sh" 1 match
+
+$ find . -name '*agent-run*' -o -name '*preflight*' | grep -v '.git/'
+./opencode/tests/agent-run-preflight-test.sh
+./opencode/tests/agent-run-concurrency-test.sh
+./opencode/tests/max-global-preflight-feature-test.sh
+./opencode/tests/agent-run-wippush-test.sh
+./opencode/tests/agent-run-livelog-test.sh
+./opencode/tests/agent-run-silence-test.sh
+./opencode/tests/upstream-fullrun/preflight-test.sh
+./opencode/tests/max-global-preflight-gate-test.sh
+./opencode/max-global-preflight-gate.sh
+./prompts/agent-run-inputs.md
+./.github/workflows/_agent-run.yml
+
+→ Read opencode/max-global-preflight-gate.sh
+✱ Grep "max-global|PREFLIGHT_FEATURE|IN_FEATURE" in .github/workflows/_agent-run.yml · 77 matches
+→ Read opencode/tests/max-global-preflight-gate-test.sh
+→ Read .github/workflows/_agent-run.yml [offset=795, limit=120]
+
+$ ls -la /home/runner/work/lifeos-ci/lifeos-ci/ 2>/dev/null; ls /home/runner/work/lifeos-ci/lifeos-ci/target/lifeos 2>/dev/null | head; find /home/runner/work/lifeos-ci/lifeos-ci -maxdepth 3 -type d -name lifeos 2>/dev/null
+total 20
+drwxr-xr-x  5 runner runner 4096 Dec 12 12:36 .
+drwxr-xr-x  3 runner runner 4096 Dec 12 12:36 ..
+drwxr-xr-x  8 runner runner 4096 Dec 12 12:36 ci
+dr-xr-xr-x 16 runner runner 4096 Dec 12 12:36 lifeos
+drwxr-xr-x  8 runner runner 4096 Dec 12 12:36 target
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos
+
+$ grep -rn "CRITERIA_RE" /home/runner/work/lifeos-ci/lifeos-ci/target --include='*' -l 2>/dev/null | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-global-preflight-gate.sh
+
+$ find /home/runner/work/lifeos-ci/lifeos-ci/lifeos -iname '*preflight*' -o -iname '*FullRun*' | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunSignBuild.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunSingleSource.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuardFeatureScope.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuardHumanTick.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunEval.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunAgentNames.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.mutation.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunStepJob.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildScope.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunVerdict.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunScopeProgress.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunDispatchDedupe.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunSerenaGate.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunFeatureState.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunEval.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunStartStep.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunVerdict.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunStepCli.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuardDottedIds.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunVerdictParse.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunEvalDottedIds.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunHardening.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunDoneAgents.test.ts
+
+$ grep -rn "CRITERIA_RE" /home/runner/work/lifeos-ci/lifeos-ci/lifeos --include='*.ts' | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:80:const CRITERIA_RE = /^\s*[-*] \[[ xX]\] /;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:103:  let t = line.replace(CRITERIA_RE, "");
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:118:  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l));
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:124:      const m = raw.replace(CRITERIA_RE, "").match(ID_PREFIX_RE);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:148:    .filter((l) => CRITERIA_RE.test(l))
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:166:  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l) && !LINE_SCOPE_TAG_RE.test(l));
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:170:    const rest = raw.replace(CRITERIA_RE, "");
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:181:  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l) && !LINE_SCOPE_TAG_RE.test(l));
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts:185:    const rest = raw.replace(CRITERIA_RE, "");
+
+$ grep -rn "human-sig" /home/runner/work/lifeos-ci/lifeos-ci/lifeos --include='*.ts' --include='*.md' | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts:20:// `[scope:human — raison]` avec une ligne `HUMAIN — … [human-sig:hmac-sha256:…]` qui ne porte JAMAIS de `[@sha]`
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts:24:// titre `###` du bloc, cf. isHumanScoped), ET (b) sa ligne de preuve a la forme `HUMAIN — … [human-sig:…]`, ET
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuardHumanTick.test.ts:52:  return `- ${isc}: HUMAIN — ${evidence} (par ${by}, ${at}) [human-sig:${sig}]`;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/HumanTick.ts:46:  new RegExp(`^- ${escRe(isc)}: HUMAIN — (.+) \\(par ([^,()\\[\\]\\n]{1,60}), (\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z)\\) \\[human-sig:(hmac-sha256:[0-9a-f]{64})\\]\\s*$`, "m");
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISATool.ts:131:    const line = `- ${isc}: HUMAIN — ${evidence} (par ${by}, ${at}) [human-sig:${humanSig(payload, k)}]`;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuardDottedIds.test.ts:31:  return `- ISC-50: HUMAIN — écran identifié (par Papa, ${at}) [human-sig:${humanSig(payload, key)}]\n`;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuardDottedIds.test.ts:65:      "- ISC-50: HUMAIN — écran identifié (par Papa, 2026-12-01T00:00:00.000Z) [human-sig:hmac-sha256:" +
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts:103:    expect(text).toMatch(/- ISC-1: HUMAIN — validé par Papa en comité produit le 2026-11-20 \(par Papa Diop, .+\) \[human-sig:hmac-sha256:[0-9a-f]{64}\]/);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts:188:    const text = `- [x] ISC-5 x [scope:human — motif]\n\n## Verification\n\n- ISC-5: HUMAIN — ${payload.evidence} (par ${payload.by}, ${payload.at}) [human-sig:${sig}]\n`;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills-shared/art/Tools/Generate.ts:677: * MUST be signed "{{DA_NAME}}", bottom-right, in a cursive human-signature hand
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills-shared/art/Workflows/Essay.md:57:- 🚨 The signature is a **human handwriting** style, NOT formal calligraphy. Use `SignPainter-HouseScript` — cursive human-signature hand, small (~3% of width), semi-transparent charcoal, tucked into the composition (2026-07-09 directive: more cursive, smaller, part of the image). Formal calligraphy faces Snell-Roundhand / Apple-Chancery / Savoye remain WRONG (2026-06-20: "It's a human like signature not fucking caligraphy").
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills-shared/life-os/install/skills/Art/Tools/Generate.ts:720: * MUST be signed "{{DA_NAME}}", bottom-right, in a cursive human-signature hand
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills-shared/life-os/install/skills/Art/Workflows/Essay.md:65:- 🚨 The signature is a **human handwriting** style, NOT formal calligraphy. Use `SignPainter-HouseScript` — cursive human-signature hand, small (~3% of width), semi-transparent charcoal, tucked into the composition (2026-07-09 directive: more cursive, smaller, part of the image). Formal calligraphy faces Snell-Roundhand / Apple-Chancery / Savoye remain WRONG (2026-06-20: "It's a human like signature not fucking caligraphy").
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills/Art/Tools/Generate.ts:677: * MUST be signed "{{DA_NAME}}", bottom-right, in a cursive human-signature hand
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills/Art/Workflows/Essay.md:57:- 🚨 The signature is a **human handwriting** style, NOT formal calligraphy. Use `SignPainter-HouseScript` — cursive human-signature hand, small (~3% of width), semi-transparent charcoal, tucked into the composition (2026-07-09 directive: more cursive, smaller, part of the image). Formal calligraphy faces Snell-Roundhand / Apple-Chancery / Savoye remain WRONG (2026-06-20: "It's a human like signature not fucking caligraphy").
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills/LifeOS/install/skills/Art/Tools/Generate.ts:720: * MUST be signed "{{DA_NAME}}", bottom-right, in a cursive human-signature hand
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills/LifeOS/install/skills/Art/Workflows/Essay.md:65:- 🚨 The signature is a **human handwriting** style, NOT formal calligraphy. Use `SignPainter-HouseScript` — cursive human-signature hand, small (~3% of width), semi-transparent charcoal, tucked into the composition (2026-07-09 directive: more cursive, smaller, part of the image). Formal calligraphy faces Snell-Roundhand / Apple-Chancery / Savoye remain WRONG (2026-06-20: "It's a human like signature not fucking caligraphy").
+
+$ sed -n 1,140p /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+// FullRunBuildGuard.ts — garde-fous de l'étape build (FullRun).
+//
+// Risque couvert : le build est jugé « passé » alors que le code n'est pas complet.
+// Le contrôle de base lit l'ISA (cases cochées + ligne de preuve) ; il ne regarde pas le code. Deux ajouts :
+//  1. Preuve liée au commit : `ISATool tick` écrit `[@<sha>]` en fin de ligne de preuve. Si du code a changé
+//     depuis ce commit, la preuve est PÉRIMÉE (la case reste cochée, mais le build ne passe plus).
+//  2. Arbre propre : du code non commité (modifié ou nouveau) = build encore en cours, il ne passe pas.
+//
+// Tout l'état est dans l'ISA et git, jamais dans la session de l'agent : si un modèle bute (blocage, quota) et
+// qu'un autre reprend, il voit les mêmes preuves périmées / le même arbre sale et continue le build.
+// Les commits `wip` restent légitimes (poussés pour sauver le travail) : seuls comptent les fichiers de code.
+// Le fichier ISA lui-même (et son fullrun-carry.json) n'est pas du code : le cocher puis le commiter ne
+// doit ni bloquer ni périmer (ISA à la racine du projet comprise).
+// Preuves : dès qu'une preuve de l'ISA porte un sha (maintenant ou dans son historique git), toute case cochée
+// doit en porter un (une ligne « re-vérifié » sans sha, ou la suppression des sha, ne contourne rien).
+// Une ISA qui n'a jamais eu de preuve ancrée = ancien format, tolérée.
+// Hors dépôt git : pas de garde. Erreur git dans un dépôt : refus (fail-closed), jamais un passe silencieux.
+//
+// Exemption human-tick (revue PR buildGuard/human-tick, déc. 2026) : `ISATool human-tick` coche une claim
+// `[scope:human — raison]` avec une ligne `HUMAIN — … [human-sig:hmac-sha256:…]` qui ne porte JAMAIS de `[@sha]`
+// (ce n'est pas une preuve de code, c'est un acte humain signé). Sans exemption, la première claim human-tick
+// d'une ISA bloque `verify` À VIE dès que l'ISA est en mode strict (bug constaté sur ISC-50, présent sur les 3
+// lots Galass). Une claim cochée est exemptée de `[@sha]` seulement si : (a) elle est `[scope:human]` (ligne ou
+// titre `###` du bloc, cf. isHumanScoped), ET (b) sa ligne de preuve a la forme `HUMAIN — … [human-sig:…]`, ET
+// (c) la signature est VALIDÉE avec ISA_STAMP_KEY lue dans l'ENVIRONNEMENT (jamais sur disque ici — voir
+// HumanTick.ts). Fail-closed dans tous les cas où la validité ne peut pas être prouvée :
+//  - clé absente (poste sans accès à ISA_STAMP_KEY, relecture, CI en lecture seule) : PAS d'exemption — la clé
+//    absente n'exempte JAMAIS (correction Papa, 02/12) ; la claim reste bloquante, comme sans `[@sha]`.
+//  - clé présente mais mal formée : PAS d'exemption — l'opérateur a voulu qu'on vérifie, impossible de le faire.
+//  - clé présente et valide : la signature doit être recontrôlée et valide (verifyHumanTick) ; signature absente
+//    ou invalide → PAS exemptée, reste bloquante (jamais un passe silencieux).
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { humanKeyFromEnv, isHumanScoped, verifyHumanTick } from "./HumanTick";
+import { listFeatureBlocks, listFeatureClaimIds } from "./IsaFeatures";
+
+/** Dossiers de suivi (ISA, rapports, points de reprise) : ne comptent pas comme « code ». */
+const NON_CODE = ["MEMORY", ".fullrun", ".archive", ".claude"];
+const EXCLUDE = NON_CODE.map((d) => `:(exclude)${d}`);
+
+// Identifiant ISC, sous-critère à point inclus (ex. ISC-50.1, ISC-83.2) : convention CLAUDE.md « ISC-N.1, jamais
+// de renumérotation ». Sans le `(?:\.[0-9]+)*`, un sous-critère est tronqué à son parent (ISC-50.1 → ISC-50) par
+// toute regex qui l'extrait, et la garde confond alors la preuve du parent avec celle de l'enfant (bug constaté :
+// la claim-outil [@sha] d'ISC-50.1 restait invisible, masquée par la ligne HUMAIN d'ISC-50 — revue déc. 2026).
+export const ISC_ID_RE_SRC = "ISC-[A-Za-z0-9_-]+(?:\\.[0-9]+)*";
+
+export type GuardResult = { ok: true } | { ok: false; reason: "stale" | "dirty" | "error"; detail: string; counts?: { unanchored: number; stale: number } };
+
+const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `id` est-elle une claim `[scope:human]` cochée avec une ligne de preuve HUMAIN à la signature VALIDE ? */
+function humanTickExempt(isaPath: string, isaText: string, id: string): boolean {
+  const lines = isaText.split("\n");
+  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(id)}\\b`).test(l));
+  if (idx < 0 || !isHumanScoped(lines, idx)) return false;
+  const key = humanKeyFromEnv();
+  // Clé absente ou mal formée : aucune preuve de validité possible → fail-closed, jamais d'exemption.
+  if (!key || key === "invalid") return false;
+  return verifyHumanTick(isaText, id, key, isaPath).ok;
+}
+
+function git(cwd: string, args: string[]): { rc: number; out: string } {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 });
+  return { rc: r.status ?? 1, out: r.stdout ?? "" }; // sortie brute : pas de trim (porcelain commence par un espace)
+}
+
+/** SHA court du HEAD du dépôt qui contient l'ISA, ou null hors dépôt. */
+export function headShort(isaPath: string): string | null {
+  const r = git(dirname(isaPath), ["rev-parse", "--short=7", "HEAD"]);
+  const out = r.out.trim();
+  return r.rc === 0 && /^[0-9a-f]{7,40}$/.test(out) ? out : null;
+}
+
+const SHA_RE = /\[@([0-9a-f]{7,40})\]/g;
+
+/** Toutes les lignes de preuve `- ISC-N: …` (zone `## Verification`, comme proofSha). */
+function claimProofLines(isaText: string, isc: string): string[] {
+  const esc = isc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return isaText
+    .split("\n")
+    .filter((l) => new RegExp(`^\\s*-\\s*(?:\\*\\*)?${esc}(?:\\*\\*)?\\s*:`).test(l));
+}
+
+/** Dernier `[@sha]` de la ligne de preuve `- ISC-N: …`, ou null (preuve sans sha). */
+export function proofSha(isaText: string, isc: string): string | null {
+  const lines = claimProofLines(isaText, isc);
+  const last = lines[lines.length - 1];
+  const m = last ? [...last.matchAll(SHA_RE)].pop() : undefined;
+  return m ? m[1]! : null;
+}
+
+/** Vrai si l'ISA ancre au moins une de ses preuves à un commit (format actuel de `ISATool tick`). */
+function anchored(isaText: string): boolean {
+  return new RegExp(`^\\s*-\\s*(?:\\*\\*)?${ISC_ID_RE_SRC}(?:\\*\\*)?\\s*:.*\\[@[0-9a-f]{7,40}\\]`, "m").test(isaText);
+}
+
+/** Vrai si une preuve ancrée (`[@sha]`) a déjà existé dans l'historique de l'ISA : le format ancré est alors exigé. */
+function anchoredEver(root: string, isaPath: string): boolean {
+  const rel = relative(root, resolve(isaPath));
+  if (!rel || rel.startsWith("..")) return false;
+  const r = git(root, ["log", "--format=%h", "-n", "1", "-G", "\\[@[0-9a-f]{7,40}\\]", "--", rel]);
+  return r.rc !== 0 || r.out.trim().length > 0; // erreur git : on suppose ancré (fail-closed)
+}
+
+/** Racine du dépôt de l'ISA et exclusions « pas du code » (dossiers de suivi, ISA, report) ; null hors dépôt. */
+export function codeScope(isaPath: string): { root: string; exclude: string[] } | null {
+  const top = git(dirname(isaPath), ["rev-parse", "--show-toplevel"]);
+  const root = top.out.trim();
+  if (top.rc !== 0 || !root) return null;
+  const own = [resolve(isaPath), resolve(dirname(isaPath), "fullrun-carry.json")]
+    .map((f) => relative(root, f))
+    .filter((f) => f && !f.startsWith(".."))
+    .map((f) => `:(exclude)${f}`);
+  return { root, exclude: [...EXCLUDE, ...own] };
+}
+
+/** Cases ISC cochées de l'ISA (même lecture que l'étape build). */
+export function checkedIscIds(isaText: string): string[] {
+  return [...isaText.matchAll(new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?(${ISC_ID_RE_SRC})`, "gm"))].map((m) => m[1]!);
+}
+
+/**
+ * Heure (ms) du dernier commit de code (hors dossiers de suivi, ISA, report) ; 0 s'il n'y en a aucun ;
+ * null hors dépôt git ou si git échoue (indéterminé : l'appelant refuse, jamais ne suppose frais).
+ */
+export function lastCodeCommitMs(isaPath: string): number | null {
+  const scope = codeScope(isaPath);
+  if (!scope) return null;
+  const r = git(scope.root, ["log", "-1", "--format=%ct", "--", ".", ...scope.exclude]);
+  if (r.rc !== 0) return null;
+  const t = r.out.trim();
+  if (!t) return 0;
+  return /^\d+$/.test(t) ? Number(t) * 1000 : null;
+}
+
+// ── Périmètre par feature / par ISC ───────────────────────────────────────────────────────────────────────
+// Un commit hors périmètre (ajout d'une capture d'une AUTRE ISC, changement de code d'une AUTRE feature) ne
+// doit pas périmer toutes les preuves de l'ISA. On restreint `git log <sha>..HEAD` aux chemins de la feature
+// de la claim (fichiers cités dans les lignes de preuve de toutes ses ISC) et au dossier conventionnel de
+
+$ grep -n "human\|Human\|HUMAIN\|scope" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts | head -40; wc -l /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+13: * Un marqueur `[scope:human|phase-2|deferred — raison]` n'est pris en compte que s'il est dans l'ISA AU LANCEMENT :
+15: * suivant — c'est ce que `scope.frozen_out` montre.
+86:  scope: {
+90:    open_in_scope: string[];
+97:   *  imprimés en clair sur stderr même sans --details (revue PR buildGuard/human-tick, déc. 2026). */
+136:  // Même état que initPipeline : un état existant (scope isa) est repris, start_step n'est alors qu'une demande ignorée.
+138:  const restored = existing && (!existing.scope || existing.scope === "isa") ? existing : null;
+141:  const freeze = restored?.scope_freeze ?? fresh;
+143:  const scope: PreflightResult["scope"] = {
+145:    open_in_scope: openClaimIds(text, input.featureId).filter((id) => !frozenIds.has(id)),
+151:    reasons: [], conflicts: [], scope, relaunch: null, build_guard: null,
+191:  if (gotId >= 5 && scope.open_in_scope.length > 0) {
+192:    fail(EXIT.SCOPE, `${scope.open_in_scope.length} claim(s) ouverte(s) hors périmètre gelé alors que la porte s'ouvre à ${out.got} : cocher avec preuve au build, ou marquer dans l'ISA avant le lancement.`);
+200:      status: "active", scope: "isa", deploy: false, attempts: {}, steps: {},
+237:    counts: { frozen_out: r.scope.frozen_out.length, open_in_scope: r.scope.open_in_scope.length, ignored_tags: r.scope.ignored_tags.length },
+240:  return details ? { ...base, reasons: r.reasons, conflicts: r.conflicts, scope: r.scope } : base;
+260:  const s = result.scope;
+263:      `claims hors périmètre gelé : ${s.frozen_out.length} ; claims ouvertes à cocher : ${s.open_in_scope.length} ; marqueurs inopérants : ${s.ignored_tags.length} ; ` +
+287 /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+
+$ sed -n 1,260p /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts
+#!/usr/bin/env bun
+/**
+ * IsaFeatures.ts — parse `## Features` blocks (`### F<n> · name` ou `### F<n>.<m> · name`) for feature-scoped FullRun.
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { extractCriteriaSection } from "../../hooks/lib/isa-utils";
+
+/** `### F2 · nom`, `### F2.1 · nom` (même grammaire que `opencode/isa-features.sh` de lifeos-ci). */
+const FEATURE_HEADING_RE = /^###\s+(F\d+(?:\.\d+)?)\s*[·\-–—]\s*(.+)$/im;
+const CLAIM_LINE_RE = /^- \[[ x]\]/;
+
+export interface IsaFeatureBlock {
+  id: string;
+  name: string;
+  body: string;
+}
+
+export function extractFeaturesSection(content: string): string | null {
+  const headingMatch = /^##\s+Features\b[^\n]*$/im.exec(content);
+  if (!headingMatch || headingMatch.index === undefined) return null;
+  const rest = content.slice(headingMatch.index + headingMatch[0].length);
+  const endMatch = rest.match(/\n##\s+(?!#)/);
+  return (endMatch ? rest.slice(0, endMatch.index) : rest).trim();
+}
+
+export function listFeatureBlocks(content: string): IsaFeatureBlock[] {
+  const section = extractFeaturesSection(content);
+  if (!section) return [];
+  const blocks: IsaFeatureBlock[] = [];
+  const re = new RegExp(FEATURE_HEADING_RE.source, "gim");
+  let match: RegExpExecArray | null;
+  const indices: { id: string; name: string; start: number; headerEnd: number }[] = [];
+  while ((match = re.exec(section)) !== null) {
+    const headerEnd = match.index + match[0].length;
+    indices.push({ id: normalizeFeatureId(match[1]!), name: match[2]!.trim(), start: match.index, headerEnd });
+  }
+  for (let i = 0; i < indices.length; i++) {
+    const cur = indices[i]!;
+    const nextStart = indices[i + 1]?.start ?? section.length;
+    blocks.push({
+      id: cur.id,
+      name: cur.name,
+      body: section.slice(cur.headerEnd, nextStart),
+    });
+  }
+  return blocks;
+}
+
+/** Feature seule (`F2`, `2`) ou groupe `F2+F8` (même grammaire que `isa-features.sh` et `_agent-run.yml`). */
+export const FEATURE_SPEC_RE = /^F?\d+(\.\d+)?(\+F?\d+(\.\d+)?)*$/i;
+
+export function normalizeFeatureId(raw: string): string {
+  const parts = raw.split("+").map((p) => {
+    const m = p.trim().match(/^F?(\d+(?:\.\d+)?)$/i);
+    return m ? `F${m[1]}` : p.trim().toUpperCase();
+  });
+  return [...new Set(parts)].join("+");
+}
+
+/**
+ * Bloc d'une feature ; pour un groupe `F2+F8`, bloc fusionné (id `F2+F8`, corps = corps de chaque feature, dans
+ * l'ordre demandé). Un groupe dont une feature manque n'existe pas (null) : jamais une signature sur une partie.
+ */
+export function extractFeatureBlock(content: string, featureId: string): IsaFeatureBlock | null {
+  const id = normalizeFeatureId(featureId);
+  const blocks = listFeatureBlocks(content);
+  const found = id.split("+").map((part) => blocks.find((b) => b.id.toUpperCase() === part.toUpperCase()));
+  if (found.some((b) => !b)) return null;
+  if (found.length === 1) return found[0]!;
+  const list = found as IsaFeatureBlock[];
+  return { id, name: list.map((b) => b.name).join(" + "), body: list.map((b) => b.body).join("\n") };
+}
+
+export function countFeatureCriteria(content: string, featureId: string): { checked: number; total: number } {
+  const block = extractFeatureBlock(content, featureId);
+  if (!block) return { checked: 0, total: 0 };
+  const lines = block.body.split("\n").filter((l) => CLAIM_LINE_RE.test(l.trim()));
+  const checked = lines.filter((l) => l.trim().startsWith("- [x]")).length;
+  return { checked, total: lines.length };
+}
+
+export function listFeatureClaimIds(content: string, featureId: string): string[] {
+  const block = extractFeatureBlock(content, featureId);
+  if (!block) return [];
+  const ids: string[] = [];
+  const re = /^- \[[ x]\]\s*([A-Za-z][A-Za-z0-9.-]*)/;
+  for (const line of block.body.split("\n")) {
+    const m = line.trim().match(re);
+    if (m) ids.push(m[1]!);
+  }
+  return ids;
+}
+
+// ── Périmètre de la porte build ─────────────────────────────────────────────────────────────────────────
+// Une claim qu'un build n'a pas le droit de cocher (acte humain de Papa, phase 2, différé) ne doit pas fermer
+// la porte build à vie. Le marqueur est explicite, écrit par l'auteur de l'ISA (jamais posé par un outil) :
+//   `[scope:human — raison]`, `[scope:phase-2 — raison]`, `[scope:deferred — raison]`
+// sur la ligne de la claim, ou dans le titre d'un bloc `###` (toutes ses claims sortent alors du périmètre).
+// La raison est obligatoire : un marqueur sans raison, ou avec un autre mot, est ignoré (la claim reste comptée).
+// Ce compte ne sert QUE la porte build : countCriteria / CheckCompleteness / clôture comptent toujours tout.
+// Le périmètre est FIGÉ à l'ouverture du run (ScopeFreeze, FullRunState.scope_freeze) : la porte build n'honore que ce
+// snapshot ; un marqueur apparu ou modifié pendant le run est ignoré, et ISATool journalise toute écriture de `[scope:`.
+
+export type BuildScopeKind = "human" | "phase-2" | "deferred";
+
+export interface BuildScopeExclusion {
+  id: string;
+  kind: BuildScopeKind;
+  reason: string;
+  /** "claim" : marqueur sur la ligne ; "block" : marqueur dans le titre du bloc de feature. */
+  via: "claim" | "block";
+  /** Empreinte de la ligne de claim (case normalisée) et, pour un marqueur de bloc, de son titre. */
+  fp: string;
+}
+
+/**
+ * Périmètre build FIGÉ à l'ouverture du run (FullRunState.scope_freeze) : IDs exclus + empreinte de leurs
+ * lignes. La porte build n'honore que ce snapshot — un marqueur apparu ou modifié ensuite est ignoré.
+ */
+export interface ScopeFreeze {
+  at: string;
+  /** Empreinte de l'ensemble (IDs + empreintes de lignes). */
+  fingerprint: string;
+  entries: Array<{ id: string; kind: BuildScopeKind; reason: string; fp: string }>;
+}
+
+export interface BuildScopeCount {
+  checked: number;
+  total: number;
+  excluded: BuildScopeExclusion[];
+  /** Claims portant un marqueur invalide (sans raison ou mot inconnu) : elles restent dans le périmètre. */
+  ignoredTags: string[];
+  /** Marqueurs valides absents du snapshot figé (apparus ou modifiés après le démarrage) : claims comptées. */
+  lateTags: string[];
+}
+
+const SCOPE_TAG_RE = /\[scope:\s*([A-Za-z0-9_-]+)\s*(?:[—–-]\s*([^\]]*))?\]/i;
+const SCOPE_KINDS = new Set<string>(["human", "phase-2", "deferred"]);
+const CLAIM_ID_RE = /^- \[[ xX]\]\s*(?:\*\*)?([A-Za-z][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*)/;
+
+/** Marqueur valide (mot connu + raison non vide) ; `invalid` quand un marqueur est présent mais inopérant. */
+export function parseScopeTag(text: string): { kind: BuildScopeKind; reason: string } | { invalid: true } | null {
+  const m = SCOPE_TAG_RE.exec(text);
+  if (!m) return null;
+  const kind = m[1]!.toLowerCase();
+  const reason = (m[2] ?? "").trim();
+  if (!SCOPE_KINDS.has(kind) || reason.length < 3) return { invalid: true };
+  return { kind: kind as BuildScopeKind, reason };
+}
+
+const hash24 = (t: string) => createHash("sha256").update(t).digest("hex").slice(0, 24);
+const claimFp = (via: "claim" | "block", title: string, line: string) =>
+  hash24(`${via}\n${title}\n${line.replace(/^- \[[ xX]\]/, "- [ ]")}`);
+const emptyCount = (): BuildScopeCount => ({ checked: 0, total: 0, excluded: [], ignoredTags: [], lateTags: [] });
+
+/**
+ * Compte les claims d'un corps de section. Les blocs de code fencés (``` / ~~~) ne portent ni titre ni
+ * marqueur : un exemple de marqueur dans une doc n'exclut rien (les claims fencées restent comptées, comme
+ * countCriteria). Un titre `##` ou `###` remet le marqueur de bloc à zéro avant d'éventuellement en poser un.
+ * `honor` (porte build) filtre les exclusions : celles qu'il refuse restent comptées et finissent dans `lateTags`.
+ */
+export function countBuildScopeLines(
+  lines: string[],
+  blockTitle: string | null,
+  honor?: (e: BuildScopeExclusion) => boolean,
+): BuildScopeCount {
+  const out = emptyCount();
+  let blockTitleLine = blockTitle ?? "";
+  let blockTag: ReturnType<typeof parseScopeTag> = blockTitle ? parseScopeTag(blockTitle) : null;
+  let inFence = false;
+  const count = (line: string) => {
+    out.total += 1;
+    if (/^- \[[xX]\]/.test(line)) out.checked += 1;
+  };
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) {
+      if (/^- \[[ xX]\]/.test(line)) count(line);
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading) {
+      const level = heading[1]!.length;
+      if (level <= 3) {
+        blockTitleLine = level === 3 ? heading[2]! : "";
+        blockTag = level === 3 ? parseScopeTag(heading[2]!) : null;
+      }
+      continue;
+    }
+    if (!/^- \[[ xX]\]/.test(line)) continue;
+    const id = CLAIM_ID_RE.exec(line)?.[1] ?? line.slice(6, 24).trim();
+    const own = parseScopeTag(line);
+    const tag = own && "kind" in own ? own : blockTag && "kind" in blockTag ? blockTag : null;
+    if (tag) {
+      const via = own && "kind" in own ? "claim" : "block";
+      const e: BuildScopeExclusion = {
+        id,
+        kind: tag.kind,
+        reason: tag.reason,
+        via,
+        fp: claimFp(via, via === "block" ? blockTitleLine : "", line),
+      };
+      if (!honor || honor(e)) {
+        out.excluded.push(e);
+        continue;
+      }
+      out.lateTags.push(id);
+    } else if (own && "invalid" in own) {
+      out.ignoredTags.push(id);
+    }
+    count(line);
+  }
+  return out;
+}
+
+function scopeBody(content: string, featureId?: string): { lines: string[]; title: string | null } | null {
+  if (featureId) {
+    const block = extractFeatureBlock(content, featureId);
+    return block ? { lines: block.body.split("\n"), title: block.name } : null;
+  }
+  const body = extractCriteriaSection(content);
+  return body === null ? null : { lines: body.split("\n"), title: null };
+}
+
+/**
+ * Compte du périmètre build. Sans `featureId` : toute la section de claims de l'ISA (même découpage que
+ * countCriteria) ; avec `featureId` : le bloc de cette feature (le titre du bloc peut porter le marqueur).
+ */
+export function buildScopeCriteria(content: string, featureId?: string): BuildScopeCount {
+  const sc = scopeBody(content, featureId);
+  return sc ? countBuildScopeLines(sc.lines, sc.title) : emptyCount();
+}
+
+/** Snapshot du périmètre exclu à l'ouverture du run : IDs + empreinte de leurs lignes. */
+export function freezeBuildScope(content: string, featureId?: string): ScopeFreeze {
+  const entries = buildScopeCriteria(content, featureId).excluded.map((e) => ({
+    id: e.id,
+    kind: e.kind,
+    reason: e.reason,
+    fp: e.fp,
+  }));
+  const fingerprint = hash24(entries.map((e) => `${e.id}:${e.fp}`).sort().join("|"));
+  return { at: new Date().toISOString(), fingerprint, entries };
+}
+
+/**
+ * Compte du périmètre build tel que la PORTE build le lit : seules les exclusions du snapshot figé (même ID,
+ * même empreinte de ligne) sont honorées. Sans snapshot, aucune : tout est compté.
+ */
+export function buildScopeCriteriaFrozen(content: string, featureId: string | undefined, freeze: ScopeFreeze | undefined): BuildScopeCount {
+  const sc = scopeBody(content, featureId);
+  if (!sc) return emptyCount();
+  const honor = (e: BuildScopeExclusion) => !!freeze?.entries.some((x) => x.id === e.id && x.fp === e.fp);
+  return countBuildScopeLines(sc.lines, sc.title, honor);
+}
+
+$ sed -n 60,200p /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+progress_fp?: string;
+  /** Coche (`"0"` ou `"1"`) par critère (même clé `id\u0000hash8` que `criteriaFingerprintDetail`), au moment de
+   *  l'étape. Permet à `proveStart` de ne comparer, pour un verify de feature, que les critères DE CETTE feature :
+   *  cocher une ISC d'une autre feature ne fait alors plus redescendre un verify déjà signé. Absent sur les anciens
+   *  fichiers (dégrade vers la comparaison globale `progress_fp`, jamais vers une acceptation). */
+  progress_by_id?: Record<string, "0" | "1">;
+  /** Commit (40 hex) où l'étape a passé ; "" hors dépôt. Absent sur les anciens fichiers. */
+  sha?: string;
+  /** Étape verify : agents (noms normalisés) dont un PASS frais l'a fait passer. Absent sur les anciens fichiers. */
+  agents?: string[];
+}
+
+interface CarryPayload {
+  v: 1;
+  isa: string;
+  /** HEAD du dépôt à l'export ("" hors dépôt git). */
+  head: string;
+  steps: Record<string, CarryRecord>;
+}
+
+const CRITERIA_RE = /^\s*[-*] \[[ xX]\] /;
+/** ID en tête d'un critère, après la case : `ISC-1`, `ISC-F0-1`, `ANTI-2`, `ADM-3`… */
+const ID_PREFIX_RE = /^([A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*-\d+)\s*[:—–-]?\s*/;
+/** Métadonnées ajoutées après coup : marqueur de périmètre, SHA de preuve. Hors définition du scope. */
+const META_INLINE_RE = /\[(?:scope:[^\]]*|@[0-9A-Za-z_.-]{6,})\]/gi;
+const ISO_TS_RE = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z\b/g;
+const COMMENT_RE = /<!--[\s\S]*?-->/g;
+/** Segment de preuve en fin de ligne : `— preuve: …`, `– evidence …`, `-- test …`. */
+const PROOF_TAIL_RE = /\s*(?:—|–|--|-)\s*(?:preuve|evidence|proof|vérifié|verifie[ée]?|validé|validation|test)\b[\s\S]*$/i;
+/** Preuve entre parenthèses : `(preuve: …)`, `(test: …)`. */
+const PAREN_PROOF_RE = /\s*\((?:preuve|evidence|proof|vérifié|verifie[ée]?|validation|test)\b[^)]*\)\s*/gi;
+
+export interface CriteriaDetail {
+  /** Empreinte de DÉFINITION du périmètre : un intitulé reformulé, ajouté ou retiré la change ; cocher une case,
+   *  recocher une preuve, changer un SHA, un horodatage ou une ligne de journal ne la change jamais. */
+  fp: string;
+  /** `id\u0000hash8` par critère, trié — sert uniquement à nommer l'ISC qui a changé (jamais la décision pass/fail). */
+  ids: string[];
+}
+
+/** Intitulé d'un critère, dépouillé de la coche et de tout ce qui n'est pas sa définition (preuve, SHA,
+ *  horodatage, marqueur, log). C'est la seule partie qui décrit le périmètre. */
+function criterionTitle(line: string): string {
+  let t = line.replace(CRITERIA_RE, "");
+  const id = t.match(ID_PREFIX_RE);
+  if (id) t = t.slice(id[0].length);
+  return t
+    .replace(COMMENT_RE, " ")
+    .replace(META_INLINE_RE, " ")
+    .replace(ISO_TS_RE, " ")
+    .replace(PAREN_PROOF_RE, " ")
+    .replace(PROOF_TAIL_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Détail du SCOPE (définition seule), avec de quoi nommer le critère qui a changé (voir diffCriteriaIds). */
+export function criteriaFingerprintDetail(isaText: string): CriteriaDetail {
+  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l));
+  const titles = lines.map(criterionTitle);
+  const fp = titles.length ? createHash("sha256").update(titles.join("\n")).digest("hex") : "";
+  const ids = lines
+    .map((raw, i) => {
+      const title = titles[i]!;
+      const m = raw.replace(CRITERIA_RE, "").match(ID_PREFIX_RE);
+      // Sans identifiant : le texte court nomme le critère (jamais sa position, qui décalerait les noms des autres).
+      const id = m ? m[1]! : title.slice(0, 40).trim();
+      const h = createHash("sha256").update(title).digest("hex").slice(0, 8);
+      return `${id}\u0000${h}`;
+    })
+    .sort();
+  return { fp, ids };
+}
+
+/** Empreinte du SCOPE ("" si aucun critère : rien n'est reportable). Vera/Serena (2, 3) ne comparent que celle-ci :
+ *  une correction ou un recochage de preuve en verify ne les invalide donc jamais. */
+export function planFingerprint(isaText: string): string {
+  return criteriaFingerprintDetail(isaText).fp;
+}
+
+/**
+ * Empreinte de SCOPE au format d'avant la séparation scope/progression (lignes de critères, case normalisée, preuve
+ * incluse). Sert SEULEMENT à relire un report signé écrit avant `scope_fp` : sans elle, chaque carry existant
+ * retomberait à vera au premier run après la mise à jour. Même règle qu'avant : mêmes lignes ⇒ même verdict.
+ */
+export function legacyPlanFingerprint(isaText: string): string {
+  const lines = isaText
+    .split("\n")
+    .filter((l) => CRITERIA_RE.test(l))
+    .map((l) => l.replace(/\[[xX]\]/, "[ ]").replace(/\s+/g, " ").trim());
+  return lines.length ? createHash("sha256").update(lines.join("\n")).digest("hex") : "";
+}
+
+/** Marqueur de périmètre VALIDE sur la ligne (mot connu + raison) : la claim est hors build (humain, phase 2,
+ *  différé). Même règle que IsaFeatures.parseScopeTag, sans l'importer (pas de dépendance circulaire). */
+const LINE_SCOPE_TAG_RE = /\[scope:\s*(human|phase-2|deferred)\s*[—–-]\s*([^\]]{3,})\]/i;
+
+/**
+ * Empreinte de l'ÉTAT DE PROGRESSION : pour chaque critère, sa coche (`[x]` ou `[ ]`) et son ID. Elle change
+ * quand une case est cochée/décochée, JAMAIS quand une preuve ou un log est ajouté (le texte de preuve n'est pas
+ * ce qui est « fait »). Les étapes 4 à 7 la comparent : un recochage en verify redescend au plus au build —
+ * jamais à vera/serena, qui ne lisent que le scope — et le chaînage CI n'est pas cassé par une preuve écrite.
+ */
+export function progressFingerprint(isaText: string): string {
+  // Une claim hors build (marqueur valide sur sa ligne) n'est pas du travail de build : la cocher (ISATool
+  // human-tick, acte du principal) ne doit pas faire rejouer le build.
+  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l) && !LINE_SCOPE_TAG_RE.test(l));
+  if (!lines.length) return "";
+  const states = lines.map((raw) => {
+    const checked = /\[[xX]\]/.test(raw) ? "1" : "0";
+    const rest = raw.replace(CRITERIA_RE, "");
+    const id = rest.match(ID_PREFIX_RE)?.[1] ?? criterionTitle(raw).slice(0, 40).trim();
+    return `${checked}\u0000${id}`;
+  });
+  return createHash("sha256").update(states.join("\n")).digest("hex");
+}
+
+/** Même parcours que `progressFingerprint`, mais garde la coche DE CHAQUE critère séparément (clé `id\u0000hash8`,
+ *  identique à celle de `criteriaFingerprintDetail().ids`) au lieu de la condenser en une empreinte unique. Permet
+ *  de comparer, pour une feature donnée, seulement les critères qu'elle contient (voir `proveStart`). */
+export function progressFingerprintByIsc(isaText: string): Record<string, "0" | "1"> {
+  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l) && !LINE_SCOPE_TAG_RE.test(l));
+  const out: Record<string, "0" | "1"> = {};
+  for (const raw of lines) {
+    const checked: "0" | "1" = /\[[xX]\]/.test(raw) ? "1" : "0";
+    const rest = raw.replace(CRITERIA_RE, "");
+    const title = criterionTitle(raw);
+    const id = rest.match(ID_PREFIX_RE)?.[1] ?? title.slice(0, 40).trim();
+    const h = createHash("sha256").update(title).digest("hex").slice(0, 8);
+    out[`${id}\u0000${h}`] = checked;
+  }
+  return out;
+}
+
+/** Noms des ISC ajoutés, modifiés ou retirés entre un relevé (`prevIds`, peut être absent — carry ancien format)
+ *  et l'ISA actuelle (`curIds`). Jamais utilisé pour la décision pass/fail, seulement pour la trace du log. */
+export function diffCriteriaIds(prevIds: string[] | undefined, curIds: string[]): string[] {
+  if (!prevIds) return [];
+  const split = (s: string): [string, string] => {
+    const i = s.indexOf("\u0000");
+    return i === -1 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
+
