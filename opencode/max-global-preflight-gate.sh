@@ -20,10 +20,9 @@ PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 fail() { printf '%s: REFUS Max global — %s\n' "$PROG" "$*" >&2; exit 1; }
 
-# Marqueur scope:human (aligné human-tick-pr) : awk n'aime pas [^]]{n,} → on s'arrête au tiret.
-SCOPE_HUMAN_RE='\[scope:[[:space:]]*[Hh][Uu][Mm][Aa][Nn][[:space:]]*[—–-]'
 # Signature HUMAIN réelle (grep -E ; pas un placeholder type pas-un-hmac).
 # Au moins 8 hex (fixtures courtes ok) ; refuse tout non-hex après hmac-sha256:.
+# (scope:human est détecté en awk inline dans scan_claims — aligné human-tick-pr.)
 HUMAN_SIG_RE='\[human-sig:hmac-sha256:[0-9a-fA-F]{8,}\]'
 
 list_atomic_features() {
