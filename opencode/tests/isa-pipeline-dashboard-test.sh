@@ -79,6 +79,10 @@ printf '%s' "$body" | grep -q '| Feature | Build | CR | Silas | Forge | Max |' \
 printf '%s' "$body" | grep -q 'https://example.test/build-f1' || ko "lien build absent"
 printf '%s' "$body" | grep -q 'ISC-B3' || ko "case human absente"
 printf '%s' "$body" | grep -q 'wake_pipeline: true' || ko "wake_pipeline=true absent du lien/inputs"
+printf '%s' "$body" | grep -q 'target_repo: antenly' || ko "target_repo doit être le nom court antenly"
+if printf '%s' "$body" | grep -q 'target_repo: LordThiouk/antenly'; then
+  ko "target_repo ne doit pas être OWNER/NAME"
+fi
 printf '%s' "$body" | grep -q 'isa-human-tick' || ko "lien isa-human-tick absent"
 printf '%s' "$body" | grep -qi "n'absorbe pas les revues" \
   || ko "mention non-absorption absente"

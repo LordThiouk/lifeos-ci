@@ -70,6 +70,16 @@ on:
         type: string
         required: false
         default: "28"
+      pipeline_prompt_path:
+        description: "prompt_path wake isa-pipeline (obligatoire si isa MEMORY/… ; ≠ brick-fullrun.md)"
+        type: string
+        required: false
+        default: ""
+      pipeline_next_step:
+        description: "next_step wake (ex. max-global après pause-human ; vide = défaut workflow)"
+        type: string
+        required: false
+        default: ""
   workflow_call:
     inputs:
       target_repo:
@@ -121,6 +131,16 @@ on:
         type: string
         required: false
         default: "28"
+      pipeline_prompt_path:
+        description: "prompt_path wake isa-pipeline (≠ brick-fullrun.md sur ISA produit)"
+        type: string
+        required: false
+        default: ""
+      pipeline_next_step:
+        description: "next_step wake (ex. max-global)"
+        type: string
+        required: false
+        default: ""
     secrets:
       CI_TOKEN:
         required: true
@@ -380,6 +400,8 @@ jobs:
           IN_JOB: ${{ inputs.pipeline_job_name }}
           IN_MAX: ${{ inputs.pipeline_max_parallel }}
           IN_TIMEOUT: ${{ inputs.pipeline_timeout_minutes }}
+          IN_PROMPT: ${{ inputs.pipeline_prompt_path }}
+          IN_NEXT: ${{ inputs.pipeline_next_step }}
         run: |
           WAKE="$GITHUB_WORKSPACE/ci/opencode/isa-pipeline-wake.sh"
           set +e
@@ -394,14 +416,23 @@ jobs:
           fi
           ref="${GITHUB_REF_NAME:-}"
           [ -n "$ref" ] || { echo "::error::réf wake introuvable"; exit 1; }
-          bash "$WAKE" dispatch \
-            --repo "$GITHUB_REPOSITORY" \
-            --ref "$ref" \
-            --target-repo "$IN_TARGET" \
-            --branch "$IN_BRANCH" \
-            --isa-path "$IN_ISA" \
-            --job-name "${IN_JOB:-isa-pipeline}" \
-            --pr-number "$IN_PR" \
-            --max-parallel "${IN_MAX:-2}" \
+          wake_args=(
+            dispatch
+            --repo "$GITHUB_REPOSITORY"
+            --ref "$ref"
+            --target-repo "$IN_TARGET"
+            --branch "$IN_BRANCH"
+            --isa-path "$IN_ISA"
+            --job-name "${IN_JOB:-isa-pipeline}"
+            --pr-number "$IN_PR"
+            --max-parallel "${IN_MAX:-2}"
             --timeout-minutes "${IN_TIMEOUT:-28}"
+          )
+          if [ -n "${IN_PROMPT:-}" ]; then
+            wake_args+=(--prompt-path "$IN_PROMPT")
+          fi
+          if [ -n "${IN_NEXT:-}" ]; then
+            wake_args+=(--next-step "$IN_NEXT")
+          fi
+          bash "$WAKE" "${wake_args[@]}"
           echo "woke=yes" >> "$GITHUB_OUTPUT"

@@ -220,8 +220,11 @@ cmd_render() {
 
       printf '\n### Reprise humaine (opt-in wake)\n\n'
       printf 'Lancer [`isa-human-tick`](%s) avec **`wake_pipeline=true`** (défaut workflow = `false`) :\n\n' "$tick_url"
+      # Choice workflow = nom court (antenly), jamais OWNER/NAME.
+      local tick_target=${ARG_REPO##*/}
+      [ -n "$tick_target" ] || tick_target=$ARG_REPO
       printf '```\n'
-      printf 'target_repo: %s\n' "$ARG_REPO"
+      printf 'target_repo: %s\n' "$tick_target"
       if [ -n "$ARG_BRANCH" ]; then
         printf 'branch: %s\n' "$ARG_BRANCH"
       fi

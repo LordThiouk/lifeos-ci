@@ -36,6 +36,7 @@ TESTS=(
   isa-pipeline-concurrency-test.sh
   isa-pipeline-advance-test.sh
   isa-pipeline-wake-test.sh
+  isa-pipeline-prompt-guard-test.sh
   isa-pipeline-timeout-test.sh
   isa-pipeline-bricks-test.sh
   isa-pipeline-close-prep-test.sh

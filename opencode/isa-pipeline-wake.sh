@@ -5,10 +5,12 @@
 #   isa-pipeline-wake.sh dispatch \
 #     --repo OWNER/NAME --ref REF \
 #     --target-repo R --branch B --isa-path I --job-name J \
-#     [--pr-number N] [--max-parallel N] [--timeout-minutes N] [--dry-run]
+#     [--pr-number N] [--max-parallel N] [--timeout-minutes N] \
+#     [--prompt-path P] [--next-step S] [--dry-run]
 #
 # Papa D3 : wake_pipeline défaut false ; wake seulement si status=ok ET wake=true.
 # Jamais de wake sur timeout/quota/refuse. Jamais -f model.
+# Sur ISA produit (MEMORY/…), passer --prompt-path ≠ brick-fullrun.md.
 # GH_BIN injecte un mock en tests.
 set -euo pipefail
 
@@ -66,7 +68,7 @@ cmd_should_wake() {
 cmd_dispatch() {
   local repo="" ref="" target="" branch="" isa="" job="isa-pipeline"
   local pr="" max_parallel=$DEFAULT_MAX_PARALLEL timeout_min=$DEFAULT_TIMEOUT_MINUTES
-  local dry=0
+  local prompt_path="" next_step="" dry=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) repo=${2-}; shift 2 ;;
@@ -78,6 +80,8 @@ cmd_dispatch() {
       --pr-number) pr=${2-}; shift 2 ;;
       --max-parallel) max_parallel=${2-}; shift 2 ;;
       --timeout-minutes) timeout_min=${2-}; shift 2 ;;
+      --prompt-path) prompt_path=${2-}; shift 2 ;;
+      --next-step) next_step=${2-}; shift 2 ;;
       --dry-run) dry=1; shift ;;
       -h|--help) usage ;;
       *) die "dispatch : option inconnue : $1" ;;
@@ -92,6 +96,17 @@ cmd_dispatch() {
   local low=${branch,,}
   [[ "$low" != "main" && "$low" != "master" ]] || die "dispatch : branche interdite"
 
+  # ISA produit : brick-fullrun détourne Vera → fr-fullrun.yml (E2E).
+  case "$isa" in
+    MEMORY/*|memory/*)
+      case "${prompt_path:-prompts:prompts/brick-fullrun.md}" in
+        prompts:prompts/brick-fullrun.md|prompts:brick-fullrun.md|"")
+          die "dispatch : prompt_path requis (≠ brick-fullrun.md) pour isa_path produit $isa"
+          ;;
+      esac
+      ;;
+  esac
+
   local -a args=(
     workflow run isa-pipeline.yml
     --repo "$repo"
@@ -105,6 +120,12 @@ cmd_dispatch() {
   )
   if [ -n "$pr" ]; then
     args+=(-f "pr_number=$pr")
+  fi
+  if [ -n "$prompt_path" ]; then
+    args+=(-f "prompt_path=$prompt_path")
+  fi
+  if [ -n "$next_step" ]; then
+    args+=(-f "next_step=$next_step")
   fi
 
   # Interdit : -f model
