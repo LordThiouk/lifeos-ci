@@ -4829,3 +4829,235 @@ $ grep -rn "^## Features" --include=*.md /home/runner/work/lifeos-ci/lifeos-ci/t
 
 → Read .github/workflows/opencode-fullrun.yml [limit=80, offset=715]
 → Read opencode/tests/max-global-preflight-gate-test.sh
+
+$ grep -n "TOOLS_DIR" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml | head; echo ---; ls /home/runner/work/lifeos-ci/lifeos-ci/target; echo ---; ls /home/runner/work/lifeos-ci/lifeos-ci/ 2>/dev/null
+133:  TOOLS_DIR: /opt/lifeos-ci-tools
+190:          T="$TOOLS_DIR"
+284:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+288:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+293:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+296:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+298:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+386:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+472:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+474:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+---
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+TESTS-DIAG.md
+docs
+models.txt
+opencode
+prompts
+targets
+---
+ci
+lifeos
+target
+
+→ Read .github/workflows/fr-max-parallel.yml [limit=120, offset=160]
+
+$ grep -n "features" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-parallel-plan.sh | head -40
+5:#     --isa I [--features F1,F2] [--json]
+6:#     → JSON {matrix:[{feature,agent,target_agent,job_suffix}], features:[...]}
+14:#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S] [--global PASS|BLOCK|SKIP|PENDING]
+17:#   opencode/max-parallel-plan.sh blocked-features \
+18:#     --cache-dir D --isa I --repo R [--features F1,F2]
+19:#     → features Max BLOCK (une par ligne)
+22:#     --cache-dir D --isa I --repo R [--features F1,F2]
+64:parse_features_arg() {
+74:list_atomic_features() {
+90:resolve_features() {
+91:  local isa=$1 features_arg=${2-}
+92:  if [ -n "$features_arg" ]; then
+93:    parse_features_arg "$features_arg"
+97:  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+99:    list_atomic_features "$isa"
+106:  local isa="" features_arg="" json=0
+110:      --features) features_arg=$2; shift 2 ;;
+123:  done < <(resolve_features "$isa" "$features_arg")
+127:    printf '{"features":['
+155:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+190:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+202:  local cache="" isa="" repo="" features_arg="" sha="_" global="SKIP"
+208:      --features) features_arg=$2; shift 2 ;;
+226:  done < <(resolve_features "$isa" "$features_arg")
+254:cmd_blocked_features() {
+255:  local cache="" isa="" repo="" features_arg=""
+261:      --features) features_arg=$2; shift 2 ;;
+262:      *) die "blocked-features : option inconnue : $1" ;;
+266:    die "blocked-features : arguments manquants"
+268:  [ -f "$isa" ] || die "blocked-features : ISA introuvable : $isa"
+269:  # Capturer resolve_features hors process-sub : un die dans < <(...) est sinon
+270:  # avalé et blocked-features / all-pass concluent à tort « aucun BLOCK ».
+272:  feat_list=$(resolve_features "$isa" "$features_arg") \
+273:    || die "blocked-features : resolve_features a échoué"
+282:  local cache="" isa="" repo="" features_arg=""
+288:      --features) features_arg=$2; shift 2 ;;
+297:  blocked=$(cmd_blocked_features --cache-dir "$cache" --isa "$isa" --repo "$repo" \
+298:    --features "$features_arg") \
+299:    || die "all-pass : blocked-features a échoué"
+339:  blocked-features) cmd_blocked_features "$@" ;;
+
+→ Read .github/workflows/fr-max-parallel.yml [limit=70, offset=420]
+
+$ grep -n -A30 "^list_features\|^cmd_list\|Features" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh | head -60; echo ===; sed -n '60,105p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-parallel-plan.sh
+13:# Le format lu est celui de LifeOS : section `## Features`, blocs
+14-# `### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+15-# `- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+16-# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+17-# déterministe : la voisine précédente, sinon la suivante.
+18-#
+19-# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+20-# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+21-set -euo pipefail
+22-
+23-TMP_DIRS=()
+24-TMP_FILES=()
+25-new_tmpdir() { local d; d=$(mktemp -d); TMP_DIRS+=("$d"); printf '%s\n' "$d"; }
+26-new_tmpfile() { local f; f=$(mktemp); TMP_FILES+=("$f"); printf '%s\n' "$f"; }
+27-cleanup_tmp() {
+28-  local x
+29-  for x in "${TMP_DIRS[@]:-}"; do [ -n "$x" ] && rm -rf "$x"; done
+30-  for x in "${TMP_FILES[@]:-}"; do [ -n "$x" ] && rm -f "$x"; done
+31-  return 0
+32-}
+33-trap cleanup_tmp EXIT
+34-
+35-PROG=${0##*/}
+36-die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+37-usage() {
+38-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2
+39-  exit 2
+40-}
+41-
+42-json_escape() {
+43-  local s=${1-}
+--
+98:    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+99-    inf && /^##[ \t]+/ { inf = 0; cur = ""; next }
+100-    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+101-      line = $0
+102-      if (!match(line, /F[0-9]+(\.[0-9]+)?/)) next
+103-      id = substr(line, RSTART, RLENGTH)
+104-      rest = line
+105-      sub(/^###[ \t]+/, "", rest)
+106-      sub(/^F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—][ \t]*/, "", rest)
+107-      cur = id
+108-      print id "\t" rest >> (dir "/index.tsv")
+109-      next
+110-    }
+111-    inf && cur != "" { print >> (dir "/" cur ".body") }
+112-  ' "$isa"
+113-}
+114-
+115-parse_claims_fallback() {
+116-  local isa=$1 dir=$2
+117-  awk -v dir="$dir" '
+118-    BEGIN { inc = 0 }
+119-    /^##[ \t]+(Claims|Criteria|ISC Criteria)[ \t]*$/ { inc = 1; next }
+120-    inc && /^##[ \t]+/ { inc = 0 }
+121-    inc { print }
+122-  ' "$isa" > "$dir/ALL.body"
+123-  if [ -s "$dir/ALL.body" ]; then
+124-    printf 'ALL\tWhole ISA\n' > "$dir/index.tsv"
+125-  fi
+===
+slug_job_token() {
+  printf '%s' "${1-}" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//; s/__*/_/g'
+}
+
+parse_features_arg() {
+  local raw=${1-}
+  raw=${raw//,/ }
+  local t
+  for t in $raw; do
+    [ -n "$t" ] || continue
+    normalize_feature_token "$t"
+  done
+}
+
+list_atomic_features() {
+  local isa=$1
+  [ -f "$isa" ] || die "ISA introuvable : $isa"
+  awk '
+    BEGIN { inf = 0 }
+    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+    inf && /^##[ \t]+/ { inf = 0; next }
+    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+      line = $0
+      if (match(line, /F[0-9]+(\.[0-9]+)?/)) {
+        print substr(line, RSTART, RLENGTH)
+      }
+    }
+  ' "$isa"
+}
+
+resolve_features() {
+  local isa=$1 features_arg=${2-}
+  if [ -n "$features_arg" ]; then
+    parse_features_arg "$features_arg"
+    return 0
+  fi
+  local ids
+  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+  if [ -z "$ids" ]; then
+    list_atomic_features "$isa"
+  else
+    printf '%s\n' "$ids"
+  fi
+}
+
+cmd_matrix() {
+
+$ grep -n "feature" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-close-max.yml | sed -n '1,60p'
+46:      feature:
+47:        description: "Feature ISA relayée au préflight (--feature : F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+51:      preflight_feature:
+52:        description: "Feature pour FullRunPreflight seulement (Max global : union F1+F2, feature reste vide pour le prompt)"
+81:        description: "Max lecture seule (lot D Max global court / feature) : état max/<isa>/<feature>"
+114:      feature:
+115:        description: "Feature ISA relayée au préflight (--feature : F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+119:      preflight_feature:
+120:        description: "Feature pour FullRunPreflight seulement (Max global : union F1+F2, feature reste vide pour le prompt)"
+149:        description: "Max lecture seule (lot D Max global court / feature) : état max/<isa>/<feature>"
+183:      feature: ${{ inputs.feature }}
+184:      preflight_feature: ${{ inputs.preflight_feature }}
+
+$ grep -rn "max-global-preflight-gate\|preflight-feature" /home/runner/work/lifeos-ci/lifeos-ci/target --include=*.sh --include=*.yml --include=*.md | grep -v "^.*max-global-preflight-gate.sh:" | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh:54:  max-global-preflight-feature-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh:55:  max-global-preflight-gate-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-feature-test.sh:3:#   opencode/tests/max-global-preflight-feature-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-feature-test.sh:38:assert "max-global-preflight-gate.sh" in run, "porte fail-closed Max global absente"
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-feature-test.sh:69:echo "PASS max-global-preflight-feature-test"
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:3:#   opencode/tests/max-global-preflight-gate-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:6:G="$root/max-global-preflight-gate.sh"
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:53:bash "$G" check --isa "$tmp/ok.md" --preflight-feature 'F1+F2+F3' \
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:58:if bash "$G" check --isa "$tmp/ok.md" --preflight-feature 'F1+F2' 2>"$tmp/err"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:66:if bash "$G" check --isa "$tmp/open-f3.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err2"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:74:if bash "$G" check --isa "$tmp/open-anti.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err3"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:82:if bash "$G" check --isa "$tmp/open-h.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err4"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:90:if bash "$G" check --isa "$tmp/nosig.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err5"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:106:if bash "$G" check --isa "$tmp/bold.md" --preflight-feature F1 2>"$tmp/err6"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:122:if bash "$G" check --isa "$tmp/nospace.md" --preflight-feature F1 2>"$tmp/err7"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:139:if bash "$G" check --isa "$tmp/feat-suf.md" --preflight-feature F1 2>"$tmp/err8"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:156:if bash "$G" check --isa "$tmp/hheading.md" --preflight-feature F1 2>"$tmp/err9"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:172:if bash "$G" check --isa "$tmp/star.md" --preflight-feature 'F1+F3' 2>"$tmp/err10"; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:180:grep -Fq 'max-global-preflight-gate.sh' "$wf" || ko "_agent-run doit appeler la porte"
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh:184:echo "PASS max-global-preflight-gate-test"
+/home/runner/work/lifeos-ci/lifeos-ci/target/prompts/fix-max-global-dash-review-r2.md:11:2. Tests non-régression (`max-global-preflight-gate-test`, dash-refresh, preflight-feature)
+/home/runner/work/lifeos-ci/lifeos-ci/target/prompts/fix-max-global-dash-review-r1.md:12:Vérifier `max-global-preflight-gate.sh` + branchement `_agent-run.yml` (uniquement si `IN_FEATURE` vide et `PREFLIGHT_FEATURE` non vide).
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:823:          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:828:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:830:              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:835:              --preflight-feature "$PREFLIGHT_FEATURE" \
+
