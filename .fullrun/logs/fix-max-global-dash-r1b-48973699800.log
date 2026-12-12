@@ -5105,3 +5105,92 @@ $ sed -n '250,330p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/Fu
     }
     case "verify":
 
+$ grep -n "\^\[\[:space:\]\]\*-\[\[:space:\]\]\*\|HUMAN_SIG_RE\|has_valid_human_sig\|ome feature\|Features(\|scan_claims\|open_auto\|human_no_sig" opencode/max-global-preflight-gate.sh; echo ===; grep -n "IN_ISA != ''\|max-global-preflight-gate.sh\|if \[ -z \"\${IN_FEATURE:-}\" \]\|--preflight-feature\|pf_feature=" .github/workflows/_agent-run.yml; echo ===; grep -n "preflight_feature=\|feature: \"\"\|preflight_feature: \${{ needs.plan" .github/workflows/fr-max-parallel.yml; grep -n "preflight_feature" .github/workflows/fr-close-max.yml | tail -5
+27:HUMAN_SIG_RE='\[human-sig:hmac-sha256:[0-9a-fA-F]{8,}\]'
+34:    /^##[ \t]+Features([ \t(]|$)/ { inf = 1; next }
+56:scan_claims() {
+70:      if (match(line, /^[[:space:]]*-[[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
+72:        sub(/^[[:space:]]*-[[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?/, "", id)
+79:      if (match(line, /^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
+81:        sub(/^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]*(\*\*)?/, "", id)
+92:has_valid_human_sig() {
+95:  grep -Eq "^[[:space:]]*-[[:space:]]*(\*\*)?${id}(\*\*)?[[:space:]]*:.*${HUMAN_SIG_RE}" "$isa"
+135:  if [ "${#feats[@]}" -eq 0 ] && grep -Eq '^##[ \t]+Features([ \t(]|$)' "$isa"; then
+144:  local -a open_auto=() open_human=() human_no_sig=()
+155:          open_auto+=("$id")
+164:  done < <(scan_claims "$isa")
+166:  if [ "${#open_auto[@]}" -gt 0 ]; then
+167:    fail "claim(s) ouverte(s) hors scope:human (ISA entière) : ${open_auto[*]}"
+174:    if ! has_valid_human_sig "$isa" "$id"; then
+175:      human_no_sig+=("$id")
+178:  if [ "${#human_no_sig[@]}" -gt 0 ]; then
+179:    fail "claim(s) [scope:human] cochée(s) sans [human-sig:hmac-sha256:…] valide : ${human_no_sig[*]}"
+===
+781:        if: env.IN_ISA != '' && (env.CHAIN_PHASE != '' || env.STOP_AFTER_STEP != '' || env.TARGET_AGENT != '')
+825:          pf_feature="${PREFLIGHT_FEATURE:-}"
+826:          [ -n "$pf_feature" ] || pf_feature="${IN_FEATURE:-}"
+827:          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
+828:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+830:              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+835:              --preflight-feature "$PREFLIGHT_FEATURE" \
+===
+230:          preflight_feature=$(printf '%s' "$features" | tr ',' '+')
+234:          echo "SHA figé=$head_sha PR=#$pr features=$features preflight_feature=$preflight_feature Max/feature=$count max-parallel=$max"
+238:            printf 'preflight_feature=%s\n' "$preflight_feature"
+452:      feature: ""
+453:      preflight_feature: ${{ needs.plan.outputs.preflight_feature }}
+51:      preflight_feature:
+119:      preflight_feature:
+184:      preflight_feature: ${{ inputs.preflight_feature }}
+
+$ grep -n "if (!/\^- \\\\\[\[ xX\]\\\\\]/ .*continue\|const CLAIM_LINE_RE" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts; grep -n "countBuildScopeLines\|CLAIM_LINE_RE\|if (!/\^-" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts | head -20; grep -n "checkedIscIds\|buildGuard(isaPath" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts | head
+11:const CLAIM_LINE_RE = /^- \[[ x]\]/;
+11:const CLAIM_LINE_RE = /^- \[[ x]\]/;
+78:  const lines = block.body.split("\n").filter((l) => CLAIM_LINE_RE.test(l.trim()));
+163:export function countBuildScopeLines(
+195:    if (!/^- \[[ xX]\]/.test(line)) continue;
+236:  return sc ? countBuildScopeLines(sc.lines, sc.title) : emptyCount();
+259:  return countBuildScopeLines(sc.lines, sc.title, honor);
+119:export function checkedIscIds(isaText: string): string[] {
+213:export function buildGuard(isaPath: string, isaText: string, checkedIds: string[]): GuardResult {
+
+$ git status --porcelain; echo "---"; git rev-parse HEAD
+---
+2458760616eb6324550d1029dcc0b13ec4ca7119
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+VERDICT: BLOQUANT
+
+## Preuves positives
+
+- Branchement correct : `max-global-preflight-gate.sh` est appelé uniquement si `IN_FEATURE` vide et `PREFLIGHT_FEATURE` non vide, avant le préflight (`_agent-run.yml:827-836`), dans l’étape préflight conditionnée par `IN_ISA` + `chain_phase`/`stop_after_step`/`target_agent` (`_agent-run.yml:781`).
+- Max global passe bien `feature=""` et l’union (`fr-max-parallel.yml:230`, `fr-max-parallel.yml:452-453`, `fr-close-max.yml:184`).
+- Couverture Feature : `### F<n>` non couvert => refus (`max-global-preflight-gate.sh:34`, `:123-141`). Testé : `F1+F2` sans F3 => REFUS.
+- Claims ouvertes canoniques `- [ ]` (ISC/ANTI) et `[scope:human]` ouverte => refus (`max-global-preflight-gate.sh:70-88`, `:166-180`). Testé.
+- Human cochée sans signature de forme HMAC => refus (`max-global-preflight-gate.sh:27`, `:92-95`, `:173-180`). Testé.
+- Preuves `non prouvée / invalidée` : `buildGuard` est global, non filtré par feature (`lifeos/LIFEOS/TOOLS/FullRunCarry.ts:670-672`, `lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts:119`, `:213`), donc une ISC périmée dans F3 n’est pas masquée par `--feature`.
+
+## Bloquant
+
+**Les claims à puce `*` échappent à la porte.** `scan_claims` n’accepte que `- [ ]` / `- [x]` (`max-global-preflight-gate.sh:70`, `:79`), alors que la grammaire LifeOS des critères accepte `*` (`lifeos/LIFEOS/TOOLS/FullRunCarry.ts:80` : `/^\s*[-*] \[[ xX]\] /`). Le préflight rate aussi ces lignes (`lifeos/LIFEOS/TOOLS/FullRunPreflight.ts:113`) et `buildGuard` ne regarde que les `[x] ISC-` (`FullRunBuildGuard.ts:119`).
+
+Reproduction : ISA avec F1/F2/F3, `* [ ] ISC-C1` ouverte dans F3, `--preflight-feature F1+F2+F3` :
+- la porte répond `OK … 0 claim auto ouverte` et sort en `0` ;
+- la claim pourtant comptée par LifeOS dans `CRITERIA_RE` reste donc invisible de bout en bout.
+Même fail-open pour `* [ ] ANTI-1` et `* [ ]` human.
+
+## Résidus mineurs
+
+- Signature humaine seulement contrôlée en forme (`8+` hex, `max-global-preflight-gate.sh:27`) : `deadbeef` passe la porte ; la validation HMAC réelle n’intervient que plus tard pour les ISC cochées, et est sautée sur ISA non stricte (`FullRunBuildGuard.ts`, branche `if (!strict) continue`).
+- `has_valid_human_sig` grep tout le fichier sans ignorer les fences (`max-global-preflight-gate.sh:95`) : une ligne d’exemple fencée peut satisfaire la porte.
+- La porte refuse tout `- [ ]`, y compris des cases advisories de `## Remaining Work`, donc faux refus possibles.
+- `PREFLIGHT_FEATURE` n’est pas validé dans l’étape « Validation des entrées » (`_agent-run.yml:256-260` ne valide que `IN_FEATURE`) ; le format est laissé à la porte/préflight.
+- Warning awk cosmétique sur `\[` (`escape sequence '\[' treated as plain '['`).
+
+## Tests exécutés
+
+`max-global-preflight-gate-test.sh` PASS, `max-global-preflight-feature-test.sh` PASS, `agent-run-preflight-test.sh` PASS, `isa-features-test.sh` 39 ok/0 ko, `human-tick-pr-test.sh` PASS. Le cas adversarial `* [ ]` n’est pas couvert par ces tests.
+
+{"status":"fail"}
