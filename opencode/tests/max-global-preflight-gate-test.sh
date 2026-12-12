@@ -159,6 +159,22 @@ fi
 grep -Fq 'human-sig' "$tmp/err9" || ko "bad sig : $(cat "$tmp/err9")"
 ok "[scope:human] sur ### + sig invalide → REFUS"
 
+# --- grammaire LifeOS : * [ ] (astérisque) ---
+cat >"$tmp/star.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+* [ ] ISC-C1: encore ouvert
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+if bash "$G" check --isa "$tmp/star.md" --preflight-feature 'F1+F3' 2>"$tmp/err10"; then
+  ko "* [ ] ISC ouverte doit refuser"
+fi
+grep -Fq 'ISC-C1' "$tmp/err10" || ko "star list : $(cat "$tmp/err10")"
+ok "claim ouverte * [ ] ISC-C1 → REFUS"
+
 # --- Wiring _agent-run ---
 wf=$(cd "$root/.." && pwd)/.github/workflows/_agent-run.yml
 grep -Fq 'max-global-preflight-gate.sh' "$wf" || ko "_agent-run doit appeler la porte"

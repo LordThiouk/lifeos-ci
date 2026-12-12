@@ -66,19 +66,20 @@ scan_claims() {
     /^#{1,2}[[:space:]]/ { block_human=0; next }
     {
       line = $0
-      # - [ ] / - [x] / - [X] ; espaces optionnels ; ** optionnels autour de l id
-      if (match(line, /^[[:space:]]*-[[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
+      # LifeOS CRITERIA_RE : ^\s*[-*] \[[ xX]\]  — tiret OU astérisque.
+      # Espaces optionnels après ] ; ** optionnels autour de l id.
+      if (match(line, /^[[:space:]]*[-*][[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
         id = line
-        sub(/^[[:space:]]*-[[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?/, "", id)
+        sub(/^[[:space:]]*[-*][[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?/, "", id)
         sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
         own = (line ~ scope_re)
         hum = (own || block_human) ? 1 : 0
         print "open\t" id "\t" hum
         next
       }
-      if (match(line, /^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
+      if (match(line, /^[[:space:]]*[-*][[:space:]]*\[[xX]\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
         id = line
-        sub(/^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]*(\*\*)?/, "", id)
+        sub(/^[[:space:]]*[-*][[:space:]]*\[[xX]\][[:space:]]*(\*\*)?/, "", id)
         sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
         own = (line ~ scope_re)
         hum = (own || block_human) ? 1 : 0
