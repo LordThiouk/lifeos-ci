@@ -565,6 +565,75 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "collect : step=$NEXT brick=$brick advance_next=$succ chain=$chain"
 
+      # Dash vivant : phase courante + échecs (ne plus rester figé sur pause-human).
+      - name: Rafraîchir dash PR (phase / échecs)
+        if: ${{ always() && !cancelled() && needs.route.result == 'success' && steps.agg.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_MAX: ${{ needs.route.outputs.max_parallel }}
+          IN_DRY: ${{ needs.route.outputs.dry_run }}
+          NEXT: ${{ needs.route.outputs.next_step }}
+          BRICK: ${{ steps.agg.outputs.brick_status }}
+          ADV: ${{ steps.agg.outputs.advance_next }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${IN_PR:-}" ]; then
+            echo "pas de pr_number — dash skip"
+            exit 0
+          fi
+          case "${IN_DRY}" in
+            true|True|TRUE)
+              echo "dry_run : pas d'upsert dash"
+              exit 0
+              ;;
+          esac
+          [ -n "${GH_TOKEN:-}" ] || { echo "::warning::CI_TOKEN absent — dash skip"; exit 0; }
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          tmp=$(mktemp -d)
+          if ! g clone --depth 1 --branch "$IN_BRANCH" \
+            "https://github.com/LordThiouk/${IN_TARGET}.git" "$tmp/product" >/dev/null 2>&1; then
+            echo "::warning::clone produit pour dash échoué — skip"
+            rm -rf "$tmp"
+            exit 0
+          fi
+          isa="$tmp/product/$IN_ISA"
+          if [ ! -f "$isa" ]; then
+            echo "::warning::ISA introuvable pour dash : $IN_ISA — skip"
+            rm -rf "$tmp"
+            exit 0
+          fi
+          sha=$(git -C "$tmp/product" rev-parse HEAD)
+          reason="collect : step=$NEXT brick=$BRICK → $ADV"
+          state="$RUNNER_TEMP/pipe-dash-state.json"
+          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dash-refresh.sh" build-state \
+            --step "$NEXT" \
+            --brick-status "$BRICK" \
+            --advance-next "$ADV" \
+            --head-sha "$sha" \
+            --reason "$reason" \
+            --out "$state"
+          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dash-refresh.sh" upsert \
+            --isa "$isa" \
+            --state "$state" \
+            --repo "LordThiouk/${IN_TARGET}" \
+            --pr "$IN_PR" \
+            --branch "$IN_BRANCH" \
+            --head-sha "$sha" \
+            --run-url "$RUN_URL" \
+            --next-step "$(jq -r '.next_step' "$state")" \
+            --reason "$reason" \
+            --max-parallel "$IN_MAX" \
+            --isa-rel "$IN_ISA"
+          rm -rf "$tmp"
+          echo "dash rafraîchi : phase=$NEXT brick=$BRICK"
+
   advance:
     needs:
       - route

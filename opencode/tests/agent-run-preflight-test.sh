@@ -40,8 +40,17 @@ for needle in (
     "--start-step",
     "préflight code",
     "PRÉFLIGHT NON ÉVALUÉ",
+    "PREFLIGHT_FEATURE",
+    "pf_feature",
 ):
     assert needle in run, "préflight incomplet : %r absent" % needle
+
+# Max global : PREFLIGHT_FEATURE peut différer de IN_FEATURE (prompt ISA entière).
+env_job = y["jobs"]["run"]["env"]
+assert "PREFLIGHT_FEATURE" in env_job, "env PREFLIGHT_FEATURE manquant"
+on = y.get(True) or y.get("on")
+ain = on["workflow_call"]["inputs"]
+assert "preflight_feature" in ain, "input preflight_feature manquant"
 
 # Seul ISA_STAMP_KEY est autorisé (humanKeyFromEnv / exemption [scope:human] post HT).
 # Aucun autre secret dans le step.
