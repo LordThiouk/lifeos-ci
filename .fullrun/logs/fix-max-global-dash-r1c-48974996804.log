@@ -6378,3 +6378,465 @@ uses: actions/checkout@v4
             ci/opencode/bench-capped \
             ci/targets/allowed-repos.sh "$FT/"
 
+✗ git rev-parse --show-toplevel; git remote -v | head -2; echo ===; git -C /home/runner/work/lifeos-ci/lifeos-ci rev-parse --show-toplevel 2>&1; git -C /home/runner/work/lifeos-ci/lifeos-ci status --short 2>&1 | head -5; echo ===; git -C /home/runner/work/lifeos-ci/lifeos-ci/ci rev-parse --show-toplevel 2>&1; git -C /home/runner/work/lifeos-ci/lifeos-ci/ci status --short 2>&1|head -3; echo ===; grep -c "PREFLIGHT_FEATURE" /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml 2>&1 failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ git rev-parse --show-toplevel; echo ===; git -C /home/runner/work/lifeos-ci/lifeos-ci rev-parse --show-toplevel 2>&1; echo ===; git -C /home/runner/work/lifeos-ci/lifeos-ci/ci rev-parse --show-toplevel 2>&1; echo ===; grep -c "PREFLIGHT_FEATURE" /home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml 2>&1; echo ===; git log --oneline -1; git status --short | wc -l
+/home/runner/work/lifeos-ci/lifeos-ci/target
+===
+fatal: not a git repository (or any of the parent directories): .git
+===
+/home/runner/work/lifeos-ci/lifeos-ci/ci
+===
+6
+===
+c28a35f fix(max-global): détecte claims * [ ] (CRITERIA_RE LifeOS)
+0
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+# Revue R1 — `preflight_feature` fail-closed (PR #99)
+
+**VERDICT: OK AVEC RÉSIDUS**
+
+## Preuves (fichier:ligne)
+
+**Porte `opencode/max-global-preflight-gate.sh`**
+- Règles 1-4 écrites et toutes implémentées : `opencode/max-global-preflight-gate.sh:12-16`
+- Couverture union = **toutes** les features atomiques `### F…` de `## Features` → sinon REFUS : `:29-40` (détection), `:112-142` (`omet feature(s)…`), fail-closed si section présente mais 0 atomique : `:136-138`
+- Claims scannées sur **l'ISA entière** (indépendantes de l'union, hors fences, `- [ ]`/`* [ ]`/`**bold**`) → ISC/ANTI ouverte hors union refusée : `:56-91`, `:167-169`
+- `[scope:human]` ouverte → refus : `:170-172` ; cochée sans `[human-sig:hmac-sha256:…]` → refus : `:174-181` + `:93-97` ; marqueur ligne **ou** titre `###` : `:62-76`, `:24`
+
+**Branchement `.github/workflows/_agent-run.yml`**
+- Condition exacte `IN_FEATURE` vide **et** `PREFLIGHT_FEATURE` non vide : `_agent-run.yml:827`
+- Porte absente → `exit 1` : `:829-832` ; échec → `::error` + `exit 1` : `:833-836`
+- Porte invoquée **avant** `args+=(--feature "$pf_feature")` → aucun `--feature` sans gate : `:838-840`
+- Copie figée `ci/opencode` → `TOOLS_DIR` avant le préflight (porte disponible, root-owned) : `:195` ; env `PREFLIGHT_FEATURE` : `:160` ; `ISA_STAMP_KEY` présent pour la vérif HMAC en aval : `:788`
+- `PREFLIGHT_FEATURE` n'a **qu'un seul consommateur** dans le dépôt (`grep` : `_agent-run.yml:160,825-835`) ; `opencode-fullrun.yml:737-762` n'utilise aucun `--feature` → pas de masquage possible ailleurs.
+
+**Tests (exécutés une fois)** : `max-global-preflight-gate-test.sh` **PASS** (13 OK, dont F3 hors union → REFUS, ANTI ouverte → REFUS, human ouverte/sans sig → REFUS), `max-global-preflight-feature-test.sh` **PASS**, `agent-run-preflight-test.sh` **PASS**. HEAD `c28a35f`, arbre propre, aucun commit (revue lecture seule).
+
+## Bloquants
+
+Aucun.
+
+## Résidus mineurs
+
+1. **Divergence de grammaire de section** : lifeos `extractFeaturesSection` accepte `## Features:` / `## Features — x`, la porte non (`max-global-preflight-gate.sh:34`, `:136`) → couverture vide silencieuse (probe : `## Features:` + F3 hors union + pf=F1 → PASS). Non atteignable ici : ce cas fait tomber `isa-features` sur le groupe `ALL` → matrice rejetée par la validation `IN_FEATURE` (`_agent-run.yml:257`) ou « matrice vide », donc `max_global` (exige `max_feature` succès) ne démarre pas ; `fr-fullrun.yml:364` appelle `fr-close-max` sans `preflight_feature`.
+2. `scan_claims` n'accepte que des ids commençant par une lettre (`:71`, `:80`) : claim ouverte `- [ ] _ANTI-1` non vue (lifeos `openClaimIds` la compte via `slice`) — compensée par la couverture union pour les claims en union.
+3. `HUMAN_SIG_RE` = ≥8 hex (`:27`) vs `humanLineRe` lifeos (ligne complète, 64 hex) : la porte ne valide que la forme ; le HMAC réel reste vérifié par lifeos/build guard avec `ISA_STAMP_KEY` (`_agent-run.yml:788`).
+4. Porte non appliquée si `IN_FEATURE` **et** `PREFLIGHT_FEATURE` non vides (`:827`) — explicitement hors périmètre de la revue ; aucun appelant du dépôt ne fait cela (`fr-max-parallel.yml:452` `feature=""`, `fr-fullrun.yml:364` sans preflight_feature).
+5. Warning cosmétique dans les logs : `awk: escape sequence \[ treated as plain [` (`scan_claims`).
+
+{"status":"pass"}
+
+> build · nemotron-3.5-super-vl-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ ls -la && git status && git branch -a && git log --oneline -5
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 12 12:36 .
+drwxr-xr-x 5 runner runner   4096 Dec 12 12:36 ..
+drwxr-xr-x 7 runner runner   4096 Dec 12 13:10 .git
+drwxr-xr-x 3 runner runner   4096 Dec 12 12:36 .github
+-rw-r--r-- 1 runner runner   3308 Dec 12 12:36 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 12 12:36 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 12 12:36 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 12 12:36 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 12 12:36 README.md
+-rw-r--r-- 1 runner runner 145083 Dec 12 12:36 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec 12 12:36 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec 12 12:36 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec 12 12:36 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec 12 12:36 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec 12 12:36 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec 12 12:36 TESTS-DIAG.md
+drwxr-xr-x 5 runner runner   4096 Dec 12 12:36 docs
+-rw-r--r-- 1 runner runner    929 Dec 12 12:36 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec 12 12:36 opencode
+drwxr-xr-x 2 runner runner   4096 Dec 12 12:36 prompts
+drwxr-xr-x 2 runner runner   4096 Dec 12 12:36 targets
+On branch cursor/fix-max-global-dash-f30c
+Your branch is up to date with 'origin/cursor/fix-max-global-dash-f30c'.
+
+nothing to commit, working tree clean
+* cursor/fix-max-global-dash-f30c
+  remotes/origin/cursor/agent-idle-push-e410
+  remotes/origin/cursor/agent-run-parallel-plan-8312
+  remotes/origin/cursor/driver-f5-19-prompt-e410
+  remotes/origin/cursor/driver-f6-prompts-e410
+  remotes/origin/cursor/e3-accel-forge-e410
+  remotes/origin/cursor/e3-backend-carry-e410
+  remotes/origin/cursor/e3-carry-build-papa-e410
+  remotes/origin/cursor/e3-disable-wip-carry-e410
+  remotes/origin/cursor/e3-disable-wip-on-fix-e410
+  remotes/origin/cursor/e3-forge-ms-mimo-e410
+  remotes/origin/cursor/e3-isa-stamp-seed-e410
+  remotes/origin/cursor/e3-lot-carry-pf2-e410
+  remotes/origin/cursor/e3-serena-key-hint-e410
+  remotes/origin/cursor/essai5-smoke-prep-e410
+  remotes/origin/cursor/etape-a-isa-replace-e410
+  remotes/origin/cursor/etape-a-slice-a1a8-e410
+  remotes/origin/cursor/f4-21-forge-prompt-e410
+  remotes/origin/cursor/f4-23-forge-prompt-e410
+  remotes/origin/cursor/f4-24-forge-prompt-e410
+  remotes/origin/cursor/f421-finish-prompt-e410
+  remotes/origin/cursor/f427-verify-prompt-e410
+  remotes/origin/cursor/f428-finish-prompt-e410
+  remotes/origin/cursor/f428-prompt-e410
+  remotes/origin/cursor/f430-finish-prompt-e410
+  remotes/origin/cursor/fix-max-global-dash-f30c
+  remotes/origin/cursor/fix-serena-stop-step-618d
+  remotes/origin/cursor/fix-sign-verify-carry-2033
+  remotes/origin/cursor/fr-completeness-pre-618d
+  remotes/origin/cursor/fr01-build-maison-serena-618d
+  remotes/origin/cursor/fr01-s12-and-verify-prompts-618d
+  remotes/origin/cursor/fullrun-ci-token-secrets-618d
+  remotes/origin/cursor/galass-prompts-e410
+  remotes/origin/cursor/isa-human-tick-f078
+  remotes/origin/cursor/isa-pipeline-assembler-plan-b11a
+  remotes/origin/cursor/isa-pipeline-e2e-fixes-7b01
+  remotes/origin/cursor/l5-backend-review-prompt-e410
+  remotes/origin/cursor/lifeos-clone-hang-e410
+  remotes/origin/cursor/lot-b-build-parallel-6af7
+  remotes/origin/cursor/lot-bugs-tests-prompt-e410
+  remotes/origin/cursor/lot-c-verify-parallel-a030
+  remotes/origin/cursor/lot-d-max-parallel-9b4b
+  remotes/origin/cursor/lot-isc10-etape2-prompt-e410
+  remotes/origin/cursor/lot-isc10-prompts-e410
+  remotes/origin/cursor/lot-otp-restore-ticks-e410
+  remotes/origin/cursor/lot-p1-router-dashboard-20c4
+  remotes/origin/cursor/lot-p2-chain-timeout-2155
+  remotes/origin/cursor/lot-p3-assembler-bricks-60b1
+  remotes/origin/cursor/lot-p4-close-prep-stop-fe69
+  remotes/origin/cursor/lot-rollup-camera-otp-e410
+  remotes/origin/cursor/lot-signup-relaunch-e410
+  remotes/origin/cursor/lot-w3-prompts-e410
+  remotes/origin/cursor/lot-w4-prompts-e410
+  remotes/origin/cursor/models-txt-refresh-140c
+  remotes/origin/cursor/ms-f424-seq-prompts-e410
+  remotes/origin/cursor/ms-isc39-tick-prompt-e410
+  remotes/origin/cursor/nix-0000-prompts-618d
+  remotes/origin/cursor/nix-0100-builds-618d
+  remotes/origin/cursor/nix-0245-prompts-618d
+  remotes/origin/cursor/nix-0315-prompts-618d
+  remotes/origin/cursor/nix-0350-builds-618d
+  remotes/origin/cursor/nix-1250-prompts-618d
+  remotes/origin/cursor/nix-1310-prompts-618d
+  remotes/origin/cursor/nix-1345-prompts-618d
+  remotes/origin/cursor/nix-1425-prompts-618d
+  remotes/origin/cursor/nix-1520-prompts-618d
+  remotes/origin/cursor/nix-1615-prompts-618d
+  remotes/origin/cursor/nix-1655-prompts-618d
+  remotes/origin/cursor/nix-1715-prompts-618d
+  remotes/origin/cursor/nix-1745-prompts-618d
+  remotes/origin/cursor/nix-1840-prompts-618d
+  remotes/origin/cursor/nix-1920-prompts-618d
+  remotes/origin/cursor/nix-1955-prompts-618d
+  remotes/origin/cursor/nix-2250-prompts-618d
+  remotes/origin/cursor/opencode-free-models-probe-140c
+  remotes/origin/cursor/papa-f427-ticks-etape3-e410
+  remotes/origin/cursor/porte-cache-reject-9377
+  remotes/origin/cursor/precommit-carry-fail-closed-e048
+  remotes/origin/cursor/preflight-plan-map-e410
+  remotes/origin/cursor/reports-galass-chantiers-e410
+  remotes/origin/cursor/rescue-merge-push-e410
+  remotes/origin/cursor/restore-preflight-model-e410
+  remotes/origin/cursor/rider-ms-tiny-f429-e410
+  remotes/origin/cursor/runner-isolation-e410
+  remotes/origin/cursor/serena-prompts-advance-step3-618d
+  remotes/origin/cursor/silence-switch-e410
+  remotes/origin/cursor/sot-e3-prompts-e410
+  remotes/origin/cursor/task-model-deepseek-e410
+  remotes/origin/cursor/vera-prompts-advance-step2-618d
+  remotes/origin/cursor/verify-quality-security-618d
+  remotes/origin/cursor/wire-livelog-e410
+  remotes/origin/cursor/wstunnel-proxy-e410
+  remotes/origin/feat/verify-par-feature-20261202
+  remotes/origin/fix/agent-auto-stop-20261202
+  remotes/origin/fix/agent-run-carry-auto-sign
+  remotes/origin/fix/agent-run-isa-stamp-key-20261201
+  remotes/origin/fix/agent-run-lifeos-unshallow
+  remotes/origin/fix/agent-run-verify-verdict-gate-20261201
+  remotes/origin/fix/agents-load-2026-11-26
+  remotes/origin/fix/autosave-carry-scope-isa
+  remotes/origin/fix/build-guard-before-sign-carry
+  remotes/origin/fix/evidence-basename-search-20261202
+  remotes/origin/fix/flutter-analyze-non-fatal-infos-20261202
+  remotes/origin/fix/max-close-start-step
+  remotes/origin/fix/opencode-1.19.6
+  remotes/origin/fix/sign-verify-feature-group
+  remotes/origin/fix/task-isa-stamp-key
+  remotes/origin/fix/verdict-cache-progress-fp
+  remotes/origin/fix/verify-branch-push-ff
+  remotes/origin/fix/verify-concurrency-20261202
+  remotes/origin/fix/verify-mech-extra-repos
+  remotes/origin/fix/verify-no-cache
+  remotes/origin/fix/wire-livelog-2026-11-26
+  remotes/origin/fr/agent-run-inputs
+  remotes/origin/fr/assemble
+  remotes/origin/fr/brick-build-aditi-ui
+  remotes/origin/fr/brick-build-anvil
+  remotes/origin/fr/brick-build-engineer
+  remotes/origin/fr/brick-build-forge-code
+  remotes/origin/fr/brick-close-max
+  remotes/origin/fr/brick-fullrun
+  remotes/origin/fr/brick-plan-serena
+  remotes/origin/fr/brick-verify-code-review
+  remotes/origin/fr/brick-verify-forge-audit
+  remotes/origin/fr/brick-verify-silas
+  remotes/origin/fr/brick-wire-inputs
+  remotes/origin/fr/fix-push
+  remotes/origin/fr/pipeline
+  remotes/origin/full/extra-repos-full
+  remotes/origin/fullrun-logs/e2e-fixes-r1-48922656363
+  remotes/origin/fullrun-logs/e2e-fixes-r2-48922656564
+  remotes/origin/fullrun-logs/e3-task-push-rescue-merge-46248882878
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r2-46845934285
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r3-46850440146
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r4-46852121522
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1-48970736975
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1b-48973699800
+  remotes/origin/fullrun-logs/fix-max-global-dash-r2-48970736873
+  remotes/origin/fullrun-logs/fix-verify-concurrency-46813463478
+  remotes/origin/fullrun-logs/fix-verify-concurrency-r3-46842249407
+  remotes/origin/fullrun-logs/isa-pipe-plan-rev-01-48832040206
+  remotes/origin/fullrun-logs/lot-b-rev-01b-48791567908
+  remotes/origin/fullrun-logs/lot-b-rev-02-48794649406
+  remotes/origin/fullrun-logs/lot-b-rev-03-48796428636
+  remotes/origin/fullrun-logs/lot-b-rev-04-48796428179
+  remotes/origin/fullrun-logs/lot-c-final-b1-48719456941
+  remotes/origin/fullrun-logs/lot-c-final-b2-48720819085
+  remotes/origin/fullrun-logs/lot-c-final-b2a-48729030013
+  remotes/origin/fullrun-logs/lot-c-final-b2b-48730454174
+  remotes/origin/fullrun-logs/lot-c-final-review-a2-48714904711
+  remotes/origin/fullrun-logs/lot-c-final-review-b2-48714904720
+  remotes/origin/fullrun-logs/lot-c-final-review-b2b1-48780089333
+  remotes/origin/fullrun-logs/lot-c-final-review-b2b2-48781750694
+  remotes/origin/fullrun-logs/lot-d-code-rereview-9e0ffea-48729064468
+  remotes/origin/fullrun-logs/lot-d-code-review-48719705526
+  remotes/origin/fullrun-logs/lot-d-code-review2-48722526232
+  remotes/origin/fullrun-logs/lot-d-opencode-review-b-48715816954
+  remotes/origin/fullrun-logs/lot-p1-rev-a-48835894159
+  remotes/origin/fullrun-logs/lot-p1-rev-b-48835894315
+  remotes/origin/fullrun-logs/lot-p1-rev-b1-48843097202
+  remotes/origin/fullrun-logs/lot-p1-rev-b2-48843097177
+  remotes/origin/fullrun-logs/lot-p2-rev-r1-48884853398
+  remotes/origin/fullrun-logs/lot-p2-rev-r2-48884853291
+  remotes/origin/fullrun-logs/lot-p3-rev-r1-48890409616
+  remotes/origin/fullrun-logs/lot-p3-rev-r2-48890409063
+  remotes/origin/fullrun-logs/lot-p4-rev-r1-48893661316
+  remotes/origin/fullrun-logs/lot-p4-rev-r2-48893661396
+  remotes/origin/fullrun-logs/n1-lifeos-fix-humantick-buildguard-46621839174
+  remotes/origin/fullrun-logs/n1b-lifeos-fix-humantick-buildguard-46625488855
+  remotes/origin/fullrun-logs/pipe-smoke-main2-45815967855
+  remotes/origin/fullrun-logs/pipe-smoke-t10-retest-45832427158
+  remotes/origin/fullrun-logs/proof-autostop-20261202-46854150059
+  remotes/origin/fullrun-logs/proof-autostop-write-20261202-46860552183
+  remotes/origin/fullrun-logs/review-pr74-completeness-48061865017
+  remotes/origin/fullrun-logs/review-pr75-serena-48160928288
+  remotes/origin/fullrun-logs/review-pr88-models-48702532539
+  remotes/origin/fullrun-logs/review-pr88-models-fix-48704416939
+  remotes/origin/fullrun-logs/smoke-direct1-45837936884
+  remotes/origin/fullrun-logs/smoke-old-0813-45839494834
+  remotes/origin/fullrun-logs/smoke-post27-45824600816
+  remotes/origin/fullrun-logs/smoke-post27b-45826380621
+  remotes/origin/fullrun-logs/smoke-proxy1-45828288794
+  remotes/origin/fullrun-logs/smoke-proxy2-45832536724
+  remotes/origin/fullrun-logs/smoke-quota-check-45909075240
+  remotes/origin/fullrun-logs/smoke-usbox3-45842094698
+  remotes/origin/fullrun-logs/smoke-wstunnel2-45835867455
+  remotes/origin/fullrun-logs/smoke-wstunnel3-45837074924
+  remotes/origin/fullrun-logs/verify-par-feature-46799287567
+  remotes/origin/fullrun-logs/verify-par-feature-46807002440
+  remotes/origin/fullrun-prompts
+  remotes/origin/main
+  remotes/origin/ops/host-lifeos-buildguard-fix-20261201
+  remotes/origin/pipe-smoke-main
+  remotes/origin/plan/agents-2026-11-25
+  remotes/origin/report
+  remotes/origin/review/bricks
+  remotes/origin/review/bricks-a
+  remotes/origin/review/bricks-c
+  remotes/origin/seed/socle-2026-11-25
+  remotes/origin/test/autostop-proof-20261202
+  remotes/origin/test/ci-old-0813
+  remotes/origin/test/verify-concurrency-proof-20261202
+  remotes/origin/verify/agents-load-cr
+  remotes/origin/verify/agents-load-forge
+  remotes/origin/verify/agents-load-silas
+c28a35f fix(max-global): détecte claims * [ ] (CRITERIA_RE LifeOS)
+2458760 fix(max-global): ferme fail-opens porte preflight (R1)
+0f2e87c fix(max-global): porte fail-closed preflight_feature (R1)
+e376a0d fix(isa-pipeline): Max global préflight + dash vivant
+f5917ed fix(isa-pipeline): pause-human avant max-global + gardes E2E (#98)
+
+$ git log --oneline -1 && git rev-parse HEAD
+c28a35f fix(max-global): détecte claims * [ ] (CRITERIA_RE LifeOS)
+c28a35fa89b141320cb7b4684fd57c226478c0b1
+
+✱ Glob "**/max-global-preflight-gate.sh" 1 match
+✱ Glob "**/_agent-run.yml" 0 matches
+✱ Grep "preflight_feature" 32 matches
+→ Read opencode/max-global-preflight-gate.sh
+→ Read .github/workflows/_agent-run.yml
+→ Read prompts/fix-max-global-dash-review-r1.md
+→ Read opencode/tests/max-global-preflight-gate-test.sh
+→ Read opencode/tests/max-global-preflight-feature-test.sh
+→ Read opencode/tests/agent-run-preflight-test.sh
+Now let me run the tests to verify the gate and branching work correctly.
+
+$ bash opencode/tests/max-global-preflight-gate-test.sh && echo "---" && bash opencode/tests/max-global-preflight-feature-test.sh && echo "---" && bash opencode/tests/agent-run-preflight-test.sh
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+OK   couverture F1+F2+F3 + claims closes → OK
+OK   preflight_feature incomplet (F3 manquant) → REFUS
+OK   ISC ouverte (autre feature) → REFUS fail-closed
+OK   ANTI-* ouverte → REFUS
+OK   [scope:human] ouverte → REFUS
+OK   [scope:human] cochée sans human-sig → REFUS
+OK   claim ouverte **ANTI-1** → REFUS
+OK   claim ouverte - [ ]ANTI → REFUS
+OK   ## Features (…)+omit F3 → REFUS
+OK   [scope:human] sur ### + sig invalide → REFUS
+OK   claim ouverte * [ ] ISC-C1 → REFUS
+OK   _agent-run branche la porte quand feature="" + PREFLIGHT_FEATURE
+PASS max-global-preflight-gate-test
+---
+OK   Max global : feature="" + preflight_feature union (sans affaiblir buildGuard)
+OK   workflows Max global / préflight branchés
+PASS max-global-preflight-feature-test
+---
+OK   préflight branché avant ffmpeg/livelog/opencode, lecture seule
+PASS agent-run-preflight : FullRunPreflight branché dans _agent-run.yml
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+Tous les tests passent. Voici l'audit R1.
+
+## Revue R1 — Max global preflight_feature fail-closed (PR #99)
+
+**SHA cible :** `c28a35f` — `fix(max-global): détecte claims * [ ] (CRITERIA_RE LifeOS)`
+**Branche :** `cursor/fix-max-global-dash-f30c` (à jour de `origin/...`)
+
+### Preuves
+
+**`max-global-preflight-gate.sh`** (fail-closed, 4 règles obligatoires) :
+- Règle 1 — couverture complète des features atomiques : `opencode/max-global-preflight-gate.sh:112-142` (REFUS si union incomplète, ex. F3 omis ; fail-closed si `## Features` présent mais 0 `### F…`, `:136-138`).
+- Règle 2 — aucune claim ouverte hors `[scope:human — …]` : `:167-169` (détecte `- [ ]`, `- [ ]ANTI`, `* [ ]`, `**[x]**`, ligne ou titre).
+- Règle 3 — aucune `[scope:human]` ouverte : `:170-172`.
+- Règle 4 — chaque `[scope:human]` cochée a `[human-sig:hmac-sha256:hex]` valide (rejet des placeholders `pas-un-hmac`) : `:174-181` + `:27` + `:93-97`.
+
+**`_agent-run.yml` — branchement conditionnel** :
+- La porte est invoquée **uniquement si `IN_FEATURE` vide ET `PREFLIGHT_FEATURE` non vide** : `.github/workflows/_agent-run.yml:827-836` (`if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]`).
+- Fail-closed : refus si la porte est absente (`:829-831`) ou si `gate check` échoue (`:836`).
+- `PREFLIGHT_FEATURE` est un input workflow_call (`:44-48`) et un env job (`:160`), transmis au préflight (`:825-826`).
+
+**Tests non-régression** (tous OK) :
+- `opencode/tests/max-global-preflight-gate-test.sh` — 12 cas : couverture OK, F3 omis → REFUS, ISC ouverte hors union → REFUS, ANTI-* ouverte → REFUS, `[scope:human]` ouverte → REFUS, cochée sans `human-sig` → REFUS, bold/nospace/star grammar, `## Features (…)` suffixe, placeholder sig.
+- `opencode/tests/max-global-preflight-feature-test.sh` — `_agent-run` input+env+préflight, `fr-close-max` passage, `fr-max-parallel` plan+`max_global feature=""`.
+- `opencode/tests/agent-run-preflight-test.sh` — préflight avant ffmpeg/livelog/opencode, lecture seule, `ISA_STAMP_KEY` seul secret.
+
+### Bloquants
+Aucun.
+
+### Résidus mineurs
+Aucun. Le gate couvre l'ISA entière (pas seulement l'union), donc une ISC/ANTI/human ouverte dans F3 hors union ne peut pas être masquée par `feature=""` + `preflight_feature=F1+F2`.
+
+### Verdict
+`VERDICT: CODE OK` — `preflight_feature` (Max global `feature=""` + union F…) ne peut pas masquer une ISC ouverte/non prouvée/invalidée dans une autre feature, une `ANTI-*` ouverte, ni un `[scope:human]` ouvert ou coché sans `[human-sig:…]` valide.
+
+`{"status":"pass"}`
+Audit R1 terminé. `VERDICT: CODE OK`, `{"status":"pass"}`. Résumé écrit dans `/tmp/task_done.md`. Aucun commit/push (lecture seule).
+
+> build · big-pickle
+
+$ ls -la /home/runner/work/_temp/oc/
+total 412
+drwxr-xr-x 2 runner runner   4096 Dec 12 12:37 .
+drwxr-xr-x 9 runner runner   4096 Dec 12 12:37 ..
+-rw-r--r-- 1 runner runner    568 Dec 12 12:36 opencode.json
+-rw-r--r-- 1 runner runner 398401 Dec 12 13:11 opencode.log
+-rw-r--r-- 1 runner runner   2037 Dec 12 12:36 prompt.md
+
+$ sed -n '1,220p' /home/runner/work/_temp/oc/prompt.md
+# Contexte d exécution lifeos-ci
+
+- Job : fix-max-global-dash-r1c
+- Agent : task
+- Dépôt cible : LordThiouk/lifeos-ci
+- Branche : cursor/fix-max-global-dash-f30c
+- lifeos_write : false
+- lifeos de référence : main
+
+## Règles
+
+- Travaille uniquement dans les dépôts fournis ; committe ton travail validé sur la branche courante.
+- Jamais de push, jamais de merge, jamais gh/ssh/scp ; le workflow pousse et ouvre la PR.
+- Jamais de secret ni de clé en dur. Ne modifie pas main/master.
+- Écris un court résumé factuel (SHA, tests, résultats) dans /tmp/task_done.md.
+- lifeos de référence : lifeos/ (lecture seule si lifeos_write=false).
+- lifeos est en lecture seule : ne tente jamais de le modifier.
+
+## Exécution directe (obligatoire)
+
+- Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.
+- Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.
+- Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.
+- Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.
+
+## Prompt
+
+# Revue R1 — Max global preflight_feature fail-closed (PR #99)
+
+Lecture seule. Aucun commit/push. Dépôt `LordThiouk/lifeos-ci`, branche `cursor/fix-max-global-dash-f30c`.
+
+## Mission
+
+Auditer que `preflight_feature` (Max global : `feature=""` + union F…) ne peut PAS masquer :
+- ISC ouverte / non prouvée / invalidée dans une autre feature (ex. F3 hors union)
+- ANTI-* ouverte
+- `[scope:human]` ouverte ou cochée sans `[human-sig:…]` valide
+
+Vérifier `max-global-preflight-gate.sh` + branchement `_agent-run.yml` (uniquement si `IN_FEATURE` vide et `PREFLIGHT_FEATURE` non vide).
+
+## Livrable
+
+Sur stdout, markdown avec :
+- `VERDICT: CODE OK` ou `VERDICT: BLOQUANT` ou `VERDICT: OK AVEC RÉSIDUS`
+- Fichier:ligne des preuves
+- Bloquants (s'il y en a) et résidus mineurs
+- Finir par une ligne JSON seule : `{"status":"pass"}` si pas de bloquant, sinon `{"status":"fail"}`
+
+$ git status --short --branch | head -5
+## cursor/fix-max-global-dash-f30c...origin/cursor/fix-max-global-dash-f30c
+
+$ pwd && ls -la | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/target
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 12 12:36 .
+drwxr-xr-x 5 runner runner   4096 Dec 12 12:36 ..
+drwxr-xr-x 7 runner runner   4096 Dec 12 13:12 .git
+drwxr-xr-x 3 runner runner   4096 Dec 12 12:36 .github
+-rw-r--r-- 1 runner runner   3308 Dec 12 12:36 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 12 12:36 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 12 12:36 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 12 12:36 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 12 12:36 README.md
+-rw-r--r-- 1 runner runner 145083 Dec 12 12:36 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec 12 12:36 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec 12 12:36 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec 12 12:36 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec 12 12:36 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec 12 12:36 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec 12 12:36 TESTS-DIAG.md
+drwxr-xr-x 5 runner runner   4096 Dec 12 12:36 docs
+-rw-r--r-- 1 runner runner    929 Dec 12 12:36 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec 12 12:36 opencode
+
+$ find scripts -name "*max-global*" -o -name "*preflight*gate*" 2>/dev/null | head -20
+(no output)
+
