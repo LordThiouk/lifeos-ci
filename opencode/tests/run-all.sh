@@ -52,6 +52,7 @@ TESTS=(
   isa-pipeline-dashboard-test.sh
   isa-pipeline-dash-refresh-test.sh
   max-global-preflight-feature-test.sh
+  max-global-preflight-gate-test.sh
   split-diff-test.sh
   subagent-fail-test.sh
   watchdog-test.sh

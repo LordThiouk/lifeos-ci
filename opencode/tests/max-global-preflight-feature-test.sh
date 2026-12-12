@@ -35,6 +35,8 @@ pre = next(s for s in agent["jobs"]["run"]["steps"] if s.get("id") == "preflight
 run = pre.get("run", "")
 assert "PREFLIGHT_FEATURE" in run, "préflight doit lire PREFLIGHT_FEATURE"
 assert "pf_feature" in run, "préflight doit résoudre pf_feature"
+assert "max-global-preflight-gate.sh" in run, "porte fail-closed Max global absente"
+assert 'IN_FEATURE' in run and 'PREFLIGHT_FEATURE' in run
 # Ne pas affaiblir : buildGuard / ISA_STAMP_KEY restent
 assert "ISA_STAMP_KEY" in str(pre.get("env", ""))
 

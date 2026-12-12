@@ -818,8 +818,23 @@ jobs:
           # verify/max est signé en progress_fp=feature-scoped. Sans --feature, proveStart redescend
           # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
           # (ex. F1+F2) porte uniquement le préflight — n'affaiblit ni buildGuard ni signatures.
+          #
+          # Fail-closed (revue R1 #99) : si feature="" + PREFLIGHT_FEATURE, la porte
+          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
+          # ouverte sur l'ISA entière (sinon --feature masquerait F3 / ANTI / human).
           pf_feature="${PREFLIGHT_FEATURE:-}"
           [ -n "$pf_feature" ] || pf_feature="${IN_FEATURE:-}"
+          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
+            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+            if [ ! -f "$gate" ]; then
+              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+              exit 1
+            fi
+            bash "$gate" check \
+              --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --preflight-feature "$PREFLIGHT_FEATURE" \
+              || { echo "::error::porte Max global : preflight_feature insuffisant ou claims ISA non closes"; exit 1; }
+          fi
           if [ -n "$pf_feature" ]; then
             args+=(--feature "$pf_feature")
           fi
