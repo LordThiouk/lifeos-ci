@@ -2615,3 +2615,520 @@ fail() { echo "::error::$1"; exit 1; }
             refs/*|*..*|*/|*.lock) fail "lifeos_ref invalide" ;;
           esac
 
+$ git status --short; git stash list | head
+(no output)
+
+$ git diff origin/main...HEAD | grep -n -- "^[+-].*model" | head -20
+863:+3. Pas de `-f model` imposé dans les workflows touchés
+
+$ grep -n "dashboard\|upsert\|close_prep" opencode/isa-pipeline-close-prep.sh | head -20
+15:#   - close_prep pas déjà DONE (alors no-op ok)
+17:# Action : récap markdown déterministe + upsert dash DONE + marque close_prep=DONE
+88:  local close_prep
+89:  close_prep=$(norm_status "$(state_get "$state" '.close_prep' PENDING)")
+90:  if [ "$close_prep" = DONE ]; then
+190:    .close_prep = "DONE"
+203:    upsert
+218:  bash "$HERE/isa-pipeline-dashboard.sh" "${dash_args[@]}"
+
+$ grep -rn "isa-pipeline-dashboard.sh\|dash-refresh.sh" --include="*.yml" --include="*.sh" . | grep -v tests | grep -v "^./opencode/isa-pipeline-dashboard.sh"
+./opencode/isa-pipeline-dash-refresh.sh:4:#   isa-pipeline-dash-refresh.sh build-state \
+./opencode/isa-pipeline-dash-refresh.sh:7:#   isa-pipeline-dash-refresh.sh upsert \
+./opencode/isa-pipeline-dash-refresh.sh:128:  exec bash "$HERE/isa-pipeline-dashboard.sh" upsert "$@"
+./opencode/isa-pipeline-close-prep.sh:218:  bash "$HERE/isa-pipeline-dashboard.sh" "${dash_args[@]}"
+./.github/workflows/isa-pipeline.yml:362:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dashboard.sh" upsert \
+./.github/workflows/isa-pipeline.yml:615:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dash-refresh.sh" build-state \
+./.github/workflows/isa-pipeline.yml:622:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dash-refresh.sh" upsert \
+
+$ sed -n '160,225p' opencode/isa-pipeline-close-prep.sh
+require_jq
+
+  local check_out rc=0
+  set +e
+  check_out=$(cmd_check --isa "$isa" --state "$state")
+  rc=$?
+  set -e
+  printf '%s\n' "$check_out"
+  if [ "$rc" -eq 3 ]; then
+    refuse "$check_out"
+  fi
+  [ "$rc" -eq 0 ] || die "check rc=$rc"
+
+  if [ "$check_out" = already-done ]; then
+    printf 'status=already-done next_step=done\n'
+    return 0
+  fi
+
+  local recap
+  recap=${out_recap:-$(mktemp)}
+  [ -n "$out_recap" ] || trap 'rm -f "$recap"' RETURN
+  if [ -z "$sha" ]; then
+    sha=$(state_get "$state" '.head_sha' "")
+  fi
+  write_recap "$isa" "$state" "$recap" "$sha" "done"
+
+  # Marque état local (writable) — pas de push ici.
+  local tmp
+  tmp=$(mktemp)
+  jq --arg s "${sha}" '
+    .close_prep = "DONE"
+    | .next_step = "done"
+    | .phase = "done"
+    | .reason = "close-prep déterministe (0 LLM)"
+    | if $s != "" then .head_sha = $s else . end
+  ' "$state" > "$tmp"
+  if [ "$dry" -eq 0 ]; then
+    mv "$tmp" "$state"
+  else
+    rm -f "$tmp"
+  fi
+
+  local dash_args=(
+    upsert
+    --isa "$isa"
+    --state "$state"
+    --repo "$repo"
+    --pr "$pr"
+    --next-step "done"
+    --reason "close-prep déterministe (0 LLM)"
+    --max-parallel "$maxp"
+  )
+  [ -n "$branch" ] && dash_args+=(--branch "$branch")
+  [ -n "$sha" ] && dash_args+=(--head-sha "$sha")
+  [ -n "$run_url" ] && dash_args+=(--run-url "$run_url")
+  [ -n "$isa_rel" ] && dash_args+=(--isa-rel "$isa_rel")
+  [ "$dry" -eq 1 ] && dash_args+=(--dry-run)
+
+  bash "$HERE/isa-pipeline-dashboard.sh" "${dash_args[@]}"
+  printf 'status=ok next_step=done llm=false\n'
+}
+
+cmd=${1-}
+[ -n "$cmd" ] || usage
+shift
+case "$cmd" in
+
+$ grep -n "Rafraîchir dash PR\|clone produit pour dash\|dash rafraîchi\|isa-pipeline-dash-refresh.sh\|if: \${{ always() && !cancelled() && needs.route.result == 'success' && steps.agg.outcome" .github/workflows/isa-pipeline.yml | head -20
+569:      - name: Rafraîchir dash PR (phase / échecs)
+570:        if: ${{ always() && !cancelled() && needs.route.result == 'success' && steps.agg.outcome == 'success' }}
+602:            echo "::warning::clone produit pour dash échoué — skip"
+615:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dash-refresh.sh" build-state \
+622:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dash-refresh.sh" upsert \
+635:          echo "dash rafraîchi : phase=$NEXT brick=$BRICK"
+
+$ grep -n "preflight_feature\|PREFLIGHT_FEATURE\|max-global-preflight-gate" .github/workflows/_agent-run.yml .github/workflows/fr-close-max.yml .github/workflows/fr-max-parallel.yml | head -30
+.github/workflows/_agent-run.yml:44:      preflight_feature:
+.github/workflows/_agent-run.yml:160:      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+.github/workflows/_agent-run.yml:819:          # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
+.github/workflows/_agent-run.yml:822:          # Fail-closed (revue R1 #99) : si feature="" + PREFLIGHT_FEATURE, la porte
+.github/workflows/_agent-run.yml:823:          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
+.github/workflows/_agent-run.yml:825:          pf_feature="${PREFLIGHT_FEATURE:-}"
+.github/workflows/_agent-run.yml:827:          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
+.github/workflows/_agent-run.yml:828:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+.github/workflows/_agent-run.yml:830:              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+.github/workflows/_agent-run.yml:835:              --preflight-feature "$PREFLIGHT_FEATURE" \
+.github/workflows/_agent-run.yml:836:              || { echo "::error::porte Max global : preflight_feature insuffisant ou claims ISA non closes"; exit 1; }
+.github/workflows/fr-close-max.yml:51:      preflight_feature:
+.github/workflows/fr-close-max.yml:119:      preflight_feature:
+.github/workflows/fr-close-max.yml:184:      preflight_feature: ${{ inputs.preflight_feature }}
+.github/workflows/fr-max-parallel.yml:178:      preflight_feature: ${{ steps.build.outputs.preflight_feature }}
+.github/workflows/fr-max-parallel.yml:230:          preflight_feature=$(printf '%s' "$features" | tr ',' '+')
+.github/workflows/fr-max-parallel.yml:234:          echo "SHA figé=$head_sha PR=#$pr features=$features preflight_feature=$preflight_feature Max/feature=$count max-parallel=$max"
+.github/workflows/fr-max-parallel.yml:238:            printf 'preflight_feature=%s\n' "$preflight_feature"
+.github/workflows/fr-max-parallel.yml:453:      preflight_feature: ${{ needs.plan.outputs.preflight_feature }}
+
+$ git rev-parse HEAD && git rev-parse --short HEAD
+0f2e87ce46b33bd63c4fee826c4cabe73a909c30
+0f2e87c
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+# Revue R2 — Dash refresh + hygiène (PR #99)
+
+**VERDICT: OK AVEC RÉSIDUS**
+
+Branche `cursor/fix-max-global-dash-f30c`, HEAD `0f2e87c` (diff vs main : 14 fichiers, +698/−3). Revue en lecture seule, aucun commit.
+
+## Preuves
+
+**1. Dash refresh (mission 1)**
+- `opencode/isa-pipeline-dash-refresh.sh:21-32` : mapping brique → badge (`error`→`BLOCK`, `timeout`, `quota`, `oom`, `partial`→`PENDING`).
+- `opencode/isa-pipeline-dash-refresh.sh:52-95` : phase = step courant, `next` = successeur (ou step échoué), badges vera/serena/max_global/close_prep.
+- `opencode/isa-pipeline-dash-refresh.sh:127-129` : `upsert` délégué à `isa-pipeline-dashboard.sh` (aucune duplication de logique).
+- `.github/workflows/isa-pipeline.yml:569-635` : step `collect-status` branché, actif même en échec (`always() && !cancelled()`, `steps.agg.outcome == 'success'`), skip propre si pas de PR / dry-run / token, clone lecture seule + SHA + `--isa-rel`.
+- Marqueur unique : `opencode/isa-pipeline-dashboard.sh:20,266-289` + `opencode/pr-review-comment.sh:91-113,116-149` (find par marqueur exact puis PATCH, sinon POST). Prouvé par `isa-pipeline-dashboard-test.sh` : upsert #1 → created, #2 → updated, toujours 1 commentaire.
+- 0 run Actions produit : le step ne fait qu'un clone en lecture (`isa-pipeline.yml:599-606`) et un upsert de commentaire ; aucun push/déclenchement.
+
+**2. Tests non-régression (mission 2)** — tous PASS
+- `opencode/tests/isa-pipeline-dash-refresh-test.sh` (max-global BLOCK, build→verify→max→max-global, pause-human, timeout, wiring).
+- `opencode/tests/max-global-preflight-gate-test.sh` (couverture F1+F2+F3, F3 omis, ISC/ANTI/human ouverts, human sans sig, wiring).
+- `opencode/tests/max-global-preflight-feature-test.sh` (union `F1+F2`, `feature=""` pour le prompt, gate branchée dans `_agent-run.yml:825-838`).
+- Aussi PASS : `isa-pipeline-dashboard-test.sh`, `isa-pipeline-bricks-test.sh`, `agent-run-preflight-test.sh`. Tous ajoutés à `opencode/tests/run-all.sh:53-55`. `shellcheck -S warning` : rc=0.
+
+**3. Pas de `-f model` (mission 3)** : aucun ajout dans les workflows touchés (`_agent-run.yml`, `fr-close-max.yml`, `fr-max-parallel.yml`, `isa-pipeline.yml`).
+
+## Bloquants
+
+Aucun.
+
+## Résidus (non bloquants)
+
+- `.github/workflows/isa-pipeline.yml:569` : pas de `continue-on-error` sur le dash. Un échec d'upsert (API/gh) ferait échouer `collect-status`, or `advance` exige `needs.collect-status.result == 'success'` (`isa-pipeline.yml:643`) → un incident cosmétique peut arrêter le chaînage. Conseillé : `continue-on-error: true`.
+- `.github/workflows/isa-pipeline.yml:622` : le dash collect-status ré-upsert après close-prep, écrasant transitoirement `close_prep=DONE` par `PASS` (`opencode/isa-pipeline-close-prep.sh:190-218`), et doublonne l'upsert pause-human (`isa-pipeline.yml:362`). Même marqueur → pas de doublon de commentaire, simple perte d'information temporaire.
+- `.github/workflows/isa-pipeline.yml:599-606` : lecture par clone lecture seule plutôt que par API (pas de run Actions déclenché ; cohérent avec les clones existants pause-human `:341` et close-prep `:391`).
+- `opencode/isa-pipeline-dashboard.sh:42-46,266-268` : l'unicité du marqueur est par ISA (slug du basename) ; deux ISA différentes sur la même PR → deux dashboards. Unique par ISA, pas globalement par PR.
+- `.github/workflows/_agent-run.yml:827` : la porte ne s'exécute que si `IN_FEATURE` est vide (conforme à la revue R1) ; `preflight_feature` n'est pas validé en format (`_agent-run.yml:252-263` ne valide que `feature`) alors qu'il est passé à `--feature` et à la porte.
+
+{"status":"pass"}
+Error: {
+  "name": "UnknownError",
+  "data": {
+    "message": "Unexpected server error. Check server logs for details.",
+    "ref": "err_925c6c4c"
+  }
+}
+
+> build · mimo-v2.6-flash-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ git status --short | head -20; git branch --show-current; git log --oneline -5; ls
+cursor/fix-max-global-dash-f30c
+0f2e87c fix(max-global): porte fail-closed preflight_feature (R1)
+e376a0d fix(isa-pipeline): Max global préflight + dash vivant
+f5917ed fix(isa-pipeline): pause-human avant max-global + gardes E2E (#98)
+de9b18c feat(isa-pipeline): close-prep done + stops 124/137 (lot P4) (#97)
+a4446d2 feat(isa-pipeline): brancher briques réelles (lot P3) (#95)
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+TESTS-DIAG.md
+docs
+models.txt
+opencode
+prompts
+targets
+
+✱ Glob "**/isa-pipeline-dash-refresh.sh" 1 match
+✱ Glob "**/isa-pipeline.yml" 0 matches
+
+$ find . -name "isa-pipeline.yml" -o -name "*.yml" -path "*workflows*" | head -30; echo ---; ls .github/workflows 2>/dev/null
+./.github/workflows/fr-close-max.yml
+./.github/workflows/list-stale-build-branches.yml
+./.github/workflows/fr-completeness-pre.yml
+./.github/workflows/fr-build-engineer.yml
+./.github/workflows/fr-build-aditi-ui.yml
+./.github/workflows/fr-verify-silas.yml
+./.github/workflows/fr-max-parallel.yml
+./.github/workflows/fr-verify-code-review.yml
+./.github/workflows/fr-build-feature.yml
+./.github/workflows/fr-fullrun.yml
+./.github/workflows/fr-verify-parallel.yml
+./.github/workflows/inventory-opencode-free-models.yml
+./.github/workflows/fr-plan-serena.yml
+./.github/workflows/pipeline.yml
+./.github/workflows/fr-verify-forge-audit.yml
+./.github/workflows/isa-pipeline.yml
+./.github/workflows/fr-build-anvil.yml
+./.github/workflows/isa-human-tick.yml
+./.github/workflows/ci.yml
+./.github/workflows/fr-sign-verify.yml
+./.github/workflows/task.yml
+./.github/workflows/opencode-fullrun.yml
+./.github/workflows/fr-build-forge-code.yml
+./.github/workflows/fr-plan-vera.yml
+./.github/workflows/fr-build-parallel.yml
+./.github/workflows/_agent-run.yml
+./.github/workflows/_next.yml
+---
+_agent-run.yml
+_next.yml
+ci.yml
+fr-build-aditi-ui.yml
+fr-build-anvil.yml
+fr-build-engineer.yml
+fr-build-feature.yml
+fr-build-forge-code.yml
+fr-build-parallel.yml
+fr-close-max.yml
+fr-completeness-pre.yml
+fr-fullrun.yml
+fr-max-parallel.yml
+fr-plan-serena.yml
+fr-plan-vera.yml
+fr-sign-verify.yml
+fr-verify-code-review.yml
+fr-verify-forge-audit.yml
+fr-verify-parallel.yml
+fr-verify-silas.yml
+inventory-opencode-free-models.yml
+isa-human-tick.yml
+isa-pipeline.yml
+list-stale-build-branches.yml
+opencode-fullrun.yml
+pipeline.yml
+task.yml
+
+→ Read opencode/isa-pipeline-dash-refresh.sh
+
+$ grep -n "collect-status" -A 60 .github/workflows/isa-pipeline.yml | head -120; echo ====; grep -c "" .github/workflows/isa-pipeline.yml
+141:        value: ${{ jobs.collect-status.outputs.brick_status }}
+142-
+143-permissions:
+144-  contents: read
+145-  actions: write
+146-  pull-requests: write
+147-
+148-# Verrou (target_repo, branch, isa_path) — cancel-in-progress false.
+149-concurrency:
+150-  group: isa-pipe-${{ inputs.target_repo }}-${{ inputs.branch }}-${{ inputs.isa_path }}
+151-  cancel-in-progress: false
+152-
+153-jobs:
+154-  route:
+155-    if: |
+156-      (github.event_name == 'workflow_dispatch' && github.actor == 'LordThiouk' && github.triggering_actor == 'LordThiouk')
+157-      || github.event_name == 'workflow_call'
+158-    runs-on: ubuntu-latest
+159-    timeout-minutes: 5
+160-    outputs:
+161-      next_step: ${{ steps.decide.outputs.next_step }}
+162-      max_parallel: ${{ steps.decide.outputs.max_parallel }}
+163-      prompt_path: ${{ steps.decide.outputs.prompt_path }}
+164-      dry_run: ${{ steps.decide.outputs.dry_run }}
+165-    defaults:
+166-      run:
+167-        shell: bash --noprofile --norc -euo pipefail {0}
+168-    steps:
+169-      - name: Checkout lifeos-ci
+170-        uses: actions/checkout@v4
+171-        with:
+172-          persist-credentials: false
+173-
+174-      - name: Valider entrées + next_step (P3)
+175-        id: decide
+176-        env:
+177-          IN_TARGET: ${{ inputs.target_repo }}
+178-          IN_BRANCH: ${{ inputs.branch }}
+179-          IN_ISA: ${{ inputs.isa_path }}
+180-          IN_NEXT: ${{ inputs.next_step }}
+181-          IN_MAX: ${{ inputs.max_parallel }}
+182-          IN_TIMEOUT: ${{ inputs.timeout_minutes }}
+183-          IN_PROMPT: ${{ inputs.prompt_path }}
+184-          IN_DRY: ${{ inputs.dry_run }}
+185-        run: |
+186-          fail() { echo "::error::$1" >&2; exit 64; }
+187-          bash "$GITHUB_WORKSPACE/targets/allowed-repos.sh" check "$IN_TARGET"
+188-          low="${IN_BRANCH,,}"
+189-          [[ "$low" != "main" && "$low" != "master" ]] || fail "branch refusée : jamais main/master"
+190-          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ && "$IN_BRANCH" != *..* ]] \
+191-            || fail "branch invalide"
+192-          [[ "$IN_ISA" =~ ^[A-Za-z0-9._/-]+\.md$ && "$IN_ISA" != /* && "$IN_ISA" != *..* ]] \
+193-            || fail "isa_path invalide"
+194-          [[ "$IN_MAX" =~ ^[0-9]+$ && "$IN_MAX" -ge 1 ]] || fail "max_parallel invalide"
+195-          [[ "$IN_TIMEOUT" =~ ^[0-9]+$ && "$IN_TIMEOUT" -ge 1 ]] || fail "timeout_minutes invalide"
+196-          next="$IN_NEXT"
+197-          [ -n "$next" ] || next="vera"
+198-          case "$next" in
+199-            vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) ;;
+200-            *) fail "next_step inconnu : $next" ;;
+201-          esac
+--
+437:  collect-status:
+438-    needs:
+439-      - route
+440-      - isa-vera
+441-      - isa-serena
+442-      - isa-build
+443-      - isa-verify
+444-      - isa-max
+445-      - isa-human-tick
+446-      - isa-close-prep
+447-    if: ${{ always() && !cancelled() && needs.route.result == 'success' }}
+448-    runs-on: ubuntu-latest
+449-    timeout-minutes: 5
+450-    outputs:
+451-      brick_status: ${{ steps.agg.outputs.brick_status }}
+452-      advance_next: ${{ steps.agg.outputs.advance_next }}
+453-      should_chain: ${{ steps.agg.outputs.should_chain }}
+454-    defaults:
+455-      run:
+456-        shell: bash --noprofile --norc -euo pipefail {0}
+457-    steps:
+458-      - name: Checkout lifeos-ci
+459-        uses: actions/checkout@v4
+460-        with:
+461-          persist-credentials: false
+462-
+463-      - name: Agréger statut brique + successeur
+464-        id: agg
+465-        env:
+466-          NEXT: ${{ needs.route.outputs.next_step }}
+467-          DRY: ${{ needs.route.outputs.dry_run }}
+468-          R_VERA: ${{ needs.isa-vera.result }}
+469-          R_SERENA: ${{ needs.isa-serena.result }}
+470-          R_BUILD: ${{ needs.isa-build.result }}
+471-          R_VERIFY: ${{ needs.isa-verify.result }}
+472-          R_MAX: ${{ needs.isa-max.result }}
+473-          R_HUMAN: ${{ needs.isa-human-tick.result }}
+474-          R_CLOSE: ${{ needs.isa-close-prep.result }}
+475-          S_VERA: ${{ needs.isa-vera.outputs.status }}
+476-          S_SERENA: ${{ needs.isa-serena.outputs.status }}
+477-          S_BUILD: ${{ needs.isa-build.outputs.status }}
+478-          S_VERIFY: ${{ needs.isa-verify.outputs.status }}
+479-          S_MAX: ${{ needs.isa-max.outputs.status }}
+480-          S_HUMAN: ${{ needs.isa-human-tick.outputs.status }}
+481-          S_CLOSE: ${{ needs.isa-close-prep.outputs.status }}
+482-          BLOCKED: ${{ needs.isa-verify.outputs.blocked_features }}
+483-          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+484-          IN_TARGET: ${{ inputs.target_repo }}
+485-          IN_BRANCH: ${{ inputs.branch }}
+486-          IN_ISA: ${{ inputs.isa_path }}
+487-        run: |
+488-          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+489-          map_status() {
+490-            local result=$1 out=${2-}
+491-            case "$result" in
+492-              skipped) printf 'skipped' ;;
+493-              failure|cancelled) printf 'error' ;;
+494-              success)
+====
+721
+
+$ ls opencode/ | head -60; echo ====; ls opencode/ | grep -i -E "dash|preflight|test"
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+feature-overlap.sh
+human-tick-pr.sh
+install-hook-profile.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dash-refresh.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-global-preflight-gate.sh
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+quota.sh
+redact-log.sh
+reject-cache-hit.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+tests
+verify-mech-checks.sh
+verify-parallel-plan.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+====
+isa-pipeline-dash-refresh.sh
+isa-pipeline-dashboard.sh
+max-global-preflight-gate.sh
+tests
+
+→ Read .github/workflows/isa-pipeline.yml [offset=487, limit=235]
+
+$ ls opencode/tests | head -80; echo ====; grep -rln "dash-refresh\|max-global-preflight-gate\|preflight-feature" opencode/tests .github/workflows 2>/dev/null
+agent-autostop-test.sh
+agent-run-concurrency-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+build-parallel-e2e-harness-test.sh
+build-parallel-plan-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+human-tick-pr-test.sh
+internals-test.sh
+isa-features-test.sh
+isa-pipeline-advance-test.sh
+isa-pipeline-bricks-test.sh
+isa-pipeline-close-prep-test.sh
+isa-pipeline-concurrency-test.sh
+isa-pipeline-dash-refresh-test.sh
+isa-pipeline-dashboard-test.sh
+isa-pipeline-prompt-guard-test.sh
+isa-pipeline-router-test.sh
+isa-pipeline-stop-test.sh
+isa-pipeline-timeout-test.sh
+isa-pipeline-wake-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+max-global-preflight-feature-test.sh
+max-global-preflight-gate-test.sh
+max-parallel-plan-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+reject-cache-hit-test.sh
+run-all.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+verify-mech-checks-test.sh
+verify-parallel-plan-test.sh
+verify-status-gate-test.sh
+verify-verdict-test.sh
+verify-workflow-test.sh
+watchdog-test.sh
+====
+opencode/tests/run-all.sh
+opencode/tests/max-global-preflight-feature-test.sh
+opencode/tests/isa-pipeline-bricks-test.sh
+opencode/tests/max-global-preflight-gate-test.sh
+opencode/tests/isa-pipeline-dash-refresh-test.sh
+.github/workflows/isa-pipeline.yml
+.github/workflows/_agent-run.yml
+
