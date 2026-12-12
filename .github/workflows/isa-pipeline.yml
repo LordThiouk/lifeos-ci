@@ -201,6 +201,16 @@ jobs:
           esac
           prompt="$IN_PROMPT"
           [ -n "$prompt" ] || prompt="prompts:prompts/brick-fullrun.md"
+          # brick-fullrun.md = méta-assemblage fr-fullrun.yml — interdit sur ISA produit.
+          case "$prompt" in
+            prompts:prompts/brick-fullrun.md|prompts:brick-fullrun.md)
+              case "$IN_ISA" in
+                MEMORY/*|memory/*)
+                  fail "prompt_path=$prompt interdit avec isa_path produit ($IN_ISA) ; passer un prompt ISA (ex. target:…/PROMPT.md)"
+                  ;;
+              esac
+              ;;
+          esac
           dry="false"
           case "${IN_DRY}" in true|True|TRUE) dry="true" ;; esac
           {
@@ -288,8 +298,9 @@ jobs:
       max_parallel: ${{ needs.route.outputs.max_parallel }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
       retry_blocked: true
-      # Max global quand tous Max/feature PASS (étape max-global ou max-parallel).
-      run_global: true
+      # Max global uniquement sur l'étape max-global (pas pendant max-parallel) :
+      # si des ISC [scope:human] sont ouvertes, le chaînage va à pause-human avant.
+      run_global: ${{ needs.route.outputs.next_step == 'max-global' }}
     secrets: inherit
 
   # pause-human : pas d'appel isa-human-tick sans isc_ids (tick = commentaire humain).
@@ -469,6 +480,10 @@ jobs:
           S_HUMAN: ${{ needs.isa-human-tick.outputs.status }}
           S_CLOSE: ${{ needs.isa-close-prep.outputs.status }}
           BLOCKED: ${{ needs.isa-verify.outputs.blocked_features }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
         run: |
           ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
           map_status() {
@@ -511,6 +526,26 @@ jobs:
             chain=no
           else
             succ=$(bash "$ADV" successor --step "$NEXT")
+            # Après Max/feature : si ISC [scope:human] ouvertes → pause-human (pas max-global).
+            if [ "$NEXT" = max-parallel ] && [ "$brick" = ok ] && [ -n "${GH_TOKEN:-}" ] \
+              && [ -n "${IN_TARGET:-}" ] && [ -n "${IN_BRANCH:-}" ] && [ -n "${IN_ISA:-}" ]; then
+              tmpisa=$(mktemp -d)
+              auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+              echo "::add-mask::$auth"
+              if git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+                clone --depth 1 --branch "$IN_BRANCH" \
+                "https://github.com/LordThiouk/${IN_TARGET}.git" "$tmpisa/product" >/dev/null 2>&1; then
+                humans=$(bash "$GITHUB_WORKSPACE/opencode/human-tick-pr.sh" candidates \
+                  "$tmpisa/product/$IN_ISA" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+                if [ -n "$humans" ]; then
+                  succ=pause-human
+                  echo "max-parallel OK + human open ($humans) → pause-human (avant max-global)"
+                fi
+              else
+                echo "::warning::clone ISA pour human-check échoué ; successor nominal=$succ"
+              fi
+              rm -rf "$tmpisa"
+            fi
             chain=no
             if [ "$brick" = ok ]; then
               if bash "$ADV" should-advance --status ok --next-step "$succ" >/dev/null; then

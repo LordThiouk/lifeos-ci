@@ -413,9 +413,7 @@ cmd_decide() {
     fi
   done
 
-  # pause-human : ISC [scope:human] ouvertes ET amont auto OK (vera+serena+build signé
-  # pour les features concernées). On pause seulement si plus rien d'auto à lancer
-  # avant ces cases, ou si need_build/verify/max vides.
+  # ISC [scope:human] : freinent max-global / close (pas build/verify/max-feature).
   local humans
   humans=$(human_open_list "$isa" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
 
@@ -424,13 +422,21 @@ cmd_decide() {
     return 0
   fi
   if [ -n "$need_verify" ]; then
-    # Si humains ouverts et verify déjà possible, on laisse verify avancer
-    # (les humains freinent close / max-global, pas verify).
+    # Humains ouverts : on laisse verify avancer (pause avant max-global seulement).
     emit_decision verify-parallel "features sans verify 3/3" "$need_verify" "$max_parallel" "$head_sha"
     return 0
   fi
   if [ -n "$need_max" ]; then
     emit_decision max-parallel "features sans Max PASS" "$need_max" "$max_parallel" "$head_sha"
+    return 0
+  fi
+
+  # Humains ouverts après Max/feature : pause AVANT max-global.
+  # FullRunPreflight refuse Max global tant qu'une claim [scope:human] est ouverte.
+  if [ -n "$humans" ]; then
+    local extras
+    extras=$(jq -nc --arg h "$humans" '{human_iscs: ($h | split(" ") | map(select(length>0)))}')
+    emit_decision pause-human "scope:human ouvertes (avant max-global)" "" "$max_parallel" "$head_sha" "$extras"
     return 0
   fi
 
@@ -449,14 +455,6 @@ cmd_decide() {
         return 0
         ;;
     esac
-  fi
-
-  # Humains ouverts après tout l'auto feature/max → pause
-  if [ -n "$humans" ]; then
-    local extras
-    extras=$(jq -nc --arg h "$humans" '{human_iscs: ($h | split(" ") | map(select(length>0)))}')
-    emit_decision pause-human "scope:human ouvertes" "" "$max_parallel" "$head_sha" "$extras"
-    return 0
   fi
 
   # Tout auto PASS, ISA 100 %, pas de human → close-prep (déterministe)

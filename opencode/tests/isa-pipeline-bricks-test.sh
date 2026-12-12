@@ -52,10 +52,16 @@ vw = jobs["isa-verify"]["with"]
 assert vw.get("retry_blocked") is True, "isa-verify retry_blocked"
 assert "max_parallel" in vw, "isa-verify max_parallel"
 
-# max : run_global + retry_blocked
+# max : run_global conditionnel (uniquement next_step=max-global) + retry_blocked
 mw = jobs["isa-max"]["with"]
-assert mw.get("run_global") is True, "isa-max run_global"
+rg = mw.get("run_global")
+assert rg is not None, "isa-max run_global manquant"
+# Expression GitHub Actions (pas true literal) : pause-human avant max-global si human ouvert
+assert "max-global" in str(rg), "isa-max run_global doit dépendre de next_step==max-global (got %r)" % (rg,)
 assert mw.get("retry_blocked") is True, "isa-max retry_blocked"
+# Garde-fou brick-fullrun sur ISA produit
+text_early = open(path).read()
+assert "brick-fullrun.md interdit" in text_early or "interdit avec isa_path produit" in text_early
 
 # close-prep / human-tick = jobs locaux (pas uses fr-close-max)
 assert "uses" not in jobs["isa-close-prep"], "close-prep ne doit pas appeler fr-close-max"
