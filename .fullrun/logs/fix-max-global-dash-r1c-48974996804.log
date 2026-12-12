@@ -2743,3 +2743,1366 @@ export function diffCriteriaIds(prevIds: string[] | undefined, curIds: string[])
     const i = s.indexOf("\u0000");
     return i === -1 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
 
+$ sed -n 200,330p /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+return i === -1 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
+  };
+  const prevMap = new Map(prevIds.map(split));
+  const curMap = new Map(curIds.map(split));
+  const msgs: string[] = [];
+  for (const [id, h] of curMap) {
+    if (!prevMap.has(id)) msgs.push(`${id} ajouté`);
+    else if (prevMap.get(id) !== h) msgs.push(`${id} modifié`);
+  }
+  for (const id of prevMap.keys()) if (!curMap.has(id)) msgs.push(`${id} retiré`);
+  return msgs;
+}
+
+export function carryPathForIsa(isaPath: string): string {
+  return join(dirname(isaPath), CARRY_FILE);
+}
+
+export function fingerprintOfIsaFile(isaPath: string): string {
+  try {
+    return planFingerprint(readFileSync(isaPath, "utf8"));
+  } catch {
+    return "";
+  }
+}
+
+export function progressFingerprintOfIsaFile(isaPath: string): string {
+  try {
+    return progressFingerprint(readFileSync(isaPath, "utf8"));
+  } catch {
+    return "";
+  }
+}
+
+function gitOut(cwd: string, args: string[]): { rc: number; out: string } {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 });
+  return { rc: r.status ?? 1, out: (r.stdout ?? "").trim() };
+}
+
+/**
+ * HEAD du dépôt de l'ISA ; "" hors dépôt git ; null si git échoue dans un dépôt.
+ *
+ * Piège multi-dépôts (revue M4, Galass) : lit TOUJOURS le dépôt qui contient physiquement
+ * l'ISA (dirname(isaPath)) — jamais un autre dépôt du même run. Un run Galass où l'ISA suivie
+ * est dans Galass_backend mais où le code de la tâche a été commité dans Galass_Rider ne sera
+ * jamais détecté ici : le SHA de Rider ne sera jamais comparé à ce HEAD. Toute preuve ancrée
+ * (recordBuildTask, les étapes 2/3 via FullRunPipeline) exige donc que le commit à prouver
+ * vive dans le MÊME dépôt que l'ISA suivie ; pour un run qui touche plusieurs dépôts, soit
+ * l'ISA bouge avec le code, soit l'orchestrateur appelle cette fonction (ou un futur
+ * paramètre --repo explicite) sur le dépôt réellement concerné plutôt que de supposer.
+ */
+export function repoHead(isaPath: string): string | null {
+  const dir = dirname(isaPath);
+  if (gitOut(dir, ["rev-parse", "--git-dir"]).rc !== 0) return "";
+  const h = gitOut(dir, ["rev-parse", "HEAD"]);
+  return h.rc === 0 && /^[0-9a-f]{40}$/.test(h.out) ? h.out : null;
+}
+
+function loadKey(): Buffer | null {
+  try {
+    const p = join(process.env.HOME ?? homedir(), ".claude/LIFEOS/MEMORY/STATE/.isa-stamp-key");
+    if (!existsSync(p)) return null;
+    const k = Buffer.from(readFileSync(p, "utf8").trim(), "hex");
+    return k.length >= 32 ? k : null;
+  } catch {
+    return null;
+  }
+}
+
+const sign = (payload: CarryPayload, key: Buffer): string =>
+  createHmac("sha256", key).update(JSON.stringify(payload)).digest("hex");
+
+/**
+ * Refus (texte) si l'étape 4 ne peut pas être signée : `buildGuard` échouerait juste après, à la porte verify.
+ * Même formulation que le refus de `proveStart` (« garde du build : … »). `null` = signature autorisée.
+ */
+export function buildSignGuardError(isaPath: string): string | null {
+  if (!existsSync(isaPath)) return "garde du build : ISA introuvable";
+  const text = readFileSync(isaPath, "utf8");
+  const g = buildGuard(isaPath, text, checkedIscIds(text));
+  return g.ok ? null : `garde du build : ${g.detail}`;
+}
+
+/**
+ * Écrit les étapes de planification validées. `steps` : enregistrements de l'état (clé = id).
+ * Retourne true si un fichier a été écrit. Sans clé ou sans étape reportable : ne touche à rien.
+ */
+export function exportCarry(
+  isaPath: string,
+  steps: Record<
+    string,
+    {
+      status: string;
+      at?: string;
+      fp?: string;
+      progressFp?: string;
+      progressById?: Record<string, "0" | "1">;
+      sha?: string;
+      agents?: string[];
+      criteriaIds?: string[];
+    }
+  >,
+): boolean {
+  const key = loadKey();
+  if (!key) return false;
+  const out: Record<string, CarryRecord> = {};
+  for (const id of CARRY_ALL_IDS) {
+    const r = steps[String(id)];
+    if (r && (r.status === "pass" || r.status === "skipped") && r.fp) {
+      out[String(id)] = {
+        status: r.status,
+        at: r.at,
+        fp: r.fp,
+        scope_fp: r.fp,
+        ...(r.progressFp !== undefined ? { progress_fp: r.progressFp } : {}),
+        ...(r.progressById !== undefined ? { progress_by_id: r.progressById } : {}),
+        ...(r.sha !== undefined ? { sha: r.sha } : {}),
+        ...(r.agents !== undefined ? { agents: r.agents } : {}),
+        ...(r.criteriaIds !== undefined ? { criteriaIds: r.criteriaIds } : {}),
+      };
+    }
+  }
+  const path = carryPathForIsa(isaPath);
+  if (!Object.keys(out).length) return false;
+  // Refus de signer l'étape 4 (build) si la porte verify la refuserait aussitôt (même garde que proveStart t>4) :
+  // build-sign ne doit jamais produire un carry étape 4 que `verify` redescendrait immédiatement.
+  if (out["4"] && buildSignGuardError(isaPath)) return false;
+  const head = repoHead(isaPath);
+  if (head === null) return false; // git en erreur : pas de report plutôt qu'un report non lié
+  let prev: CarryPayload | null = null;
+  try {
+    if (existsSync(path)) prev = (JSON.parse(readFileSync(path, "utf8")) as { payload?: CarryPayload }).payload ?? null;
+
+$ grep -n "openClaimIds\|export function" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts | head -40
+117:export function criteriaFingerprintDetail(isaText: string): CriteriaDetail {
+136:export function planFingerprint(isaText: string): string {
+145:export function legacyPlanFingerprint(isaText: string): string {
+163:export function progressFingerprint(isaText: string): string {
+180:export function progressFingerprintByIsc(isaText: string): Record<string, "0" | "1"> {
+196:export function diffCriteriaIds(prevIds: string[] | undefined, curIds: string[]): string[] {
+213:export function carryPathForIsa(isaPath: string): string {
+217:export function fingerprintOfIsaFile(isaPath: string): string {
+225:export function progressFingerprintOfIsaFile(isaPath: string): string {
+250:export function repoHead(isaPath: string): string | null {
+275:export function buildSignGuardError(isaPath: string): string | null {
+286:export function exportCarry(
+358:export function clearCarryIfEmpty(isaPath: string, steps: Record<string, { status: string; fp?: string }>): void {
+468:export function featureVerifyRecord(
+514:export function readAllSignedSteps(isaPath: string): Record<string, CarryRecord> | null {
+520:export function importCarry(isaPath: string): CarryResult | null {
+572:export function proveStart(
+
+→ Read .github/workflows/_agent-run.yml [limit=50, offset=140]
+
+$ grep -n "isHumanScoped" -A 30 /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/HumanTick.ts | head -60
+29:export function isHumanScoped(lines: string[], idx: number): boolean {
+30-  const own = parseScopeTag(lines[idx]!);
+31-  if (own) return "kind" in own && own.kind === "human";
+32-  for (let i = idx - 1; i >= 0; i--) {
+33-    const l = lines[i]!.trim();
+34-    if (/^```|^~~~/.test(l)) return false; // prudence : jamais de marqueur hérité à travers un bloc de code
+35-    if (/^###\s/.test(l)) { const tag = parseScopeTag(l); return !!tag && "kind" in tag && tag.kind === "human"; }
+36-    if (/^#{1,2}\s/.test(l)) return false;
+37-  }
+38-  return false;
+39-}
+40-
+41-export interface HumanTickPayload { v: 1; op: "human-tick"; isa: string; isc: string; claim: string; evidence: string; by: string; at: string }
+42-export const humanSig = (p: HumanTickPayload, k: Buffer) => "hmac-sha256:" + createHmac("sha256", k).update(JSON.stringify(p)).digest("hex");
+43-
+44-/** Regex de la ligne de Verification HUMAIN signée pour `isc` (forme seule, ne valide pas la signature). */
+45-export const humanLineRe = (isc: string) =>
+46-  new RegExp(`^- ${escRe(isc)}: HUMAIN — (.+) \\(par ([^,()\\[\\]\\n]{1,60}), (\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z)\\) \\[human-sig:(hmac-sha256:[0-9a-f]{64})\\]\\s*$`, "m");
+47-
+48-export const isaSlug = (t: string, p: string) => {
+49-  const fmEnd = t.match(/^---\n[\s\S]*?\n---/);
+50-  const fm = fmEnd ? fmEnd[0] : "";
+51-  return fm.match(/^slug:\s*(\S+)/m)?.[1] ?? fm.match(/^task:\s*(.+)$/m)?.[1]?.trim() ?? p.split("/").slice(-2, -1)[0] ?? "";
+52-};
+53-
+54-/** Recontrôle la coche humaine de `isc` : claim cochée, toujours `[scope:human]`, signature valide pour la clé. */
+55-export function verifyHumanTick(text: string, isc: string, k: Buffer, isaPath = ""): { ok: boolean; reason: string } {
+56-  const lines = text.split("\n");
+57-  const idx = lines.findIndex((l) => new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?${escRe(isc)}\\b`).test(l));
+58-  if (idx < 0) return { ok: false, reason: `${isc} absente ou non cochée` };
+59:  if (!isHumanScoped(lines, idx)) return { ok: false, reason: `${isc} n'est pas [scope:human — raison]` };
+60-  const m = text.match(humanLineRe(isc));
+61-  if (!m) return { ok: false, reason: `${isc} : aucune ligne de Verification HUMAIN signée` };
+62-  const payload: HumanTickPayload = { v: 1, op: "human-tick", isa: isaSlug(text, isaPath), isc, claim: lines[idx]!.trim(), evidence: m[1]!, by: m[2]!, at: m[3]! };
+63-  const want = Buffer.from(humanSig(payload, k)), got = Buffer.from(m[4]!);
+64-  if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, reason: `${isc} : signature humaine invalide (claim, justification ou clé modifiée)` };
+65-  return { ok: true, reason: `${isc} : coche humaine signée par ${m[2]} le ${m[3]}` };
+66-}
+
+$ grep -rn "ISA_STAMP_KEY" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:100:      ISA_STAMP_KEY:
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:691:        # Avant : if agent != task → task.yml héritait ISA_STAMP_KEY (secrets: inherit)
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:695:        # « Exécuter opencode » ne reçoit pas ISA_STAMP_KEY (env -i).
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:697:          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:700:          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::secret ISA_STAMP_KEY absent (acte Papa requis)"; exit 1; }
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:701:          echo "::add-mask::$ISA_STAMP_KEY"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:705:          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$K" )
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:706:          [ "$(tr -d '\n' < "$K" | wc -c)" -ge 64 ] || { echo "::error::ISA_STAMP_KEY trop courte (64 hex attendus)"; exit 1; }
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:783:        # ISA_STAMP_KEY dans l'ENV du process : FullRunBuildGuard.humanTickExempt lit
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:788:          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:842:          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:843:            echo "::add-mask::$ISA_STAMP_KEY"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:937:          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:956:          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:957:            printf '%s' "$ISA_STAMP_KEY" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1483:          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1630:            [ -n "${ISA_STAMP_KEY:-}" ] || {
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1631:              echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1667:            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+
+$ grep -rn "function openClaimIds\|openClaimIds" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS --include='*.ts' | grep -v test | head
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts:102:function openClaimIds(text: string, featureId?: string): string[] {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts:145:    open_in_scope: openClaimIds(text, input.featureId).filter((id) => !frozenIds.has(id)),
+
+$ sed -n 70,160p /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+next?: string;
+  featureId?: string;
+  env?: Record<string, string | undefined>;
+}
+
+export interface PreflightResult {
+  ok: boolean;
+  /** Code de sortie : 0 ou le plus prioritaire de `codes`. */
+  exit: number;
+  codes: number[];
+  asked: string | null;
+  got: string | null;
+  /** D'où vient « got » : preuve du carry rejouée, état de run restauré, ISA terminée, ou rien demandé. */
+  source: "none" | "proof" | "restored" | "complete";
+  reasons: string[];
+  conflicts: string[];
+  scope: {
+    /** Claims hors périmètre build (périmètre gelé de l'état restauré, sinon tel qu'il serait figé maintenant). */
+    frozen_out: Array<{ id: string; kind: string; reason: string }>;
+    /** Claims ouvertes que le build devra cocher (preuve à l'appui) pour passer la porte. */
+    open_in_scope: string[];
+    /** Marqueurs présents mais inopérants (raison absente ou mot inconnu) : la claim reste dans le périmètre. */
+    ignored_tags: string[];
+  };
+  /** Paramètres exacts du prochain lancement quand la porte ne s'ouvre pas où start_step le demande ; sinon null. */
+  relaunch: { start_step: string; chain_phase: ChainPhase; next: string } | null;
+  /** Compteurs seulement (jamais d'ID de claim) quand le code 2 vient de FullRunBuildGuard (via proveStart) —
+   *  imprimés en clair sur stderr même sans --details (revue PR buildGuard/human-tick, déc. 2026). */
+  build_guard: { unanchored: number; stale: number } | null;
+}
+
+/** Claims ouvertes `- [ ] ID` du corps de critères (ou du bloc de la feature), sans les claims fencées. */
+function openClaimIds(text: string, featureId?: string): string[] {
+  const body = featureId ? extractFeatureBlock(text, featureId)?.body ?? null : extractCriteriaSection(text);
+  if (body === null) return [];
+  const ids: string[] = [];
+  let fence = false;
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence || !/^- \[ \]/.test(line)) continue;
+    ids.push(/^- \[ \]\s*(?:\*\*)?([A-Za-z][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*)/.exec(line)?.[1] ?? line.slice(6, 24).trim());
+  }
+  return ids;
+}
+
+/** Même lecture que initPipeline (`isaPhase`). */
+const phaseOf = (text: string): string => text.match(/^phase:\s*(\S+)/m)?.[1] ?? "unknown";
+
+export function preflightStart(input: PreflightInput): PreflightResult {
+  const isaPath = resolve(input.isaPath);
+  if (!existsSync(isaPath)) throw new PreflightInputError("ISA introuvable");
+  const chainRaw = (input.chainPhase ?? "").trim().toLowerCase();
+  if (chainRaw && !CHAIN_PHASES.includes(chainRaw as ChainPhase)) {
+    throw new PreflightInputError("chain_phase invalide (plan, build, verify ou close)");
+  }
+  const chainPhase = (chainRaw || null) as ChainPhase | null;
+  const askedRaw = (input.startStep ?? "").trim();
+  const asked = askedRaw ? parseStartStep(askedRaw) : null;
+  if (asked === "invalid") throw new PreflightInputError("start_step invalide (étape connue, jamais deploy)");
+
+  const text = readFileSync(isaPath, "utf8");
+  const phase = phaseOf(text);
+  // Même état que initPipeline : un état existant (scope isa) est repris, start_step n'est alors qu'une demande ignorée.
+  const existing = asked && phase !== "complete" ? loadState(isaPath) : null;
+  const restored = existing && (!existing.scope || existing.scope === "isa") ? existing : null;
+
+  const fresh = freezeBuildScope(text, input.featureId);
+  const freeze = restored?.scope_freeze ?? fresh;
+  const frozenIds = new Set(freeze.entries.map((e) => e.id));
+  const scope: PreflightResult["scope"] = {
+    frozen_out: freeze.entries.map((e) => ({ id: e.id, kind: e.kind, reason: e.reason })),
+    open_in_scope: openClaimIds(text, input.featureId).filter((id) => !frozenIds.has(id)),
+    ignored_tags: buildScopeCriteria(text, input.featureId).ignoredTags,
+  };
+
+  const out: PreflightResult = {
+    ok: true, exit: EXIT.OK, codes: [], asked: asked ? asked.label : null, got: null, source: "none",
+    reasons: [], conflicts: [], scope, relaunch: null, build_guard: null,
+  };
+  if (!asked) return out; // rien demandé : la porte démarre comme d'habitude (ou reprend l'état restauré), pas de conflit à prédire
+  const fail = (code: number, msg: string) => {
+    if (!out.codes.includes(code)) out.codes.push(code);
+    out.conflicts.push(msg);
+    out.ok = false;
+  };
+
+  let gotId: number;
+
+$ sed -n 440,700p /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+} catch (e) {
+    return { ok: false, detail: `completeness_pre revérifiée : fail — CheckCompleteness illisible (${String(e).slice(0, 80)})` };
+  }
+}
+
+/** `progress_fp` des signatures verify limitées à une feature : ne vaut jamais l'empreinte globale de l'ISA, donc un
+ *  verify ISA-level (sans featureId) redescend toujours au build ; seule la comparaison par ISC de `proveStart`
+ *  (`progress_by_id`, critères de la feature demandée) peut les accepter. */
+export const FEATURE_VERIFY_PROGRESS_FP = "feature-scoped";
+
+export type FeatureVerifyRecord = {
+  status: "pass";
+  at: string;
+  fp: string;
+  progressFp: string;
+  progressById: Record<string, "0" | "1">;
+  sha: string;
+  agents?: string[];
+};
+
+/**
+ * Enregistrement de l'étape 5 (verify) pour UNE feature (FullRunSignBuild.ts --step 5 --feature F). Décision Papa :
+ * signature et empreinte par ISC, jamais sur toute l'ISA. `progress_by_id` ne contient que les critères de la
+ * feature (clé `id\u0000hash8`, coche actuelle) ; ceux d'autres features déjà signées au même verify sont conservés
+ * SEULEMENT si le scope est inchangé et qu'aucun code n'a bougé depuis leur sha (sinon le sha unique de l'étape
+ * prolongerait leur preuve au-delà de leur vérification). `agents` : intersection avec l'enregistrement conservé
+ * (jamais un agent de plus que ce que chaque feature signée a réellement passé).
+ */
+export function featureVerifyRecord(
+  isaPath: string,
+  featureId: string,
+  agents: string[] | undefined,
+  prev: CarryRecord | undefined,
+): { ok: true; record: FeatureVerifyRecord; kept: number } | { ok: false; reason: string } {
+  const text = readFileSync(isaPath, "utf8");
+  const block = extractFeatureBlock(text, featureId);
+  if (!block) return { ok: false, reason: `feature ${featureId} introuvable dans l'ISA` };
+  const own = progressFingerprintByIsc(block.body);
+  if (!Object.keys(own).length) return { ok: false, reason: `feature ${featureId} sans critère : rien à signer` };
+  const fp = fingerprintOfIsaFile(isaPath);
+  if (!fp) return { ok: false, reason: "ISA sans critère : rien à signer" };
+  const sha = repoHead(isaPath);
+  if (!sha) return { ok: false, reason: "dépôt git illisible ou absent : verify non ancrable à un commit" };
+  const sc = codeScope(isaPath);
+  let keep: CarryRecord | undefined;
+  if (prev && prev.status === "pass" && prev.progress_by_id && prev.sha && /^[0-9a-f]{40}$/.test(prev.sha) && sc) {
+    const sameScope = (prev.scope_fp ?? prev.fp) === fp;
+    const reachable = gitOut(sc.root, ["cat-file", "-e", `${prev.sha}^{commit}`]).rc === 0;
+    if (sameScope && reachable && codeChangedSince(sc.root, prev.sha, sc.exclude) === false) keep = prev;
+  }
+  const progressById: Record<string, "0" | "1"> = { ...(keep?.progress_by_id ?? {}), ...own };
+  const kept = Object.keys(progressById).length - Object.keys(own).length;
+  let outAgents = agents;
+  if (keep && kept > 0) {
+    outAgents = agents ? agents.filter((a) => keep!.agents?.includes(a)) : undefined;
+  }
+  return {
+    ok: true,
+    kept,
+    record: {
+      status: "pass",
+      at: new Date().toISOString(),
+      fp,
+      progressFp: FEATURE_VERIFY_PROGRESS_FP,
+      progressById,
+      sha,
+      ...(outAgents !== undefined ? { agents: outAgents } : {}),
+    },
+  };
+}
+
+/** Toutes les étapes du fichier signé, telles quelles (sans filtrer sur l'empreinte actuelle) — pour un
+ *  outil qui doit AJOUTER une étape sans perdre les autres déjà signées (voir FullRunSignBuild.ts). null si
+ *  le fichier est absent, illisible ou d'une autre ISA (jamais une raison de partir d'un objet non vide). */
+export function readAllSignedSteps(isaPath: string): Record<string, CarryRecord> | null {
+  const L = loadVerified(isaPath);
+  return L.ok ? L.payload.steps : null;
+}
+
+/** Plus long préfixe 1..k (k ≤ 3) d'étapes signées dont l'empreinte est celle de l'ISA actuelle. */
+export function importCarry(isaPath: string): CarryResult | null {
+  const L = loadVerified(isaPath);
+  if (!L.ok) return null;
+  const steps: Record<string, CarryRecord> = {};
+  const trace: Record<string, string> = {};
+  let upTo = 0;
+  for (const id of CARRY_STEP_IDS) {
+    const r = L.payload.steps?.[String(id)];
+    if (!r || (r.status !== "pass" && r.status !== "skipped")) break;
+    if (id === 1) {
+      // Aucun verdict ancien n'est reporté sans ce contrôle : completeness_pre est rejouée sur l'ISA actuelle.
+      const c = recheckCompleteness(isaPath);
+      if (!c.ok) {
+        console.error(`[fullrun] ${c.detail} : reprise à l'étape 1`);
+        break;
+      }
+      trace["1"] = c.detail;
+      // completeness_pre n'a pas d'empreinte à comparer (rejouée ci-dessus) : record remis au format actuel.
+      steps[String(id)] = scopeMatch(r, L) ?? { ...r, fp: L.fp, scope_fp: L.fp };
+      upTo = id;
+      continue;
+    }
+    const m = scopeMatch(r, L);
+    if (!m) break;
+    steps[String(id)] = m;
+    upTo = id;
+  }
+  return upTo >= 1 ? { upTo, steps, trace } : null;
+}
+
+export interface StartProof {
+  /** Étape où le run démarre : la demandée si tout est prouvé, sinon la première étape non prouvée. */
+  start: number;
+  /** Enregistrements signés des étapes < start qui ont été prouvées (id → record). */
+  steps: Record<string, CarryRecord>;
+  /** Pourquoi le run a redescendu (vide si la porte demandée est ouverte). */
+  reasons: string[];
+  /** Trace du contrôle rejoué (id → texte), ex. « completeness_pre revérifiée : pass ». */
+  trace: Record<string, string>;
+  /** Compteurs seulement (jamais d'ID de claim) quand la redescente vient de FullRunBuildGuard — pour un résumé
+   *  stderr sans détail publiable (FullRunPreflight.ts). Absent si la redescente a une autre cause. */
+  buildGuardCounts?: { unanchored: number; stale: number };
+}
+
+/**
+ * Clé de porte : démarre à `target` seulement si chaque étape avant elle a un verdict signé valable.
+ *  - planification (1 à 3) : signature + même ISA + même empreinte de critères + historique ;
+ *  - build à close (4 à 7) : en plus, le commit de la preuve est le HEAD ou un ancêtre dont les commits
+ *    suivants ne touchent aucun code (rapports, ISA, MEMORY, .fullrun, carry), et — pour passer le build —
+ *    arbre propre et preuves ISC à jour (FullRunBuildGuard). Hors dépôt git : pas de preuve de code.
+ * Toute anomalie (clé absente, signature fausse, fichier modifié) = redescente, jamais une acceptation.
+ */
+export function proveStart(
+  isaPath: string,
+  target: number,
+  opts: { requiredAgents?: Array<{ name: string; key: string }>; featureId?: string } = {},
+): StartProof {
+  const t = Math.max(1, Math.min(7, Math.floor(target)));
+  const out: StartProof = { start: t, steps: {}, reasons: [], trace: {} };
+  if (t <= 1) return out;
+  const down = (start: number, why: string) => {
+    out.start = start;
+    out.reasons.push(`étape ${start} (${STEP_KEYS[start]}) : ${why}`);
+    return out;
+  };
+  const L = loadVerified(isaPath);
+  if (!L.ok) return down(1, L.reason);
+  const scope = codeScope(isaPath);
+  // completeness_pre (1) n'a pas d'empreinte : CheckCompleteness est rejoué sur l'ISA actuelle (déterministe, sans
+  // modèle) ; fail → redescente à 1 avec les gaps. vera (2) et serena (3) jugent le plan au regard des ISC : leur
+  // empreinte est celle des critères, avec le nom de l'ISC en cause (criteriaIds) quand elle change.
+  const curCriteria = criteriaFingerprintDetail(existsSync(isaPath) ? readFileSync(isaPath, "utf8") : "");
+  const passed = (j: number) => {
+    const x = L.payload.steps?.[String(j)];
+    return !!x && (x.status === "pass" || x.status === "skipped");
+  };
+  // Une étape postérieure (verify, max…) a validé l'état de progression ACTUEL : un recochage fait pendant cette
+  // étape (avant son verdict) est donc couvert, il ne fait pas rejouer le build. Si cette étape ne se prouve pas
+  // ensuite, la redescente s'arrête à elle et elle revalide l'état en se rejouant.
+  const progressValidatedAfter = (i: number) => {
+    for (let j = i + 1; j < t; j++) if (passed(j) && L.payload.steps![String(j)]!.progress_fp === L.progressFp) return true;
+    return false;
+  };
+  for (let i = 1; i < t; i++) {
+    let r = L.payload.steps?.[String(i)];
+    if (!r || (r.status !== "pass" && r.status !== "skipped")) return down(i, "pas de verdict signé");
+    if (i === 1) {
+      const c = recheckCompleteness(isaPath);
+      if (!c.ok) return down(1, c.detail);
+      out.trace["1"] = c.detail;
+      r = scopeMatch(r, L) ?? { ...r, fp: L.fp, scope_fp: L.fp };
+    } else {
+      const m = scopeMatch(r, L);
+      if (!m) {
+        const named = i <= 3 ? diffCriteriaIds(r.criteriaIds, curCriteria.ids) : [];
+        return down(i, named.length ? named.join(", ") : "les critères de l'ISA ont changé depuis ce verdict");
+      }
+      r = m;
+    }
+    if (i >= 4) {
+      // L'état de progression (coches) a bougé sans qu'une étape postérieure l'ait validé : le build est rejoué,
+      // jamais vera/serena, qui ne lisent que le scope. Une preuve ajoutée en verify ne casse pas la planification.
+      if (r.progress_fp !== undefined && r.progress_fp !== L.progressFp && !progressValidatedAfter(i)) {
+        // Verify d'une feature précise : si l'étape porte une coche par ISC (progress_by_id), ne comparer que
+        // les critères DE CETTE feature — cocher une ISC ailleurs dans l'ISA (ex. ISC-50, hors toute feature) ne
+        // doit pas faire rejouer un verify déjà signé sur une feature que cette ISC ne concerne pas.
+        let featureStillValid = false;
+        if (opts.featureId && r.progress_by_id) {
+          const block = extractFeatureBlock(existsSync(isaPath) ? readFileSync(isaPath, "utf8") : "", opts.featureId);
+          if (block) {
+            const curFeatureIds = progressFingerprintByIsc(block.body);
+            const keys = Object.keys(curFeatureIds);
+            featureStillValid = keys.length > 0 && keys.every((k) => r.progress_by_id![k] === curFeatureIds[k]);
+          }
+        }
+        if (!featureStillValid) {
+          for (let j = 4; j <= i; j++) delete out.steps[String(j)];
+          return down(4, "des cases ont changé d'état depuis le build : build à rejouer, planification conservée");
+        }
+      }
+      if (!scope) return down(i, "hors dépôt git : le code ne peut pas être prouvé inchangé");
+      if (!r.sha || !/^[0-9a-f]{40}$/.test(r.sha)) return down(i, "verdict sans commit d'ancrage");
+      if (gitOut(scope.root, ["cat-file", "-e", `${r.sha}^{commit}`]).rc !== 0) return down(i, "commit d'ancrage introuvable (historique réécrit)");
+      const here = repoHead(isaPath);
+      if (here !== r.sha && gitOut(scope.root, ["merge-base", "--is-ancestor", r.sha, "HEAD"]).rc !== 0) {
+        return down(i, "le commit d'ancrage n'est pas un ancêtre du HEAD");
+      }
+      const changed = codeChangedSince(scope.root, r.sha, scope.exclude);
+      if (changed === "error") return down(i, "git en erreur : péremption indéterminée");
+      if (changed) return down(i, "du code a changé depuis ce verdict (preuve périmée)");
+    }
+    if (i === 5 && opts.requiredAgents?.length) {
+      // done_agents : le verify reporté doit avoir passé par un PASS frais de chaque agent exigé (noms normalisés).
+      const have = new Set((r.agents ?? []).map((a) => a.toLowerCase()));
+      const missing = opts.requiredAgents.filter((a) => !have.has(a.key.toLowerCase())).map((a) => a.name);
+      if (missing.length) {
+        return down(
+          5,
+          `verdict verify sans PASS frais de ${missing.join(", ")} (done_agents) : redescente à verify, relance ${missing.join(", ")}`,
+        );
+      }
+    }
+    out.steps[String(i)] = r;
+  }
+  // NB : ce contrôle reste réservé à t > 4 (verify et après), jamais à t === 4 (build-sign lui-même) — un start
+  // fresh à build DOIT pouvoir s'ouvrir même quand une preuve antérieure est périmée : c'est justement le travail
+  // du build que de la rejouer. Gêner build-sign ici casserait ce cas normal (revue PR buildGuard/human-tick,
+  // déc. 2026 — voir FullRunStartStep.test.ts). Ce que build-sign lui-même ne doit pas pouvoir signer « pass »
+  // malgré un échec de ce même buildGuard est garanti côté FullRunEval.ts (case "build"), qui vérifie désormais
+  // le MÊME périmètre non filtré par feature que ce bloc, au lieu du sous-ensemble de la feature seule.
+  if (t > 4) {
+    const text = readFileSync(isaPath, "utf8");
+    const g = buildGuard(isaPath, text, checkedIscIds(text));
+    if (!g.ok) {
+      delete out.steps["4"];
+      for (let j = 5; j < t; j++) delete out.steps[String(j)];
+      out.buildGuardCounts = g.counts;
+      return down(4, `garde du build : ${g.detail}`);
+    }
+  }
+  return out;
+}
+
+$ grep -rn "export function extractCriteriaSection" -A 30 /home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts /home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.* 2>/dev/null | head -60; find /home/runner/work/lifeos-ci/lifeos-ci/lifeos -name 'isa-utils*' | head
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts:196:export function extractCriteriaSection(content: string): string | null {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-197-  const headingMatch = CRITERIA_HEADING_RE.exec(content);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-198-  if (!headingMatch || headingMatch.index === undefined) return null;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-199-  const startOfBody = headingMatch.index + headingMatch[0].length;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-200-  const rest = content.slice(startOfBody);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-201-  // End at the next H2 (`## ` but not `### `), a YAML doc terminator, or EOF.
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-202-  const endMatch = rest.match(/\n##\s+(?!#)|\n---\s*\n/);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-203-  const body = endMatch ? rest.slice(0, endMatch.index) : rest;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-204-  return body;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-205-}
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-206-
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-207-export function countCriteria(content: string): { checked: number; total: number } {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-208-  const body = extractCriteriaSection(content);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-209-  if (body === null) return { checked: 0, total: 0 };
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-210-  const lines = body.split('\n').filter(l => l.match(/^- \[[ x]\]/));
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-211-  const checked = lines.filter(l => l.startsWith('- [x]')).length;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-212-  return { checked, total: lines.length };
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-213-}
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-214-
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-215-export interface RatingPulse {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-216-  value: number;           // 1-10
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-217-  timestamp: number;       // epoch ms
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-218-  message?: string;        // the short message that triggered it (optional, max 32 chars)
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-219-}
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-220-
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-221-export interface AgentEntry {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-222-  name: string;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-223-  agentType: string;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-224-  status: 'active' | 'idle' | 'completed';
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-225-  task?: string;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-226-  phase: string;  // Which phase the agent was spawned in
+--
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts:196:export function extractCriteriaSection(content: string): string | null {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-197-  const headingMatch = CRITERIA_HEADING_RE.exec(content);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-198-  if (!headingMatch || headingMatch.index === undefined) return null;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-199-  const startOfBody = headingMatch.index + headingMatch[0].length;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-200-  const rest = content.slice(startOfBody);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-201-  // End at the next H2 (`## ` but not `### `), a YAML doc terminator, or EOF.
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-202-  const endMatch = rest.match(/\n##\s+(?!#)|\n---\s*\n/);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-203-  const body = endMatch ? rest.slice(0, endMatch.index) : rest;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-204-  return body;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-205-}
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-206-
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-207-export function countCriteria(content: string): { checked: number; total: number } {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-208-  const body = extractCriteriaSection(content);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-209-  if (body === null) return { checked: 0, total: 0 };
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-210-  const lines = body.split('\n').filter(l => l.match(/^- \[[ x]\]/));
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-211-  const checked = lines.filter(l => l.startsWith('- [x]')).length;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-212-  return { checked, total: lines.length };
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-213-}
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-214-
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-215-export interface RatingPulse {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-216-  value: number;           // 1-10
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-217-  timestamp: number;       // epoch ms
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-218-  message?: string;        // the short message that triggered it (optional, max 32 chars)
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-219-}
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-220-
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-221-export interface AgentEntry {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-222-  name: string;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts-223-  agentType: string;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills-shared/life-os/install/skills/LifeOS/install/hooks/lib/isa-utils.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills-shared/life-os/install/hooks/lib/isa-utils.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills/LifeOS/install/skills/LifeOS/install/hooks/lib/isa-utils.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills/LifeOS/install/hooks/lib/isa-utils.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts
+
+$ grep -rn "preflight_feature" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/*.yml | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:44:      preflight_feature:
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:160:      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:836:              || { echo "::error::porte Max global : preflight_feature insuffisant ou claims ISA non closes"; exit 1; }
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-close-max.yml:51:      preflight_feature:
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-close-max.yml:119:      preflight_feature:
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-close-max.yml:184:      preflight_feature: ${{ inputs.preflight_feature }}
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:178:      preflight_feature: ${{ steps.build.outputs.preflight_feature }}
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:230:          preflight_feature=$(printf '%s' "$features" | tr ',' '+')
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:234:          echo "SHA figé=$head_sha PR=#$pr features=$features preflight_feature=$preflight_feature Max/feature=$count max-parallel=$max"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:238:            printf 'preflight_feature=%s\n' "$preflight_feature"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:453:      preflight_feature: ${{ needs.plan.outputs.preflight_feature }}
+
+$ grep -n "CRITERIA_HEADING_RE" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts | head
+186:export const CRITERIA_HEADING_RE =
+197:  const headingMatch = CRITERIA_HEADING_RE.exec(content);
+
+$ sed -n 160,260p /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml
+value: ${{ jobs.collect.outputs.all_pass }}
+      global_status:
+        description: "ok|skipped|fail du Max global"
+        value: ${{ jobs.global_gate.outputs.global_status }}
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  plan:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      features: ${{ steps.build.outputs.features }}
+      preflight_feature: ${{ steps.build.outputs.preflight_feature }}
+      head_sha: ${{ steps.build.outputs.head_sha }}
+      pr_number: ${{ steps.build.outputs.pr_number }}
+      max_parallel: ${{ steps.build.outputs.max_parallel }}
+      product_repo: ${{ steps.build.outputs.product_repo }}
+      global_prompt: ${{ steps.build.outputs.global_prompt }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURES: ${{ inputs.features }}
+      IN_MAX: ${{ inputs.max_parallel }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_GLOBAL_PROMPT: ${{ inputs.global_prompt_path }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Valider et figer SHA + PR produit
+        id: build
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+          max="$IN_MAX"
+          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+          [ "$max" -le 16 ] || max=16
+          global_prompt="$IN_GLOBAL_PROMPT"
+          [ -n "$global_prompt" ] || global_prompt="$IN_PROMPT"
+
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : $IN_ISA"; exit 1; }
+          head_sha=$(git -C target rev-parse HEAD)
+
+          product_repo="LordThiouk/${TARGET_REPO}"
+          pr=$(bash tools/opencode/pr-review-comment.sh find-pr \
+            --repo "$product_repo" --head "$IN_BRANCH")
+
+          plan=$(bash tools/opencode/max-parallel-plan.sh matrix \
+            --isa "target/$IN_ISA" --features "$IN_FEATURES" --json)
+          matrix=$(printf '%s' "$plan" | jq -c '.matrix')
+          features=$(printf '%s' "$plan" | jq -r '.features | join(",")')
+          # Max global : feature="" (prompt ISA entière) mais préflight doit passer
+          # --feature F1+F2… (carry verify feature-scoped). Sinon porte build codes 2,3.
+          preflight_feature=$(printf '%s' "$features" | tr ',' '+')
+          count=$(printf '%s' "$matrix" | jq 'length')
+          [ "$count" -gt 0 ] || { echo "::error::matrice vide"; exit 1; }
+
+          echo "SHA figé=$head_sha PR=#$pr features=$features preflight_feature=$preflight_feature Max/feature=$count max-parallel=$max"
+          {
+            printf 'matrix=%s\n' "$matrix"
+            printf 'features=%s\n' "$features"
+            printf 'preflight_feature=%s\n' "$preflight_feature"
+            printf 'head_sha=%s\n' "$head_sha"
+            printf 'pr_number=%s\n' "$pr"
+            printf 'max_parallel=%s\n' "$max"
+            printf 'product_repo=%s\n' "$product_repo"
+            printf 'global_prompt=%s\n' "$global_prompt"
+          } >> "$GITHUB_OUTPUT"
+
+  max_feature:
+    needs: plan
+    if: github.actor == 'LordThiouk' && needs.plan.result == 'success'
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: ${{ matrix.agent }}
+      target_agent: ${{ matrix.target_agent }}
+      stop_after_step: "6"
+      chain_phase: verify
+      start_step: max
+
+$ sed -n 180,196p /home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts
+// `## Features` is LAST in the alternation and only wins when no earlier
+// criteria heading exists. In feature-block ISAs (v2.16.0) `## Features` holds
+// the ISCs (nested under `### F<n>` sub-headings, which are H3 so the section
+// runs to the next H2); legacy ISAs keep a `## Claims`/`## Criteria` section
+// that sorts before their `## Features` pointer table, so they are unaffected —
+// and a legacy pointer table has no `- [ ]` lines to mis-parse regardless.
+export const CRITERIA_HEADING_RE =
+  /^(?:##\s+(?:ISC\s+)?Criteria\b[^\n]*|##\s+Claims\b[^\n]*|##\s+IDEAL\s+STATE\s+CRITERIA\b[^\n]*|###\s+Criteria\b[^\n]*|##\s+Features\b[^\n]*)$/im;
+
+// Canonical heading the template emits and migrations target.
+// Short, unambiguous, what most live ISAs already use.
+export const CANONICAL_CRITERIA_HEADING = '## ISC Criteria';
+
+// Returns the criteria-section body (without the heading line), or null if no
+// recognized heading was found. Used by both countCriteria and parseCriteriaList
+// so they stay in lockstep.
+export function extractCriteriaSection(content: string): string | null {
+
+$ sed -n 270,330p /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml
+needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'verify-parallel' && needs.route.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/fr-verify-parallel.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ needs.route.outputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.features }}
+      max_parallel: ${{ needs.route.outputs.max_parallel }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      # Boucle BLOCK → build mono-feature (dans la brique) ; porte no_cache + reject_cache_hit déjà dans fr-verify-parallel.
+      retry_blocked: true
+      sign_pass: true
+    secrets: inherit
+
+  isa-max:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.route.outputs.next_step == 'max-parallel' || needs.route.outputs.next_step == 'max-global') && needs.route.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/fr-max-parallel.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ needs.route.outputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.features }}
+      max_parallel: ${{ needs.route.outputs.max_parallel }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      retry_blocked: true
+      # Max global uniquement sur l'étape max-global (pas pendant max-parallel) :
+      # si des ISC [scope:human] sont ouvertes, le chaînage va à pause-human avant.
+      run_global: ${{ needs.route.outputs.next_step == 'max-global' }}
+    secrets: inherit
+
+  # pause-human : pas d'appel isa-human-tick sans isc_ids (tick = commentaire humain).
+  # Dash + rappel wake_pipeline opt-in (défaut false dans isa-human-tick.yml).
+  isa-human-tick:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'pause-human' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      status: ${{ steps.pause.outputs.status }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Pause humaine + lien wake opt-in
+        id: pause
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+
+$ grep -rn "features" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml | head -20; grep -rn "IN_FEATURES\|features:" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-close-max.yml | head -20
+55:      features:
+106:      features:
+264:      features: ${{ inputs.features }}
+279:      features: ${{ inputs.features }}
+297:      features: ${{ inputs.features }}
+360:          printf '%s\n' '{"next_step":"pause-human","phase":"pause-human","reason":"scope:human ou pause Papa","vera":{"status":"PENDING"},"serena":{"status":"PENDING"},"features":{},"max_global":"PENDING","close_prep":"PENDING"}' > "$state"
+416:          printf '%s\n' "{\"head_sha\":\"$sha\",\"max_global\":\"PASS\",\"close_prep\":\"PENDING\",\"vera\":{\"status\":\"PASS\",\"sha\":\"$sha\"},\"serena\":{\"status\":\"PASS\",\"sha\":\"$sha\"},\"features\":{},\"next_step\":\"close-prep\"}" > "$state"
+482:          BLOCKED: ${{ needs.isa-verify.outputs.blocked_features }}
+522:          # Verify avec features BLOCK : pas d'avance vers max (retry build déjà dans la brique).
+524:            echo "verify BLOCK features=$BLOCKED → pas de chaînage max"
+
+$ sed -n 400,480p /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml
+for feat in "${feats[@]}"; do
+            [ -n "$feat" ] || continue
+            fv=$(bash "$T/max-parallel-plan.sh" feature-verdict \
+              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" --repo target)
+            if [ "$fv" = PASS ]; then
+              pass_arr+=("$feat")
+            fi
+          done
+          blocked=$(printf '%s ' "${blocked_arr[@]+"${blocked_arr[@]}"}" | sed 's/[[:space:]]*$//')
+          pass=$(printf '%s ' "${pass_arr[@]+"${pass_arr[@]}"}" | sed 's/[[:space:]]*$//')
+          {
+            printf 'status=ok\n'
+            printf 'blocked_features=%s\n' "$blocked"
+            printf 'pass_features=%s\n' "$pass"
+            printf 'all_pass=%s\n' "$all_pass"
+            printf 'global_hint=%s\n' "$global_hint"
+          } >> "$GITHUB_OUTPUT"
+          echo "Récap Max :"
+          cat "$RUNNER_TEMP/recap.md"
+          mkdir -p artifacts
+          cp "$RUNNER_TEMP/recap.md" artifacts/max-parallel-recap.md
+          printf '%s\n' "$blocked" > artifacts/blocked-features.txt
+          printf '%s\n' "$pass" > artifacts/pass-features.txt
+          printf '%s\n' "$all_pass" > artifacts/all-pass.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: max-parallel-recap
+          path: artifacts/
+          if-no-files-found: ignore
+
+  max_global:
+    needs:
+      - plan
+      - max_feature
+      - collect
+    if: |
+      always() && !cancelled()
+      && github.actor == 'LordThiouk'
+      && needs.plan.result == 'success'
+      && needs.max_feature.result == 'success'
+      && needs.collect.result == 'success'
+      && inputs.run_global
+      && needs.collect.outputs.all_pass == 'true'
+    uses: ./.github/workflows/fr-close-max.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ""
+      lifeos_write: false
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ needs.plan.outputs.global_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ""
+      preflight_feature: ${{ needs.plan.outputs.preflight_feature }}
+      job_name: ${{ format('{0}-global', inputs.job_name) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.global_timeout_minutes }}
+      chain: false
+      read_only_target: true
+    secrets: inherit
+
+  global_gate:
+    needs:
+      - plan
+      - collect
+      - max_global
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.collect.result == 'success' && github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      global_status: ${{ steps.gate.outputs.global_status }}
+    env:
+      ALL_PASS: ${{ needs.collect.outputs.all_pass }}
+      RUN_GLOBAL: ${{ inputs.run_global }}
+      GLOBAL_RESULT: ${{ needs.max_global.result }}
+      GLOBAL_STATUS: ${{ needs.max_global.outputs.status }}
+      PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
+      PRODUCT_REPO: ${{ needs.plan.outputs.product_repo }}
+      HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+
+$ grep -n "features" -B3 -A12 /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-parallel-plan.sh | head -120
+2-# Planificateur / collecteur Max parallèle (lot D).
+3-#
+4-#   opencode/max-parallel-plan.sh matrix \
+5:#     --isa I [--features F1,F2] [--json]
+6:#     → JSON {matrix:[{feature,agent,target_agent,job_suffix}], features:[...]}
+7-#       ou lignes feature<TAB>agent<TAB>target_agent
+8-#
+9-#   opencode/max-parallel-plan.sh feature-verdict \
+10-#     --cache-dir D --isa I --feature F --repo R
+11-#     → PASS|BLOCK (PASS ssi rôle max PASS au hash courant)
+12-#
+13-#   opencode/max-parallel-plan.sh recap-table \
+14:#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S] [--global PASS|BLOCK|SKIP|PENDING]
+15-#     → markdown : Max/feature + ligne Max global (PENDING = all PASS, Max global à lancer)
+16-#
+17:#   opencode/max-parallel-plan.sh blocked-features \
+18:#     --cache-dir D --isa I --repo R [--features F1,F2]
+19:#     → features Max BLOCK (une par ligne)
+20-#
+21-#   opencode/max-parallel-plan.sh all-pass \
+22:#     --cache-dir D --isa I --repo R [--features F1,F2]
+23-#     → yes|no
+24-#
+25-#   opencode/max-parallel-plan.sh cell-fields \
+26-#     --cache-dir D --isa I --feature F --repo R
+27-#     → verdict=… reason=… sha=… model=… files_hash=…
+28-#
+29-# Branches d'état Max/feature : max/<isa>/<feature> (via _agent-run agent=max).
+30-# Verdicts cache : role=max (même schéma verify-verdict.sh).
+31-set -euo pipefail
+32-
+33-PROG=${0##*/}
+34-HERE=$(cd "$(dirname "$0")" && pwd)
+--
+61-  printf '%s' "${1-}" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//; s/__*/_/g'
+62-}
+63-
+64:parse_features_arg() {
+65-  local raw=${1-}
+66-  raw=${raw//,/ }
+67-  local t
+68-  for t in $raw; do
+69-    [ -n "$t" ] || continue
+70-    normalize_feature_token "$t"
+71-  done
+72-}
+73-
+74:list_atomic_features() {
+75-  local isa=$1
+76-  [ -f "$isa" ] || die "ISA introuvable : $isa"
+77-  awk '
+78-    BEGIN { inf = 0 }
+79-    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+80-    inf && /^##[ \t]+/ { inf = 0; next }
+81-    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+82-      line = $0
+83-      if (match(line, /F[0-9]+(\.[0-9]+)?/)) {
+84-        print substr(line, RSTART, RLENGTH)
+85-      }
+86-    }
+87-  ' "$isa"
+88-}
+89-
+90:resolve_features() {
+91:  local isa=$1 features_arg=${2-}
+92:  if [ -n "$features_arg" ]; then
+93:    parse_features_arg "$features_arg"
+94-    return 0
+95-  fi
+96-  local ids
+97:  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+98-  if [ -z "$ids" ]; then
+99:    list_atomic_features "$isa"
+100-  else
+101-    printf '%s\n' "$ids"
+102-  fi
+103-}
+104-
+105-cmd_matrix() {
+106:  local isa="" features_arg="" json=0
+107-  while [ "$#" -gt 0 ]; do
+108-    case "$1" in
+109-      --isa) isa=$2; shift 2 ;;
+110:      --features) features_arg=$2; shift 2 ;;
+111-      --json) json=1; shift ;;
+112-      *) die "matrix : option inconnue : $1" ;;
+113-    esac
+114-  done
+115-  [ -n "$isa" ] || die "matrix : --isa requis"
+116-  command -v jq >/dev/null 2>&1 || die "jq requis"
+117-
+118-  local -a feats=()
+119-  local f
+120-  while IFS= read -r f; do
+121-    [ -n "$f" ] || continue
+122-    feats+=("$f")
+123:  done < <(resolve_features "$isa" "$features_arg")
+124-  [ "${#feats[@]}" -gt 0 ] || die "matrix : aucune feature"
+125-
+126-  if [ "$json" -eq 1 ]; then
+127:    printf '{"features":['
+128-    local first=1
+129-    for f in "${feats[@]}"; do
+130-      [ "$first" -eq 1 ] || printf ','
+131-      first=0
+132-      printf '"%s"' "$(json_escape "$f")"
+133-    done
+134-    printf '],"matrix":['
+135-    first=1
+136-    for f in "${feats[@]}"; do
+137-      [ "$first" -eq 1 ] || printf ','
+138-      first=0
+139-      printf '{"feature":"%s","agent":"max","target_agent":"Max","job_suffix":"%s-max"}' \
+--
+152-  # stdout: verdict|reason|sha|model|files_hash
+153-  local cache=$1 isa=$2 feature=$3 repo=$4
+154-  local hash f slug fslug
+155:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+156-  slug=$(basename "$isa" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+157-  [ -n "$slug" ] || slug=isa
+
+$ grep -n "export function buildGuard" -A 120 /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+213:export function buildGuard(isaPath: string, isaText: string, checkedIds: string[]): GuardResult {
+214-  try {
+215-    const scope = codeScope(isaPath);
+216-    if (!scope) return { ok: true }; // hors dépôt : pas de garde
+217-    // Le fichier ISA et son report ne sont pas du code (ISA à la racine du projet comprise).
+218-    const { root, exclude } = scope;
+219-
+220-    const dirty = git(root, ["status", "--porcelain", "--", ".", ...exclude]);
+221-    if (dirty.rc !== 0) return { ok: false, reason: "error", detail: "git status a échoué : état du code inconnu, build non validé" };
+222-    if (dirty.out.trim()) {
+223-      const files = dirty.out
+224-        .split("\n")
+225-        .filter(Boolean)
+226-        .map((l) => l.slice(3).trim())
+227-        .slice(0, 5)
+228-        .join(", ");
+229-      return {
+230-        ok: false,
+231-        reason: "dirty",
+232-        detail: `code non commité (${files}) : le build n'est pas fini — commite le travail (un commit wip suffit) avant de le déclarer passé`,
+233-      };
+234-    }
+235-
+236-    // Strict dès qu'une preuve ancrée existe, dans l'ISA actuelle OU dans son historique : supprimer toutes
+237-    // les `[@sha]` (puis commiter) ne ramène pas la garde au format ancien tolérant.
+238-    const strict = anchored(isaText) || anchoredEver(root, isaPath);
+239-    const unanchored: string[] = [];
+240-    const stale: string[] = [];
+241-    for (const id of checkedIds) {
+242-      const sha = proofSha(isaText, id);
+243-      if (sha === null) {
+244-        if (!strict) continue;
+245-        if (humanTickExempt(isaPath, isaText, id)) continue; // coche humaine [scope:human] signée : jamais de [@sha], exemptée
+246-        unanchored.push(id);
+247-        continue;
+248-      }
+249-      // Périmètre de la feature + dossier de captures de cette ISC ; introuvable => global (fail-closed).
+250-      const c = codeChangedSince(root, sha, exclude, iscCodeScope(root, isaText, id) ?? undefined);
+251-      if (c === "error") return { ok: false, reason: "error", detail: "git log a échoué : péremption indéterminée, build non validé" };
+252-      if (c) stale.push(id);
+253-    }
+254-    if (stale.length || unanchored.length) {
+255-      const parts = [];
+256-      if (stale.length) parts.push(`preuve périmée (du code a changé depuis) pour ${stale.join(", ")}`);
+257-      if (unanchored.length) parts.push(`preuve sans commit pour ${unanchored.join(", ")} (écris-la via ISATool tick --evidence)`);
+258-      return {
+259-        ok: false,
+260-        reason: "stale",
+261-        detail: `${parts.join(" ; ")} : rejoue la vérification et re-coche via ISATool tick --evidence`,
+262-        counts: { unanchored: unanchored.length, stale: stale.length },
+263-      };
+264-    }
+265-    return { ok: true };
+266-  } catch {
+267-    return { ok: false, reason: "error", detail: "garde du build en erreur : build non validé" };
+268-  }
+269-}
+
+$ grep -rn "preflight" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunStepCli.ts | head -20
+grep: /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunStepCli.ts: No such file or directory
+
+$ grep -rn "feature introuvable\|featureId" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunStepCli.ts /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts 2>/dev/null | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:386:export function statePathForRun(isaPath: string, featureId?: string): string {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:388:  const suffix = featureId ? `--${normalizeFeatureId(featureId)}` : "";
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:558:export function loadState(isaPath: string, featureId?: string): FullRunState | null {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:559:  return readJson<FullRunState>(statePathForRun(isaPath, featureId));
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:874:export function inferFeaturePlan(prompt: string, isaContent: string, featureId: string): FeaturePlan {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:881:  const fid = normalizeFeatureId(featureId);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:1101:  featureId: string,
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:1107:  const fid = normalizeFeatureId(featureId);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:1177:  const featureId = detectFeatureStart(prompt);
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:1178:  if (!featureId) return null;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts:1186:  return initFeaturePipeline(isa, featureId, sessionId, prompt);
+
+$ grep -rln "preflightStart" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS | head; grep -rn "preflightStart" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/*.ts | grep -v test | head
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunSignBuild.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuardHumanTick.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts:122:export function preflightStart(input: PreflightInput): PreflightResult {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts:250:    result = preflightStart({ isaPath: a.isa, startStep: a["start-step"], chainPhase: a["chain-phase"], next: a.next, featureId: a.feature });
+
+$ sed -n 160,287p /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+let gotId: number;
+  if (phase === "complete") {
+    out.source = "complete";
+    out.got = "close";
+    out.reasons = ["ISA terminée : start_step ignoré"];
+    return out; // la porte laisse tout passer (state.status complete) : aucun conflit possible
+  } else if (restored) {
+    out.source = "restored";
+    gotId = restored.current_step;
+    out.got = stepDef(gotId)?.key ?? String(gotId);
+    out.reasons = [`état de run restauré à ${out.got} : repris tel quel, start_step est ignoré`];
+  } else {
+    out.source = "proof";
+    const env = input.env ?? process.env;
+    const proof = proveStart(isaPath, asked.id, {
+      requiredAgents: requiredVerifyAgents(env).map((name) => ({ name, key: normalizeAgent(name) })),
+      featureId: input.featureId,
+    });
+    gotId = proof.start;
+    out.got = stepDef(gotId)?.key ?? String(gotId);
+    out.reasons = proof.reasons;
+    if (proof.buildGuardCounts) out.build_guard = proof.buildGuardCounts;
+  }
+
+  // 2 — la porte ne s'ouvre pas où start_step le demande : échoue seule, sans chaînage ni chain_phase requis.
+  if (gotId !== asked.id) {
+    fail(EXIT.START_GATE, `start_step=${out.asked} demandé mais la porte s'ouvre à ${out.got} (${out.source === "restored" ? "état restauré" : "pas de preuve signée valable"}) : le run tournerait sans la revue attendue.`);
+    out.relaunch = { start_step: out.got, chain_phase: phaseOfStep(gotId), next: "" };
+  }
+
+  // 4 — décision explicite : à verify ou après, une claim ouverte hors périmètre gelé fait échouer.
+  if (gotId >= 5 && scope.open_in_scope.length > 0) {
+    fail(EXIT.SCOPE, `${scope.open_in_scope.length} claim(s) ouverte(s) hors périmètre gelé alors que la porte s'ouvre à ${out.got} : cocher avec preuve au build, ou marquer dans l'ISA avant le lancement.`);
+  }
+
+  // 3 — l'agent imposé par le chaînage (phase verify) doit être accepté par la porte à l'étape de départ.
+  const imposed = (input.next ?? "").trim();
+  if (chainPhase === "verify" && imposed) {
+    const synthetic: FullRunState = {
+      isa_path: isaPath, session_id: "preflight", started_at: "", updated_at: "", current_step: gotId,
+      status: "active", scope: "isa", deploy: false, attempts: {}, steps: {},
+    };
+    const verdict = agentAllowed(synthetic, imposed);
+    if (!verdict.allow) fail(EXIT.AGENT, `l'agent imposé par le chaînage est refusé par la porte à l'étape ${out.got} (inconnu ou réservé à une autre étape).`);
+  }
+
+  // 5 — chain_phase suppose une porte ouverte à une étape que la porte n'atteint pas (sans redoubler le code 2).
+  if (chainPhase && gotId === asked.id && gotId < PHASE_MIN_STEP[chainPhase]) {
+    fail(EXIT.CHAIN, `chain_phase=${chainPhase} suppose une porte ouverte à ${stepDef(PHASE_MIN_STEP[chainPhase])?.key}, mais le run démarre à ${out.got}.`);
+  }
+
+  out.exit = EXIT_PRIORITY.find((c) => out.codes.includes(c)) ?? EXIT.OK;
+  return out;
+}
+
+function parseCli(argv: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const known = new Set(["isa", "start-step", "chain-phase", "next", "feature"]);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--details") {
+      out.details = "1";
+      continue;
+    }
+    if (!a.startsWith("--") || !known.has(a.slice(2))) throw new PreflightInputError("argument inattendu");
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith("--")) throw new PreflightInputError(`${a} sans valeur`);
+    out[a.slice(2)] = v;
+    i++;
+  }
+  return out;
+}
+
+/** Sortie publique : compteurs et codes seulement. Les identifiants de claims restent dans `--details` (jamais publié). */
+function publicView(r: PreflightResult, details: boolean): Record<string, unknown> {
+  const base = {
+    ok: r.ok, exit: r.exit, codes: r.codes, asked: r.asked, got: r.got, source: r.source, relaunch: r.relaunch,
+    counts: { frozen_out: r.scope.frozen_out.length, open_in_scope: r.scope.open_in_scope.length, ignored_tags: r.scope.ignored_tags.length },
+    build_guard: r.build_guard, // compteurs seulement (unanchored/stale) : jamais d'ID de claim, publiable sans --details
+  };
+  return details ? { ...base, reasons: r.reasons, conflicts: r.conflicts, scope: r.scope } : base;
+}
+
+function main(): void {
+  let result: PreflightResult;
+  let details = false;
+  try {
+    const a = parseCli(process.argv.slice(2));
+    details = a.details === "1";
+    if (!a.isa) throw new PreflightInputError("--isa manquant");
+    result = preflightStart({ isaPath: a.isa, startStep: a["start-step"], chainPhase: a["chain-phase"], next: a.next, featureId: a.feature });
+  } catch (e) {
+    if (e instanceof PreflightInputError) {
+      console.error(`[preflight] code=${EXIT.INVALID} entrée invalide : ${e.message}`);
+      process.exit(EXIT.INVALID);
+    }
+    console.error(`[preflight] code=${EXIT.CRASH} crash interne du préflight (${(e as Error).name}) : le contrôle n'a PAS eu lieu`);
+    process.exit(EXIT.CRASH);
+  }
+  console.log(JSON.stringify(publicView(result, details), null, 2));
+  const s = result.scope;
+  console.error(
+    `[preflight] start_step=${result.asked ?? "(aucun)"} → porte ${result.got ?? "(habituelle)"} (${result.source}) ; ` +
+      `claims hors périmètre gelé : ${s.frozen_out.length} ; claims ouvertes à cocher : ${s.open_in_scope.length} ; marqueurs inopérants : ${s.ignored_tags.length} ; ` +
+      `codes : ${result.codes.join(",") || "aucun"}`,
+  );
+  for (const c of result.codes) console.error(`[preflight] code=${c} ${CODE_TEXT[c] ?? ""}`);
+  // Résumé compteurs seulement (jamais d'ID de claim ni de chemin) quand la redescente vient de FullRunBuildGuard :
+  // imprimé même sans --details, pour dire QUOI corriger (combien non ancrées / périmées) sans publier les claims.
+  if (result.build_guard) {
+    const g = result.build_guard;
+    console.error(`[preflight] garde du build : ${g.unanchored} sans [@sha], ${g.stale} périmée(s) — re-coche via ISATool tick --evidence puis relance`);
+  }
+  if (result.relaunch) {
+    const r = result.relaunch;
+    console.error(`[preflight] relance conseillée : start_step=${r.start_step} chain_phase=${r.chain_phase} next=(vide)`);
+  }
+  process.exit(result.exit);
+}
+
+const CODE_TEXT: Record<number, string> = {
+  [EXIT.START_GATE]: "la porte ne s'ouvre pas où start_step le demande",
+  [EXIT.SCOPE]: "claims ouvertes hors périmètre gelé à l'ouverture de verify ou après",
+  [EXIT.AGENT]: "agent imposé par le chaînage refusé par la porte",
+  [EXIT.CHAIN]: "chain_phase incohérent avec l'étape d'ouverture de la porte",
+};
+
+if (import.meta.main) main();
+
+$ grep -n "Features\|###" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh | head -20; sed -n 1,80p /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+13:# Le format lu est celui de LifeOS : section `## Features`, blocs
+14:# `### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+98:    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+100:    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+105:      sub(/^###[ \t]+/, "", rest)
+453:    printf '### %s · %s\n' "${out_ids[$i]}" "${out_names[$i]}"
+#!/usr/bin/env bash
+# Découpe un ISA en features vérifiables, sans modèle.
+#
+#   opencode/isa-features.sh list <isa> [--json]
+#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+#   opencode/isa-features.sh files <isa> --feature <id>
+#   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+#                                  [--cache-dir <dir>] [--role <role>] [--json]
+#
+# Le format lu est celui de LifeOS : section `## Features`, blocs
+# `### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+# `- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+# déterministe : la voisine précédente, sinon la suivante.
+#
+# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+set -euo pipefail
+
+TMP_DIRS=()
+TMP_FILES=()
+new_tmpdir() { local d; d=$(mktemp -d); TMP_DIRS+=("$d"); printf '%s\n' "$d"; }
+new_tmpfile() { local f; f=$(mktemp); TMP_FILES+=("$f"); printf '%s\n' "$f"; }
+cleanup_tmp() {
+  local x
+  for x in "${TMP_DIRS[@]:-}"; do [ -n "$x" ] && rm -rf "$x"; done
+  for x in "${TMP_FILES[@]:-}"; do [ -n "$x" ] && rm -f "$x"; done
+  return 0
+}
+trap cleanup_tmp EXIT
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+
+json_array() {
+  local first=1 x
+  printf '['
+  while IFS= read -r x; do
+    [ -n "$x" ] || continue
+    [ "$first" -eq 1 ] || printf ','
+    first=0
+    printf '"%s"' "$(json_escape "$x")"
+  done
+  printf ']'
+}
+
+uniq_lines() { awk 'NF && !seen[$0]++'; }
+
+# Normalise F2, f2, 2, F2.1 ; refuse tout le reste.
+normalize_feature() {
+  local f=${1-}
+  f=${f^^}
+  f=${f//[[:space:]]/}
+  case "$f" in
+    F[0-9]*) printf '%s\n' "$f" ;;
+    [0-9]*) printf 'F%s\n' "$f" ;;
+    *) return 1 ;;
+  esac
+}
+
+feature_set() {
+  # "F2+F2.1" -> lignes F2, F2.1 ; "F2" -> F2
+  local raw=${1-} part
+
+→ Read .github/workflows/_agent-run.yml [limit=45, offset=770]
+
+$ bash /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh; echo "rc=$?"
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+OK   couverture F1+F2+F3 + claims closes → OK
+OK   preflight_feature incomplet (F3 manquant) → REFUS
+OK   ISC ouverte (autre feature) → REFUS fail-closed
+OK   ANTI-* ouverte → REFUS
+OK   [scope:human] ouverte → REFUS
+OK   [scope:human] cochée sans human-sig → REFUS
+OK   claim ouverte **ANTI-1** → REFUS
+OK   claim ouverte - [ ]ANTI → REFUS
+OK   ## Features (…)+omit F3 → REFUS
+OK   [scope:human] sur ### + sig invalide → REFUS
+OK   claim ouverte * [ ] ISC-C1 → REFUS
+OK   _agent-run branche la porte quand feature="" + PREFLIGHT_FEATURE
+PASS max-global-preflight-gate-test
+rc=0
+
