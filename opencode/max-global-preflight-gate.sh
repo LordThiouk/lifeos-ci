@@ -55,12 +55,16 @@ normalize_feat() {
 # IDs acceptent **bold**, espace optionnel après ], ANTI-/ISC-/etc.
 scan_claims() {
   local isa=$1
-  awk -v scope_re="$SCOPE_HUMAN_RE" '
+  # Regex scope en dur dans awk (évite warning -v « \[ treated as plain [ »).
+  awk '
     BEGIN { fence=0; block_human=0 }
+    function is_human(s) {
+      return (s ~ /\[scope:[[:space:]]*[Hh][Uu][Mm][Aa][Nn][[:space:]]*[—–-]/)
+    }
     /^```|^~~~/ { fence = !fence; next }
     fence { next }
     /^###[[:space:]]/ {
-      block_human = ($0 ~ scope_re)
+      block_human = is_human($0)
       next
     }
     /^#{1,2}[[:space:]]/ { block_human=0; next }
@@ -72,7 +76,7 @@ scan_claims() {
         id = line
         sub(/^[[:space:]]*[-*][[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?/, "", id)
         sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
-        own = (line ~ scope_re)
+        own = is_human(line)
         hum = (own || block_human) ? 1 : 0
         print "open\t" id "\t" hum
         next
@@ -81,7 +85,7 @@ scan_claims() {
         id = line
         sub(/^[[:space:]]*[-*][[:space:]]*\[[xX]\][[:space:]]*(\*\*)?/, "", id)
         sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
-        own = (line ~ scope_re)
+        own = is_human(line)
         hum = (own || block_human) ? 1 : 0
         print "checked\t" id "\t" hum
         next
