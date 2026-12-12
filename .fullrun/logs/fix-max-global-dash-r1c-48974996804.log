@@ -6047,3 +6047,133 @@ export function normalizeFeatureId(raw: string): string {
   return [...new Set(parts)].join("+");
 }
 
+$ grep -n "extractFeatureBlock\|featureId\|64\|invalid" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts | head -40; echo ===; grep -rn "openClaimIds" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/*.ts /home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/*.ts 2>/dev/null | grep -v test | head
+5: * Incident (CI antenly, 22 nov. 2026, runs 45007041407, 45014947646, 45040922754) : un lien lancé avec
+36: *   64 entrée invalide (ISA absente, option inconnue, start_step ou chain_phase invalide)
+37: *   70 crash interne du CLI (exception inattendue) — jamais confondu avec une entrée invalide
+48:import { buildScopeCriteria, extractFeatureBlock, freezeBuildScope } from "./IsaFeatures";
+57:export const EXIT = { OK: 0, START_GATE: 2, AGENT: 3, SCOPE: 4, CHAIN: 5, INVALID: 64, CRASH: 70 } as const;
+61:/** Entrée invalide (ISA absente, option, valeur) : code 64, distinct d'un crash (70). */
+71:  featureId?: string;
+102:function openClaimIds(text: string, featureId?: string): string[] {
+103:  const body = featureId ? extractFeatureBlock(text, featureId)?.body ?? null : extractCriteriaSection(text);
+127:    throw new PreflightInputError("chain_phase invalide (plan, build, verify ou close)");
+132:  if (asked === "invalid") throw new PreflightInputError("start_step invalide (étape connue, jamais deploy)");
+140:  const fresh = freezeBuildScope(text, input.featureId);
+145:    open_in_scope: openClaimIds(text, input.featureId).filter((id) => !frozenIds.has(id)),
+146:    ignored_tags: buildScopeCriteria(text, input.featureId).ignoredTags,
+176:      featureId: input.featureId,
+250:    result = preflightStart({ isaPath: a.isa, startStep: a["start-step"], chainPhase: a["chain-phase"], next: a.next, featureId: a.feature });
+253:      console.error(`[preflight] code=${EXIT.INVALID} entrée invalide : ${e.message}`);
+===
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts:102:function openClaimIds(text: string, featureId?: string): string[] {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts:145:    open_in_scope: openClaimIds(text, input.featureId).filter((id) => !frozenIds.has(id)),
+
+$ sed -n '95,200p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+relaunch: { start_step: string; chain_phase: ChainPhase; next: string } | null;
+  /** Compteurs seulement (jamais d'ID de claim) quand le code 2 vient de FullRunBuildGuard (via proveStart) —
+   *  imprimés en clair sur stderr même sans --details (revue PR buildGuard/human-tick, déc. 2026). */
+  build_guard: { unanchored: number; stale: number } | null;
+}
+
+/** Claims ouvertes `- [ ] ID` du corps de critères (ou du bloc de la feature), sans les claims fencées. */
+function openClaimIds(text: string, featureId?: string): string[] {
+  const body = featureId ? extractFeatureBlock(text, featureId)?.body ?? null : extractCriteriaSection(text);
+  if (body === null) return [];
+  const ids: string[] = [];
+  let fence = false;
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence || !/^- \[ \]/.test(line)) continue;
+    ids.push(/^- \[ \]\s*(?:\*\*)?([A-Za-z][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*)/.exec(line)?.[1] ?? line.slice(6, 24).trim());
+  }
+  return ids;
+}
+
+/** Même lecture que initPipeline (`isaPhase`). */
+const phaseOf = (text: string): string => text.match(/^phase:\s*(\S+)/m)?.[1] ?? "unknown";
+
+export function preflightStart(input: PreflightInput): PreflightResult {
+  const isaPath = resolve(input.isaPath);
+  if (!existsSync(isaPath)) throw new PreflightInputError("ISA introuvable");
+  const chainRaw = (input.chainPhase ?? "").trim().toLowerCase();
+  if (chainRaw && !CHAIN_PHASES.includes(chainRaw as ChainPhase)) {
+    throw new PreflightInputError("chain_phase invalide (plan, build, verify ou close)");
+  }
+  const chainPhase = (chainRaw || null) as ChainPhase | null;
+  const askedRaw = (input.startStep ?? "").trim();
+  const asked = askedRaw ? parseStartStep(askedRaw) : null;
+  if (asked === "invalid") throw new PreflightInputError("start_step invalide (étape connue, jamais deploy)");
+
+  const text = readFileSync(isaPath, "utf8");
+  const phase = phaseOf(text);
+  // Même état que initPipeline : un état existant (scope isa) est repris, start_step n'est alors qu'une demande ignorée.
+  const existing = asked && phase !== "complete" ? loadState(isaPath) : null;
+  const restored = existing && (!existing.scope || existing.scope === "isa") ? existing : null;
+
+  const fresh = freezeBuildScope(text, input.featureId);
+  const freeze = restored?.scope_freeze ?? fresh;
+  const frozenIds = new Set(freeze.entries.map((e) => e.id));
+  const scope: PreflightResult["scope"] = {
+    frozen_out: freeze.entries.map((e) => ({ id: e.id, kind: e.kind, reason: e.reason })),
+    open_in_scope: openClaimIds(text, input.featureId).filter((id) => !frozenIds.has(id)),
+    ignored_tags: buildScopeCriteria(text, input.featureId).ignoredTags,
+  };
+
+  const out: PreflightResult = {
+    ok: true, exit: EXIT.OK, codes: [], asked: asked ? asked.label : null, got: null, source: "none",
+    reasons: [], conflicts: [], scope, relaunch: null, build_guard: null,
+  };
+  if (!asked) return out; // rien demandé : la porte démarre comme d'habitude (ou reprend l'état restauré), pas de conflit à prédire
+  const fail = (code: number, msg: string) => {
+    if (!out.codes.includes(code)) out.codes.push(code);
+    out.conflicts.push(msg);
+    out.ok = false;
+  };
+
+  let gotId: number;
+  if (phase === "complete") {
+    out.source = "complete";
+    out.got = "close";
+    out.reasons = ["ISA terminée : start_step ignoré"];
+    return out; // la porte laisse tout passer (state.status complete) : aucun conflit possible
+  } else if (restored) {
+    out.source = "restored";
+    gotId = restored.current_step;
+    out.got = stepDef(gotId)?.key ?? String(gotId);
+    out.reasons = [`état de run restauré à ${out.got} : repris tel quel, start_step est ignoré`];
+  } else {
+    out.source = "proof";
+    const env = input.env ?? process.env;
+    const proof = proveStart(isaPath, asked.id, {
+      requiredAgents: requiredVerifyAgents(env).map((name) => ({ name, key: normalizeAgent(name) })),
+      featureId: input.featureId,
+    });
+    gotId = proof.start;
+    out.got = stepDef(gotId)?.key ?? String(gotId);
+    out.reasons = proof.reasons;
+    if (proof.buildGuardCounts) out.build_guard = proof.buildGuardCounts;
+  }
+
+  // 2 — la porte ne s'ouvre pas où start_step le demande : échoue seule, sans chaînage ni chain_phase requis.
+  if (gotId !== asked.id) {
+    fail(EXIT.START_GATE, `start_step=${out.asked} demandé mais la porte s'ouvre à ${out.got} (${out.source === "restored" ? "état restauré" : "pas de preuve signée valable"}) : le run tournerait sans la revue attendue.`);
+    out.relaunch = { start_step: out.got, chain_phase: phaseOfStep(gotId), next: "" };
+  }
+
+  // 4 — décision explicite : à verify ou après, une claim ouverte hors périmètre gelé fait échouer.
+  if (gotId >= 5 && scope.open_in_scope.length > 0) {
+    fail(EXIT.SCOPE, `${scope.open_in_scope.length} claim(s) ouverte(s) hors périmètre gelé alors que la porte s'ouvre à ${out.got} : cocher avec preuve au build, ou marquer dans l'ISA avant le lancement.`);
+  }
+
+  // 3 — l'agent imposé par le chaînage (phase verify) doit être accepté par la porte à l'étape de départ.
+  const imposed = (input.next ?? "").trim();
+  if (chainPhase === "verify" && imposed) {
+    const synthetic: FullRunState = {
+      isa_path: isaPath, session_id: "preflight", started_at: "", updated_at: "", current_step: gotId,
+      status: "active", scope: "isa", deploy: false, attempts: {}, steps: {},
+
