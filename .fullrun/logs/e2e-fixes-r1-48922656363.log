@@ -1921,3 +1921,955 @@ on:
         description: "Réf lifeos cloné en référence"
         type: string
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git status --short && git diff --stat
+(no output)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff de9b18c..HEAD -- opencode/tests/isa-pipeline-router-test.sh opencode/tests/isa-pipeline-dashboard-test.sh opencode/tests/isa-pipeline-bricks-test.sh
+diff --git a/opencode/tests/isa-pipeline-bricks-test.sh b/opencode/tests/isa-pipeline-bricks-test.sh
+index 892b56d..22b47a9 100755
+--- a/opencode/tests/isa-pipeline-bricks-test.sh
++++ b/opencode/tests/isa-pipeline-bricks-test.sh
+@@ -52,10 +52,16 @@ vw = jobs["isa-verify"]["with"]
+ assert vw.get("retry_blocked") is True, "isa-verify retry_blocked"
+ assert "max_parallel" in vw, "isa-verify max_parallel"
+ 
+-# max : run_global + retry_blocked
++# max : run_global conditionnel (uniquement next_step=max-global) + retry_blocked
+ mw = jobs["isa-max"]["with"]
+-assert mw.get("run_global") is True, "isa-max run_global"
++rg = mw.get("run_global")
++assert rg is not None, "isa-max run_global manquant"
++# Expression GitHub Actions (pas true literal) : pause-human avant max-global si human ouvert
++assert "max-global" in str(rg), "isa-max run_global doit dépendre de next_step==max-global (got %r)" % (rg,)
+ assert mw.get("retry_blocked") is True, "isa-max retry_blocked"
++# Garde-fou brick-fullrun sur ISA produit
++text_early = open(path).read()
++assert "brick-fullrun.md interdit" in text_early or "interdit avec isa_path produit" in text_early
+ 
+ # close-prep / human-tick = jobs locaux (pas uses fr-close-max)
+ assert "uses" not in jobs["isa-close-prep"], "close-prep ne doit pas appeler fr-close-max"
+diff --git a/opencode/tests/isa-pipeline-dashboard-test.sh b/opencode/tests/isa-pipeline-dashboard-test.sh
+index 3979569..61053ae 100755
+--- a/opencode/tests/isa-pipeline-dashboard-test.sh
++++ b/opencode/tests/isa-pipeline-dashboard-test.sh
+@@ -79,6 +79,10 @@ printf '%s' "$body" | grep -q '| Feature | Build | CR | Silas | Forge | Max |' \
+ printf '%s' "$body" | grep -q 'https://example.test/build-f1' || ko "lien build absent"
+ printf '%s' "$body" | grep -q 'ISC-B3' || ko "case human absente"
+ printf '%s' "$body" | grep -q 'wake_pipeline: true' || ko "wake_pipeline=true absent du lien/inputs"
++printf '%s' "$body" | grep -q 'target_repo: antenly' || ko "target_repo doit être le nom court antenly"
++if printf '%s' "$body" | grep -q 'target_repo: LordThiouk/antenly'; then
++  ko "target_repo ne doit pas être OWNER/NAME"
++fi
+ printf '%s' "$body" | grep -q 'isa-human-tick' || ko "lien isa-human-tick absent"
+ printf '%s' "$body" | grep -qi "n'absorbe pas les revues" \
+   || ko "mention non-absorption absente"
+diff --git a/opencode/tests/isa-pipeline-router-test.sh b/opencode/tests/isa-pipeline-router-test.sh
+index 32e3323..1c134ba 100755
+--- a/opencode/tests/isa-pipeline-router-test.sh
++++ b/opencode/tests/isa-pipeline-router-test.sh
+@@ -124,14 +124,57 @@ write_state "$tmp/s6.json" "$(jq -nc --arg h "$HEAD" --argjson fp "$feat_ver" \
+     features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PENDING"}')"
+ expect_next "$tmp/s6.json" max-parallel >/dev/null
+ 
+-# --- 7. max-global ---
++# --- 7. pause-human AVANT max-global (human ouvert, Max/feature PASS) ---
+ feat_max='{"build":"PASS","code_review":"PASS","silas":"PASS","forge":"PASS","max":"PASS","retries":0}'
+ write_state "$tmp/s7.json" "$(jq -nc --arg h "$HEAD" --argjson fp "$feat_max" \
+   '{head_sha:$h,vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
+     features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PENDING"}')"
+-expect_next "$tmp/s7.json" max-global >/dev/null
++out=$(expect_next "$tmp/s7.json" pause-human)
++printf '%s' "$out" | jq -e '.extras.human_iscs | index("ISC-C3")' >/dev/null \
++  || ko "human ISC-C3 attendu avant max-global : $out"
++ok "pause-human avant max-global (human ouvert)"
++
++# --- 7b. max-global (plus de human ouvert) ---
++ISA_NOH="$tmp/ISA-nohuman.md"
++cat > "$ISA_NOH" <<'EOF'
++## Features
++
++### F1 · Alpha
++
++- [x] ISC-A1: a1 [app: x]
++- [x] ISC-A2: a2 [app: x]
++- [ ] ISC-A3: a3 [app: x]
++
++### F2 · Beta
++
++- [x] ISC-B1: b1 [app: x]
++- [x] ISC-B2: b2 [app: x]
++- [ ] ISC-B3: b3 [app: x]
++
++### F3 · Gamma
++
++- [x] ISC-C1: c1 [app: x]
++- [x] ISC-C2: c2 [app: x]
++- [ ] ISC-C3: c3 [app: x]
++EOF
++cp "$ISA_NOH" "$tmp/repo/ISA.md"
++git -C "$tmp/repo" add ISA.md
++git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q -m 'no human'
++HEAD_NOH=$(git -C "$tmp/repo" rev-parse HEAD)
++write_state "$tmp/s7b.json" "$(jq -nc --arg h "$HEAD_NOH" --argjson fp "$feat_max" \
++  '{head_sha:$h,vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
++    features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PENDING"}')"
++out=$("$R" decide --isa "$ISA_NOH" --state "$tmp/s7b.json" --branch feature/p1 \
++  --repo-dir "$tmp/repo" --head-sha "$HEAD_NOH" --max-parallel 2)
++[ "$(printf '%s' "$out" | jq -r '.next_step')" = max-global ] || ko "max-global sans human : $out"
++ok "max-global quand aucun human ouvert"
++# Restaure ISA avec human pour les tests suivants
++cp "$ISA" "$tmp/repo/ISA.md"
++git -C "$tmp/repo" add ISA.md
++git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q -m 'restore human'
++HEAD=$(git -C "$tmp/repo" rev-parse HEAD)
+ 
+-# --- 8. pause-human (tout auto PASS, human ouvert, ISA pas 100%) ---
++# --- 8. pause-human (tout auto PASS y compris max-global, human ouvert, ISA pas 100%) ---
+ write_state "$tmp/s8.json" "$(jq -nc --arg h "$HEAD" --argjson fp "$feat_max" \
+   '{head_sha:$h,vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
+     features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PASS"}')"
+
+→ Read opencode/isa-pipeline-advance.sh [limit=70, offset=55]
+→ Read .github/workflows/isa-pipeline.yml [limit=80, offset=577]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -n "scope:human\|human\|Human\|global" lifeos/LIFEOS/TOOLS/FullRunPreflight.ts | head -50
+13: * Un marqueur `[scope:human|phase-2|deferred — raison]` n'est pris en compte que s'il est dans l'ISA AU LANCEMENT :
+97:   *  imprimés en clair sur stderr même sans --details (revue PR buildGuard/human-tick, déc. 2026). */
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -rln "scope:human" lifeos/LIFEOS lifeos/ci lifeos/skills 2>/dev/null | head -30
+lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+lifeos/LIFEOS/TOOLS/FullRunBuildGuardHumanTick.test.ts
+lifeos/LIFEOS/TOOLS/HumanTick.ts
+lifeos/LIFEOS/TOOLS/FullRunBuildScope.test.ts
+lifeos/LIFEOS/TOOLS/IsaFeatures.ts
+lifeos/LIFEOS/TOOLS/FullRunScopeProgress.test.ts
+lifeos/LIFEOS/TOOLS/FullRunPreflight.test.ts
+lifeos/LIFEOS/TOOLS/ISATool.ts
+lifeos/LIFEOS/TOOLS/FullRunBuildGuardDottedIds.test.ts
+lifeos/LIFEOS/TOOLS/ISAToolScopeLog.test.ts
+lifeos/LIFEOS/TOOLS/ISAToolHumanTick.test.ts
+lifeos/LIFEOS/TOOLS/FullRunPreflight.ts
+lifeos/skills/FullRunWorkflow/SKILL.md
+lifeos/skills/FullRunWorkflow/Workflows/HumanTick.md
+lifeos/skills/FullRunWorkflow/Workflows/CheckGate.md
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci && grep -n "scope:human\|global\|Global\|human\|Human" lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts | head -60
+19:// Exemption human-tick (revue PR buildGuard/human-tick, déc. 2026) : `ISATool human-tick` coche une claim
+20:// `[scope:human — raison]` avec une ligne `HUMAIN — … [human-sig:hmac-sha256:…]` qui ne porte JAMAIS de `[@sha]`
+21:// (ce n'est pas une preuve de code, c'est un acte humain signé). Sans exemption, la première claim human-tick
+23:// lots Galass). Une claim cochée est exemptée de `[@sha]` seulement si : (a) elle est `[scope:human]` (ligne ou
+24:// titre `###` du bloc, cf. isHumanScoped), ET (b) sa ligne de preuve a la forme `HUMAIN — … [human-sig:…]`, ET
+26:// HumanTick.ts). Fail-closed dans tous les cas où la validité ne peut pas être prouvée :
+30://  - clé présente et valide : la signature doit être recontrôlée et valide (verifyHumanTick) ; signature absente
+35:import { humanKeyFromEnv, isHumanScoped, verifyHumanTick } from "./HumanTick";
+52:/** `id` est-elle une claim `[scope:human]` cochée avec une ligne de preuve HUMAIN à la signature VALIDE ? */
+53:function humanTickExempt(isaPath: string, isaText: string, id: string): boolean {
+56:  if (idx < 0 || !isHumanScoped(lines, idx)) return false;
+57:  const key = humanKeyFromEnv();
+60:  return verifyHumanTick(isaText, id, key, isaPath).ok;
+142:// ET aucun dossier de captures => périmètre global (comportement historique), jamais une exemption.
+186: * captures de la claim). `null` = périmètre indéterminé/vide : l'appelant retombe sur le périmètre global.
+245:        if (humanTickExempt(isaPath, isaText, id)) continue; // coche humaine [scope:human] signée : jamais de [@sha], exemptée
+249:      // Périmètre de la feature + dossier de captures de cette ISC ; introuvable => global (fail-closed).
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "ARG_REPO\|tick_target" opencode/isa-pipeline-dashboard.sh
+101:      --repo) ARG_REPO=$2; shift 2 ;;
+119:  ARG_ISA="" ARG_STATE="" ARG_REPO="" ARG_PR="" ARG_BRANCH="" ARG_SHA="" \
+125:  [ -n "$ARG_REPO" ] || die "render : --repo requis"
+224:      local tick_target=${ARG_REPO##*/}
+225:      [ -n "$tick_target" ] || tick_target=$ARG_REPO
+227:      printf 'target_repo: %s\n' "$tick_target"
+251:  ARG_ISA="" ARG_STATE="" ARG_REPO="" ARG_PR="" ARG_BRANCH="" ARG_SHA="" \
+257:  [ -n "$ARG_REPO" ] || die "upsert : --repo requis"
+261:  local u_isa=$ARG_ISA u_state=$ARG_STATE u_repo=$ARG_REPO u_pr=$ARG_PR
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git log -1 --format='%H %s' && git rev-parse HEAD && git rev-parse de9b18c
+fe6c723ceb0d6527dd4f3982e98d727333435854 fix(isa-pipeline): pause-human avant max-global + gardes E2E
+fe6c723ceb0d6527dd4f3982e98d727333435854
+de9b18c6b2c558cc63f5afc19a3c0d6d27f1c38b
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "Humains ouverts après Max\|if \[ -n \"\$humans\" \]\|local max_global\|max_global=$(norm" opencode/isa-pipeline-router.sh
+/usr/bin/bash: -c: line 1: unexpected EOF while looking for matching `"'
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "human-check échoué\|succ=pause-human\|should-advance --status ok --next-step\|run_global:" .github/workflows/isa-pipeline.yml
+303:      run_global: ${{ needs.route.outputs.next_step == 'max-global' }}
+525:            succ=pause-human
+541:                  succ=pause-human
+545:                echo "::warning::clone ISA pour human-check échoué ; successor nominal=$succ"
+551:              if bash "$ADV" should-advance --status ok --next-step "$succ" >/dev/null; then
+612:          out=$(bash "$ADV" should-advance --status ok --next-step "$IN_NEXT")
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n 'Humains ouverts après Max\|humans" \]\|local max_global' opencode/isa-pipeline-router.sh
+434:  # Humains ouverts après Max/feature : pause AVANT max-global.
+436:  if [ -n "$humans" ]; then
+443:  local max_global
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+Revue terminée (lecture seule). Rapport écrit dans `/tmp/task_done.md`.
+
+- HEAD `fe6c723`, base `de9b18c` (main)
+- Points F1/F2 conformes ; 3 tests verts (router, dashboard, bricks) ; dépôt inchangé
+- `{"status":"pass"}` — VERDICT: OK AVEC RÉSIDUS (fail-open du human-check dans collect, contournement manuel `next_step=max-global`, `chain=no` sur pause-human, stop dur max_global masqué)
+
+> build · subq-savant-1.4-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ ls opencode opencode/tests .github/workflows 2>/dev/null
+.github/workflows:
+_agent-run.yml
+_next.yml
+ci.yml
+fr-build-aditi-ui.yml
+fr-build-anvil.yml
+fr-build-engineer.yml
+fr-build-feature.yml
+fr-build-forge-code.yml
+fr-build-parallel.yml
+fr-close-max.yml
+fr-completeness-pre.yml
+fr-fullrun.yml
+fr-max-parallel.yml
+fr-plan-serena.yml
+fr-plan-vera.yml
+fr-sign-verify.yml
+fr-verify-code-review.yml
+fr-verify-forge-audit.yml
+fr-verify-parallel.yml
+fr-verify-silas.yml
+inventory-opencode-free-models.yml
+isa-human-tick.yml
+isa-pipeline.yml
+list-stale-build-branches.yml
+opencode-fullrun.yml
+pipeline.yml
+task.yml
+
+opencode:
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+feature-overlap.sh
+human-tick-pr.sh
+install-hook-profile.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+quota.sh
+redact-log.sh
+reject-cache-hit.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+tests
+verify-mech-checks.sh
+verify-parallel-plan.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+
+opencode/tests:
+agent-autostop-test.sh
+agent-run-concurrency-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+build-parallel-e2e-harness-test.sh
+build-parallel-plan-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+human-tick-pr-test.sh
+internals-test.sh
+isa-features-test.sh
+isa-pipeline-advance-test.sh
+isa-pipeline-bricks-test.sh
+isa-pipeline-close-prep-test.sh
+isa-pipeline-concurrency-test.sh
+isa-pipeline-dashboard-test.sh
+isa-pipeline-prompt-guard-test.sh
+isa-pipeline-router-test.sh
+isa-pipeline-stop-test.sh
+isa-pipeline-timeout-test.sh
+isa-pipeline-wake-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+max-parallel-plan-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+reject-cache-hit-test.sh
+run-all.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+verify-mech-checks-test.sh
+verify-parallel-plan-test.sh
+verify-status-gate-test.sh
+verify-verdict-test.sh
+verify-workflow-test.sh
+watchdog-test.sh
+
+$ git status && git log --oneline -5 && ls
+On branch cursor/isa-pipeline-e2e-fixes-7b01
+Your branch is up to date with 'origin/cursor/isa-pipeline-e2e-fixes-7b01'.
+
+nothing to commit, working tree clean
+fe6c723 fix(isa-pipeline): pause-human avant max-global + gardes E2E
+de9b18c feat(isa-pipeline): close-prep done + stops 124/137 (lot P4) (#97)
+a4446d2 feat(isa-pipeline): brancher briques réelles (lot P3) (#95)
+f9b850b feat(isa-pipeline): chaînage, wake opt-in, timeouts (lot P2) (#94)
+bab57c6 docs(plans): plan assembleur ISA (isa-pipeline) (#92)
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+TESTS-DIAG.md
+docs
+models.txt
+opencode
+prompts
+targets
+
+→ Read opencode/isa-pipeline-router.sh
+
+$ git show --stat fe6c723
+commit fe6c723ceb0d6527dd4f3982e98d727333435854
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Sat Dec 12 02:28:00 2026 +0000
+
+    fix(isa-pipeline): pause-human avant max-global + gardes E2E
+    
+    - Router / chaînage : ISC [scope:human] ouvertes → pause-human avant max-global ;
+      run_global seulement si next_step=max-global.
+    - Dash pause-human : target_repo nom court (antenly).
+    - Refuse brick-fullrun.md avec isa_path MEMORY/… ; wake exige prompt_path
+      (pipeline_prompt_path / pipeline_next_step sur isa-human-tick).
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/isa-human-tick.yml             | 49 +++++++++++++++++++-----
+ .github/workflows/isa-pipeline.yml               | 39 ++++++++++++++++++-
+ opencode/isa-pipeline-dashboard.sh               |  5 ++-
+ opencode/isa-pipeline-router.sh                  | 24 ++++++------
+ opencode/isa-pipeline-wake.sh                    | 25 +++++++++++-
+ opencode/tests/isa-pipeline-bricks-test.sh       | 10 ++++-
+ opencode/tests/isa-pipeline-dashboard-test.sh    |  4 ++
+ opencode/tests/isa-pipeline-prompt-guard-test.sh | 38 ++++++++++++++++++
+ opencode/tests/isa-pipeline-router-test.sh       | 49 ++++++++++++++++++++++--
+ opencode/tests/isa-pipeline-wake-test.sh         | 21 +++++++++-
+ opencode/tests/run-all.sh                        |  1 +
+ 11 files changed, 231 insertions(+), 34 deletions(-)
+
+$ git diff de9b18c..fe6c723 -- .github/workflows/isa-pipeline.yml opencode/isa-pipeline-dashboard.sh
+diff --git a/.github/workflows/isa-pipeline.yml b/.github/workflows/isa-pipeline.yml
+index 3c832cf..ea5df11 100644
+--- a/.github/workflows/isa-pipeline.yml
++++ b/.github/workflows/isa-pipeline.yml
+@@ -201,6 +201,16 @@ jobs:
+           esac
+           prompt="$IN_PROMPT"
+           [ -n "$prompt" ] || prompt="prompts:prompts/brick-fullrun.md"
++          # brick-fullrun.md = méta-assemblage fr-fullrun.yml — interdit sur ISA produit.
++          case "$prompt" in
++            prompts:prompts/brick-fullrun.md|prompts:brick-fullrun.md)
++              case "$IN_ISA" in
++                MEMORY/*|memory/*)
++                  fail "prompt_path=$prompt interdit avec isa_path produit ($IN_ISA) ; passer un prompt ISA (ex. target:…/PROMPT.md)"
++                  ;;
++              esac
++              ;;
++          esac
+           dry="false"
+           case "${IN_DRY}" in true|True|TRUE) dry="true" ;; esac
+           {
+@@ -288,8 +298,9 @@ jobs:
+       max_parallel: ${{ needs.route.outputs.max_parallel }}
+       timeout_minutes: ${{ inputs.timeout_minutes }}
+       retry_blocked: true
+-      # Max global quand tous Max/feature PASS (étape max-global ou max-parallel).
+-      run_global: true
++      # Max global uniquement sur l'étape max-global (pas pendant max-parallel) :
++      # si des ISC [scope:human] sont ouvertes, le chaînage va à pause-human avant.
++      run_global: ${{ needs.route.outputs.next_step == 'max-global' }}
+     secrets: inherit
+ 
+   # pause-human : pas d'appel isa-human-tick sans isc_ids (tick = commentaire humain).
+@@ -469,6 +480,10 @@ jobs:
+           S_HUMAN: ${{ needs.isa-human-tick.outputs.status }}
+           S_CLOSE: ${{ needs.isa-close-prep.outputs.status }}
+           BLOCKED: ${{ needs.isa-verify.outputs.blocked_features }}
++          GH_TOKEN: ${{ secrets.CI_TOKEN }}
++          IN_TARGET: ${{ inputs.target_repo }}
++          IN_BRANCH: ${{ inputs.branch }}
++          IN_ISA: ${{ inputs.isa_path }}
+         run: |
+           ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+           map_status() {
+@@ -511,6 +526,26 @@ jobs:
+             chain=no
+           else
+             succ=$(bash "$ADV" successor --step "$NEXT")
++            # Après Max/feature : si ISC [scope:human] ouvertes → pause-human (pas max-global).
++            if [ "$NEXT" = max-parallel ] && [ "$brick" = ok ] && [ -n "${GH_TOKEN:-}" ] \
++              && [ -n "${IN_TARGET:-}" ] && [ -n "${IN_BRANCH:-}" ] && [ -n "${IN_ISA:-}" ]; then
++              tmpisa=$(mktemp -d)
++              auth=$(printf 'x-access-token:[REDACTED]' "$GH_TOKEN" | base64 -w0)
++              echo "::add-mask::$auth"
++              if git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
++                clone --depth 1 --branch "$IN_BRANCH" \
++                "https://github.com/LordThiouk/${IN_TARGET}.git" "$tmpisa/product" >/dev/null 2>&1; then
++                humans=$(bash "$GITHUB_WORKSPACE/opencode/human-tick-pr.sh" candidates \
++                  "$tmpisa/product/$IN_ISA" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')
++                if [ -n "$humans" ]; then
++                  succ=pause-human
++                  echo "max-parallel OK + human open ($humans) → pause-human (avant max-global)"
++                fi
++              else
++                echo "::warning::clone ISA pour human-check échoué ; successor nominal=$succ"
++              fi
++              rm -rf "$tmpisa"
++            fi
+             chain=no
+             if [ "$brick" = ok ]; then
+               if bash "$ADV" should-advance --status ok --next-step "$succ" >/dev/null; then
+diff --git a/opencode/isa-pipeline-dashboard.sh b/opencode/isa-pipeline-dashboard.sh
+index 5733422..9d72c0c 100755
+--- a/opencode/isa-pipeline-dashboard.sh
++++ b/opencode/isa-pipeline-dashboard.sh
+@@ -220,8 +220,11 @@ cmd_render() {
+ 
+       printf '\n### Reprise humaine (opt-in wake)\n\n'
+       printf 'Lancer [`isa-human-tick`](%s) avec **`wake_pipeline=true`** (défaut workflow = `false`) :\n\n' "$tick_url"
++      # Choice workflow = nom court (antenly), jamais OWNER/NAME.
++      local tick_target=${ARG_REPO##*/}
++      [ -n "$tick_target" ] || tick_target=$ARG_REPO
+       printf '```\n'
+-      printf 'target_repo: %s\n' "$ARG_REPO"
++      printf 'target_repo: %s\n' "$tick_target"
+       if [ -n "$ARG_BRANCH" ]; then
+         printf 'branch: %s\n' "$ARG_BRANCH"
+       fi
+
+$ git diff de9b18c..fe6c723 -- opencode/tests/isa-pipeline-router-test.sh opencode/tests/isa-pipeline-dashboard-test.sh opencode/tests/isa-pipeline-bricks-test.sh
+diff --git a/opencode/tests/isa-pipeline-bricks-test.sh b/opencode/tests/isa-pipeline-bricks-test.sh
+index 892b56d..22b47a9 100755
+--- a/opencode/tests/isa-pipeline-bricks-test.sh
++++ b/opencode/tests/isa-pipeline-bricks-test.sh
+@@ -52,10 +52,16 @@ vw = jobs["isa-verify"]["with"]
+ assert vw.get("retry_blocked") is True, "isa-verify retry_blocked"
+ assert "max_parallel" in vw, "isa-verify max_parallel"
+ 
+-# max : run_global + retry_blocked
++# max : run_global conditionnel (uniquement next_step=max-global) + retry_blocked
+ mw = jobs["isa-max"]["with"]
+-assert mw.get("run_global") is True, "isa-max run_global"
++rg = mw.get("run_global")
++assert rg is not None, "isa-max run_global manquant"
++# Expression GitHub Actions (pas true literal) : pause-human avant max-global si human ouvert
++assert "max-global" in str(rg), "isa-max run_global doit dépendre de next_step==max-global (got %r)" % (rg,)
+ assert mw.get("retry_blocked") is True, "isa-max retry_blocked"
++# Garde-fou brick-fullrun sur ISA produit
++text_early = open(path).read()
++assert "brick-fullrun.md interdit" in text_early or "interdit avec isa_path produit" in text_early
+ 
+ # close-prep / human-tick = jobs locaux (pas uses fr-close-max)
+ assert "uses" not in jobs["isa-close-prep"], "close-prep ne doit pas appeler fr-close-max"
+diff --git a/opencode/tests/isa-pipeline-dashboard-test.sh b/opencode/tests/isa-pipeline-dashboard-test.sh
+index 3979569..61053ae 100755
+--- a/opencode/tests/isa-pipeline-dashboard-test.sh
++++ b/opencode/tests/isa-pipeline-dashboard-test.sh
+@@ -79,6 +79,10 @@ printf '%s' "$body" | grep -q '| Feature | Build | CR | Silas | Forge | Max |' \
+ printf '%s' "$body" | grep -q 'https://example.test/build-f1' || ko "lien build absent"
+ printf '%s' "$body" | grep -q 'ISC-B3' || ko "case human absente"
+ printf '%s' "$body" | grep -q 'wake_pipeline: true' || ko "wake_pipeline=true absent du lien/inputs"
++printf '%s' "$body" | grep -q 'target_repo: antenly' || ko "target_repo doit être le nom court antenly"
++if printf '%s' "$body" | grep -q 'target_repo: LordThiouk/antenly'; then
++  ko "target_repo ne doit pas être OWNER/NAME"
++fi
+ printf '%s' "$body" | grep -q 'isa-human-tick' || ko "lien isa-human-tick absent"
+ printf '%s' "$body" | grep -qi "n'absorbe pas les revues" \
+   || ko "mention non-absorption absente"
+diff --git a/opencode/tests/isa-pipeline-router-test.sh b/opencode/tests/isa-pipeline-router-test.sh
+index 32e3323..1c134ba 100755
+--- a/opencode/tests/isa-pipeline-router-test.sh
++++ b/opencode/tests/isa-pipeline-router-test.sh
+@@ -124,14 +124,57 @@ write_state "$tmp/s6.json" "$(jq -nc --arg h "$HEAD" --argjson fp "$feat_ver" \
+     features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PENDING"}')"
+ expect_next "$tmp/s6.json" max-parallel >/dev/null
+ 
+-# --- 7. max-global ---
++# --- 7. pause-human AVANT max-global (human ouvert, Max/feature PASS) ---
+ feat_max='{"build":"PASS","code_review":"PASS","silas":"PASS","forge":"PASS","max":"PASS","retries":0}'
+ write_state "$tmp/s7.json" "$(jq -nc --arg h "$HEAD" --argjson fp "$feat_max" \
+   '{head_sha:$h,vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
+     features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PENDING"}')"
+-expect_next "$tmp/s7.json" max-global >/dev/null
++out=$(expect_next "$tmp/s7.json" pause-human)
++printf '%s' "$out" | jq -e '.extras.human_iscs | index("ISC-C3")' >/dev/null \
++  || ko "human ISC-C3 attendu avant max-global : $out"
++ok "pause-human avant max-global (human ouvert)"
++
++# --- 7b. max-global (plus de human ouvert) ---
++ISA_NOH="$tmp/ISA-nohuman.md"
++cat > "$ISA_NOH" <<'EOF'
++## Features
++
++### F1 · Alpha
++
++- [x] ISC-A1: a1 [app: x]
++- [x] ISC-A2: a2 [app: x]
++- [ ] ISC-A3: a3 [app: x]
++
++### F2 · Beta
++
++- [x] ISC-B1: b1 [app: x]
++- [x] ISC-B2: b2 [app: x]
++- [ ] ISC-B3: b3 [app: x]
++
++### F3 · Gamma
++
++- [x] ISC-C1: c1 [app: x]
++- [x] ISC-C2: c2 [app: x]
++- [ ] ISC-C3: c3 [app: x]
++EOF
++cp "$ISA_NOH" "$tmp/repo/ISA.md"
++git -C "$tmp/repo" add ISA.md
++git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q -m 'no human'
++HEAD_NOH=$(git -C "$tmp/repo" rev-parse HEAD)
++write_state "$tmp/s7b.json" "$(jq -nc --arg h "$HEAD_NOH" --argjson fp "$feat_max" \
++  '{head_sha:$h,vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
++    features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PENDING"}')"
++out=$("$R" decide --isa "$ISA_NOH" --state "$tmp/s7b.json" --branch feature/p1 \
++  --repo-dir "$tmp/repo" --head-sha "$HEAD_NOH" --max-parallel 2)
++[ "$(printf '%s' "$out" | jq -r '.next_step')" = max-global ] || ko "max-global sans human : $out"
++ok "max-global quand aucun human ouvert"
++# Restaure ISA avec human pour les tests suivants
++cp "$ISA" "$tmp/repo/ISA.md"
++git -C "$tmp/repo" add ISA.md
++git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q -m 'restore human'
++HEAD=$(git -C "$tmp/repo" rev-parse HEAD)
+ 
+-# --- 8. pause-human (tout auto PASS, human ouvert, ISA pas 100%) ---
++# --- 8. pause-human (tout auto PASS y compris max-global, human ouvert, ISA pas 100%) ---
+ write_state "$tmp/s8.json" "$(jq -nc --arg h "$HEAD" --argjson fp "$feat_max" \
+   '{head_sha:$h,vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
+     features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PASS"}')"
+
+$ git diff de9b18c..fe6c723 -- opencode/isa-pipeline-router.sh
+diff --git a/opencode/isa-pipeline-router.sh b/opencode/isa-pipeline-router.sh
+index dc30f7f..a1845f3 100755
+--- a/opencode/isa-pipeline-router.sh
++++ b/opencode/isa-pipeline-router.sh
+@@ -413,9 +413,7 @@ cmd_decide() {
+     fi
+   done
+ 
+-  # pause-human : ISC [scope:human] ouvertes ET amont auto OK (vera+serena+build signé
+-  # pour les features concernées). On pause seulement si plus rien d'auto à lancer
+-  # avant ces cases, ou si need_build/verify/max vides.
++  # ISC [scope:human] : freinent max-global / close (pas build/verify/max-feature).
+   local humans
+   humans=$(human_open_list "$isa" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+ 
+@@ -424,8 +422,7 @@ cmd_decide() {
+     return 0
+   fi
+   if [ -n "$need_verify" ]; then
+-    # Si humains ouverts et verify déjà possible, on laisse verify avancer
+-    # (les humains freinent close / max-global, pas verify).
++    # Humains ouverts : on laisse verify avancer (pause avant max-global seulement).
+     emit_decision verify-parallel "features sans verify 3/3" "$need_verify" "$max_parallel" "$head_sha"
+     return 0
+   fi
+@@ -434,6 +431,15 @@ cmd_decide() {
+     return 0
+   fi
+ 
++  # Humains ouverts après Max/feature : pause AVANT max-global.
++  # FullRunPreflight refuse Max global tant qu'une claim [scope:human] est ouverte.
++  if [ -n "$humans" ]; then
++    local extras
++    extras=$(jq -nc --arg h "$humans" '{human_iscs: ($h | split(" ") | map(select(length>0)))}')
++    emit_decision pause-human "scope:human ouvertes (avant max-global)" "" "$max_parallel" "$head_sha" "$extras"
++    return 0
++  fi
++
+   local max_global
+   max_global=$(norm_status "$(state_get "$state" '.max_global' PENDING)")
+   if [ "$all_max_pass" -eq 1 ] && [ "$max_global" != PASS ]; then
+@@ -451,14 +457,6 @@ cmd_decide() {
+     esac
+   fi
+ 
+-  # Humains ouverts après tout l'auto feature/max → pause
+-  if [ -n "$humans" ]; then
+-    local extras
+-    extras=$(jq -nc --arg h "$humans" '{human_iscs: ($h | split(" ") | map(select(length>0)))}')
+-    emit_decision pause-human "scope:human ouvertes" "" "$max_parallel" "$head_sha" "$extras"
+-    return 0
+-  fi
+-
+   # Tout auto PASS, ISA 100 %, pas de human → close-prep (déterministe)
+   if [ "$all_build_pass" -eq 1 ] && [ "$all_verify_pass" -eq 1 ] && [ "$all_max_pass" -eq 1 ] \
+     && [ "$max_global" = PASS ] && isa_all_checked "$isa"; then
+
+$ bash opencode/tests/isa-pipeline-bricks-test.sh 2>&1 | tail -25
+PASS isa-pipeline-bricks-test
+
+$ bash opencode/tests/isa-pipeline-dashboard-test.sh 2>&1 | tail -25
+OK   render : marqueur, table, human, wake_pipeline=true, liens seuls
+OK   upsert #1 → created (1 commentaire)
+OK   upsert #2 → updated (toujours 1 commentaire, corps rafraîchi)
+OK   dry-run upsert idempotent (updated)
+OK   dry-run create si marqueur absent
+OK   extra_repos refusé
+ALL DASHBOARD UPSERT OK
+
+$ bash opencode/tests/isa-pipeline-router-test.sh 2>&1 | tail -25
+OK   next_step=build-parallel
+OK   build-parallel cible des features
+OK   next_step=verify-parallel
+OK   next_step=max-parallel
+OK   next_step=pause-human
+OK   pause-human avant max-global (human ouvert)
+OK   max-global quand aucun human ouvert
+OK   next_step=pause-human
+OK   pause-human expose ISC-C3
+OK   close-prep (déterministe, llm=false)
+OK   next_step=stop-quota
+OK   next_step=stop-timeout
+OK   next_step=stop-oom
+OK   next_step=stop-quota
+OK   next_step=stop-timeout
+OK   next_step=stop-oom
+OK   stops P4 : quota / timeout / oom distincts
+OK   next_step=stop-retry-cap
+OK   stop-retry-cap plafonne à 2
+OK   next_step=build-parallel
+OK   close_prep DONE → done (pipeline-complete, no-op)
+OK   next_step=stop-retry-cap
+OK   stop-retry-cap avant close_prep DONE
+OK   max_parallel réglable en entrée
+ALL ROUTER TRANSITIONS OK
+
+$ sed -n 440,570p .github/workflows/isa-pipeline.yml
+- isa-vera
+      - isa-serena
+      - isa-build
+      - isa-verify
+      - isa-max
+      - isa-human-tick
+      - isa-close-prep
+    if: ${{ always() && !cancelled() && needs.route.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      brick_status: ${{ steps.agg.outputs.brick_status }}
+      advance_next: ${{ steps.agg.outputs.advance_next }}
+      should_chain: ${{ steps.agg.outputs.should_chain }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: Checkout lifeos-ci
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Agréger statut brique + successeur
+        id: agg
+        env:
+          NEXT: ${{ needs.route.outputs.next_step }}
+          DRY: ${{ needs.route.outputs.dry_run }}
+          R_VERA: ${{ needs.isa-vera.result }}
+          R_SERENA: ${{ needs.isa-serena.result }}
+          R_BUILD: ${{ needs.isa-build.result }}
+          R_VERIFY: ${{ needs.isa-verify.result }}
+          R_MAX: ${{ needs.isa-max.result }}
+          R_HUMAN: ${{ needs.isa-human-tick.result }}
+          R_CLOSE: ${{ needs.isa-close-prep.result }}
+          S_VERA: ${{ needs.isa-vera.outputs.status }}
+          S_SERENA: ${{ needs.isa-serena.outputs.status }}
+          S_BUILD: ${{ needs.isa-build.outputs.status }}
+          S_VERIFY: ${{ needs.isa-verify.outputs.status }}
+          S_MAX: ${{ needs.isa-max.outputs.status }}
+          S_HUMAN: ${{ needs.isa-human-tick.outputs.status }}
+          S_CLOSE: ${{ needs.isa-close-prep.outputs.status }}
+          BLOCKED: ${{ needs.isa-verify.outputs.blocked_features }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          IN_TARGET: ${{ inputs.target_repo }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_ISA: ${{ inputs.isa_path }}
+        run: |
+          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
+          map_status() {
+            local result=$1 out=${2-}
+            case "$result" in
+              skipped) printf 'skipped' ;;
+              failure|cancelled) printf 'error' ;;
+              success)
+                case "${out:-ok}" in
+                  ok|already-done|done|"") printf 'ok' ;;
+                  timeout) printf 'timeout' ;;
+                  oom|137) printf 'oom' ;;
+                  quota|limit) printf 'quota' ;;
+                  partial|PARTIAL) printf 'partial' ;;
+                  *) printf 'error' ;;
+                esac
+                ;;
+              *) printf 'error' ;;
+            esac
+          }
+          brick=skipped
+          case "$NEXT" in
+            vera) brick=$(map_status "$R_VERA" "$S_VERA") ;;
+            serena) brick=$(map_status "$R_SERENA" "$S_SERENA") ;;
+            build-parallel) brick=$(map_status "$R_BUILD" "$S_BUILD") ;;
+            verify-parallel) brick=$(map_status "$R_VERIFY" "$S_VERIFY") ;;
+            max-parallel|max-global) brick=$(map_status "$R_MAX" "$S_MAX") ;;
+            pause-human) brick=$(map_status "$R_HUMAN" "${S_HUMAN:-ok}") ;;
+            close-prep) brick=$(map_status "$R_CLOSE" "$S_CLOSE") ;;
+            done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) brick=ok ;;
+            *) brick=error ;;
+          esac
+          if [ "$DRY" = true ]; then
+            brick=ok
+          fi
+          # Verify avec features BLOCK : pas d'avance vers max (retry build déjà dans la brique).
+          if [ "$NEXT" = verify-parallel ] && [ -n "${BLOCKED:-}" ]; then
+            echo "verify BLOCK features=$BLOCKED → pas de chaînage max"
+            succ=pause-human
+            chain=no
+          else
+            succ=$(bash "$ADV" successor --step "$NEXT")
+            # Après Max/feature : si ISC [scope:human] ouvertes → pause-human (pas max-global).
+            if [ "$NEXT" = max-parallel ] && [ "$brick" = ok ] && [ -n "${GH_TOKEN:-}" ] \
+              && [ -n "${IN_TARGET:-}" ] && [ -n "${IN_BRANCH:-}" ] && [ -n "${IN_ISA:-}" ]; then
+              tmpisa=$(mktemp -d)
+              auth=$(printf 'x-access-token:[REDACTED]' "$GH_TOKEN" | base64 -w0)
+              echo "::add-mask::$auth"
+              if git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+                clone --depth 1 --branch "$IN_BRANCH" \
+                "https://github.com/LordThiouk/${IN_TARGET}.git" "$tmpisa/product" >/dev/null 2>&1; then
+                humans=$(bash "$GITHUB_WORKSPACE/opencode/human-tick-pr.sh" candidates \
+                  "$tmpisa/product/$IN_ISA" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+                if [ -n "$humans" ]; then
+                  succ=pause-human
+                  echo "max-parallel OK + human open ($humans) → pause-human (avant max-global)"
+                fi
+              else
+                echo "::warning::clone ISA pour human-check échoué ; successor nominal=$succ"
+              fi
+              rm -rf "$tmpisa"
+            fi
+            chain=no
+            if [ "$brick" = ok ]; then
+              if bash "$ADV" should-advance --status ok --next-step "$succ" >/dev/null; then
+                chain=yes
+              fi
+            fi
+          fi
+          # PARTIAL : re-dispatch même étape (reprise ≤2 gérée côté état/timeout P2).
+          if [ "$brick" = partial ]; then
+            succ="$NEXT"
+            chain=yes
+          fi
+          {
+            echo "brick_status=$brick"
+            echo "advance_next=$succ"
+            echo "should_chain=$chain"
+          } >> "$GITHUB_OUTPUT"
+          echo "collect : step=$NEXT brick=$brick advance_next=$succ chain=$chain"
+
+  advance:
+    needs:
+      - route
+
+$ grep -n "successor" -A40 opencode/isa-pipeline-advance.sh | head -70
+5:#   isa-pipeline-advance.sh successor --step S
+6-#   isa-pipeline-advance.sh retry-cap --state FILE --feature F [--max N] [--record]
+7-#   isa-pipeline-advance.sh dispatch \
+8-#     --repo OWNER/NAME --ref REF \
+9-#     --target-repo R --branch B --isa-path I --job-name J \
+10-#     [--pr-number N] [--max-parallel N] [--timeout-minutes N] \
+11-#     [--next-step N] [--step-status S] [--prompt-path P] [--dry-run]
+12-#
+13-# Règles :
+14-#   - avance seulement si status=ok et next_step ∉ {pause-human,done,error,stop-*}
+15-#   - jamais -f model
+16-#   - retry BLOCK / feature : max 2 (défaut) puis pause
+17-#   - 0 min produit : tout tourne dans lifeos-ci (ce script ne clone pas le produit)
+18:#   - successor : carte nominale vera→…→close-prep (routeur réel peut surcharger)
+19-#
+20-# GH_BIN (défaut gh) injecte un mock en tests. Aucun secret affiché.
+21-set -euo pipefail
+22-
+23-PROG=${0##*/}
+24-DEFAULT_MAX_RETRIES=2
+25-DEFAULT_MAX_PARALLEL=2
+26-DEFAULT_TIMEOUT_MINUTES=28
+27-
+28-die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+29-usage() {
+30-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+31-  exit 2
+32-}
+33-
+34-gh_bin() { printf '%s' "${GH_BIN:-gh}"; }
+35-
+36-# should-advance → exit 0 oui, 1 non (stdout : yes|no + raison)
+37-cmd_should_advance() {
+38-  local status="" next=""
+39-  while [ $# -gt 0 ]; do
+40-    case "$1" in
+41-      --status) status=${2-}; shift 2 ;;
+42-      --next-step) next=${2-}; shift 2 ;;
+43-      -h|--help) usage ;;
+44-      *) die "should-advance : option inconnue : $1" ;;
+45-    esac
+46-  done
+47-  [ -n "$status" ] || die "should-advance : --status requis"
+48-  [ -n "$next" ] || die "should-advance : --next-step requis"
+49-
+50-  case "$status" in
+51-    ok) ;;
+52-    timeout|quota|limit|oom|error|refuse|"")
+53-      printf 'no reason=status:%s\n' "${status:-empty}"
+54-      return 1
+55-      ;;
+56-    *)
+57-      printf 'no reason=status:%s\n' "$status"
+58-      return 1
+--
+123:cmd_successor() {
+124-  local step=""
+125-  while [ $# -gt 0 ]; do
+126-    case "$1" in
+127-      --step) step=${2-}; shift 2 ;;
+128-      -h|--help) usage ;;
+129:      *) die "successor : option inconnue : $1" ;;
+130-    esac
+131-  done
+132:  [ -n "$step" ] || die "successor : --step requis"
+133-  case "$step" in
+134-    vera) printf 'serena\n' ;;
+135-    serena) printf 'build-parallel\n' ;;
+136-    build-parallel) printf 'verify-parallel\n' ;;
+137-    verify-parallel) printf 'max-parallel\n' ;;
+
+$ grep -n "candidates" -A40 opencode/human-tick-pr.sh | head -60
+12:#   candidates <isa.md>
+13-#       Liste les ISC ouvertes marquées [scope:human] (une par ligne).
+14-#       Ne modifie JAMAIS le fichier ; n'ajoute jamais [scope:human].
+15-#   evidence --pr <n> --sha <sha> --run-url <url> [--extra "…"]
+16-#       Construit une preuve ≥ 20 car. (une ligne, sans guillemet double).
+17-#   tick --isa <isa.md> --isc <ISC-…> --evidence "…" [--by "…"] [--isatool <chemin>]
+18-#       human-tick puis human-verify via ISATool.ts. Codes ISATool transmis.
+19-#   comment-body --status <ok|refuse> --isc <id|-> --sha <sha> --run-url <url>
+20:#                [--detail "…"] [--candidates "ISC-a ISC-b"]
+21-#       Corps de commentaire PR (markdown) sur stdout.
+22-#
+23-# Jamais de secret affiché. Jamais d'écriture de [scope:human].
+24-set -euo pipefail
+25-
+26-AUTHORIZED_ACTOR="LordThiouk"
+27-ISC_RE='^ISC-[A-Za-z0-9._-]{1,64}$'
+28-ISA_PATH_RE='^[A-Za-z0-9._/-]+\.md$'
+29-
+30-die() { echo "human-tick-pr: $*" >&2; exit 1; }
+31-usage() {
+32-  cat >&2 <<'USAGE'
+33-usage: human-tick-pr.sh authorize <acteur> [<triggering_actor>]
+34-       human-tick-pr.sh parse-comment          # stdin = corps commentaire
+35:       human-tick-pr.sh candidates <isa.md>
+36-       human-tick-pr.sh evidence --pr N --sha S --run-url U [--extra T]
+37-       human-tick-pr.sh tick --isa P --isc I --evidence E [--by B] [--isatool T]
+38-       human-tick-pr.sh comment-body --status ok|refuse --isc I --sha S --run-url U [opts]
+39-USAGE
+40-  exit 2
+41-}
+42-
+43-cmd_authorize() {
+44-  local actor="${1-}" trig="${2-}"
+45-  [ -n "$actor" ] || die "acteur requis"
+46-  if [ "$actor" != "$AUTHORIZED_ACTOR" ]; then
+47-    echo "refuse: auteur=$actor (attendu $AUTHORIZED_ACTOR)"
+48-    return 10
+49-  fi
+50-  if [ -n "$trig" ] && [ "$trig" != "$AUTHORIZED_ACTOR" ]; then
+51-    echo "refuse: triggering_actor=$trig (attendu $AUTHORIZED_ACTOR)"
+52-    return 10
+53-  fi
+54-  echo "ok: auteur=$AUTHORIZED_ACTOR"
+55-  return 0
+56-}
+57-
+58-# Parse : ^/human-tick\b [isa_path.md]? ISC-… …
+59-cmd_parse_comment() {
+60-  local body line rest tok isa="" iscs=()
+61-  body=$(cat)
+62-  # Première ligne non vide (ignore CR)
+63-  line=$(printf '%s' "$body" | tr -d '\r' | awk 'NF{print; exit}')
+64-  [[ "$line" =~ ^/human-tick([[:space:]]|$) ]] || die "commentaire sans /human-tick ancré"
+65-  rest="${line#/human-tick}"
+66-  rest="${rest#"${rest%%[![:space:]]*}"}" # trim leading
+67-  [ -n "$rest" ] || die "aucune ISC après /human-tick"
+68-
+69-  # shellcheck disable=SC2086
+70-  for tok in $rest; do
+71-    if [[ "$tok" =~ $ISA_PATH_RE && "$tok" != *..* && "$tok" != /* ]]; then
+
+Autostop : task_done.md valide, grâce 45s écoulée (pid=14431)
