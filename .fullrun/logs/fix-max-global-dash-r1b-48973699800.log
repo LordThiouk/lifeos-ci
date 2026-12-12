@@ -4329,3 +4329,314 @@ awk: warning: escape sequence `\[' treated as plain `['
 ### Human block [scope:human — tick Papa]                    -> MATCH
 ### Not human [scope:phase-2 — foo]                          -> no
 
+$ tmp=$(mktemp -d)
+G=opencode/max-global-preflight-gate.sh
+mk() { f=$1; shift; { echo '## Features'; echo '### F1 · A'; echo '- [x] ISC-A1: ok'; echo '### F2 · B'; echo '- [x] ISC-B1: ok'; echo '### F3 · C'; echo "$@"; echo '## Verification'; echo '- ISC-A1: ok [@abc1234]'; echo '- ISC-B1: ok [@abc1234]'; } > "$f"; }
+# 1: open F3 claim with '*' bullet
+mk "$tmp/star.md" '* [ ] ISC-C1: open'; echo '-- star bullet --'; bash "$G" check --isa "$tmp/star.md" --preflight-feature 'F1+F2+F3'; echo "rc=$?"
+# 2: open F3 claim with '+' bullet
+mk "$tmp/plus.md" '+ [ ] ISC-C1: open'; echo '-- plus bullet --'; bash "$G" check --isa "$tmp/plus.md" --preflight-feature 'F1+F2+F3'; echo "rc=$?"
+# 3: open claim without leading dash (plain '[ ] ISC')
+mk "$tmp/plain.md" '[ ] ISC-C1: open'; echo '-- plain --'; bash "$G" check --isa "$tmp/plain.md" --preflight-feature 'F1+F2+F3'; echo "rc=$?"
+# 4: checked human with forged 8 hex -> gate result?
+f="$tmp/forge.md"; cat > "$f" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F2 · B
+- [x] ISC-H1: ratification [scope:human — tick Papa]
+## Verification
+- ISC-A1: ok [@abc1234]
+- ISC-H1: HUMAIN — fake [human-sig:hmac-sha256:deadbeef]
+EOF
+echo '-- forged human sig --'; bash "$G" check --isa "$f" --preflight-feature 'F1+F2'; echo "rc=$?"
+# 5: checked human, signature only inside fenced code
+f="$tmp/fence.md"; cat > "$f" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F2 · B
+- [x] ISC-H1: ratification [scope:human — tick Papa]
+## Verification
+- ISC-A1: ok [@abc1234]
+```
+- ISC-H1: HUMAIN — fake [human-sig:hmac-sha256:deadbeefdeadbeef]
+```
+EOF
+echo '-- fenced sig --'; bash "$G" check --isa "$f" --preflight-feature 'F1+F2'; echo "rc=$?"
+rm -rf "$tmp"
+-- star bullet --
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+rc=0
+-- plus bullet --
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+rc=0
+-- plain --
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+rc=0
+-- forged human sig --
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+rc=0
+-- fenced sig --
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+rc=0
+
+$ grep -rn "\[ \]\|\[x\]\|checkbox\|criteria line\|ISC-" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md | head -60; echo ====; grep -rn "^\s*[-*] \[[ xX]\]" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/*.md | head
+12:> **v2.20.0 — verifier classes + execution tiers.** Every claim closes through one of three **verifier classes**, derived from the existing `type` column (no new field): **deterministic** (a tool says no — `bun-test`/`bun-property`/`bash`/`curl`/`screenshot`), **judged** (a rubric-bound model says no — `eval`, run via the Evals skill's EvalRunner), **attested** (the principal says no — `manual`). Failure semantics are class-scoped: only deterministic rows may ever block a gate; a judged failure flips the claim open and raises a finding; attested rows carry a dated verdict plus evidence pointer, are tracked for staleness, and are never auto-failed. Prose sections (Problem/Vision/Principles/Out of Scope/fog) carry no class and can never fail — which is what lets one schema span watercolor to Workers: the class mix varies by domain, the schema never. `## Test Strategy` gains an optional eighth column **`tier`** (`deep`, or blank = fast): fast rows (seconds, deterministic) are the only blocking surface (dev loop + deploy gate); deep rows (minutes-to-hours — soak, load, full sweeps, multi-sample eval suites) run on Bunker's clock — the monitor leg and the cloud-scheduler leg are both live (2026-08-11, Bunker ISC-24) — and a deep failure alerts and opens the claim, never blocks work. Additive-safe: `Bunker/src/isa.ts` (private implementation — the concept ships, the code is release-excluded) reads `cells[0..6]` only and ignores the new column (verified 2026-08-09). An unavailable verifier means DEFER per `LIFEOS/RULES/Verification.md` — an ISA never breaks; it shows honest state. Full doctrine: § *Verifier classes and execution tiers*.
+20:> **v2.16.0 — feature blocks: features become first-class, each with its own ideal-state.** Still ONE ISA — this is an organizing layer inside it, not a tree of files. When the work has distinct features, `## Features` stops being a pointer table and becomes the home of the claims: each feature is a `### F<n> · <name>` block with a one-line **`Why:`** (its ideal-state purpose — why this feature exists, what done means for it) and its ISCs nested directly underneath. The old `name | satisfies: [ISC-N] | depends_on | parallelizable` **pointer table is deleted** — a feature now *contains* its claims instead of pointing at them. **`F0 · Cross-cutting`** is the reserved block for claims that span features (security, deploy, data-integrity invariants). An ISA uses EITHER a flat `## Claims` section (trivial/small work with no distinct features) OR `## Features` blocks — never both. **ISC IDs stay global and stable** (`ISC-N`), so `## Test Strategy` still keys by ISC and Bunker is unaffected. Three cheap wins fall out of the structure: you can see *why* each feature exists, you can query what features a product has (parse the `### F<n>` headings + `Why:` lines), and doc-generation is feature-organized for free (`ISARender.ts`). **BPE guard:** no new completeness gate, no new tool, no feature-vision-vs-ideal-state taxonomy — one `Why:` line per feature, and it must say what the name and claims don't (a restating why is noise, cut it). The `Why:` earns its place as real, non-derivable intent; the machinery to *enforce* it does not. Parser: `hooks/lib/isa-utils.ts` (`## Features` added to the criteria-heading regex); renderer groups ISCs under feature headings.
+22:> **v2.15.0 (Algorithm v8.7.3) — the retirements land in the file shape.** Three system-level retirements now reflect in the format: (1) **Effort tiers are gone** (retired 2026-07-11) — `effort:` / `effort_source:` are no longer written; the Tier Completeness Gate is replaced by the **substance-scaled Completeness Gate** (trivial work = Goal + Claims minimum; substantial work = the full structural set; project ISAs always full). (2) **The 8-station phase enum is gone** (retired 2026-07-14) — `phase:` is a **minimal lifecycle value**: an active value at run start (`scoping` / `climbing`; `starting` before scaffold settles), `learn` on reopen, `complete` at close, updated in between only when it genuinely changes. Legacy station names (`observe`…`verify`) still parse everywhere. (3) **The mode system is gone** (retired 2026-07-11) — `mode:` and the optimize/ideate frontmatter blocks are legacy, tolerated on old ISAs, never written on new ones. Additionally the **Claims vocabulary** is canonical (Algorithm v8): the criteria section may be headed `## Claims` (current convention) or `## Criteria` / `## ISC Criteria` (legacy, still parsed); claim IDs may be `ISC-N` or short-form (`C1`, `A3`, `EQ-12` — `A`-prefixed short IDs are anti-claims); the separator may be `:` or an em-dash; anti-claims may live inline (`Anti:` prefix) or in a dedicated `## Anti-claims` section; the per-run provenance log may be headed `## Verification` or `## Log`. Frontmatter is **minimal**: `phase` + `progress` are the load-bearing pair; `slug` derives from the directory and `task` from the H1 when omitted. Parser: `hooks/lib/isa-utils.ts` (2026-07-22 claims-vocabulary fix); renderer: `LIFEOS/TOOLS/ISARender.ts`.
+63:**The ISA is a living explanation.** It tightens through pursuit. The Goal sharpens, claims split or merge, decompositions clarify — driven by your feedback, by tool outputs, by signal returning from research, by claims failing verification. The ISA at scaffold captures the best initial articulation; by close it has been refined by everything the work surfaced. Hard-to-variability is the **outcome** of the algorithmic process, not its precondition. "Done" includes "the explanation became hard-to-vary enough that we know we hit it" — not just checkbox completion.
+70:Fluff:        - [ ] ISC-N: Email is delivered to the user.
+74:Load-bearing: - [ ] ISC-N: Email arrives in primary inbox (not Promotions/Spam) within 60s.
+324:| 11 | `## Bridge Criteria` | **NEW v2.13.0 (v6.25.0)** — cross-ISA integration ISCs: `- [ ] ISC-N: Bridge: <what must hold across the seam>`, with `anchors_to: cross: <slug>` in Test Strategy. Verified as a distinct pass after leaf claims. Omit when the ISA integrates with no siblings. | scoping → climbing |
+330:| 17 | `## Remaining Work` | **NEW v2.19.0** — the home for concrete work this ISA still owes that was never an ISC of *this* run: follow-ups, handoffs, things noticed at close. One line each: `- [ ] <the work, stated concretely> — <why it's not an ISC of this run / who or what it waits on>`. **Recording an item here IS a complete disposition** — it does not also require a card, issue, or tracker row. **Advisory and omit-when-empty**: never gated, never counted toward coverage, and a mandatory version would manufacture make-work. Distinct from `## Not yet specified` (fog = in-scope questions too dim to be claims) and from unchecked ISCs (claims of this run, which stay in `## Claims`/`## Criteria` — the ID-Stability Rule forbids moving them here). Items graduate out: done → checked/removed, or promoted to an ISC or an external card when they become real scoped work. | learning |
+344:- [x] ISC-1: Every response carries HSTS + X-Content-Type-Options.
+345:- [x] ISC-2: All D1 access is parameterized — no SQL string interpolation of values.
+350:- [x] ISC-3: Checkout creates a Stripe session with server-side pricing.
+351:- [x] ISC-4: 16-day trial charges exactly once on day 16.
+352:- [ ] ISC-5: Anti: the webhook is idempotent on event.id.
+358:- **ISC IDs stay global and stable across the whole ISA** (`ISC-N`), never per-feature. This is what keeps `## Test Strategy` (ISC-keyed) and Bunker working, and preserves ID-stability for Reconcile. Moving an ISC between features never renumbers it.
+368:**Evidence collapses on close.** The moment a claim goes `[x]`, its `## Verification` entry is reduced to a **one-line provenance stub** — a commit hash, test name, or probe ref — never a retained paragraph. The proof lives in git and CI; the ISA points at it. A `## Verification` section that accumulates evidence paragraphs is the failure this convention prevents.
+392:ISC IDs never re-number on edit. Splits become `ISC-N.M` (parent preserved); drops become tombstones (`- [ ] ISC-N: [DROPPED — see Decisions]`). Reconcile depends on this; renumbering breaks ephemeral feature reconciliation silently.
+412:| ISC-N    | literal    | bun-property  | round-trip: parse(serialize(x)) ≡ x     | fc.record({...isa frontmatter schema}) | 1000 | bun test test/hooks/lib/isa-utils.property.test.ts -t "round-trips" |
+445:Compatibility contract: `Bunker/src/isa.ts` (private implementation — the Bunker concept ships in DOCUMENTATION, the code is release-excluded) reads `cells[0..6]` only, so an eighth cell is ignored by all existing tooling (verified against source 2026-08-09). A row carrying `tier` writes the `severity` column too (blank when normal) so slots stay aligned — a bare `deep` landing in slot 6 is rejected loudly as an unknown severity, which is the intended failure. Scheduler execution of the deep tier is live in both planes (Bunker ISC-23/24): the local monitor runs deep rows on its schedule, and the cloud health worker runs `deep`-compiled checks on a top-of-hour cadence with the last verdict carried forward between runs. Deploy and close gates still run fast deterministic rows only, by doctrine.
+466:- [x] C1: Schema migrated to v2 with rollback script verified.
+467:- [ ] C2: Import pipeline reads v2 rows (after: C1).
+468:- [ ] C3: Dashboard renders imported data (after: C2).
+469:- [ ] C4: Docs page updated.                      ← no edge — independent, takeable now
+472:**Syntax.** `(after: ID[, ID...])` as the LAST parenthetical of the description, optionally before a final period. IDs are claim IDs from the same ISA (any legal form — `ISC-N`, `ISC-2.1`, `C4`, `H-AVAIL`). Backticked code spans and mid-line parentheticals never parse as edges, so a claim can *quote* the syntax safely. Edges are intra-ISA only; cross-ISA needs stay in `## Dependencies`.
+571:ISC (Ideal State Criteria) checkboxes. Written when the run scaffolds, checked as the work climbs and verifies.
+574:- [ ] ISC-1: Criterion text (8-12 words, binary testable, state not action)
+575:- [ ] ISC-2: Another criterion
+576:- [ ] ISC-3: Anti: What must NOT happen
+584:- ID format: `ISC-N` for every ISC — the `Anti:` / `Antecedent:` prefix carries the doctrinal kind
+585:- Check (`- [x]`) immediately when satisfied — don't batch at VERIFY
+595:**Format (Algorithm v5.5.0+):** `- [ ] ISC-N: criterion text` — no bracketed category letter, no `-A-` namespace. **All ISCs number sequentially in one pool.** The criterion phrasing reveals its shape; a competent reader infers the rest. The `Anti:` / `Antecedent:` prose prefixes are the only doctrinal surface signals.
+601:| Anti-criterion | `- [ ] ISC-N: Anti: what must NOT happen` | ≥1 required (a goal with zero failure modes worth naming is under-specified) |
+602:| Antecedent | `- [ ] ISC-N: Antecedent: precondition that produces the target experience` | ≥1 required when the goal is experiential |
+604:**Pre-v5.3.0 ISAs** that use bracketed category tags (`[F]`/`[S]`/`[B]`/`[N]`/`[E]`/`[A]`) still parse correctly via backward-compat in `hooks/lib/isa-utils.ts` — the captured `category` field is retained on `CriterionEntry` for them. New ISAs simply omit the bracket. **v5.3.0–v5.4.0 ISAs** that use `ISC-A-N` numbering for anti-criteria also still parse correctly (the legacy `id.includes('-A-')` check is retained as a backward-compat fallback alongside the new `Anti:` prefix detector).
+610:**Nested ISCs are allowed when they help organize a complex ISA.** Use markdown nested checkboxes; ID format `ISC-N.M.K` for hierarchical IDs (parent `ISC-1` has children `ISC-1.1`, `ISC-1.2`; child `ISC-1.1` has grandchildren `ISC-1.1.1`, `ISC-1.1.2`). The granularity rule applies at the **leaf** level — leaves are atomic testable claims; parents are aggregations that pass when all descendant leaves pass. Don't nest for the sake of nesting; flat is fine when the ISA is small. The point is organization, not decomposition for its own sake.
+616:**Doctrinal minimums (preserved across versions):** anti-criteria ≥1 (a goal with zero failure modes worth naming is under-specified). Antecedent ≥1 when the goal is experiential (the doctrinal hook for aesthetic/resonant work). v5.3.0 expressed both as prose prefixes (`Anti:` / `Antecedent:`) rather than bracket letters; v5.5.0 dropped the residual `ISC-A-N` numbering so anti-criteria number sequentially in the same pool as every other ISC. The gate rules themselves are unchanged.
+623:- **v5.5.0** dropped the residual `ISC-A-N` numbering for anti-criteria. All ISCs number sequentially as `ISC-N` in one pool; the `Anti:` prose prefix carries the doctrinal kind alone. Parsers retain `id.includes('-A-')` as a backward-compat fallback so v5.3.0–v5.4.0 ISAs still classify correctly.
+651:- [x] ISC-1: Test suite passes after every kept change
+652:- [x] ISC-2: No type errors in mutable files
+653:- [x] ISC-3: Anti: No hardcoded values replacing computed values
+670:- 2026-02-24 03:15: refined: ISC-7 split into ISC-7.1 / ISC-7.2 — Verify probe revealed two distinct failure modes
+681:**Evidence collapses on close (Algorithm v8.7.1 claim 12).** When a claim goes `[x]`, its entry here is reduced to a single-line pointer at the proof — a commit hash, test name, or probe ref — never a retained paragraph. The proof lives in git and CI; the ISA only points at it. Keep each line to one probe reference:
+684:- ISC-1: screenshot pass — MEMORY/WORK/{slug}/proof/layout.png
+685:- ISC-2: `bun test` 14/14 green — commit a1b2c3d
+686:- ISC-3: no-PII probe green — `rg` sweep, commit a1b2c3d
+762:- [x] C1: `--json` prints output that parses as a single JSON object.
+763:- [x] C2: The JSON carries the same fields the text output shows.
+764:- [x] C3: Anti: running without `--json` produces byte-identical text to before.
+782:A format rule earns its keep the moment the ISA changes. Suppose, mid-build, `ISC-2` turns out to hide two failure modes — the JSON parses but one field is silently missing. The fix is **not** to renumber:
+785:- [x] ISC-2: [container] JSON matches the text output.
+786:  - [x] ISC-2.1: The JSON carries every field the text output shows.
+787:  - [x] ISC-2.2: No field holds null where the text output has a value.
+790:`ISC-2` is preserved as the parent; the split becomes `ISC-2.1` / `ISC-2.2`. Any reference to `ISC-2` already sitting in `## Decisions` or `## Verification` stays valid. And if a claim is *dropped* rather than split, it leaves a tombstone (`- [ ] ISC-N: [DROPPED — see Decisions]`) instead of vanishing. IDs are append-only history — never reshuffled — which is exactly what lets the Reconcile workflow merge ephemeral feature files back by ID without silently losing work.
+====
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:344:- [x] ISC-1: Every response carries HSTS + X-Content-Type-Options.
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:345:- [x] ISC-2: All D1 access is parameterized — no SQL string interpolation of values.
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:350:- [x] ISC-3: Checkout creates a Stripe session with server-side pricing.
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:351:- [x] ISC-4: 16-day trial charges exactly once on day 16.
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:352:- [ ] ISC-5: Anti: the webhook is idempotent on event.id.
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:466:- [x] C1: Schema migrated to v2 with rollback script verified.
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:467:- [ ] C2: Import pipeline reads v2 rows (after: C1).
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:468:- [ ] C3: Dashboard renders imported data (after: C2).
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:469:- [ ] C4: Docs page updated.                      ← no edge — independent, takeable now
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/DOCUMENTATION/Isa/ISAFormat.md:574:- [ ] ISC-1: Criterion text (8-12 words, binary testable, state not action)
+
+$ grep -rn "CRITERIA_RE\|ID_PREFIX_RE\|criterionTitle" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts | head; sed -n '70,130p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+80:const CRITERIA_RE = /^\s*[-*] \[[ xX]\] /;
+82:const ID_PREFIX_RE = /^([A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*-\d+)\s*[:—–-]?\s*/;
+102:function criterionTitle(line: string): string {
+103:  let t = line.replace(CRITERIA_RE, "");
+104:  const id = t.match(ID_PREFIX_RE);
+118:  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l));
+119:  const titles = lines.map(criterionTitle);
+124:      const m = raw.replace(CRITERIA_RE, "").match(ID_PREFIX_RE);
+148:    .filter((l) => CRITERIA_RE.test(l))
+166:  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l) && !LINE_SCOPE_TAG_RE.test(l));
+}
+
+interface CarryPayload {
+  v: 1;
+  isa: string;
+  /** HEAD du dépôt à l'export ("" hors dépôt git). */
+  head: string;
+  steps: Record<string, CarryRecord>;
+}
+
+const CRITERIA_RE = /^\s*[-*] \[[ xX]\] /;
+/** ID en tête d'un critère, après la case : `ISC-1`, `ISC-F0-1`, `ANTI-2`, `ADM-3`… */
+const ID_PREFIX_RE = /^([A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*-\d+)\s*[:—–-]?\s*/;
+/** Métadonnées ajoutées après coup : marqueur de périmètre, SHA de preuve. Hors définition du scope. */
+const META_INLINE_RE = /\[(?:scope:[^\]]*|@[0-9A-Za-z_.-]{6,})\]/gi;
+const ISO_TS_RE = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z\b/g;
+const COMMENT_RE = /<!--[\s\S]*?-->/g;
+/** Segment de preuve en fin de ligne : `— preuve: …`, `– evidence …`, `-- test …`. */
+const PROOF_TAIL_RE = /\s*(?:—|–|--|-)\s*(?:preuve|evidence|proof|vérifié|verifie[ée]?|validé|validation|test)\b[\s\S]*$/i;
+/** Preuve entre parenthèses : `(preuve: …)`, `(test: …)`. */
+const PAREN_PROOF_RE = /\s*\((?:preuve|evidence|proof|vérifié|verifie[ée]?|validation|test)\b[^)]*\)\s*/gi;
+
+export interface CriteriaDetail {
+  /** Empreinte de DÉFINITION du périmètre : un intitulé reformulé, ajouté ou retiré la change ; cocher une case,
+   *  recocher une preuve, changer un SHA, un horodatage ou une ligne de journal ne la change jamais. */
+  fp: string;
+  /** `id\u0000hash8` par critère, trié — sert uniquement à nommer l'ISC qui a changé (jamais la décision pass/fail). */
+  ids: string[];
+}
+
+/** Intitulé d'un critère, dépouillé de la coche et de tout ce qui n'est pas sa définition (preuve, SHA,
+ *  horodatage, marqueur, log). C'est la seule partie qui décrit le périmètre. */
+function criterionTitle(line: string): string {
+  let t = line.replace(CRITERIA_RE, "");
+  const id = t.match(ID_PREFIX_RE);
+  if (id) t = t.slice(id[0].length);
+  return t
+    .replace(COMMENT_RE, " ")
+    .replace(META_INLINE_RE, " ")
+    .replace(ISO_TS_RE, " ")
+    .replace(PAREN_PROOF_RE, " ")
+    .replace(PROOF_TAIL_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Détail du SCOPE (définition seule), avec de quoi nommer le critère qui a changé (voir diffCriteriaIds). */
+export function criteriaFingerprintDetail(isaText: string): CriteriaDetail {
+  const lines = isaText.split("\n").filter((l) => CRITERIA_RE.test(l));
+  const titles = lines.map(criterionTitle);
+  const fp = titles.length ? createHash("sha256").update(titles.join("\n")).digest("hex") : "";
+  const ids = lines
+    .map((raw, i) => {
+      const title = titles[i]!;
+      const m = raw.replace(CRITERIA_RE, "").match(ID_PREFIX_RE);
+      // Sans identifiant : le texte court nomme le critère (jamais sa position, qui décalerait les noms des autres).
+      const id = m ? m[1]! : title.slice(0, 40).trim();
+      const h = createHash("sha256").update(title).digest("hex").slice(0, 8);
+      return `${id}\u0000${h}`;
+    })
+    .sort();
+
+$ bash opencode/tests/max-global-preflight-feature-test.sh; echo RC=$?; bash opencode/tests/agent-run-preflight-test.sh; echo RC=$?
+OK   Max global : feature="" + preflight_feature union (sans affaiblir buildGuard)
+OK   workflows Max global / préflight branchés
+PASS max-global-preflight-feature-test
+RC=0
+OK   préflight branché avant ffmpeg/livelog/opencode, lecture seule
+PASS agent-run-preflight : FullRunPreflight branché dans _agent-run.yml
+RC=0
+
+$ bash opencode/tests/isa-features-test.sh; echo RC=$?; bash opencode/tests/human-tick-pr-test.sh; echo RC=$?
+ok 1a Driver -> 4 features
+ok 1b IDs Driver
+ok 1c F0 ISC exacts
+ok 1d F1 ISC exacts (retirés ignorés)
+ok 2a JSON Driver valide
+ok 2b ISC retiré absent du JSON
+ok 2c chemin de test extrait du Test Strategy
+ok 3a Backend -> 8 groupes
+ok 3b F2.1 (<3 ISC) fusionnée avec F2
+ok 3c ISC de F2+F2.1
+ok 4 petites features de tête fusionnées avec la suivante
+ok 5a extract F2 contient ISC-60
+ok 5b extract F2 sans F0
+ok 5c en-tête F2
+ok 5d extract F2.1 accepté
+ok 5e feature absente -> code 2
+ok 5f feature invalide -> code 2
+ok 6a test F2 présent
+ok 6b Info.plist présent
+ok 6c pas de fuite F1
+ok 6d chemin du Test Strategy backend
+ok 7a preuve route.dart
+ok 7b pas de mot non-chemin
+ok 7c pas de e.message
+ok 7d preuve docs/BUGS.md
+ok 8a hash stable
+ok 8b hash change avec le contenu
+ok 8c hash diffère entre features
+ok 8d hash inchangé : copie identique, fichiers identiques
+ok 8e case ISC-60 (F2) décochée -> hash change, fichiers inchangés
+ok 8f case ISC-22 (F0, pas F2) sans effet sur le hash de F2
+ok 9a F2 changée -> 0
+ok 9b F1 non changée -> 1
+ok 10a F2 sélectionnée
+ok 10b F1 non sélectionnée
+ok 10c F2 PASS mise en cache
+ok 10d F2 exclue grâce au cache
+ok 10e hash changé -> F2 resélectionnée
+ok 11 aucune écriture dans le dépôt cible
+résumé : 39 ok, 0 ko
+RC=0
+OK   workflow + template : call/dispatch, garde acteur, pas extra_repos
+OK   authorize : LordThiouk ok, mauvais auteur refuse (exit 10)
+OK   parse-comment : ancré /human-tick, ISC regex, chemin optionnel
+OK   candidates : HT-1/HT-3 seulement, ISA inchangée, pas d'auto-marquage
+OK   evidence + comment-body
+OK   refus clé absente (exit 3, ISA inchangée)
+OK   refus clé invalide (exit 3)
+OK   refus case non marquée [scope:human] (exit 4)
+ISATool: marqueur [scope:] écrit (human-tick:ISC-HT-1) — journalisé dans ~/.claude/LIFEOS/MEMORY/STATE/isa-scope-tags.jsonl ; il n'a d'effet sur la porte build que s'il existait à l'ouverture du run.
+ISATool human-tick:ISC-HT-1 ok → /home/runner/work/_temp/oc-agent/tmp.OQN9Lra42L/ISA.md (progress 1/4, hmac-sha256:b5cb8d2bdbb4…)
+✅ ISC-HT-1 : coche humaine signée par Papa Diop test le 2026-12-12T12:31:31.139Z
+OK   accepté : human-tick + human-verify ISC-HT-1
+OK   refus signature invalide (human-verify exit 2)
+OK   contrat auteur LordThiouk présent dans le workflow
+PASS human-tick-pr-test
+RC=0
+
+$ grep -rn "preflight_feature\|PREFLIGHT_FEATURE" .github opencode docs prompts --include='*' | grep -v '\.git/'
+.github/workflows/fr-close-max.yml:51:      preflight_feature:
+.github/workflows/fr-close-max.yml:119:      preflight_feature:
+.github/workflows/fr-close-max.yml:184:      preflight_feature: ${{ inputs.preflight_feature }}
+.github/workflows/fr-max-parallel.yml:178:      preflight_feature: ${{ steps.build.outputs.preflight_feature }}
+.github/workflows/fr-max-parallel.yml:230:          preflight_feature=$(printf '%s' "$features" | tr ',' '+')
+.github/workflows/fr-max-parallel.yml:234:          echo "SHA figé=$head_sha PR=#$pr features=$features preflight_feature=$preflight_feature Max/feature=$count max-parallel=$max"
+.github/workflows/fr-max-parallel.yml:238:            printf 'preflight_feature=%s\n' "$preflight_feature"
+.github/workflows/fr-max-parallel.yml:453:      preflight_feature: ${{ needs.plan.outputs.preflight_feature }}
+.github/workflows/_agent-run.yml:44:      preflight_feature:
+.github/workflows/_agent-run.yml:160:      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+.github/workflows/_agent-run.yml:819:          # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
+.github/workflows/_agent-run.yml:822:          # Fail-closed (revue R1 #99) : si feature="" + PREFLIGHT_FEATURE, la porte
+.github/workflows/_agent-run.yml:825:          pf_feature="${PREFLIGHT_FEATURE:-}"
+.github/workflows/_agent-run.yml:827:          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
+.github/workflows/_agent-run.yml:835:              --preflight-feature "$PREFLIGHT_FEATURE" \
+.github/workflows/_agent-run.yml:836:              || { echo "::error::porte Max global : preflight_feature insuffisant ou claims ISA non closes"; exit 1; }
+opencode/tests/agent-run-preflight-test.sh:43:    "PREFLIGHT_FEATURE",
+opencode/tests/agent-run-preflight-test.sh:48:# Max global : PREFLIGHT_FEATURE peut différer de IN_FEATURE (prompt ISA entière).
+opencode/tests/agent-run-preflight-test.sh:50:assert "PREFLIGHT_FEATURE" in env_job, "env PREFLIGHT_FEATURE manquant"
+opencode/tests/agent-run-preflight-test.sh:53:assert "preflight_feature" in ain, "input preflight_feature manquant"
+opencode/tests/max-global-preflight-feature-test.sh:2:# Bug A — Max global : feature="" (prompt) + preflight_feature=F1+F2 (porte).
+opencode/tests/max-global-preflight-feature-test.sh:28:# _agent-run : input preflight_feature + env PREFLIGHT_FEATURE
+opencode/tests/max-global-preflight-feature-test.sh:30:assert "preflight_feature" in ain, "preflight_feature manquant dans _agent-run"
+opencode/tests/max-global-preflight-feature-test.sh:32:assert env.get("PREFLIGHT_FEATURE") is not None, "PREFLIGHT_FEATURE env manquant"
+opencode/tests/max-global-preflight-feature-test.sh:36:assert "PREFLIGHT_FEATURE" in run, "préflight doit lire PREFLIGHT_FEATURE"
+opencode/tests/max-global-preflight-feature-test.sh:39:assert 'IN_FEATURE' in run and 'PREFLIGHT_FEATURE' in run
+opencode/tests/max-global-preflight-feature-test.sh:46:    assert "preflight_feature" in close_on[block]["inputs"], \
+opencode/tests/max-global-preflight-feature-test.sh:47:        "fr-close-max %s sans preflight_feature" % block
+opencode/tests/max-global-preflight-feature-test.sh:49:assert with_.get("preflight_feature") == "${{ inputs.preflight_feature }}"
+opencode/tests/max-global-preflight-feature-test.sh:52:# fr-max-parallel : plan émet preflight_feature ; max_global feature="" + preflight_feature
+opencode/tests/max-global-preflight-feature-test.sh:54:assert "preflight_feature" in plan_out, "plan sans output preflight_feature"
+opencode/tests/max-global-preflight-feature-test.sh:57:assert "preflight_feature" in build["run"]
+opencode/tests/max-global-preflight-feature-test.sh:62:assert "preflight_feature" in mg, "max_global doit passer preflight_feature"
+opencode/tests/max-global-preflight-feature-test.sh:63:assert "plan.outputs.preflight_feature" in str(mg["preflight_feature"])
+opencode/tests/max-global-preflight-feature-test.sh:65:print("OK   Max global : feature=\"\" + preflight_feature union (sans affaiblir buildGuard)")
+opencode/tests/max-global-preflight-gate-test.sh:2:# Porte fail-closed Max global (preflight_feature) — non-régression Bug A R1.
+opencode/tests/max-global-preflight-gate-test.sh:62:ok "preflight_feature incomplet (F3 manquant) → REFUS"
+opencode/tests/max-global-preflight-gate-test.sh:165:grep -Fq 'PREFLIGHT_FEATURE' "$wf" || ko "PREFLIGHT_FEATURE manquant"
+opencode/tests/max-global-preflight-gate-test.sh:166:ok "_agent-run branche la porte quand feature=\"\" + PREFLIGHT_FEATURE"
+opencode/max-global-preflight-gate.sh:2:# Porte fail-closed Max global quand preflight_feature scope le FullRunPreflight.
+opencode/max-global-preflight-gate.sh:4:# Contexte (Bug A / PR #99) : feature="" (prompt ISA entière) + preflight_feature=F1+F2…
+opencode/max-global-preflight-gate.sh:13:#   1. Chaque feature atomique de ## Features apparaît dans preflight_feature.
+opencode/max-global-preflight-gate.sh:140:    fail "preflight_feature=$pf omet feature(s) : ${missing[*]} (union incomplète → risque de masquer des ISC)"
+prompts/fix-max-global-dash-review-r1.md:1:# Revue R1 — Max global preflight_feature fail-closed (PR #99)
+prompts/fix-max-global-dash-review-r1.md:7:Auditer que `preflight_feature` (Max global : `feature=""` + union F…) ne peut PAS masquer :
+prompts/fix-max-global-dash-review-r1.md:12:Vérifier `max-global-preflight-gate.sh` + branchement `_agent-run.yml` (uniquement si `IN_FEATURE` vide et `PREFLIGHT_FEATURE` non vide).
+
