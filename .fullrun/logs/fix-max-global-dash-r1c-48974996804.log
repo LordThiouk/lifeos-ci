@@ -6177,3 +6177,204 @@ export function preflightStart(input: PreflightInput): PreflightResult {
       isa_path: isaPath, session_id: "preflight", started_at: "", updated_at: "", current_step: gotId,
       status: "active", scope: "isa", deploy: false, attempts: {}, steps: {},
 
+$ bash opencode/tests/max-global-preflight-gate-test.sh 2>&1 | tail -15; echo "rc=$?"
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+OK   couverture F1+F2+F3 + claims closes → OK
+OK   preflight_feature incomplet (F3 manquant) → REFUS
+OK   ISC ouverte (autre feature) → REFUS fail-closed
+OK   ANTI-* ouverte → REFUS
+OK   [scope:human] ouverte → REFUS
+OK   [scope:human] cochée sans human-sig → REFUS
+OK   claim ouverte **ANTI-1** → REFUS
+OK   claim ouverte - [ ]ANTI → REFUS
+OK   ## Features (…)+omit F3 → REFUS
+OK   [scope:human] sur ### + sig invalide → REFUS
+OK   claim ouverte * [ ] ISC-C1 → REFUS
+OK   _agent-run branche la porte quand feature="" + PREFLIGHT_FEATURE
+PASS max-global-preflight-gate-test
+rc=0
+
+Now let me run the test suite and probe a few edge cases empirically:
+$ bash opencode/tests/max-global-preflight-feature-test.sh 2>&1 | tail -5; bash opencode/tests/agent-run-preflight-test.sh 2>&1 | tail -5
+OK   Max global : feature="" + preflight_feature union (sans affaiblir buildGuard)
+OK   workflows Max global / préflight branchés
+PASS max-global-preflight-feature-test
+OK   préflight branché avant ffmpeg/livelog/opencode, lecture seule
+PASS agent-run-preflight : FullRunPreflight branché dans _agent-run.yml
+
+$ G=opencode/max-global-preflight-gate.sh; T=$(mktemp -d)
+# Probe 1: section ## Features: (colon) + F3 hors union, claims cochées
+cat >$T/p1.md <<'EOF'
+## Features:
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+- [x] ISC-C1: ok
+## Verification
+- ISC-A1: ok [@abc1234]
+- ISC-C1: ok [@abc1234]
+EOF
+bash $G check --isa $T/p1.md --preflight-feature F1 2>$T/e1; echo "P1(## Features: + F3 hors union) rc=$? :: $(cat $T/e1)"
+# Probe 2: claim ouverte id non-lettre
+cat >$T/p2.md <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+## Claims
+- [ ] _ANTI-1: ouvert
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+bash $G check --isa $T/p2.md --preflight-feature F1 2>$T/e2; echo "P2(id _ANTI-1 ouvert) rc=$? :: $(cat $T/e2)"
+# Probe 3: human bare [scope:human] coché sans sig
+cat >$T/p3.md <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+- [x] ISC-H1: ratification [scope:human]
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+bash $G check --isa $T/p3.md --preflight-feature F1 2>$T/e3; echo "P3(human bare coché sans sig) rc=$? :: $(cat $T/e3)"
+# Probe 4: heading ### F1 sans separateur (pas de ·)
+cat >$T/p4.md <<'EOF'
+## Features
+### F1 A
+- [x] ISC-A1: ok
+### F2 · B
+- [x] ISC-B1: ok
+## Verification
+- ISC-A1: ok [@abc1234]
+- ISC-B1: ok [@abc1234]
+EOF
+bash $G check --isa $T/p4.md --preflight-feature F1 2>$T/e4; echo "P4(### F1 sans sep + F2 hors union) rc=$? :: $(cat $T/e4)"
+rm -rf $T
+P1(## Features: + F3 hors union) rc=0 :: awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+P2(id _ANTI-1 ouvert) rc=0 :: awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+P3(human bare coché sans sig) rc=0 :: awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+P4(### F1 sans sep + F2 hors union) rc=1 :: max-global-preflight-gate.sh: REFUS Max global — preflight_feature=F1 omet feature(s) : F2 (union incomplète → risque de masquer des ISC)
+
+$ grep -rn "/opt/lifeos-ci-tools" /home/runner/work/lifeos-ci/lifeos-ci --include=*.yml --include=*.sh --include=*.md 2>/dev/null | head -20; echo ===; sed -n '125,175p' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml; echo ===; sed -n '250,262p' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+/home/runner/work/lifeos-ci/lifeos-ci/ci/REPORT.md:859:  lifeos-ci reprend ce modèle avec `/opt/lifeos-ci-tools` et
+/home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/critical-frozen-tools-test.sh:43:assert "/opt/lifeos-ci-tools" in open(wf).read(), "répertoire de confiance absent"
+/home/runner/work/lifeos-ci/lifeos-ci/ci/REVIEW.md:60:> `/opt/lifeos-ci-tools` **avant** opencode (`_agent-run.yml`, step « Outils de
+/home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml:133:  TOOLS_DIR: /opt/lifeos-ci-tools
+/home/runner/work/lifeos-ci/lifeos-ci/ci/.github/workflows/_agent-run.yml:192:          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+/home/runner/work/lifeos-ci/lifeos-ci/target/REPORT.md:859:  lifeos-ci reprend ce modèle avec `/opt/lifeos-ci-tools` et
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/critical-frozen-tools-test.sh:43:assert "/opt/lifeos-ci-tools" in open(wf).read(), "répertoire de confiance absent"
+/home/runner/work/lifeos-ci/lifeos-ci/target/REVIEW.md:60:> `/opt/lifeos-ci-tools` **avant** opencode (`_agent-run.yml`, step « Outils de
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:133:  TOOLS_DIR: /opt/lifeos-ci-tools
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:192:          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+===
+env:
+  OPENCODE_VERSION: "1.19.6"
+  BUN_VERSION: "1.4.4"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "[REDACTED:hex64]"
+  AGE_VERSION: "1.2.1"
+  AGE_SHA256: "[REDACTED:hex64]"
+  # Copies root-owned, hors de l'espace de travail de l'agent (C1).
+  TOOLS_DIR: /opt/lifeos-ci-tools
+  # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
+  STATE_DIR: /opt/lifeos-ci-state
+
+jobs:
+  run:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+    env:
+      IN_AGENT: ${{ inputs.agent }}
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_EXTRA: ${{ inputs.extra_repos }}
+      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      NO_CACHE: ${{ inputs.no_cache }}
+      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+      SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+      SKIP_PR: ${{ inputs.skip_pr }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_MODEL: ${{ inputs.model }}
+      STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
+      TARGET_AGENT: ${{ inputs.target_agent }}
+      CHAIN_PHASE: ${{ inputs.chain_phase }}
+      START_STEP: ${{ inputs.start_step }}
+    steps:
+      - name: Checkout lifeos-ci (outils)
+===
+            || fail "prompt_path invalide (prompts:<chemin> ou target:<chemin>)"
+          [[ "${IN_PROMPT#*:}" != /* ]] || fail "prompt_path doit être relatif"
+          if [ -n "$IN_ISA" ]; then
+            [[ "$IN_ISA" =~ ^[A-Za-z0-9._/-]+$ && "$IN_ISA" != *..* && "$IN_ISA" != /* ]] \
+              || fail "isa_path invalide"
+          fi
+          if [ -n "$IN_FEATURE" ]; then
+            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+          fi
+          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+            fail "read_only_target exige isa_path"
+
+$ sed -n '176,215p' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+uses: actions/checkout@v4
+        with:
+          path: ci
+          fetch-depth: 0
+          persist-credentials: false
+
+      # C1 : on fige une copie root-owned des outils de confiance AVANT opencode.
+      # L'agent peut éditer ci/ ; les étapes post-opencode n'exécutent plus rien de ci/.
+      # Modèle repris de galass-ci/.github/workflows/opencode-fullrun.yml (step
+      # « Outils de contrôle figés (root, avant opencode) », lignes 756-830) et de
+      # antenly-ci/.github/workflows/opencode-fullrun.yml (même step).
+      - name: Outils de confiance figés (root, avant opencode)
+        run: |
+          set -euo pipefail
+          T="$TOOLS_DIR"
+          # /opt est 0777 sur les runners hébergés : sans cela l'agent (même UID) pourrait
+          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+          sudo chmod go-w /opt
+          [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
+            || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          sudo rm -rf "$T" "$STATE_DIR"
+          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          sudo cp -a ci/opencode "$T/opencode"
+          sudo cp -a ci/targets "$T/targets"
+          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+          # Journal en direct : copie root dans /opt/fullrun-tools, même modèle que
+          # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+          # TARGET_REPO du run) et non de opencode/ (liste Galass historique).
+          FT=/opt/fullrun-tools; FL=/opt/fullrun-live
+          sudo install -d -o root -g root -m 0755 "$FT" "$FL"
+          # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
+          # progress, checkpoint, done_check, emu-e2e — hors de portée de l'agent.
+          sudo install -o root -g root -m 0755 \
+            ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+            ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+            ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+            ci/opencode/bench-capped \
+            ci/targets/allowed-repos.sh "$FT/"
+
