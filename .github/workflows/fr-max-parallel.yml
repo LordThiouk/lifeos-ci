@@ -175,6 +175,7 @@ jobs:
     outputs:
       matrix: ${{ steps.build.outputs.matrix }}
       features: ${{ steps.build.outputs.features }}
+      preflight_feature: ${{ steps.build.outputs.preflight_feature }}
       head_sha: ${{ steps.build.outputs.head_sha }}
       pr_number: ${{ steps.build.outputs.pr_number }}
       max_parallel: ${{ steps.build.outputs.max_parallel }}
@@ -224,13 +225,17 @@ jobs:
             --isa "target/$IN_ISA" --features "$IN_FEATURES" --json)
           matrix=$(printf '%s' "$plan" | jq -c '.matrix')
           features=$(printf '%s' "$plan" | jq -r '.features | join(",")')
+          # Max global : feature="" (prompt ISA entière) mais préflight doit passer
+          # --feature F1+F2… (carry verify feature-scoped). Sinon porte build codes 2,3.
+          preflight_feature=$(printf '%s' "$features" | tr ',' '+')
           count=$(printf '%s' "$matrix" | jq 'length')
           [ "$count" -gt 0 ] || { echo "::error::matrice vide"; exit 1; }
 
-          echo "SHA figé=$head_sha PR=#$pr features=$features Max/feature=$count max-parallel=$max"
+          echo "SHA figé=$head_sha PR=#$pr features=$features preflight_feature=$preflight_feature Max/feature=$count max-parallel=$max"
           {
             printf 'matrix=%s\n' "$matrix"
             printf 'features=%s\n' "$features"
+            printf 'preflight_feature=%s\n' "$preflight_feature"
             printf 'head_sha=%s\n' "$head_sha"
             printf 'pr_number=%s\n' "$pr"
             printf 'max_parallel=%s\n' "$max"
@@ -445,6 +450,7 @@ jobs:
       prompt_path: ${{ needs.plan.outputs.global_prompt }}
       isa_path: ${{ inputs.isa_path }}
       feature: ""
+      preflight_feature: ${{ needs.plan.outputs.preflight_feature }}
       job_name: ${{ format('{0}-global', inputs.job_name) }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.global_timeout_minutes }}
