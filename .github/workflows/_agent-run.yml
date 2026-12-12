@@ -41,6 +41,11 @@ on:
         required: false
         type: string
         default: ""
+      preflight_feature:
+        description: "Feature pour FullRunPreflight seulement (Max global : F1+F2 alors que feature='' pour le prompt ISA entière). Vide = même valeur que feature."
+        required: false
+        type: string
+        default: ""
       read_only_target:
         description: "Lecture seule : aucun push de la branche cible ; état verify/* ou max/<isa>/<feature>"
         required: false
@@ -152,6 +157,7 @@ jobs:
       IN_PROMPT: ${{ inputs.prompt_path }}
       IN_ISA: ${{ inputs.isa_path }}
       IN_FEATURE: ${{ inputs.feature }}
+      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
       READ_ONLY_TARGET: ${{ inputs.read_only_target }}
       NO_CACHE: ${{ inputs.no_cache }}
       REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
@@ -807,8 +813,15 @@ jobs:
           # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
           # CLI l'ignorait silencieusement : cocher une ISC hors de la feature redescendait quand même
           # un verify déjà signé.
-          if [ -n "${IN_FEATURE:-}" ]; then
-            args+=(--feature "$IN_FEATURE")
+          #
+          # Max global (lot D / isa-pipeline) : feature="" pour le prompt ISA entière, mais le carry
+          # verify/max est signé en progress_fp=feature-scoped. Sans --feature, proveStart redescend
+          # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
+          # (ex. F1+F2) porte uniquement le préflight — n'affaiblit ni buildGuard ni signatures.
+          pf_feature="${PREFLIGHT_FEATURE:-}"
+          [ -n "$pf_feature" ] || pf_feature="${IN_FEATURE:-}"
+          if [ -n "$pf_feature" ]; then
+            args+=(--feature "$pf_feature")
           fi
           rc=0
           if [ -n "${ISA_STAMP_KEY:-}" ]; then

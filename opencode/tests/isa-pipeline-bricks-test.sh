@@ -67,6 +67,11 @@ assert "brick-fullrun.md interdit" in text_early or "interdit avec isa_path prod
 assert "uses" not in jobs["isa-close-prep"], "close-prep ne doit pas appeler fr-close-max"
 assert "uses" not in jobs["isa-human-tick"], "human-tick pause = job local (wake opt-in)"
 
+# Bug B : collect-status rafraîchit le dash (pas seulement pause-human)
+cs_steps = jobs["collect-status"]["steps"]
+cs_text = "\n".join(str(s) for s in cs_steps)
+assert "isa-pipeline-dash-refresh.sh" in cs_text, "collect-status doit rafraîchir le dash"
+
 # Défauts Papa
 on = y.get("on", y.get(True))
 for block in ("workflow_dispatch", "workflow_call"):
