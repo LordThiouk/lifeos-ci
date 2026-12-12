@@ -1,20 +1,16 @@
-# Revue R2 — Dash refresh + hygiène (PR #99)
+# Revue R2 rapide — dash refresh + hygiène
 
-Lecture seule. Aucun commit/push. Dépôt `LordThiouk/lifeos-ci`, branche `cursor/fix-max-global-dash-f30c`.
+Lecture seule. Aucun commit/push. Branche `cursor/fix-max-global-dash-f30c`.
 
-## Mission
+## Check-list (≤10 min)
 
-1. `isa-pipeline-dash-refresh.sh` + step collect-status dans `isa-pipeline.yml` :
-   - upsert commentaire unique (marqueur `isa-pipeline-dashboard:v1`) — pas de doublon
-   - reflète phase courante + échecs (max-global BLOCK, transitions build/verify/max)
-   - 0 run Actions sur dépôt produit (antenly) : lecture API / upsert commentaire seulement
-2. Tests non-régression (`max-global-preflight-gate-test`, dash-refresh, preflight-feature)
-3. Pas de `-f model` imposé dans les workflows touchés
+1. `isa-pipeline-dash-refresh.sh` + `collect-status` dans `isa-pipeline.yml` : upsert unique (`isa-pipeline-dashboard:v1`), échecs/transitions, pas de `workflow_dispatch` / run Actions sur antenly (API commentaire seulement).
+2. Exécuter `bash opencode/tests/isa-pipeline-dash-refresh-test.sh` et `isa-pipeline-dashboard-test.sh` (PASS).
+3. Confirmer absence de `-f model` forcé dans les workflows touchés.
 
-## Livrable
+## Livrable OBLIGATOIRE
 
-Sur stdout, markdown avec :
-- `VERDICT: CODE OK` ou `VERDICT: BLOQUANT` ou `VERDICT: OK AVEC RÉSIDUS`
-- Fichier:ligne
-- Bloquants / résidus
-- Finir par une ligne JSON seule : `{"status":"pass"}` si pas de bloquant, sinon `{"status":"fail"}`
+Écris `/tmp/task_done.md` **immédiatement** en fin d'audit :
+- **1re ligne exacte** : `{"status":"pass"}` ou `{"status":"fail"}`
+- Puis : `VERDICT: CODE OK` ou `VERDICT: BLOQUANT` + preuves courtes.
+Puis arrête-toi.
