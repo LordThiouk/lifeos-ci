@@ -566,3 +566,772 @@ $ grep -n 'start_step\|chain_phase\|stop_after_step\|feature\|preflight_feature\
 
 → Read .github/workflows/fr-close-max.yml [limit=140]
 → Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts [limit=90]
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts [offset=210, limit=80]
+
+$ grep -n 'checkedIscIds\|function checked' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts && sed -n '95,180p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts
+119:export function checkedIscIds(isaText: string): string[] {
+  return new RegExp(`^\\s*-\\s*(?:\\*\\*)?${ISC_ID_RE_SRC}(?:\\*\\*)?\\s*:.*\\[@[0-9a-f]{7,40}\\]`, "m").test(isaText);
+}
+
+/** Vrai si une preuve ancrée (`[@sha]`) a déjà existé dans l'historique de l'ISA : le format ancré est alors exigé. */
+function anchoredEver(root: string, isaPath: string): boolean {
+  const rel = relative(root, resolve(isaPath));
+  if (!rel || rel.startsWith("..")) return false;
+  const r = git(root, ["log", "--format=%h", "-n", "1", "-G", "\\[@[0-9a-f]{7,40}\\]", "--", rel]);
+  return r.rc !== 0 || r.out.trim().length > 0; // erreur git : on suppose ancré (fail-closed)
+}
+
+/** Racine du dépôt de l'ISA et exclusions « pas du code » (dossiers de suivi, ISA, report) ; null hors dépôt. */
+export function codeScope(isaPath: string): { root: string; exclude: string[] } | null {
+  const top = git(dirname(isaPath), ["rev-parse", "--show-toplevel"]);
+  const root = top.out.trim();
+  if (top.rc !== 0 || !root) return null;
+  const own = [resolve(isaPath), resolve(dirname(isaPath), "fullrun-carry.json")]
+    .map((f) => relative(root, f))
+    .filter((f) => f && !f.startsWith(".."))
+    .map((f) => `:(exclude)${f}`);
+  return { root, exclude: [...EXCLUDE, ...own] };
+}
+
+/** Cases ISC cochées de l'ISA (même lecture que l'étape build). */
+export function checkedIscIds(isaText: string): string[] {
+  return [...isaText.matchAll(new RegExp(`^\\s*- \\[[xX]\\] (?:\\*\\*)?(${ISC_ID_RE_SRC})`, "gm"))].map((m) => m[1]!);
+}
+
+/**
+ * Heure (ms) du dernier commit de code (hors dossiers de suivi, ISA, report) ; 0 s'il n'y en a aucun ;
+ * null hors dépôt git ou si git échoue (indéterminé : l'appelant refuse, jamais ne suppose frais).
+ */
+export function lastCodeCommitMs(isaPath: string): number | null {
+  const scope = codeScope(isaPath);
+  if (!scope) return null;
+  const r = git(scope.root, ["log", "-1", "--format=%ct", "--", ".", ...scope.exclude]);
+  if (r.rc !== 0) return null;
+  const t = r.out.trim();
+  if (!t) return 0;
+  return /^\d+$/.test(t) ? Number(t) * 1000 : null;
+}
+
+// ── Périmètre par feature / par ISC ───────────────────────────────────────────────────────────────────────
+// Un commit hors périmètre (ajout d'une capture d'une AUTRE ISC, changement de code d'une AUTRE feature) ne
+// doit pas périmer toutes les preuves de l'ISA. On restreint `git log <sha>..HEAD` aux chemins de la feature
+// de la claim (fichiers cités dans les lignes de preuve de toutes ses ISC) et au dossier conventionnel de
+// captures de la claim (`test/artifacts/<slug>/`). Fail-closed : feature introuvable, ou aucun chemin de code
+// ET aucun dossier de captures => périmètre global (comportement historique), jamais une exemption.
+
+/** Extensions considérées comme du code dans une ligne de preuve (les noms d'outils n'ont pas de `/`). */
+const CODE_EXTENSIONS = new Set([
+  "dart", "ts", "tsx", "js", "jsx", "mjs", "cjs", "php", "py", "rb", "go", "java", "kt", "kts", "swift",
+  "rs", "c", "cc", "cpp", "cxx", "h", "hpp", "cs", "sh", "bash", "zsh", "yml", "yaml", "json", "toml",
+  "sql", "vue", "svelte", "html", "css", "scss", "sass", "less", "xml", "gradle", "proto",
+]);
+
+const ARTIFACTS_PREFIX = "test/artifacts/";
+
+const trimToken = (raw: string) => raw.replace(/^[`'"(<[{]+/, "").replace(/[`'")>\]},;:.]+$/, "").replace(/^\.\//, "");
+
+/** Chemins de fichiers de code cités dans des lignes de preuve (ignore `test/artifacts/**`, géré par ISC). */
+export function proofCodePaths(lines: string[]): string[] {
+  const out = new Set<string>();
+  for (const line of lines) {
+    for (const raw of line.split(/\s+/)) {
+      const token = trimToken(raw);
+      if (!token.includes("/")) continue;
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) continue; // URL
+      const ext = token.match(/\.([A-Za-z0-9]+)$/)?.[1]?.toLowerCase();
+      if (!ext || !CODE_EXTENSIONS.has(ext)) continue;
+      if (token.startsWith(ARTIFACTS_PREFIX)) continue; // captures : périmètre par ISC uniquement
+      out.add(token);
+    }
+  }
+  return [...out];
+}
+
+/** Slug conventionnel d'une ISC pour `test/artifacts/<slug>/` : ISC-23 -> isc23, ISC-23.1 -> isc231. */
+export function iscArtifactSlug(id: string): string {
+  return id.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function featureForClaim(content: string, id: string): { id: string } | null {
+  for (const block of listFeatureBlocks(content)) {
+    if (listFeatureClaimIds(content, block.id).some((c) => c === id)) return block;
+  }
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/max-global-preflight-gate-test.sh; echo "rc=$?"
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+OK   couverture F1+F2+F3 + claims closes → OK
+OK   preflight_feature incomplet (F3 manquant) → REFUS
+OK   ISC ouverte (autre feature) → REFUS fail-closed
+OK   ANTI-* ouverte → REFUS
+OK   [scope:human] ouverte → REFUS
+OK   [scope:human] cochée sans human-sig → REFUS
+OK   claim ouverte **ANTI-1** → REFUS
+OK   claim ouverte - [ ]ANTI → REFUS
+OK   ## Features (…)+omit F3 → REFUS
+OK   [scope:human] sur ### + sig invalide → REFUS
+OK   claim ouverte * [ ] ISC-C1 → REFUS
+OK   _agent-run branche la porte quand feature="" + PREFLIGHT_FEATURE
+PASS max-global-preflight-gate-test
+rc=0
+
+→ Read opencode/tests/max-global-preflight-feature-test.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git show --stat 0f2e87c 2458760 c28a35f && echo '---DIFFS---' && git diff f5917ed..HEAD -- opencode/max-global-preflight-gate.sh .github/workflows/_agent-run.yml opencode/tests/max-global-preflight-gate-test.sh
+commit 0f2e87ce46b33bd63c4fee826c4cabe73a909c30
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Sat Dec 12 11:49:52 2026 +0000
+
+    fix(max-global): porte fail-closed preflight_feature (R1)
+    
+    preflight_feature scope le FullRunPreflight : sans garde, une ISC/ANTI/human
+    hors union peut passer. Ajoute max-global-preflight-gate.sh (couverture
+    Features complète + 0 claim auto/human ouverte + human-sig) avant bun
+    préflight quand feature="" et PREFLIGHT_FEATURE est posé.
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/_agent-run.yml                   |  15 +++
+ opencode/max-global-preflight-gate.sh              | 144 +++++++++++++++++++++
+ .../tests/max-global-preflight-feature-test.sh     |   2 +
+ opencode/tests/max-global-preflight-gate-test.sh   | 102 +++++++++++++++
+ opencode/tests/run-all.sh                          |   1 +
+ prompts/fix-max-global-dash-review-r1.md           |  20 +++
+ prompts/fix-max-global-dash-review-r2.md           |  20 +++
+ 7 files changed, 304 insertions(+)
+
+commit 2458760616eb6324550d1029dcc0b13ec4ca7119
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Sat Dec 12 12:22:28 2026 +0000
+
+    fix(max-global): ferme fail-opens porte preflight (R1)
+    
+    Détecte claims bold/sans espace, ## Features (suffixe), scope:human sur
+    titre ###, et exige human-sig hmac-sha256 hex (refuse les placeholders).
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ opencode/max-global-preflight-gate.sh            | 112 ++++++++++++++++-------
+ opencode/tests/max-global-preflight-gate-test.sh |  66 +++++++++++++
+ 2 files changed, 146 insertions(+), 32 deletions(-)
+
+commit c28a35fa89b141320cb7b4684fd57c226478c0b1
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Sat Dec 12 12:36:30 2026 +0000
+
+    fix(max-global): détecte claims * [ ] (CRITERIA_RE LifeOS)
+    
+    R1b: fail-open si la case ouverte utilise un astérisque de liste.
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ opencode/max-global-preflight-gate.sh            | 11 ++++++-----
+ opencode/tests/max-global-preflight-gate-test.sh | 16 ++++++++++++++++
+ 2 files changed, 22 insertions(+), 5 deletions(-)
+---DIFFS---
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index e1d4f29..dff5957 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -41,6 +41,11 @@ on:
+         required: false
+         type: string
+         default: ""
++      preflight_feature:
++        description: "Feature pour FullRunPreflight seulement (Max global : F1+F2 alors que feature='' pour le prompt ISA entière). Vide = même valeur que feature."
++        required: false
++        type: string
++        default: ""
+       read_only_target:
+         description: "Lecture seule : aucun push de la branche cible ; état verify/* ou max/<isa>/<feature>"
+         required: false
+@@ -152,6 +157,7 @@ jobs:
+       IN_PROMPT: ${{ inputs.prompt_path }}
+       IN_ISA: ${{ inputs.isa_path }}
+       IN_FEATURE: ${{ inputs.feature }}
++      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+       READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+       NO_CACHE: ${{ inputs.no_cache }}
+       REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+@@ -807,8 +813,30 @@ jobs:
+           # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+           # CLI l'ignorait silencieusement : cocher une ISC hors de la feature redescendait quand même
+           # un verify déjà signé.
+-          if [ -n "${IN_FEATURE:-}" ]; then
+-            args+=(--feature "$IN_FEATURE")
++          #
++          # Max global (lot D / isa-pipeline) : feature="" pour le prompt ISA entière, mais le carry
++          # verify/max est signé en progress_fp=feature-scoped. Sans --feature, proveStart redescend
++          # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
++          # (ex. F1+F2) porte uniquement le préflight — n'affaiblit ni buildGuard ni signatures.
++          #
++          # Fail-closed (revue R1 #99) : si feature="" + PREFLIGHT_FEATURE, la porte
++          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
++          # ouverte sur l'ISA entière (sinon --feature masquerait F3 / ANTI / human).
++          pf_feature="${PREFLIGHT_FEATURE:-}"
++          [ -n "$pf_feature" ] || pf_feature="${IN_FEATURE:-}"
++          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
++            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
++            if [ ! -f "$gate" ]; then
++              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
++              exit 1
++            fi
++            bash "$gate" check \
++              --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
++              --preflight-feature "$PREFLIGHT_FEATURE" \
++              || { echo "::error::porte Max global : preflight_feature insuffisant ou claims ISA non closes"; exit 1; }
++          fi
++          if [ -n "$pf_feature" ]; then
++            args+=(--feature "$pf_feature")
+           fi
+           rc=0
+           if [ -n "${ISA_STAMP_KEY:-}" ]; then
+diff --git a/opencode/max-global-preflight-gate.sh b/opencode/max-global-preflight-gate.sh
+new file mode 100755
+index 0000000..65c7fe4
+--- /dev/null
++++ b/opencode/max-global-preflight-gate.sh
+@@ -0,0 +1,193 @@
++#!/usr/bin/env bash
++# Porte fail-closed Max global quand preflight_feature scope le FullRunPreflight.
++#
++# Contexte (Bug A / PR #99) : feature="" (prompt ISA entière) + preflight_feature=F1+F2…
++# pour contourner progress_fp=feature-scoped. Sans cette porte, --feature au préflight
++# ne voit QUE l'union : une ISC ouverte / ANTI ouverte / human non signée HORS union
++# passerait silencieusement.
++#
++#   max-global-preflight-gate.sh check --isa I --preflight-feature F1+F2
++#     → exit 0 OK ; 1 refus fail-closed (stderr explicite) ; 2 usage
++#
++# Règles (toutes obligatoires) :
++#   1. Chaque feature atomique de ## Features apparaît dans preflight_feature.
++#   2. Aucune claim ouverte (- [ ]) hors [scope:human — …] (ligne ou titre ###).
++#   3. Aucune [scope:human] ouverte.
++#   4. Chaque [scope:human] cochée a une preuve HUMAIN avec [human-sig:hmac-sha256:hex].
++set -euo pipefail
++
++PROG=${0##*/}
++die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
++fail() { printf '%s: REFUS Max global — %s\n' "$PROG" "$*" >&2; exit 1; }
++
++# Marqueur scope:human (aligné human-tick-pr) : awk n'aime pas [^]]{n,} → on s'arrête au tiret.
++SCOPE_HUMAN_RE='\[scope:[[:space:]]*[Hh][Uu][Mm][Aa][Nn][[:space:]]*[—–-]'
++# Signature HUMAIN réelle (grep -E ; pas un placeholder type pas-un-hmac).
++# Au moins 8 hex (fixtures courtes ok) ; refuse tout non-hex après hmac-sha256:.
++HUMAN_SIG_RE='\[human-sig:hmac-sha256:[0-9a-fA-F]{8,}\]'
++
++list_atomic_features() {
++  local isa=$1
++  # Accepte `## Features` et `## Features (…)` / suffixe libre.
++  awk '
++    BEGIN { inf = 0 }
++    /^##[ \t]+Features([ \t(]|$)/ { inf = 1; next }
++    inf && /^##[ \t]+/ { inf = 0; next }
++    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
++      if (match($0, /F[0-9]+(\.[0-9]+)?/)) print substr($0, RSTART, RLENGTH)
++    }
++  ' "$isa"
++}
++
++normalize_feat() {
++  local f=${1-}
++  f=${f^^}
++  f=${f//[[:space:]]/}
++  case "$f" in
++    F*) printf '%s' "$f" ;;
++    [0-9]*) printf 'F%s' "$f" ;;
++    *) printf '%s' "$f" ;;
++  esac
++}
++
++# Extrait id + état (open|checked) + human (0|1) pour chaque claim à case.
++# human=1 si marqueur sur la ligne OU sur le titre ### du bloc (comme human-tick-pr).
++# IDs acceptent **bold**, espace optionnel après ], ANTI-/ISC-/etc.
++scan_claims() {
++  local isa=$1
++  awk -v scope_re="$SCOPE_HUMAN_RE" '
++    BEGIN { fence=0; block_human=0 }
++    /^```|^~~~/ { fence = !fence; next }
++    fence { next }
++    /^###[[:space:]]/ {
++      block_human = ($0 ~ scope_re)
++      next
++    }
++    /^#{1,2}[[:space:]]/ { block_human=0; next }
++    {
++      line = $0
++      # LifeOS CRITERIA_RE : ^\s*[-*] \[[ xX]\]  — tiret OU astérisque.
++      # Espaces optionnels après ] ; ** optionnels autour de l id.
++      if (match(line, /^[[:space:]]*[-*][[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
++        id = line
++        sub(/^[[:space:]]*[-*][[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?/, "", id)
++        sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
++        own = (line ~ scope_re)
++        hum = (own || block_human) ? 1 : 0
++        print "open\t" id "\t" hum
++        next
++      }
++      if (match(line, /^[[:space:]]*[-*][[:space:]]*\[[xX]\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
++        id = line
++        sub(/^[[:space:]]*[-*][[:space:]]*\[[xX]\][[:space:]]*(\*\*)?/, "", id)
++        sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
++        own = (line ~ scope_re)
++        hum = (own || block_human) ? 1 : 0
++        print "checked\t" id "\t" hum
++        next
++      }
++    }
++  ' "$isa"
++}
++
++has_valid_human_sig() {
++  local isa=$1 id=$2
++  # Ligne Verification : - [**]ID[**]: … [human-sig:hmac-sha256:hex…]
++  grep -Eq "^[[:space:]]*-[[:space:]]*(\*\*)?${id}(\*\*)?[[:space:]]*:.*${HUMAN_SIG_RE}" "$isa"
++}
++
++cmd_check() {
++  local isa="" pf=""
++  while [ "$#" -gt 0 ]; do
++    case "$1" in
++      --isa) isa=$2; shift 2 ;;
++      --preflight-feature) pf=$2; shift 2 ;;
++      *) die "check : option inconnue : $1" ;;
++    esac
++  done
++  [ -n "$isa" ] || die "check : --isa fichier requis"
++  [ -f "$isa" ] || die "check : ISA introuvable : $isa"
++  [ -n "$pf" ] || die "check : --preflight-feature requis"
++
++  # --- 1. Couverture complète des features atomiques ---
++  local -A covered=()
++  local part
++  local IFS='+'
++  # shellcheck disable=SC2086
++  for part in $pf; do
++    IFS=$' \t\n'
++    [ -n "$part" ] || continue
++    covered["$(normalize_feat "$part")"]=1
++  done
++  IFS=$' \t\n'
++
++  local -a feats=() missing=()
++  local f
++  while IFS= read -r f; do
++    [ -n "$f" ] || continue
++    feats+=("$f")
++    f=$(normalize_feat "$f")
++    if [ -z "${covered[$f]:-}" ]; then
++      missing+=("$f")
++    fi
++  done < <(list_atomic_features "$isa")
++
++  # Fail-closed : section Features présente mais 0 atomique → couverture vacue.
++  if [ "${#feats[@]}" -eq 0 ] && grep -Eq '^##[ \t]+Features([ \t(]|$)' "$isa"; then
++    fail "section ## Features présente mais aucune feature atomique (### F…) détectée — couverture vacue refusée"
++  fi
++
++  if [ "${#missing[@]}" -gt 0 ]; then
++    fail "preflight_feature=$pf omet feature(s) : ${missing[*]} (union incomplète → risque de masquer des ISC)"
++  fi
++
++  # --- 2–4. Claims ouvertes / human (ISA entière) ---
++  local -a open_auto=() open_human=() human_no_sig=()
++  local state id hum
++  local -A human_checked=()
++
++  while IFS=$'\t' read -r state id hum; do
++    [ -n "${id:-}" ] || continue
++    case "$state" in
++      open)
++        if [ "$hum" = 1 ]; then
++          open_human+=("$id")
++        else
++          open_auto+=("$id")
++        fi
++        ;;
++      checked)
++        if [ "$hum" = 1 ]; then
++          human_checked["$id"]=1
++        fi
++        ;;
++    esac
++  done < <(scan_claims "$isa")
++
++  if [ "${#open_auto[@]}" -gt 0 ]; then
++    fail "claim(s) ouverte(s) hors scope:human (ISA entière) : ${open_auto[*]}"
++  fi
++  if [ "${#open_human[@]}" -gt 0 ]; then
++    fail "claim(s) [scope:human] encore ouverte(s) : ${open_human[*]} (pause-human requis avant Max global)"
++  fi
++
++  for id in "${!human_checked[@]}"; do
++    if ! has_valid_human_sig "$isa" "$id"; then
++      human_no_sig+=("$id")
++    fi
++  done
++  if [ "${#human_no_sig[@]}" -gt 0 ]; then
++    fail "claim(s) [scope:human] cochée(s) sans [human-sig:hmac-sha256:…] valide : ${human_no_sig[*]}"
++  fi
++
++  printf '%s: OK couverture=%s ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK\n' \
++    "$PROG" "$pf" >&2
++}
++
++cmd=${1-}
++[ -n "$cmd" ] || die "commande requise (check)"
++shift || true
++case "$cmd" in
++  check) cmd_check "$@" ;;
++  *) die "commande inconnue : $cmd" ;;
++esac
+diff --git a/opencode/tests/max-global-preflight-gate-test.sh b/opencode/tests/max-global-preflight-gate-test.sh
+new file mode 100755
+index 0000000..09d1af5
+--- /dev/null
++++ b/opencode/tests/max-global-preflight-gate-test.sh
+@@ -0,0 +1,184 @@
++#!/usr/bin/env bash
++# Porte fail-closed Max global (preflight_feature) — non-régression Bug A R1.
++#   opencode/tests/max-global-preflight-gate-test.sh
++set -euo pipefail
++root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
++G="$root/max-global-preflight-gate.sh"
++[ -x "$G" ] || chmod +x "$G"
++
++ok() { printf 'OK   %s\n' "$*"; }
++ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
++
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++
++mk_isa() {
++  local path=$1
++  cat >"$path" <<'EOF'
++---
++slug: gate-demo
++---
++
++## Features
++
++### F1 · Smoke A
++
++- [x] ISC-A1: fichier A
++
++### F2 · Smoke B
++
++- [x] ISC-B1: fichier B
++- [x] ISC-H1: ratification [scope:human — tick Papa pour gate]
++
++### F3 · Smoke C
++
++- [x] ISC-C1: fichier C
++
++## Claims
++
++- [x] ANTI-1: ne pas merger
++
++## Verification
++
++- ISC-A1: ok [@abc1234]
++- ISC-B1: ok [@abc1234]
++- ISC-C1: ok [@abc1234]
++- ANTI-1: ok [@abc1234]
++- ISC-H1: HUMAIN — PR#1 — human-tick [human-sig:hmac-sha256:deadbeef]
++EOF
++}
++
++# --- Couverture complète F1+F2+F3 OK ---
++mk_isa "$tmp/ok.md"
++bash "$G" check --isa "$tmp/ok.md" --preflight-feature 'F1+F2+F3' \
++  || ko "ISA complète devrait passer"
++ok "couverture F1+F2+F3 + claims closes → OK"
++
++# --- Omet F3 → REFUS ---
++if bash "$G" check --isa "$tmp/ok.md" --preflight-feature 'F1+F2' 2>"$tmp/err"; then
++  ko "F1+F2 sans F3 doit refuser"
++fi
++grep -Fq 'omet feature' "$tmp/err" || ko "message omet feature attendu : $(cat "$tmp/err")"
++ok "preflight_feature incomplet (F3 manquant) → REFUS"
++
++# --- ISC ouverte hors union (F3) masquée si on ne gate pas — la porte refuse ---
++sed 's/- \[x\] ISC-C1/- [ ] ISC-C1/' "$tmp/ok.md" >"$tmp/open-f3.md"
++if bash "$G" check --isa "$tmp/open-f3.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err2"; then
++  ko "ISC-C1 ouverte doit refuser"
++fi
++grep -Fq 'ISC-C1' "$tmp/err2" || ko "doit citer ISC-C1 : $(cat "$tmp/err2")"
++ok "ISC ouverte (autre feature) → REFUS fail-closed"
++
++# --- ANTI ouverte ---
++sed 's/- \[x\] ANTI-1/- [ ] ANTI-1/' "$tmp/ok.md" >"$tmp/open-anti.md"
++if bash "$G" check --isa "$tmp/open-anti.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err3"; then
++  ko "ANTI ouverte doit refuser"
++fi
++grep -Fq 'ANTI-1' "$tmp/err3" || ko "doit citer ANTI-1"
++ok "ANTI-* ouverte → REFUS"
++
++# --- human ouvert ---
++sed 's/- \[x\] ISC-H1/- [ ] ISC-H1/' "$tmp/ok.md" >"$tmp/open-h.md"
++if bash "$G" check --isa "$tmp/open-h.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err4"; then
++  ko "human ouvert doit refuser"
++fi
++grep -Fq 'scope:human' "$tmp/err4" || grep -Fq 'ISC-H1' "$tmp/err4" || ko "human : $(cat "$tmp/err4")"
++ok "[scope:human] ouverte → REFUS"
++
++# --- human coché sans human-sig ---
++sed '/human-sig/d' "$tmp/ok.md" >"$tmp/nosig.md"
++if bash "$G" check --isa "$tmp/nosig.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err5"; then
++  ko "human sans sig doit refuser"
++fi
++grep -Fq 'human-sig' "$tmp/err5" || ko "sig manquant : $(cat "$tmp/err5")"
++ok "[scope:human] cochée sans human-sig → REFUS"
++
++# --- bold markdown claim ouverte ---
++cat >"$tmp/bold.md" <<'EOF'
++## Features
++### F1 · A
++- [x] ISC-A1: ok
++## Claims
++- [ ] **ANTI-1**: ne pas merger
++## Verification
++- ISC-A1: ok [@abc1234]
++EOF
++if bash "$G" check --isa "$tmp/bold.md" --preflight-feature F1 2>"$tmp/err6"; then
++  ko "ANTI bold ouverte doit refuser"
++fi
++grep -Fq 'ANTI-1' "$tmp/err6" || ko "bold ANTI : $(cat "$tmp/err6")"
++ok "claim ouverte **ANTI-1** → REFUS"
++
++# --- pas d'espace après ] ---
++cat >"$tmp/nospace.md" <<'EOF'
++## Features
++### F1 · A
++- [x] ISC-A1: ok
++## Claims
++- [ ]ANTI-2: ne pas
++## Verification
++- ISC-A1: ok [@abc1234]
++EOF
++if bash "$G" check --isa "$tmp/nospace.md" --preflight-feature F1 2>"$tmp/err7"; then
++  ko "ANTI sans espace doit refuser"
++fi
++grep -Fq 'ANTI-2' "$tmp/err7" || ko "nospace : $(cat "$tmp/err7")"
++ok "claim ouverte - [ ]ANTI → REFUS"
++
++# --- ## Features (suffixe) + union incomplète ---
++cat >"$tmp/feat-suf.md" <<'EOF'
++## Features (détail ISA)
++### F1 · A
++- [x] ISC-A1: ok
++### F3 · C
++- [x] ISC-C1: ok
++## Verification
++- ISC-A1: ok [@abc1234]
++- ISC-C1: ok [@abc1234]
++EOF
++if bash "$G" check --isa "$tmp/feat-suf.md" --preflight-feature F1 2>"$tmp/err8"; then
++  ko "Features (suffixe) F1 sans F3 doit refuser"
++fi
++grep -Fq 'omet feature' "$tmp/err8" || ko "suffixe Features : $(cat "$tmp/err8")"
++ok "## Features (…)+omit F3 → REFUS"
++
++# --- scope:human sur titre ### + sig placeholder ---
++cat >"$tmp/hheading.md" <<'EOF'
++## Features
++### F1 · A
++- [x] ISC-A1: ok
++### Human block [scope:human — tick Papa pour gate]
++- [x] ISC-H9: ratification
++## Verification
++- ISC-A1: ok [@abc1234]
++- ISC-H9: HUMAIN — fake [human-sig:pas-un-hmac]
++EOF
++if bash "$G" check --isa "$tmp/hheading.md" --preflight-feature F1 2>"$tmp/err9"; then
++  ko "human-sig placeholder doit refuser"
++fi
++grep -Fq 'human-sig' "$tmp/err9" || ko "bad sig : $(cat "$tmp/err9")"
++ok "[scope:human] sur ### + sig invalide → REFUS"
++
++# --- grammaire LifeOS : * [ ] (astérisque) ---
++cat >"$tmp/star.md" <<'EOF'
++## Features
++### F1 · A
++- [x] ISC-A1: ok
++### F3 · C
++* [ ] ISC-C1: encore ouvert
++## Verification
++- ISC-A1: ok [@abc1234]
++EOF
++if bash "$G" check --isa "$tmp/star.md" --preflight-feature 'F1+F3' 2>"$tmp/err10"; then
++  ko "* [ ] ISC ouverte doit refuser"
++fi
++grep -Fq 'ISC-C1' "$tmp/err10" || ko "star list : $(cat "$tmp/err10")"
++ok "claim ouverte * [ ] ISC-C1 → REFUS"
++
++# --- Wiring _agent-run ---
++wf=$(cd "$root/.." && pwd)/.github/workflows/_agent-run.yml
++grep -Fq 'max-global-preflight-gate.sh' "$wf" || ko "_agent-run doit appeler la porte"
++grep -Fq 'PREFLIGHT_FEATURE' "$wf" || ko "PREFLIGHT_FEATURE manquant"
++ok "_agent-run branche la porte quand feature=\"\" + PREFLIGHT_FEATURE"
++
++echo "PASS max-global-preflight-gate-test"
+
+$ grep -rn 'scope:human' /home/runner/work/lifeos-ci/lifeos-ci/target --include='*.md' | grep -v '\.git/' | head -40
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:55:- [ ] ISC-50: Avant tout code : captures « avant » des écrans login/OTP du Rider et du Driver identifient l'écran exact ; si l'écran diffère de l'hypothèse de Decisions, Papa est consulté. [app: Rider+Driver · classe: nouvelle fonctionnalité · preuve: lecture code + test] [scope:human — captures avant absentes, écran identifié sur capture actuelle]
+/home/runner/work/lifeos-ci/lifeos-ci/target/README.md:20:Coche une exigence ISA marquée `[scope:human — …]` sur la **PR produit**, avec
+/home/runner/work/lifeos-ci/lifeos-ci/target/README.md:21:signature `ISA_STAMP_KEY` (env only). Jamais d'auto-marquage `[scope:human]`.
+/home/runner/work/lifeos-ci/lifeos-ci/target/prompts/fix-max-global-dash-review-r1.md:10:- `[scope:human]` ouverte ou cochée sans `[human-sig:…]` valide
+/home/runner/work/lifeos-ci/lifeos-ci/target/docs/plans/isa-pipeline-assembler.md:164:1. **ISA** via `isa-features.sh list` + parse cases `- [ ]` / `- [x]` + marqueurs `[scope:human]` (`human-tick-pr.sh candidates` en lecture).
+/home/runner/work/lifeos-ci/lifeos-ci/target/docs/plans/isa-pipeline-assembler.md:180:| 3 | ISC `[scope:human]` ouvertes **et** étapes auto en amont OK pour ces ISC | `pause-human` |
+/home/runner/work/lifeos-ci/lifeos-ci/target/docs/plans/isa-pipeline-assembler.md:304:| Préconditions | routeur : ISA 100 % (toutes ISC `[x]` + signatures cohérentes) ; Max global PASS ; plus de `[scope:human]` ouvert |
+
+$ grep -rn 'human-sig' /home/runner/work/lifeos-ci/lifeos-ci/target --include='*.md' | grep -v '\.git/' | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/target/prompts/fix-max-global-dash-review-r1.md:10:- `[scope:human]` ouverte ou cochée sans `[human-sig:…]` valide
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/ && grep -rln 'human-tick\|human-sig\|ISA_STAMP_KEY' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows | grep -v '\.git'
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+feature-overlap.sh
+human-tick-pr.sh
+install-hook-profile.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dash-refresh.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-global-preflight-gate.sh
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+quota.sh
+redact-log.sh
+reject-cache-hit.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+tests
+verify-mech-checks.sh
+verify-parallel-plan.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-pipeline-router.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-pipeline-wake.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/build-sign-post-merge.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-preflight-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-pipeline-wake-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/human-tick-pr-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-feature-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-pipeline-dashboard-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-pipeline-router-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-pipeline-bricks-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/merge-signed-carry-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/hmac-state-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/preflight-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/human-tick-isatool/HumanTick.ts
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/human-tick-isatool/ISATool.ts
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/merge-signed-carry.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-pipeline-close-prep.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-global-preflight-gate.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/human-tick-pr.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-pipeline-dashboard.sh
+
+→ Read opencode/human-tick-pr.sh
+
+$ grep -n 'max-global' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh; cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/max-global-preflight-feature-test.sh && bash opencode/tests/agent-run-preflight-test.sh; echo rc=$?
+54:  max-global-preflight-feature-test.sh
+55:  max-global-preflight-gate-test.sh
+OK   Max global : feature="" + preflight_feature union (sans affaiblir buildGuard)
+OK   workflows Max global / préflight branchés
+PASS max-global-preflight-feature-test
+OK   préflight branché avant ffmpeg/livelog/opencode, lecture seule
+PASS agent-run-preflight : FullRunPreflight branché dans _agent-run.yml
+rc=0
+
+$ grep -n 'parseStartStep\|START_STEP\|max.*6\|case "max"\|STEP_ALIASES' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts | head -30
+705:export function parseStartStep(raw: string | number | undefined | null): { id: number; label: string } | "invalid" | null {
+794:  const askedRaw = opts?.startStep ?? process.env.FULLRUN_START_STEP;
+795:  const asked = parseStartStep(askedRaw);
+1863:  const parsed = parseStartStep(target);
+2490:    case "max":
+
+$ grep -rn 'parseStartStep' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts
+705:export function parseStartStep(raw: string | number | undefined | null): { id: number; label: string } | "invalid" | null {
+795:  const asked = parseStartStep(askedRaw);
+1863:  const parsed = parseStartStep(target);
+
+$ sed -n '690,730p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunPipeline.ts
+state.updated_at = isoNow();
+  const key = resolveActiveStep(state);
+  if (key) {
+    const ak = attemptKeyFor(state, key);
+    const prev = state.steps[ak] ?? { status: "pending" as const };
+    state.steps[ak] = { ...prev, note: `${prev.note ? prev.note + "; " : ""}${note}` };
+  }
+  saveState(state);
+  return state;
+}
+
+/**
+ * `start_step` : clé (`verify`), id (`5`) ou vide. deploy n'est jamais une porte (déploiement = autorisation du
+ * principal). Retourne null si absent, "invalid" si non reconnu (ignoré, dit dans le log).
+ */
+export function parseStartStep(raw: string | number | undefined | null): { id: number; label: string } | "invalid" | null {
+  const text = String(raw ?? "").trim().toLowerCase();
+  if (!text) return null;
+  const byKey = FULLRUN_STEPS.find((s) => s.key === text || s.key.replace("_pre", "") === text);
+  const byId = /^[0-7]$/.test(text) ? FULLRUN_STEPS.find((s) => s.id === Number(text)) : undefined;
+  const def = byKey ?? byId;
+  if (!def || def.id > 7) return "invalid";
+  return { id: def.id, label: def.key };
+}
+
+export function initPipeline(
+  isaPath: string,
+  sessionId: string,
+  deploy = false,
+  opts?: { strictOwnership?: boolean; startStep?: string | number },
+): FullRunState {
+  const resolved = resolveIsaPath(isaPath);
+  const existing = loadState(resolved);
+  const conflict = ownershipConflict(existing, sessionId);
+  if (conflict) {
+    if (opts?.strictOwnership || process.env.FULLRUN_STRICT_OWNERSHIP === "1") {
+      throw new Error(formatOwnershipDeny(conflict, sessionId));
+    }
+    // Global isolation: pause other session's run before this chat claims the same ISA.
+    pausePipeline(conflict, `paused — claimed by session ${sessionId}`);
+  }
+
