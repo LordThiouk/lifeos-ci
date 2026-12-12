@@ -11,23 +11,27 @@
 #
 # Règles (toutes obligatoires) :
 #   1. Chaque feature atomique de ## Features apparaît dans preflight_feature.
-#   2. Aucune claim ouverte (- [ ]) hors [scope:human — …] valide (ISC, ANTI, …).
+#   2. Aucune claim ouverte (- [ ]) hors [scope:human — …] (ligne ou titre ###).
 #   3. Aucune [scope:human] ouverte.
-#   4. Chaque [scope:human] cochée a une preuve HUMAIN … [human-sig:…] en ## Verification.
+#   4. Chaque [scope:human] cochée a une preuve HUMAIN avec [human-sig:hmac-sha256:hex].
 set -euo pipefail
 
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 fail() { printf '%s: REFUS Max global — %s\n' "$PROG" "$*" >&2; exit 1; }
 
-# Marqueur scope:human valide (mot + raison ≥3), aligné IsaFeatures / FullRunCarry.
-SCOPE_HUMAN_RE='\[scope:[[:space:]]*human[[:space:]]*[—–-][[:space:]]*[^]]{3,}\]'
+# Marqueur scope:human (aligné human-tick-pr) : awk n'aime pas [^]]{n,} → on s'arrête au tiret.
+SCOPE_HUMAN_RE='\[scope:[[:space:]]*[Hh][Uu][Mm][Aa][Nn][[:space:]]*[—–-]'
+# Signature HUMAIN réelle (grep -E ; pas un placeholder type pas-un-hmac).
+# Au moins 8 hex (fixtures courtes ok) ; refuse tout non-hex après hmac-sha256:.
+HUMAN_SIG_RE='\[human-sig:hmac-sha256:[0-9a-fA-F]{8,}\]'
 
 list_atomic_features() {
   local isa=$1
+  # Accepte `## Features` et `## Features (…)` / suffixe libre.
   awk '
     BEGIN { inf = 0 }
-    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+    /^##[ \t]+Features([ \t(]|$)/ { inf = 1; next }
     inf && /^##[ \t]+/ { inf = 0; next }
     inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
       if (match($0, /F[0-9]+(\.[0-9]+)?/)) print substr($0, RSTART, RLENGTH)
@@ -44,6 +48,51 @@ normalize_feat() {
     [0-9]*) printf 'F%s' "$f" ;;
     *) printf '%s' "$f" ;;
   esac
+}
+
+# Extrait id + état (open|checked) + human (0|1) pour chaque claim à case.
+# human=1 si marqueur sur la ligne OU sur le titre ### du bloc (comme human-tick-pr).
+# IDs acceptent **bold**, espace optionnel après ], ANTI-/ISC-/etc.
+scan_claims() {
+  local isa=$1
+  awk -v scope_re="$SCOPE_HUMAN_RE" '
+    BEGIN { fence=0; block_human=0 }
+    /^```|^~~~/ { fence = !fence; next }
+    fence { next }
+    /^###[[:space:]]/ {
+      block_human = ($0 ~ scope_re)
+      next
+    }
+    /^#{1,2}[[:space:]]/ { block_human=0; next }
+    {
+      line = $0
+      # - [ ] / - [x] / - [X] ; espaces optionnels ; ** optionnels autour de l id
+      if (match(line, /^[[:space:]]*-[[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
+        id = line
+        sub(/^[[:space:]]*-[[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?/, "", id)
+        sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
+        own = (line ~ scope_re)
+        hum = (own || block_human) ? 1 : 0
+        print "open\t" id "\t" hum
+        next
+      }
+      if (match(line, /^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
+        id = line
+        sub(/^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]*(\*\*)?/, "", id)
+        sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
+        own = (line ~ scope_re)
+        hum = (own || block_human) ? 1 : 0
+        print "checked\t" id "\t" hum
+        next
+      }
+    }
+  ' "$isa"
+}
+
+has_valid_human_sig() {
+  local isa=$1 id=$2
+  # Ligne Verification : - [**]ID[**]: … [human-sig:hmac-sha256:hex…]
+  grep -Eq "^[[:space:]]*-[[:space:]]*(\*\*)?${id}(\*\*)?[[:space:]]*:.*${HUMAN_SIG_RE}" "$isa"
 }
 
 cmd_check() {
@@ -71,49 +120,48 @@ cmd_check() {
   done
   IFS=$' \t\n'
 
-  local -a missing=()
+  local -a feats=() missing=()
   local f
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    feats+=("$f")
     f=$(normalize_feat "$f")
     if [ -z "${covered[$f]:-}" ]; then
       missing+=("$f")
     fi
   done < <(list_atomic_features "$isa")
 
+  # Fail-closed : section Features présente mais 0 atomique → couverture vacue.
+  if [ "${#feats[@]}" -eq 0 ] && grep -Eq '^##[ \t]+Features([ \t(]|$)' "$isa"; then
+    fail "section ## Features présente mais aucune feature atomique (### F…) détectée — couverture vacue refusée"
+  fi
+
   if [ "${#missing[@]}" -gt 0 ]; then
     fail "preflight_feature=$pf omet feature(s) : ${missing[*]} (union incomplète → risque de masquer des ISC)"
   fi
 
-  # --- 2–4. Claims ouvertes / human (ISA entière, hors fenced code) ---
-  # Parse via sed/grep (bash ERE ne gère pas (?:…) non-capturant).
+  # --- 2–4. Claims ouvertes / human (ISA entière) ---
   local -a open_auto=() open_human=() human_no_sig=()
-  local line id fence=0
+  local state id hum
   local -A human_checked=()
 
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      \`\`\`*|~~~*)
-        if [ "$fence" -eq 1 ]; then fence=0; else fence=1; fi
-        continue
+  while IFS=$'\t' read -r state id hum; do
+    [ -n "${id:-}" ] || continue
+    case "$state" in
+      open)
+        if [ "$hum" = 1 ]; then
+          open_human+=("$id")
+        else
+          open_auto+=("$id")
+        fi
+        ;;
+      checked)
+        if [ "$hum" = 1 ]; then
+          human_checked["$id"]=1
+        fi
         ;;
     esac
-    [ "$fence" -eq 0 ] || continue
-
-    id=$(printf '%s\n' "$line" | sed -n 's/^[[:space:]]*-[[:space:]]\[[[:space:]]\][[:space:]]\{1,\}\*\?\([A-Za-z][A-Za-z0-9_.-]*\).*/\1/p')
-    if [ -n "$id" ]; then
-      if echo "$line" | grep -Eqi "$SCOPE_HUMAN_RE"; then
-        open_human+=("$id")
-      else
-        open_auto+=("$id")
-      fi
-      continue
-    fi
-    id=$(printf '%s\n' "$line" | sed -n 's/^[[:space:]]*-[[:space:]]\[[xX]\][[:space:]]\{1,\}\*\?\([A-Za-z][A-Za-z0-9_.-]*\).*/\1/p')
-    if [ -n "$id" ] && echo "$line" | grep -Eqi "$SCOPE_HUMAN_RE"; then
-      human_checked["$id"]=1
-    fi
-  done < "$isa"
+  done < <(scan_claims "$isa")
 
   if [ "${#open_auto[@]}" -gt 0 ]; then
     fail "claim(s) ouverte(s) hors scope:human (ISA entière) : ${open_auto[*]}"
@@ -123,12 +171,12 @@ cmd_check() {
   fi
 
   for id in "${!human_checked[@]}"; do
-    if ! grep -Eq "^[[:space:]]*-[[:space:]]*(\*\*)?${id}(\*\*)?[[:space:]]*:.*\[human-sig:" "$isa"; then
+    if ! has_valid_human_sig "$isa" "$id"; then
       human_no_sig+=("$id")
     fi
   done
   if [ "${#human_no_sig[@]}" -gt 0 ]; then
-    fail "claim(s) [scope:human] cochée(s) sans [human-sig:…] en Verification : ${human_no_sig[*]}"
+    fail "claim(s) [scope:human] cochée(s) sans [human-sig:hmac-sha256:…] valide : ${human_no_sig[*]}"
   fi
 
   printf '%s: OK couverture=%s ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK\n' \
