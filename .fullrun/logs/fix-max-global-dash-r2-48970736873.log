@@ -3886,3 +3886,143 @@ find-bugs-isa.md
 fix-ci.md
 fix-max-global-dash-review-r1.md
 
+$ grep -rn "isa-pipeline-dashboard\|dash-refresh" .github/workflows/*.yml opencode/*.sh | grep -v "^opencode/isa-pipeline-dashboard.sh" | head -20
+.github/workflows/isa-pipeline.yml:362:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dashboard.sh" upsert \
+.github/workflows/isa-pipeline.yml:615:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dash-refresh.sh" build-state \
+.github/workflows/isa-pipeline.yml:622:          bash "$GITHUB_WORKSPACE/opencode/isa-pipeline-dash-refresh.sh" upsert \
+opencode/isa-pipeline-close-prep.sh:218:  bash "$HERE/isa-pipeline-dashboard.sh" "${dash_args[@]}"
+opencode/isa-pipeline-dash-refresh.sh:4:#   isa-pipeline-dash-refresh.sh build-state \
+opencode/isa-pipeline-dash-refresh.sh:7:#   isa-pipeline-dash-refresh.sh upsert \
+opencode/isa-pipeline-dash-refresh.sh:128:  exec bash "$HERE/isa-pipeline-dashboard.sh" upsert "$@"
+
+$ grep -rn "features\[" opencode/*.sh | head -20; echo ====; grep -rn "state.json\|dash-state\|pipe-dash" opencode/*.sh .github/workflows/*.yml | head -20
+opencode/build-parallel-plan.sh:144:  printf '%s' "$waves_json" | jq -c '[.waves[].features[]]'
+opencode/build-parallel-plan.sh:167:    done < <(printf '%s' "$waves_json" | jq -r --argjson i "$wi" '.waves[$i].features[]')
+opencode/build-sign-post-merge.sh:84:    done < <("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+opencode/feature-overlap.sh:61:  "$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id'
+opencode/isa-pipeline-advance.sh:78:# retry-cap : lit/écrit .features[F].retries dans l'état JSON.
+opencode/isa-pipeline-advance.sh:100:  cur=$(jq -r --arg f "$feature" '.features[$f].retries // 0' "$state")
+opencode/isa-pipeline-advance.sh:109:      | .features[$f] = ((.features[$f] // {}) + {retries: $n})
+opencode/isa-pipeline-dashboard.sh:70:  norm_status "$(state_get "$1" ".features[\"$2\"].$3" PENDING)"
+opencode/isa-pipeline-dashboard.sh:159:  done < <("$HERE/isa-features.sh" list "$ARG_ISA" --json | jq -r '.features[].id')
+opencode/isa-pipeline-dashboard.sh:197:        lb=$(state_get "$ARG_STATE" ".features[\"$f\"].links.build" "")
+opencode/isa-pipeline-dashboard.sh:198:        lcr=$(state_get "$ARG_STATE" ".features[\"$f\"].links.code_review" "")
+opencode/isa-pipeline-dashboard.sh:199:        lsi=$(state_get "$ARG_STATE" ".features[\"$f\"].links.silas" "")
+opencode/isa-pipeline-dashboard.sh:200:        lfo=$(state_get "$ARG_STATE" ".features[\"$f\"].links.forge" "")
+opencode/isa-pipeline-dashboard.sh:201:        lmx=$(state_get "$ARG_STATE" ".features[\"$f\"].links.max" "")
+opencode/isa-pipeline-router.sh:69:  "$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id'
+opencode/isa-pipeline-router.sh:99:  norm_status "$(state_get "$state" ".features[\"$feature\"].$key" PENDING)"
+opencode/isa-pipeline-router.sh:104:  state_get "$state" ".features[\"$feature\"].retries" 0
+opencode/isa-pipeline-router.sh:109:  state_get "$state" ".features[\"$feature\"].isc_hash" ""
+opencode/isa-pipeline-stop.sh:86:    | .features[$f] = ((.features[$f] // {}) + {($k): $s})
+opencode/max-parallel-plan.sh:97:  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+====
+.github/workflows/isa-pipeline.yml:359:          state="$RUNNER_TEMP/pipe-state.json"
+.github/workflows/isa-pipeline.yml:412:          state="$RUNNER_TEMP/pipe-state.json"
+.github/workflows/isa-pipeline.yml:614:          state="$RUNNER_TEMP/pipe-dash-state.json"
+
+→ Read .github/workflows/isa-pipeline.yml [limit=140, offset=300]
+
+$ grep -n "successor" -A 40 opencode/isa-pipeline-advance.sh | sed -n '1,70p'
+5:#   isa-pipeline-advance.sh successor --step S
+6-#   isa-pipeline-advance.sh retry-cap --state FILE --feature F [--max N] [--record]
+7-#   isa-pipeline-advance.sh dispatch \
+8-#     --repo OWNER/NAME --ref REF \
+9-#     --target-repo R --branch B --isa-path I --job-name J \
+10-#     [--pr-number N] [--max-parallel N] [--timeout-minutes N] \
+11-#     [--next-step N] [--step-status S] [--prompt-path P] [--dry-run]
+12-#
+13-# Règles :
+14-#   - avance seulement si status=ok et next_step ∉ {pause-human,done,error,stop-*}
+15-#   - jamais -f model
+16-#   - retry BLOCK / feature : max 2 (défaut) puis pause
+17-#   - 0 min produit : tout tourne dans lifeos-ci (ce script ne clone pas le produit)
+18:#   - successor : carte nominale vera→…→close-prep (routeur réel peut surcharger)
+19-#
+20-# GH_BIN (défaut gh) injecte un mock en tests. Aucun secret affiché.
+21-set -euo pipefail
+22-
+23-PROG=${0##*/}
+24-DEFAULT_MAX_RETRIES=2
+25-DEFAULT_MAX_PARALLEL=2
+26-DEFAULT_TIMEOUT_MINUTES=28
+27-
+28-die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+29-usage() {
+30-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+31-  exit 2
+32-}
+33-
+34-gh_bin() { printf '%s' "${GH_BIN:-gh}"; }
+35-
+36-# should-advance → exit 0 oui, 1 non (stdout : yes|no + raison)
+37-cmd_should_advance() {
+38-  local status="" next=""
+39-  while [ $# -gt 0 ]; do
+40-    case "$1" in
+41-      --status) status=${2-}; shift 2 ;;
+42-      --next-step) next=${2-}; shift 2 ;;
+43-      -h|--help) usage ;;
+44-      *) die "should-advance : option inconnue : $1" ;;
+45-    esac
+46-  done
+47-  [ -n "$status" ] || die "should-advance : --status requis"
+48-  [ -n "$next" ] || die "should-advance : --next-step requis"
+49-
+50-  case "$status" in
+51-    ok) ;;
+52-    timeout|quota|limit|oom|error|refuse|"")
+53-      printf 'no reason=status:%s\n' "${status:-empty}"
+54-      return 1
+55-      ;;
+56-    *)
+57-      printf 'no reason=status:%s\n' "$status"
+58-      return 1
+--
+123:cmd_successor() {
+124-  local step=""
+125-  while [ $# -gt 0 ]; do
+126-    case "$1" in
+127-      --step) step=${2-}; shift 2 ;;
+128-      -h|--help) usage ;;
+129:      *) die "successor : option inconnue : $1" ;;
+130-    esac
+131-  done
+132:  [ -n "$step" ] || die "successor : --step requis"
+133-  case "$step" in
+134-    vera) printf 'serena\n' ;;
+135-    serena) printf 'build-parallel\n' ;;
+136-    build-parallel) printf 'verify-parallel\n' ;;
+137-    verify-parallel) printf 'max-parallel\n' ;;
+
+$ grep -rn "shellcheck" opencode/tests/run-all.sh .github/workflows/ci.yml | head; echo ====; command -v shellcheck && shellcheck opencode/isa-pipeline-dash-refresh.sh opencode/max-global-preflight-gate.sh opencode/isa-pipeline-dashboard.sh; echo "sc_rc=$?"
+.github/workflows/ci.yml:44:          if ! command -v shellcheck >/dev/null 2>&1; then
+.github/workflows/ci.yml:46:            sudo apt-get install -y --no-install-recommends shellcheck
+.github/workflows/ci.yml:48:          shellcheck --version | head -2
+.github/workflows/ci.yml:53:          shellcheck -x opencode/*.sh targets/*.sh
+====
+/usr/bin/shellcheck
+sc_rc=0
+
+→ Read .github/workflows/ci.yml
+
+$ shellcheck -x opencode/*.sh targets/*.sh 2>&1 | tail -20; echo "rc=${PIPESTATUS[0]}"
+rc=0
+
+$ command -v actionlint || echo "no-actionlint"; python3 -c "
+import yaml,sys
+for f in ['.github/workflows/isa-pipeline.yml','.github/workflows/_agent-run.yml','.github/workflows/fr-close-max.yml','.github/workflows/fr-max-parallel.yml']:
+    yaml.safe_load(open(f)); print('yaml ok', f)
+"
+no-actionlint
+yaml ok .github/workflows/isa-pipeline.yml
+yaml ok .github/workflows/_agent-run.yml
+yaml ok .github/workflows/fr-close-max.yml
+yaml ok .github/workflows/fr-max-parallel.yml
+
+$ bash opencode/tests/isa-pipeline-prompt-guard-test.sh 2>&1 | tail -3; echo rc=$?
+OK   wake dry : refuse MEMORY sans prompt
+OK   wake dry : prompt ISA accepté
+PASS isa-pipeline-prompt-guard-test
+rc=0
+
