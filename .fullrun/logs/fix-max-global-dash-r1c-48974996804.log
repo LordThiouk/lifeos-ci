@@ -6840,3 +6840,1339 @@ drwxr-xr-x 4 runner runner   4096 Dec 12 12:36 opencode
 $ find scripts -name "*max-global*" -o -name "*preflight*gate*" 2>/dev/null | head -20
 (no output)
 
+$ find . -name "max-global-preflight-gate.sh" -o -name "_agent-run.yml" 2>/dev/null
+./opencode/max-global-preflight-gate.sh
+./.github/workflows/_agent-run.yml
+
+$ ls .github/workflows/ | head -20
+_agent-run.yml
+_next.yml
+ci.yml
+fr-build-aditi-ui.yml
+fr-build-anvil.yml
+fr-build-engineer.yml
+fr-build-feature.yml
+fr-build-forge-code.yml
+fr-build-parallel.yml
+fr-close-max.yml
+fr-completeness-pre.yml
+fr-fullrun.yml
+fr-max-parallel.yml
+fr-plan-serena.yml
+fr-plan-vera.yml
+fr-sign-verify.yml
+fr-verify-code-review.yml
+fr-verify-forge-audit.yml
+fr-verify-parallel.yml
+fr-verify-silas.yml
+
+$ sed -n '260,520p' opencode/max-global-preflight-gate.sh
+(no output)
+
+$ sed -n '1,260p' opencode/max-global-preflight-gate.sh
+#!/usr/bin/env bash
+# Porte fail-closed Max global quand preflight_feature scope le FullRunPreflight.
+#
+# Contexte (Bug A / PR #99) : feature="" (prompt ISA entière) + preflight_feature=F1+F2…
+# pour contourner progress_fp=feature-scoped. Sans cette porte, --feature au préflight
+# ne voit QUE l'union : une ISC ouverte / ANTI ouverte / human non signée HORS union
+# passerait silencieusement.
+#
+#   max-global-preflight-gate.sh check --isa I --preflight-feature F1+F2
+#     → exit 0 OK ; 1 refus fail-closed (stderr explicite) ; 2 usage
+#
+# Règles (toutes obligatoires) :
+#   1. Chaque feature atomique de ## Features apparaît dans preflight_feature.
+#   2. Aucune claim ouverte (- [ ]) hors [scope:human — …] (ligne ou titre ###).
+#   3. Aucune [scope:human] ouverte.
+#   4. Chaque [scope:human] cochée a une preuve HUMAIN avec [human-sig:hmac-sha256:hex].
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+fail() { printf '%s: REFUS Max global — %s\n' "$PROG" "$*" >&2; exit 1; }
+
+# Marqueur scope:human (aligné human-tick-pr) : awk n'aime pas [^]]{n,} → on s'arrête au tiret.
+SCOPE_HUMAN_RE='\[scope:[[:space:]]*[Hh][Uu][Mm][Aa][Nn][[:space:]]*[—–-]'
+# Signature HUMAIN réelle (grep -E ; pas un placeholder type pas-un-hmac).
+# Au moins 8 hex (fixtures courtes ok) ; refuse tout non-hex après hmac-sha256:.
+HUMAN_SIG_RE='\[human-sig:hmac-sha256:[0-9a-fA-F]{8,}\]'
+
+list_atomic_features() {
+  local isa=$1
+  # Accepte `## Features` et `## Features (…)` / suffixe libre.
+  awk '
+    BEGIN { inf = 0 }
+    /^##[ \t]+Features([ \t(]|$)/ { inf = 1; next }
+    inf && /^##[ \t]+/ { inf = 0; next }
+    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+      if (match($0, /F[0-9]+(\.[0-9]+)?/)) print substr($0, RSTART, RLENGTH)
+    }
+  ' "$isa"
+}
+
+normalize_feat() {
+  local f=${1-}
+  f=${f^^}
+  f=${f//[[:space:]]/}
+  case "$f" in
+    F*) printf '%s' "$f" ;;
+    [0-9]*) printf 'F%s' "$f" ;;
+    *) printf '%s' "$f" ;;
+  esac
+}
+
+# Extrait id + état (open|checked) + human (0|1) pour chaque claim à case.
+# human=1 si marqueur sur la ligne OU sur le titre ### du bloc (comme human-tick-pr).
+# IDs acceptent **bold**, espace optionnel après ], ANTI-/ISC-/etc.
+scan_claims() {
+  local isa=$1
+  awk -v scope_re="$SCOPE_HUMAN_RE" '
+    BEGIN { fence=0; block_human=0 }
+    /^```|^~~~/ { fence = !fence; next }
+    fence { next }
+    /^###[[:space:]]/ {
+      block_human = ($0 ~ scope_re)
+      next
+    }
+    /^#{1,2}[[:space:]]/ { block_human=0; next }
+    {
+      line = $0
+      # LifeOS CRITERIA_RE : ^\s*[-*] \[[ xX]\]  — tiret OU astérisque.
+      # Espaces optionnels après ] ; ** optionnels autour de l id.
+      if (match(line, /^[[:space:]]*[-*][[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
+        id = line
+        sub(/^[[:space:]]*[-*][[:space:]]*\[[[:space:]]*\][[:space:]]*(\*\*)?/, "", id)
+        sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
+        own = (line ~ scope_re)
+        hum = (own || block_human) ? 1 : 0
+        print "open\t" id "\t" hum
+        next
+      }
+      if (match(line, /^[[:space:]]*[-*][[:space:]]*\[[xX]\][[:space:]]*(\*\*)?([A-Za-z][A-Za-z0-9_.-]*)(\*\*)?/)) {
+        id = line
+        sub(/^[[:space:]]*[-*][[:space:]]*\[[xX]\][[:space:]]*(\*\*)?/, "", id)
+        sub(/(\*\*)?([^A-Za-z0-9_.-].*)?$/, "", id)
+        own = (line ~ scope_re)
+        hum = (own || block_human) ? 1 : 0
+        print "checked\t" id "\t" hum
+        next
+      }
+    }
+  ' "$isa"
+}
+
+has_valid_human_sig() {
+  local isa=$1 id=$2
+  # Ligne Verification : - [**]ID[**]: … [human-sig:hmac-sha256:hex…]
+  grep -Eq "^[[:space:]]*-[[:space:]]*(\*\*)?${id}(\*\*)?[[:space:]]*:.*${HUMAN_SIG_RE}" "$isa"
+}
+
+cmd_check() {
+  local isa="" pf=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --isa) isa=$2; shift 2 ;;
+      --preflight-feature) pf=$2; shift 2 ;;
+      *) die "check : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$isa" ] || die "check : --isa fichier requis"
+  [ -f "$isa" ] || die "check : ISA introuvable : $isa"
+  [ -n "$pf" ] || die "check : --preflight-feature requis"
+
+  # --- 1. Couverture complète des features atomiques ---
+  local -A covered=()
+  local part
+  local IFS='+'
+  # shellcheck disable=SC2086
+  for part in $pf; do
+    IFS=$' \t\n'
+    [ -n "$part" ] || continue
+    covered["$(normalize_feat "$part")"]=1
+  done
+  IFS=$' \t\n'
+
+  local -a feats=() missing=()
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    feats+=("$f")
+    f=$(normalize_feat "$f")
+    if [ -z "${covered[$f]:-}" ]; then
+      missing+=("$f")
+    fi
+  done < <(list_atomic_features "$isa")
+
+  # Fail-closed : section Features présente mais 0 atomique → couverture vacue.
+  if [ "${#feats[@]}" -eq 0 ] && grep -Eq '^##[ \t]+Features([ \t(]|$)' "$isa"; then
+    fail "section ## Features présente mais aucune feature atomique (### F…) détectée — couverture vacue refusée"
+  fi
+
+  if [ "${#missing[@]}" -gt 0 ]; then
+    fail "preflight_feature=$pf omet feature(s) : ${missing[*]} (union incomplète → risque de masquer des ISC)"
+  fi
+
+  # --- 2–4. Claims ouvertes / human (ISA entière) ---
+  local -a open_auto=() open_human=() human_no_sig=()
+  local state id hum
+  local -A human_checked=()
+
+  while IFS=$'\t' read -r state id hum; do
+    [ -n "${id:-}" ] || continue
+    case "$state" in
+      open)
+        if [ "$hum" = 1 ]; then
+          open_human+=("$id")
+        else
+          open_auto+=("$id")
+        fi
+        ;;
+      checked)
+        if [ "$hum" = 1 ]; then
+          human_checked["$id"]=1
+        fi
+        ;;
+    esac
+  done < <(scan_claims "$isa")
+
+  if [ "${#open_auto[@]}" -gt 0 ]; then
+    fail "claim(s) ouverte(s) hors scope:human (ISA entière) : ${open_auto[*]}"
+  fi
+  if [ "${#open_human[@]}" -gt 0 ]; then
+    fail "claim(s) [scope:human] encore ouverte(s) : ${open_human[*]} (pause-human requis avant Max global)"
+  fi
+
+  for id in "${!human_checked[@]}"; do
+    if ! has_valid_human_sig "$isa" "$id"; then
+      human_no_sig+=("$id")
+    fi
+  done
+  if [ "${#human_no_sig[@]}" -gt 0 ]; then
+    fail "claim(s) [scope:human] cochée(s) sans [human-sig:hmac-sha256:…] valide : ${human_no_sig[*]}"
+  fi
+
+  printf '%s: OK couverture=%s ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK\n' \
+    "$PROG" "$pf" >&2
+}
+
+cmd=${1-}
+[ -n "$cmd" ] || die "commande requise (check)"
+shift || true
+case "$cmd" in
+  check) cmd_check "$@" ;;
+  *) die "commande inconnue : $cmd" ;;
+esac
+
+$ rg -n "max-global-preflight-gate|PREFLIGHT_FEATURE|IN_FEATURE" .github/workflows/_agent-run.yml | head -60
+/usr/bin/bash: line 1: rg: command not found
+
+$ sed -n '1,260p' .github/workflows/_agent-run.yml
+name: Agent run (lifeos-ci)
+
+# Workflow réutilisable : toute la logique commune d'un run opencode lifeos-ci.
+# Appelé par task.yml (agent: task) et par les workflows fr-*.yml (agents FullRun).
+on:
+  workflow_call:
+    inputs:
+      agent:
+        description: "Agent logique (task, vera, serena, ...)"
+        required: true
+        type: string
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        required: true
+        type: string
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces"
+        required: false
+        type: string
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture (branche + PR) vers LordThiouk/lifeos"
+        required: false
+        type: boolean
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        required: true
+        type: string
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        required: true
+        type: string
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        required: false
+        type: string
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        required: false
+        type: string
+        default: ""
+      preflight_feature:
+        description: "Feature pour FullRunPreflight seulement (Max global : F1+F2 alors que feature='' pour le prompt ISA entière). Vide = même valeur que feature."
+        required: false
+        type: string
+        default: ""
+      read_only_target:
+        description: "Lecture seule : aucun push de la branche cible ; état verify/* ou max/<isa>/<feature>"
+        required: false
+        type: boolean
+        default: false
+      no_cache:
+        description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+        required: false
+        type: boolean
+        default: false
+      reject_cache_hit:
+        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+        required: false
+        type: boolean
+        default: false
+      skip_sign_carry:
+        description: "Build parallèle (lot B) : ne pas signer le carry mid-flight (signature après merge-back)"
+        required: false
+        type: boolean
+        default: false
+      skip_pr:
+        description: "Build parallèle (lot B) : ne pas créer de PR draft sur build/*"
+        required: false
+        type: boolean
+        default: false
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        required: true
+        type: string
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence (lecture seule si lifeos_write=false)"
+        required: false
+        type: string
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        required: false
+        type: string
+        default: "45"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        required: false
+        type: string
+        default: ""
+      stop_after_step: {type: string, required: false, default: ""}
+      target_agent: {type: string, required: false, default: ""}
+      chain_phase: {type: string, required: false, default: ""}
+      start_step: {type: string, required: false, default: ""}
+    secrets:
+      CI_TOKEN:
+        required: true
+      ISA_STAMP_KEY:
+        required: false
+      OC_NOTIFY_URL:
+        required: false
+      OC_NOTIFY_KEY:
+        required: false
+      HF_TOKEN:
+        required: false
+      # Proxy optionnel (http(s)|socks5) si l'IP du runner est géo-bloquée pour opencode.ai.
+      OPENCODE_HTTPS_PROXY:
+        required: false
+    outputs:
+      status:
+        description: "ok, quota, timeout, vide ou erreur"
+        value: ${{ jobs.run.outputs.status }}
+      model:
+        description: "Modèle opencode utilisé"
+        value: ${{ jobs.run.outputs.model }}
+      head_sha:
+        description: "SHA poussé (ou HEAD local si aucun push)"
+        value: ${{ jobs.run.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+env:
+  OPENCODE_VERSION: "1.19.6"
+  BUN_VERSION: "1.4.4"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "[REDACTED:hex64]"
+  AGE_VERSION: "1.2.1"
+  AGE_SHA256: "[REDACTED:hex64]"
+  # Copies root-owned, hors de l'espace de travail de l'agent (C1).
+  TOOLS_DIR: /opt/lifeos-ci-tools
+  # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
+  STATE_DIR: /opt/lifeos-ci-state
+
+jobs:
+  run:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+    env:
+      IN_AGENT: ${{ inputs.agent }}
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_EXTRA: ${{ inputs.extra_repos }}
+      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      NO_CACHE: ${{ inputs.no_cache }}
+      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+      SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+      SKIP_PR: ${{ inputs.skip_pr }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_MODEL: ${{ inputs.model }}
+      STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
+      TARGET_AGENT: ${{ inputs.target_agent }}
+      CHAIN_PHASE: ${{ inputs.chain_phase }}
+      START_STEP: ${{ inputs.start_step }}
+    steps:
+      - name: Checkout lifeos-ci (outils)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+          fetch-depth: 0
+          persist-credentials: false
+
+      # C1 : on fige une copie root-owned des outils de confiance AVANT opencode.
+      # L'agent peut éditer ci/ ; les étapes post-opencode n'exécutent plus rien de ci/.
+      # Modèle repris de galass-ci/.github/workflows/opencode-fullrun.yml (step
+      # « Outils de contrôle figés (root, avant opencode) », lignes 756-830) et de
+      # antenly-ci/.github/workflows/opencode-fullrun.yml (même step).
+      - name: Outils de confiance figés (root, avant opencode)
+        run: |
+          set -euo pipefail
+          T="$TOOLS_DIR"
+          # /opt est 0777 sur les runners hébergés : sans cela l'agent (même UID) pourrait
+          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+          sudo chmod go-w /opt
+          [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
+            || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          sudo rm -rf "$T" "$STATE_DIR"
+          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          sudo cp -a ci/opencode "$T/opencode"
+          sudo cp -a ci/targets "$T/targets"
+          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+          # Journal en direct : copie root dans /opt/fullrun-tools, même modèle que
+          # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+          # TARGET_REPO du run) et non de opencode/ (liste Galass historique).
+          FT=/opt/fullrun-tools; FL=/opt/fullrun-live
+          sudo install -d -o root -g root -m 0755 "$FT" "$FL"
+          # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
+          # progress, checkpoint, done_check, emu-e2e — hors de portée de l'agent.
+          sudo install -o root -g root -m 0755 \
+            ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+            ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+            ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+            ci/opencode/bench-capped \
+            ci/targets/allowed-repos.sh "$FT/"
+          sudo install -o root -g root -m 0644 \
+            ci/opencode/log-recipient.txt ci/opencode/autosave-deny.txt "$FT/"
+          # Visible dans le PATH d'opencode (préambule : `bench-capped` sans chemin).
+          sudo install -o root -g root -m 0755 "$FT/bench-capped" /usr/local/bin/bench-capped
+          command -v bench-capped >/dev/null \
+            || { echo "::error::bench-capped absent du PATH"; exit 1; }
+          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo find "$T" -type f -exec chmod 0644 {} +
+          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+          # Preuve : aucun fichier de confiance n'appartient à l'utilisateur du runner.
+          [ -z "$(find "$T" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils figés appartiennent encore au runner"; exit 1; }
+          [ -z "$(find "$FT" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils du journal en direct appartiennent encore au runner"; exit 1; }
+          echo "Outils figés dans $T et $FT (root, non modifiables par opencode)"
+
+      - name: Validation des entrées
+        id: validate
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "${CI_TOKEN:-}" ] || fail "secret CI_TOKEN absent"
+          [[ "$IN_AGENT" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || fail "agent invalide"
+          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "branche invalide"
+          case "${IN_BRANCH,,}" in
+            main|master|head|refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*)
+              fail "branche interdite : seule une branche de fonctionnalité est acceptée" ;;
+          esac
+          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+          [[ "$IN_PROMPT" =~ ^(prompts|target):[A-Za-z0-9._/-]+$ && "$IN_PROMPT" != *..* ]] \
+            || fail "prompt_path invalide (prompts:<chemin> ou target:<chemin>)"
+          [[ "${IN_PROMPT#*:}" != /* ]] || fail "prompt_path doit être relatif"
+          if [ -n "$IN_ISA" ]; then
+            [[ "$IN_ISA" =~ ^[A-Za-z0-9._/-]+$ && "$IN_ISA" != *..* && "$IN_ISA" != /* ]] \
+              || fail "isa_path invalide"
+          fi
+          if [ -n "$IN_FEATURE" ]; then
+            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+          fi
+
+$ grep -n "max-global-preflight-gate\|PREFLIGHT_FEATURE\|IN_FEATURE\|preflight_feature" .github/workflows/_agent-run.yml | head -120
+44:      preflight_feature:
+159:      IN_FEATURE: ${{ inputs.feature }}
+160:      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+256:          if [ -n "$IN_FEATURE" ]; then
+257:            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+432:          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+457:              if [ -n "${IN_FEATURE:-}" ]; then
+460:                fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+471:          elif [ -n "$IN_FEATURE" ]; then
+473:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+476:              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+483:              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+559:          if [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+560:            printf '\n\n## Feature à vérifier : %s\n\n' "$IN_FEATURE" >> "$pfile"
+562:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+563:              || { echo "::error::feature introuvable : $IN_FEATURE"; exit 1; }
+566:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+574:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+811:          # Décisions Papa (2026-12-02), point A.2 : un verify scopé à une feature (IN_FEATURE, déjà
+819:          # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
+822:          # Fail-closed (revue R1 #99) : si feature="" + PREFLIGHT_FEATURE, la porte
+823:          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
+825:          pf_feature="${PREFLIGHT_FEATURE:-}"
+826:          [ -n "$pf_feature" ] || pf_feature="${IN_FEATURE:-}"
+827:          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
+828:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+830:              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+835:              --preflight-feature "$PREFLIGHT_FEATURE" \
+836:              || { echo "::error::porte Max global : preflight_feature insuffisant ou claims ISA non closes"; exit 1; }
+901:          if [ -n "$IN_FEATURE" ]; then
+902:            args+=(--feature "$IN_FEATURE")
+1449:          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+1462:            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+1469:            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+1472:          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+1731:          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+1736:              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+1795:                    commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '245,290p' .github/workflows/_agent-run.yml
+main|master|head|refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*)
+              fail "branche interdite : seule une branche de fonctionnalité est acceptée" ;;
+          esac
+          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+          [[ "$IN_PROMPT" =~ ^(prompts|target):[A-Za-z0-9._/-]+$ && "$IN_PROMPT" != *..* ]] \
+            || fail "prompt_path invalide (prompts:<chemin> ou target:<chemin>)"
+          [[ "${IN_PROMPT#*:}" != /* ]] || fail "prompt_path doit être relatif"
+          if [ -n "$IN_ISA" ]; then
+            [[ "$IN_ISA" =~ ^[A-Za-z0-9._/-]+$ && "$IN_ISA" != *..* && "$IN_ISA" != /* ]] \
+              || fail "isa_path invalide"
+          fi
+          if [ -n "$IN_FEATURE" ]; then
+            [[ "$IN_FEATURE" =~ ^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$ ]] \
+              || fail "feature invalide (ex. F2, F2.1, F2+F2.1)"
+            [ -n "$IN_ISA" ] || fail "feature exige isa_path"
+          fi
+          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+            fail "read_only_target exige isa_path"
+          fi
+          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+            fail "read_only_target est incompatible avec lifeos_write=true"
+          fi
+          [[ "$LIFEOS_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "lifeos_ref invalide"
+          case "${LIFEOS_REF,,}" in
+            refs/*|*..*|*/|*.lock) fail "lifeos_ref invalide" ;;
+          esac
+          [[ "$IN_TIMEOUT_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MIN" -ge 10 ] && [ "$IN_TIMEOUT_MIN" -le 90 ] \
+            || fail "timeout_minutes doit être entre 10 et 90"
+          model_norm=""
+          if [ -n "$IN_MODEL" ]; then
+            # Le modèle vient d'un input YAML : on retire les espaces/retours parasites
+            # et on accepte le nom court (sans préfixe opencode/).
+            model=$(printf '%s' "$IN_MODEL" | tr -d '[:space:]')
+            case "$model" in
+              opencode/*) ;;
+              *) model="opencode/$model" ;;
+            esac
+            [[ "$model" =~ ^opencode/[a-z0-9.-]+-free$ ]] \
+              || fail "model invalide : '$IN_MODEL' (attendu opencode/<nom>-free)"
+            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+            # Pas de `grep -q` ici : sous `pipefail`, grep -q ferme le tube dès la
+            # première correspondance, quota.sh reçoit SIGPIPE et le pipeline échoue
+            # alors que le modèle est bien présent (cause du run 45729541863).
+            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+              | grep -xF -- "$model" >/dev/null \
+              || fail "model absent de models.txt : '$model' (reçu '$IN_MODEL' ; modèles : $list)"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '420,500p' .github/workflows/_agent-run.yml
+# Cache des verdicts : verify/<isa>/<feature>/<role> ou max/<isa>/<feature> (lot D), jamais la branche cible.
+      - name: Charger le cache des verdicts (verify)
+        id: verdictcache
+        if: inputs.read_only_target && inputs.isa_path != ''
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          rm -rf "$cache"; mkdir -p "$cache"
+          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$slug" ] || slug=isa
+          fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+          [ -n "$fslug" ] || fslug=all
+          if [ "$IN_AGENT" = max ]; then
+            state_branch="max/$slug/$fslug"
+          else
+            state_branch="verify/$slug/$fslug/$IN_AGENT"
+          fi
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+               -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+            git -C target archive FETCH_HEAD | tar -x -C "$cache"
+            echo "Cache chargé depuis $state_branch"
+          else
+            echo "Pas de branche $state_branch : cache vide"
+          fi
+          printf 'state_branch=%s\n' "$state_branch" >> "$GITHUB_OUTPUT"
+          printf 'cache=%s\n' "$cache" >> "$GITHUB_OUTPUT"
+          if [ "$NO_CACHE" = true ] || [ "${REJECT_CACHE_HIT:-false}" = true ]; then
+            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+            if [ "${REJECT_CACHE_HIT:-false}" = true ]; then
+              echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
+              # Invalider le verdict local du rôle : sinon un rejeu raté (sans task-done)
+              # repousse l'ancien PASS et collect le compte encore (lot D revue CODE #2).
+              if [ -n "${IN_FEATURE:-}" ]; then
+                islug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                [ -n "$islug" ] || islug=isa
+                fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                rslug=$(printf '%s' "$IN_AGENT" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+                vf="$cache/verdicts/$islug/$fslug/$rslug.json"
+                if [ -f "$vf" ]; then
+                  rm -f "$vf"
+                  echo "reject_cache_hit : verdict périmé supprimé ($islug/$fslug/$rslug)"
+                fi
+              fi
+            else
+              echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
+            fi
+          elif [ -n "$IN_FEATURE" ]; then
+            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+            if [ "$verdict" = PASS ]; then
+              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+              printf 'cached=true\n' >> "$GITHUB_OUTPUT"
+              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+            else
+              printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Préparer le prompt (préambule + prompt + ISA)
+        env:
+          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oc"
+          pfile="$RUNNER_TEMP/oc/prompt.md"
+          {
+            printf '# Contexte d exécution lifeos-ci\n\n'
+            printf -- '- Job : %s\n' "$IN_JOB"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '800,860p' .github/workflows/_agent-run.yml
+if [ -z "$eff_step" ]; then
+            echo "::warning::préflight : ni chain_phase ni stop_after_step — contrôle sauté"
+            exit 0
+          fi
+          args=(--isa "$GITHUB_WORKSPACE/target/$IN_ISA" --start-step "$eff_step")
+          if [ -n "${TARGET_AGENT:-}" ]; then
+            args+=(--next "$TARGET_AGENT")
+          fi
+          if [ -n "${CHAIN_PHASE:-}" ]; then
+            args+=(--chain-phase "$CHAIN_PHASE")
+          fi
+          # Décisions Papa (2026-12-02), point A.2 : un verify scopé à une feature (IN_FEATURE, déjà
+          # reçu par ce workflow — voir verify-par-feature, PR #54) ne doit comparer que les ISC DE
+          # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+          # CLI l'ignorait silencieusement : cocher une ISC hors de la feature redescendait quand même
+          # un verify déjà signé.
+          #
+          # Max global (lot D / isa-pipeline) : feature="" pour le prompt ISA entière, mais le carry
+          # verify/max est signé en progress_fp=feature-scoped. Sans --feature, proveStart redescend
+          # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
+          # (ex. F1+F2) porte uniquement le préflight — n'affaiblit ni buildGuard ni signatures.
+          #
+          # Fail-closed (revue R1 #99) : si feature="" + PREFLIGHT_FEATURE, la porte
+          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
+          # ouverte sur l'ISA entière (sinon --feature masquerait F3 / ANTI / human).
+          pf_feature="${PREFLIGHT_FEATURE:-}"
+          [ -n "$pf_feature" ] || pf_feature="${IN_FEATURE:-}"
+          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
+            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+            if [ ! -f "$gate" ]; then
+              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+              exit 1
+            fi
+            bash "$gate" check \
+              --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --preflight-feature "$PREFLIGHT_FEATURE" \
+              || { echo "::error::porte Max global : preflight_feature insuffisant ou claims ISA non closes"; exit 1; }
+          fi
+          if [ -n "$pf_feature" ]; then
+            args+=(--feature "$pf_feature")
+          fi
+          rc=0
+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+            echo "::add-mask::$ISA_STAMP_KEY"
+          fi
+          HOME="$agent_home" \
+            bun "$pf" "${args[@]}" >"$RUNNER_TEMP/preflight.json" 2>"$RUNNER_TEMP/preflight.err" || rc=$?
+          { echo "### Préflight du lien (code $rc)"; echo '```'; cat "$RUNNER_TEMP/preflight.err"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          cat "$RUNNER_TEMP/preflight.err" || true
+          case "$rc" in
+            0) ;;
+            2|3|4|5)
+              echo "::error::préflight code $rc : la porte ne démarrera pas comme ce brick le suppose ; corriger et relancer, aucune minute opencode dépensée"
+              exit 1 ;;
+            64)
+              echo "::error::préflight code 64 : entrée invalide (ISA, start_step ou chain_phase)"
+              exit 1 ;;
+            *)
+              echo "::error::PRÉFLIGHT EN PANNE (code $rc) : contrôle non effectué ; la porte jugera seule"
+              { echo ""; echo "**PRÉFLIGHT EN PANNE (code $rc).**"; } >> "$GITHUB_STEP_SUMMARY" || true ;;
+          esac
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "max-global-preflight-gate" -R .github opencode scripts 2>/dev/null | head -20
+.github/workflows/_agent-run.yml:823:          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
+.github/workflows/_agent-run.yml:828:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+.github/workflows/_agent-run.yml:830:              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+opencode/tests/run-all.sh:55:  max-global-preflight-gate-test.sh
+opencode/tests/max-global-preflight-feature-test.sh:38:assert "max-global-preflight-gate.sh" in run, "porte fail-closed Max global absente"
+opencode/tests/max-global-preflight-gate-test.sh:3:#   opencode/tests/max-global-preflight-gate-test.sh
+opencode/tests/max-global-preflight-gate-test.sh:6:G="$root/max-global-preflight-gate.sh"
+opencode/tests/max-global-preflight-gate-test.sh:180:grep -Fq 'max-global-preflight-gate.sh' "$wf" || ko "_agent-run doit appeler la porte"
+opencode/tests/max-global-preflight-gate-test.sh:184:echo "PASS max-global-preflight-gate-test"
+opencode/max-global-preflight-gate.sh:9:#   max-global-preflight-gate.sh check --isa I --preflight-feature F1+F2
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && ls opencode && echo "---" && find opencode -maxdepth 2 -type f | sort | head -40
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+feature-overlap.sh
+human-tick-pr.sh
+install-hook-profile.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dash-refresh.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-global-preflight-gate.sh
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+quota.sh
+redact-log.sh
+reject-cache-hit.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+tests
+verify-mech-checks.sh
+verify-parallel-plan.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+---
+opencode/allowed-repos.sh
+opencode/autosave-deny.txt
+opencode/autosave.sh
+opencode/autostop-watch.sh
+opencode/bench-capped
+opencode/build-merge-back.sh
+opencode/build-parallel-plan.sh
+opencode/build-sign-post-merge.sh
+opencode/check-agent.sh
+opencode/checkpoint.sh
+opencode/ci-preamble.md
+opencode/config/opencode.json
+opencode/done-check-call.sh
+opencode/done_check.sh
+opencode/emu-e2e.sh
+opencode/extra-repos.sh
+opencode/feature-overlap.sh
+opencode/human-tick-pr.sh
+opencode/install-hook-profile.sh
+opencode/isa-features.sh
+opencode/isa-pipeline-advance.sh
+opencode/isa-pipeline-close-prep.sh
+opencode/isa-pipeline-dash-refresh.sh
+opencode/isa-pipeline-dashboard.sh
+opencode/isa-pipeline-router.sh
+opencode/isa-pipeline-stop.sh
+opencode/isa-pipeline-timeout.sh
+opencode/isa-pipeline-wake.sh
+opencode/leaklog.sh
+opencode/lifeos-guard.sh
+opencode/list-stale-build-branches.sh
+opencode/livelog.sh
+opencode/log-recipient.txt
+opencode/max-global-preflight-gate.sh
+opencode/max-parallel-plan.sh
+opencode/merge-agents.sh
+opencode/merge-signed-carry.sh
+opencode/notify.sh
+opencode/oc-wrap.sh
+opencode/pr-review-comment.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,220p' opencode/isa-features.sh
+#!/usr/bin/env bash
+# Découpe un ISA en features vérifiables, sans modèle.
+#
+#   opencode/isa-features.sh list <isa> [--json]
+#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+#   opencode/isa-features.sh files <isa> --feature <id>
+#   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+#                                  [--cache-dir <dir>] [--role <role>] [--json]
+#
+# Le format lu est celui de LifeOS : section `## Features`, blocs
+# `### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+# `- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+# déterministe : la voisine précédente, sinon la suivante.
+#
+# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+set -euo pipefail
+
+TMP_DIRS=()
+TMP_FILES=()
+new_tmpdir() { local d; d=$(mktemp -d); TMP_DIRS+=("$d"); printf '%s\n' "$d"; }
+new_tmpfile() { local f; f=$(mktemp); TMP_FILES+=("$f"); printf '%s\n' "$f"; }
+cleanup_tmp() {
+  local x
+  for x in "${TMP_DIRS[@]:-}"; do [ -n "$x" ] && rm -rf "$x"; done
+  for x in "${TMP_FILES[@]:-}"; do [ -n "$x" ] && rm -f "$x"; done
+  return 0
+}
+trap cleanup_tmp EXIT
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+
+json_array() {
+  local first=1 x
+  printf '['
+  while IFS= read -r x; do
+    [ -n "$x" ] || continue
+    [ "$first" -eq 1 ] || printf ','
+    first=0
+    printf '"%s"' "$(json_escape "$x")"
+  done
+  printf ']'
+}
+
+uniq_lines() { awk 'NF && !seen[$0]++'; }
+
+# Normalise F2, f2, 2, F2.1 ; refuse tout le reste.
+normalize_feature() {
+  local f=${1-}
+  f=${f^^}
+  f=${f//[[:space:]]/}
+  case "$f" in
+    F[0-9]*) printf '%s\n' "$f" ;;
+    [0-9]*) printf 'F%s\n' "$f" ;;
+    *) return 1 ;;
+  esac
+}
+
+feature_set() {
+  # "F2+F2.1" -> lignes F2, F2.1 ; "F2" -> F2
+  local raw=${1-} part
+  local -a parts
+  IFS='+' read -r -a parts <<< "$raw"
+  for part in "${parts[@]}"; do
+    [ -n "$part" ] || continue
+    normalize_feature "$part" || die "feature invalide : $part"
+  done | uniq_lines
+}
+
+# Extrait les features sources dans un dossier temporaire. Écrit index.tsv
+# (id<TAB>nom) et <id>.body. Retourne 0 même si aucune feature : l'appelant
+# décide alors du repli `## Claims`.
+parse_features() {
+  local isa=$1 dir=$2
+  mkdir -p "$dir"
+  awk -v dir="$dir" '
+    function close_cur() { }
+    BEGIN { inf = 0; cur = "" }
+    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+    inf && /^##[ \t]+/ { inf = 0; cur = ""; next }
+    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+      line = $0
+      if (!match(line, /F[0-9]+(\.[0-9]+)?/)) next
+      id = substr(line, RSTART, RLENGTH)
+      rest = line
+      sub(/^###[ \t]+/, "", rest)
+      sub(/^F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—][ \t]*/, "", rest)
+      cur = id
+      print id "\t" rest >> (dir "/index.tsv")
+      next
+    }
+    inf && cur != "" { print >> (dir "/" cur ".body") }
+  ' "$isa"
+}
+
+parse_claims_fallback() {
+  local isa=$1 dir=$2
+  awk -v dir="$dir" '
+    BEGIN { inc = 0 }
+    /^##[ \t]+(Claims|Criteria|ISC Criteria)[ \t]*$/ { inc = 1; next }
+    inc && /^##[ \t]+/ { inc = 0 }
+    inc { print }
+  ' "$isa" > "$dir/ALL.body"
+  if [ -s "$dir/ALL.body" ]; then
+    printf 'ALL\tWhole ISA\n' > "$dir/index.tsv"
+  fi
+}
+
+extract_iscs() {
+  local body=$1
+  awk '
+    {
+      line = $0
+      if (line !~ /^[[:space:]]*-/) next
+      sub(/^[[:space:]]*-[[:space:]]*/, "", line)
+      sub(/^-[[:space:]]*/, "", line)
+      sub(/^\[[ xX]\][[:space:]]*/, "", line)
+      gsub(/\*\*/, "", line)
+      if (line ~ /^(ISC|Bridge)-[A-Za-z0-9_.-]+:[[:space:]]*RETIR[ÉE]/) next
+      if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+        print substr(line, RSTART, RLENGTH)
+      }
+    }
+  ' "$body" | uniq_lines
+}
+
+# Chemins candidats : backticks et chemins nus avec une extension connue.
+extract_paths() {
+  local file=$1
+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+    | tr -d '`' \
+    | sed -E 's/[),;:]+$//' \
+    | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
+    | grep -vE '^(github|gitlab|bitbucket)\.' \
+    | uniq_lines || true
+}
+
+feature_files() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local id name body isc
+  local -a ids=() names=()
+  while IFS=$'\t' read -r id name; do
+    ids+=("$id"); names+=("$name")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0 raw
+  raw=$(new_tmpfile)
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      extract_paths "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        grep -E "^[[:space:]]*\|[[:space:]]*${isc//./\\.}[[:space:]]*\|" "$isa" 2>/dev/null >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done
+  if [ "$found" -eq 0 ]; then
+    rm -f "$raw"
+    return 1
+  fi
+  extract_paths "$raw" | uniq_lines
+  rm -f "$raw"
+}
+
+# Empreinte de l'état coché/décoché des ISC de la feature (indépendante des
+# chemins de code). Sort des lignes "<ISC-id><TAB><x| >" : utilisée par
+# cmd_hash pour qu'un PASS en cache ne soit jamais réutilisé si une case de
+# la feature a changé, même quand aucun fichier de code n'a bougé.
+feature_isc_states() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local id name body
+  local -a ids=() names=()
+  while IFS=$'\t' read -r id name; do
+    ids+=("$id"); names+=("$name")
+  done < "$tmp/feat/index.tsv"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,260p' opencode/tests/max-global-preflight-gate-test.sh
+#!/usr/bin/env bash
+# Porte fail-closed Max global (preflight_feature) — non-régression Bug A R1.
+#   opencode/tests/max-global-preflight-gate-test.sh
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+G="$root/max-global-preflight-gate.sh"
+[ -x "$G" ] || chmod +x "$G"
+
+ok() { printf 'OK   %s\n' "$*"; }
+ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+mk_isa() {
+  local path=$1
+  cat >"$path" <<'EOF'
+---
+slug: gate-demo
+---
+
+## Features
+
+### F1 · Smoke A
+
+- [x] ISC-A1: fichier A
+
+### F2 · Smoke B
+
+- [x] ISC-B1: fichier B
+- [x] ISC-H1: ratification [scope:human — tick Papa pour gate]
+
+### F3 · Smoke C
+
+- [x] ISC-C1: fichier C
+
+## Claims
+
+- [x] ANTI-1: ne pas merger
+
+## Verification
+
+- ISC-A1: ok [@abc1234]
+- ISC-B1: ok [@abc1234]
+- ISC-C1: ok [@abc1234]
+- ANTI-1: ok [@abc1234]
+- ISC-H1: HUMAIN — PR#1 — human-tick [human-sig:hmac-sha256:deadbeef]
+EOF
+}
+
+# --- Couverture complète F1+F2+F3 OK ---
+mk_isa "$tmp/ok.md"
+bash "$G" check --isa "$tmp/ok.md" --preflight-feature 'F1+F2+F3' \
+  || ko "ISA complète devrait passer"
+ok "couverture F1+F2+F3 + claims closes → OK"
+
+# --- Omet F3 → REFUS ---
+if bash "$G" check --isa "$tmp/ok.md" --preflight-feature 'F1+F2' 2>"$tmp/err"; then
+  ko "F1+F2 sans F3 doit refuser"
+fi
+grep -Fq 'omet feature' "$tmp/err" || ko "message omet feature attendu : $(cat "$tmp/err")"
+ok "preflight_feature incomplet (F3 manquant) → REFUS"
+
+# --- ISC ouverte hors union (F3) masquée si on ne gate pas — la porte refuse ---
+sed 's/- \[x\] ISC-C1/- [ ] ISC-C1/' "$tmp/ok.md" >"$tmp/open-f3.md"
+if bash "$G" check --isa "$tmp/open-f3.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err2"; then
+  ko "ISC-C1 ouverte doit refuser"
+fi
+grep -Fq 'ISC-C1' "$tmp/err2" || ko "doit citer ISC-C1 : $(cat "$tmp/err2")"
+ok "ISC ouverte (autre feature) → REFUS fail-closed"
+
+# --- ANTI ouverte ---
+sed 's/- \[x\] ANTI-1/- [ ] ANTI-1/' "$tmp/ok.md" >"$tmp/open-anti.md"
+if bash "$G" check --isa "$tmp/open-anti.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err3"; then
+  ko "ANTI ouverte doit refuser"
+fi
+grep -Fq 'ANTI-1' "$tmp/err3" || ko "doit citer ANTI-1"
+ok "ANTI-* ouverte → REFUS"
+
+# --- human ouvert ---
+sed 's/- \[x\] ISC-H1/- [ ] ISC-H1/' "$tmp/ok.md" >"$tmp/open-h.md"
+if bash "$G" check --isa "$tmp/open-h.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err4"; then
+  ko "human ouvert doit refuser"
+fi
+grep -Fq 'scope:human' "$tmp/err4" || grep -Fq 'ISC-H1' "$tmp/err4" || ko "human : $(cat "$tmp/err4")"
+ok "[scope:human] ouverte → REFUS"
+
+# --- human coché sans human-sig ---
+sed '/human-sig/d' "$tmp/ok.md" >"$tmp/nosig.md"
+if bash "$G" check --isa "$tmp/nosig.md" --preflight-feature 'F1+F2+F3' 2>"$tmp/err5"; then
+  ko "human sans sig doit refuser"
+fi
+grep -Fq 'human-sig' "$tmp/err5" || ko "sig manquant : $(cat "$tmp/err5")"
+ok "[scope:human] cochée sans human-sig → REFUS"
+
+# --- bold markdown claim ouverte ---
+cat >"$tmp/bold.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+## Claims
+- [ ] **ANTI-1**: ne pas merger
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+if bash "$G" check --isa "$tmp/bold.md" --preflight-feature F1 2>"$tmp/err6"; then
+  ko "ANTI bold ouverte doit refuser"
+fi
+grep -Fq 'ANTI-1' "$tmp/err6" || ko "bold ANTI : $(cat "$tmp/err6")"
+ok "claim ouverte **ANTI-1** → REFUS"
+
+# --- pas d'espace après ] ---
+cat >"$tmp/nospace.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+## Claims
+- [ ]ANTI-2: ne pas
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+if bash "$G" check --isa "$tmp/nospace.md" --preflight-feature F1 2>"$tmp/err7"; then
+  ko "ANTI sans espace doit refuser"
+fi
+grep -Fq 'ANTI-2' "$tmp/err7" || ko "nospace : $(cat "$tmp/err7")"
+ok "claim ouverte - [ ]ANTI → REFUS"
+
+# --- ## Features (suffixe) + union incomplète ---
+cat >"$tmp/feat-suf.md" <<'EOF'
+## Features (détail ISA)
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+- [x] ISC-C1: ok
+## Verification
+- ISC-A1: ok [@abc1234]
+- ISC-C1: ok [@abc1234]
+EOF
+if bash "$G" check --isa "$tmp/feat-suf.md" --preflight-feature F1 2>"$tmp/err8"; then
+  ko "Features (suffixe) F1 sans F3 doit refuser"
+fi
+grep -Fq 'omet feature' "$tmp/err8" || ko "suffixe Features : $(cat "$tmp/err8")"
+ok "## Features (…)+omit F3 → REFUS"
+
+# --- scope:human sur titre ### + sig placeholder ---
+cat >"$tmp/hheading.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### Human block [scope:human — tick Papa pour gate]
+- [x] ISC-H9: ratification
+## Verification
+- ISC-A1: ok [@abc1234]
+- ISC-H9: HUMAIN — fake [human-sig:pas-un-hmac]
+EOF
+if bash "$G" check --isa "$tmp/hheading.md" --preflight-feature F1 2>"$tmp/err9"; then
+  ko "human-sig placeholder doit refuser"
+fi
+grep -Fq 'human-sig' "$tmp/err9" || ko "bad sig : $(cat "$tmp/err9")"
+ok "[scope:human] sur ### + sig invalide → REFUS"
+
+# --- grammaire LifeOS : * [ ] (astérisque) ---
+cat >"$tmp/star.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+* [ ] ISC-C1: encore ouvert
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+if bash "$G" check --isa "$tmp/star.md" --preflight-feature 'F1+F3' 2>"$tmp/err10"; then
+  ko "* [ ] ISC ouverte doit refuser"
+fi
+grep -Fq 'ISC-C1' "$tmp/err10" || ko "star list : $(cat "$tmp/err10")"
+ok "claim ouverte * [ ] ISC-C1 → REFUS"
+
+# --- Wiring _agent-run ---
+wf=$(cd "$root/.." && pwd)/.github/workflows/_agent-run.yml
+grep -Fq 'max-global-preflight-gate.sh' "$wf" || ko "_agent-run doit appeler la porte"
+grep -Fq 'PREFLIGHT_FEATURE' "$wf" || ko "PREFLIGHT_FEATURE manquant"
+ok "_agent-run branche la porte quand feature=\"\" + PREFLIGHT_FEATURE"
+
+echo "PASS max-global-preflight-gate-test"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,260p' opencode/tests/max-global-preflight-feature-test.sh
+#!/usr/bin/env bash
+# Bug A — Max global : feature="" (prompt) + preflight_feature=F1+F2 (porte).
+#   opencode/tests/max-global-preflight-feature-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+
+ok() { printf 'OK   %s\n' "$*"; }
+ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+
+agent="$here/.github/workflows/_agent-run.yml"
+close="$here/.github/workflows/fr-close-max.yml"
+maxp="$here/.github/workflows/fr-max-parallel.yml"
+
+[ -f "$agent" ] && [ -f "$close" ] && [ -f "$maxp" ] || ko "workflows absents"
+
+python3 - "$agent" "$close" "$maxp" <<'PY' || exit 1
+import sys
+import yaml
+
+agent_path, close_path, max_path = sys.argv[1:4]
+agent = yaml.safe_load(open(agent_path))
+close = yaml.safe_load(open(close_path))
+maxp = yaml.safe_load(open(max_path))
+
+def on_block(doc):
+    return doc.get(True) or doc.get("on")
+
+# _agent-run : input preflight_feature + env PREFLIGHT_FEATURE
+ain = on_block(agent)["workflow_call"]["inputs"]
+assert "preflight_feature" in ain, "preflight_feature manquant dans _agent-run"
+env = agent["jobs"]["run"]["env"]
+assert env.get("PREFLIGHT_FEATURE") is not None, "PREFLIGHT_FEATURE env manquant"
+
+pre = next(s for s in agent["jobs"]["run"]["steps"] if s.get("id") == "preflight")
+run = pre.get("run", "")
+assert "PREFLIGHT_FEATURE" in run, "préflight doit lire PREFLIGHT_FEATURE"
+assert "pf_feature" in run, "préflight doit résoudre pf_feature"
+assert "max-global-preflight-gate.sh" in run, "porte fail-closed Max global absente"
+assert 'IN_FEATURE' in run and 'PREFLIGHT_FEATURE' in run
+# Ne pas affaiblir : buildGuard / ISA_STAMP_KEY restent
+assert "ISA_STAMP_KEY" in str(pre.get("env", ""))
+
+# fr-close-max : input + passage à _agent-run
+close_on = on_block(close)
+for block in ("workflow_dispatch", "workflow_call"):
+    assert "preflight_feature" in close_on[block]["inputs"], \
+        "fr-close-max %s sans preflight_feature" % block
+with_ = close["jobs"]["run"]["with"]
+assert with_.get("preflight_feature") == "${{ inputs.preflight_feature }}"
+assert with_.get("feature") == "${{ inputs.feature }}"
+
+# fr-max-parallel : plan émet preflight_feature ; max_global feature="" + preflight_feature
+plan_out = maxp["jobs"]["plan"]["outputs"]
+assert "preflight_feature" in plan_out, "plan sans output preflight_feature"
+plan_run = maxp["jobs"]["plan"]["steps"]
+build = next(s for s in plan_run if s.get("id") == "build")
+assert "preflight_feature" in build["run"]
+assert "tr ',' '+'" in build["run"] or 'tr \',\'' in build["run"]
+
+mg = maxp["jobs"]["max_global"]["with"]
+assert mg.get("feature") == "", "Max global doit garder feature vide (prompt ISA entière)"
+assert "preflight_feature" in mg, "max_global doit passer preflight_feature"
+assert "plan.outputs.preflight_feature" in str(mg["preflight_feature"])
+
+print("OK   Max global : feature=\"\" + preflight_feature union (sans affaiblir buildGuard)")
+PY
+
+ok "workflows Max global / préflight branchés"
+echo "PASS max-global-preflight-feature-test"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/max-global-preflight-gate-test.sh 2>&1; echo "EXIT:$?"
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F2+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+OK   couverture F1+F2+F3 + claims closes → OK
+OK   preflight_feature incomplet (F3 manquant) → REFUS
+OK   ISC ouverte (autre feature) → REFUS fail-closed
+OK   ANTI-* ouverte → REFUS
+OK   [scope:human] ouverte → REFUS
+OK   [scope:human] cochée sans human-sig → REFUS
+OK   claim ouverte **ANTI-1** → REFUS
+OK   claim ouverte - [ ]ANTI → REFUS
+OK   ## Features (…)+omit F3 → REFUS
+OK   [scope:human] sur ### + sig invalide → REFUS
+OK   claim ouverte * [ ] ISC-C1 → REFUS
+OK   _agent-run branche la porte quand feature="" + PREFLIGHT_FEATURE
+PASS max-global-preflight-gate-test
+EXIT:0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/max-global-preflight-feature-test.sh 2>&1; echo "EXIT:$?"
+OK   Max global : feature="" + preflight_feature union (sans affaiblir buildGuard)
+OK   workflows Max global / préflight branchés
+PASS max-global-preflight-feature-test
+EXIT:0
+
