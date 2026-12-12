@@ -1335,3 +1335,485 @@ export function initPipeline(
     pausePipeline(conflict, `paused — claimed by session ${sessionId}`);
   }
 
+$ set -e
+G=/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-global-preflight-gate.sh
+tmp=$(mktemp -d)
+cat >$tmp/a.md <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+- [ ] faire quelque chose sans identifiant
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+echo "=== open claim no ID, union F1+F3 ==="
+bash $G check --isa $tmp/a.md --preflight-feature 'F1+F3'; echo "rc=$?"
+cat >$tmp/b.md <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+- [ ] 1. not an id
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+echo "=== open claim numeric ID ==="
+bash $G check --isa $tmp/b.md --preflight-feature 'F1+F3'; echo "rc=$?"
+cat >$tmp/c.md <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+- [ ] (ISC-C1): parenthesized
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+echo "=== open claim paren id ==="
+bash $G check --isa $tmp/c.md --preflight-feature 'F1+F3'; echo "rc=$?"
+rm -rf $tmp
+=== open claim no ID, union F1+F3 ===
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: REFUS Max global — claim(s) ouverte(s) hors scope:human (ISA entière) : faire
+
+$ G=/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-global-preflight-gate.sh
+tmp=$(mktemp -d)
+cat >$tmp/b.md <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+- [ ] 1. not an id
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+echo "=== open claim numeric ID ==="; bash $G check --isa $tmp/b.md --preflight-feature 'F1+F3'; echo "rc=$?"
+cat >$tmp/c.md <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+- [ ] (ISC-C1): parenthesized
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+echo "=== open claim paren id ==="; bash $G check --isa $tmp/c.md --preflight-feature 'F1+F3'; echo "rc=$?"
+cat >$tmp/d.md <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F3 · C
+- [ ] **-**: weird
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+echo "=== open claim weird id ==="; bash $G check --isa $tmp/d.md --preflight-feature 'F1+F3'; echo "rc=$?"
+rm -rf $tmp
+=== open claim numeric ID ===
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+rc=0
+=== open claim paren id ===
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+rc=0
+=== open claim weird id ===
+awk: warning: escape sequence `\[' treated as plain `['
+max-global-preflight-gate.sh: OK couverture=F1+F3 ; 0 claim auto ouverte ; 0 human ouverte ; human signées OK
+rc=0
+
+$ grep -rEn '^[[:space:]]*[-*][[:space:]]*\[[ xX]\][[:space:]]*[^A-Za-z*]' /home/runner/work/lifeos-ci/lifeos-ci/target --include='*.md' | grep -v '\.git/' | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:41:- [x] ISC-1: Le backend refuse un OTP expiré et renvoie un message clair. [preuve: php artisan test --filter AuthTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:42:- [x] ISC-2: Le numéro E.164 est normalisé avant stockage. [preuve: php artisan test --filter AuthTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:43:- [x] ISC-3: Le rate limit OTP est appliqué par numéro et par IP. [preuve: php artisan test --filter AuthTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:49:- [x] ISC-4: Un fichier sous la limite est accepté (200) et stocké. [preuve: php artisan test --filter UploadTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:50:- [x] ISC-5: Un fichier au-dessus de la limite est refusé (422) avec un message clair. [preuve: php artisan test --filter UploadTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:51:- [x] ISC-6: La photo est visible dans la fiche chauffeur admin (Bridge-2). [preuve: php artisan test --filter BridgeTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:57:- [x] ISC-7: Un dispatch crée exactement une offre active. [preuve: php artisan test --filter DispatchTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:58:- [x] ISC-8: Le compte à rebours suit `offer_timeout` du serveur. [preuve: php artisan test --filter DispatchTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:59:- [x] ISC-9: Une offre expirée ne peut plus être acceptée. [preuve: php artisan test --filter DispatchTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:65:- [x] ISC-10: Le statut hors ligne est réconcilié au premier chargement après redémarrage. [preuve: php artisan test --filter LocationTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:71:- [x] ISC-11: Un paiement est idempotent sur la clé d'idempotence. [preuve: php artisan test --filter PaymentTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:72:- [x] ISC-12: Le wallet refuse un débit supérieur au solde. [preuve: php artisan test --filter WalletTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:73:- [x] ISC-13: Le remboursement remet le solde à l'état attendu. [preuve: php artisan test --filter WalletTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:79:- [x] ISC-14: Un push est envoyé au device actif du chauffeur. [preuve: php artisan test --filter NotifyTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:80:- [x] ISC-15: Un token FCM invalide est purgé sans casser le dispatch. [preuve: php artisan test --filter NotifyTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:81:- [x] ISC-16: Le payload push contient `offer_timeout`. [preuve: php artisan test --filter NotifyTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:87:- [x] ISC-17: La fiche chauffeur affiche la photo et les documents. [preuve: php artisan test --filter AdminTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:88:- [x] ISC-18: La validation admin passe le statut à validé. [preuve: php artisan test --filter AdminTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:89:- [x] ISC-19: Un refus admin exige un motif. [preuve: php artisan test --filter AdminTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:95:- [x] ISC-20: La position live est isolée par chauffeur. [preuve: php artisan test --filter LocationTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:96:- [x] ISC-21: Une position trop ancienne est ignorée. [preuve: php artisan test --filter LocationTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:97:- [x] ISC-22: Le statut en ligne est exposé à l'admin. [preuve: php artisan test --filter LocationTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:103:- [x] ISC-23: `docs/BUGS.md` ne contient plus de bug OUVERT sans preuve. [preuve: git grep -n OUVERT docs/BUGS.md]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:104:- [x] ISC-24: `php -l` passe sur `app/Services` et `app/Http/Controllers`. [preuve: php -l app/Services/OfferService.php]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:105:- [x] ISC-25: Le carry build est signé et ancré au SHA courant. [preuve: php artisan test --filter BridgeTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:53:- [x] ISC-22: Reproduction avant correction : l'écran d'inscription qui ne se rafraîchit pas est identifié (app, écran) sur Driver, capture « avant » et log à l'appui. [app: Driver · classe: correctif dû · preuve: captures émulateur + log, verdict en Decisions]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:54:- [x] ISC-22.1: Après correction, l'écran d'inscription identifié se met à jour sans relancer l'app (test rouge avant, vert après). [app: Driver (selon ISC-22) · classe: correctif dû · preuve: flutter test rouge puis vert + capture après] (after: ISC-22)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:55:- [ ] ISC-50: Avant tout code : captures « avant » des écrans login/OTP du Rider et du Driver identifient l'écran exact ; si l'écran diffère de l'hypothèse de Decisions, Papa est consulté. [app: Rider+Driver · classe: nouvelle fonctionnalité · preuve: lecture code + test] [scope:human — captures avant absentes, écran identifié sur capture actuelle]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:56:- [x] ISC-52: Driver : même numéro masqué et même lien « Modifier » sur l'écran du code OTP. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test widget + capture] (after: ISC-50)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:57:- [x] ISC-53: Anti: la normalisation E.164 (`PhoneAuthHelper`, indicatif 221) reste identique et le numéro n'est pas écrit en clair dans les logs release. [app: Rider+Driver · classe: correctif dû · preuve: flutter test existants verts + grep des logs]
+
+$ grep -rEn '^[[:space:]]*[-*][[:space:]]*\[[ xX]\]' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures --include='*.md' | head -40
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:41:- [x] ISC-1: Le backend refuse un OTP expiré et renvoie un message clair. [preuve: php artisan test --filter AuthTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:42:- [x] ISC-2: Le numéro E.164 est normalisé avant stockage. [preuve: php artisan test --filter AuthTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:43:- [x] ISC-3: Le rate limit OTP est appliqué par numéro et par IP. [preuve: php artisan test --filter AuthTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:49:- [x] ISC-4: Un fichier sous la limite est accepté (200) et stocké. [preuve: php artisan test --filter UploadTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:50:- [x] ISC-5: Un fichier au-dessus de la limite est refusé (422) avec un message clair. [preuve: php artisan test --filter UploadTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:51:- [x] ISC-6: La photo est visible dans la fiche chauffeur admin (Bridge-2). [preuve: php artisan test --filter BridgeTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:57:- [x] ISC-7: Un dispatch crée exactement une offre active. [preuve: php artisan test --filter DispatchTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:58:- [x] ISC-8: Le compte à rebours suit `offer_timeout` du serveur. [preuve: php artisan test --filter DispatchTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:59:- [x] ISC-9: Une offre expirée ne peut plus être acceptée. [preuve: php artisan test --filter DispatchTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:65:- [x] ISC-10: Le statut hors ligne est réconcilié au premier chargement après redémarrage. [preuve: php artisan test --filter LocationTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:71:- [x] ISC-11: Un paiement est idempotent sur la clé d'idempotence. [preuve: php artisan test --filter PaymentTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:72:- [x] ISC-12: Le wallet refuse un débit supérieur au solde. [preuve: php artisan test --filter WalletTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:73:- [x] ISC-13: Le remboursement remet le solde à l'état attendu. [preuve: php artisan test --filter WalletTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:79:- [x] ISC-14: Un push est envoyé au device actif du chauffeur. [preuve: php artisan test --filter NotifyTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:80:- [x] ISC-15: Un token FCM invalide est purgé sans casser le dispatch. [preuve: php artisan test --filter NotifyTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:81:- [x] ISC-16: Le payload push contient `offer_timeout`. [preuve: php artisan test --filter NotifyTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:87:- [x] ISC-17: La fiche chauffeur affiche la photo et les documents. [preuve: php artisan test --filter AdminTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:88:- [x] ISC-18: La validation admin passe le statut à validé. [preuve: php artisan test --filter AdminTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:89:- [x] ISC-19: Un refus admin exige un motif. [preuve: php artisan test --filter AdminTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:95:- [x] ISC-20: La position live est isolée par chauffeur. [preuve: php artisan test --filter LocationTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:96:- [x] ISC-21: Une position trop ancienne est ignorée. [preuve: php artisan test --filter LocationTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:97:- [x] ISC-22: Le statut en ligne est exposé à l'admin. [preuve: php artisan test --filter LocationTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:103:- [x] ISC-23: `docs/BUGS.md` ne contient plus de bug OUVERT sans preuve. [preuve: git grep -n OUVERT docs/BUGS.md]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:104:- [x] ISC-24: `php -l` passe sur `app/Services` et `app/Http/Controllers`. [preuve: php -l app/Services/OfferService.php]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:105:- [x] ISC-25: Le carry build est signé et ancré au SHA courant. [preuve: php artisan test --filter BridgeTest]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:53:- [x] ISC-22: Reproduction avant correction : l'écran d'inscription qui ne se rafraîchit pas est identifié (app, écran) sur Driver, capture « avant » et log à l'appui. [app: Driver · classe: correctif dû · preuve: captures émulateur + log, verdict en Decisions]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:54:- [x] ISC-22.1: Après correction, l'écran d'inscription identifié se met à jour sans relancer l'app (test rouge avant, vert après). [app: Driver (selon ISC-22) · classe: correctif dû · preuve: flutter test rouge puis vert + capture après] (after: ISC-22)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:55:- [ ] ISC-50: Avant tout code : captures « avant » des écrans login/OTP du Rider et du Driver identifient l'écran exact ; si l'écran diffère de l'hypothèse de Decisions, Papa est consulté. [app: Rider+Driver · classe: nouvelle fonctionnalité · preuve: lecture code + test] [scope:human — captures avant absentes, écran identifié sur capture actuelle]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:56:- [x] ISC-52: Driver : même numéro masqué et même lien « Modifier » sur l'écran du code OTP. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test widget + capture] (after: ISC-50)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:57:- [x] ISC-53: Anti: la normalisation E.164 (`PhoneAuthHelper`, indicatif 221) reste identique et le numéro n'est pas écrit en clair dans les logs release. [app: Rider+Driver · classe: correctif dû · preuve: flutter test existants verts + grep des logs]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:63:- [x] ISC-20.1: L'écran d'inscription du Driver n'avance pas sans photo et affiche un message FR. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test widget] (after: ISC-20)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:64:- [x] ISC-21: La photo de profil se prend avec la caméra intégrée à l'app (capture directe, pas seulement la galerie). [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test (source image factice) + test automatique vert au SHA d'intégration ou run Artemis 46399940585]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:65:- [x] ISC-21.1: Les documents du véhicule se capturent avec la caméra intégrée. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test + test automatique vert au SHA d'intégration ou run Artemis 46399940585] (after: ISC-21)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:66:- [x] ISC-21.2: Le permis de conduire se capture avec la caméra intégrée. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test + test automatique vert au SHA d'intégration ou run Artemis 46399940585] (after: ISC-21)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:67:- [x] ISC-21.3: Anti: permission caméra refusée → message FR et retour à l'écran sans crash. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test + test automatique vert au SHA d'intégration ou run Artemis 46399940585] (after: ISC-21)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:68:- [x] ISC-21.4: Les images capturées respectent le format et la taille acceptés par l'API d'envoi (pas de rejet 422 sur une photo caméra). [app: Driver+backend · classe: nouvelle fonctionnalité · preuve: flutter test taille ≤ limite backend + test automatique vert au SHA d'intégration ou run Artemis 46399940585] (after: ISC-21)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:69:- [x] ISC-23: Le Driver demande la localisation « toujours » (arrière-plan Android, Always iOS) avec un écran d'explication FR, à l'inscription ou au premier passage en ligne. [app: Driver · classe: correctif dû · preuve: flutter test + capture appareil]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:70:- [x] ISC-23.1: Anti: permission « toujours » refusée → le chauffeur ne passe pas en ligne et la bannière existante reste affichée (D-5 inchangé). [app: Driver · classe: correctif dû · preuve: flutter test] (after: ISC-23)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:81:- [x] ISC-60: CFG-1 (P1) : le Driver `main` importe `Profile/` alors que le dossier réel est `profile/` dans `route.dart:7` (correctif c9c65ff de la branche multistop). [app: Driver · classe: correctif dû · preuve: git grep + flutter analyze]
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:82:- [x] ISC-61: CFG-4 (P2) : `-Xmx` du Driver tient dans la mémoire du runner CI ; build CI vert (run lancé par Papa). [app: Driver · classe: correctif dû · preuve: gradle.properties + conclusion du run CI]
+
+$ grep -n '^###\|FEATURE\|features\|awk\|sed' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh | head -60
+2:# Découpe un ISA en features vérifiables, sans modèle.
+4:#   opencode/isa-features.sh list <isa> [--json]
+5:#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+6:#   opencode/isa-features.sh files <isa> --feature <id>
+7:#   opencode/isa-features.sh evidence <isa> --feature <id>
+8:#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+9:#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+10:#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+16:# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+38:  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2
+64:uniq_lines() { awk 'NF && !seen[$0]++'; }
+89:# Extrait les features sources dans un dossier temporaire. Écrit index.tsv
+92:parse_features() {
+95:  awk -v dir="$dir" '
+117:  awk -v dir="$dir" '
+130:  awk '
+151:    | sed -E 's/[),;:]+$//' \
+166:  parse_features "$isa" "$tmp/feat"
+212:  parse_features "$isa" "$tmp/feat"
+229:      awk '
+250:  parse_features "$isa" "$tmp/feat"
+262:# Construit les groupes (fusion des features < 3 ISC) et expose :
+268:  parse_features "$isa" "$tmp/feat"
+284:    count=$(printf '%s\n' "$iscs" | awk 'NF{n++} END{print n+0}')
+341:      count=$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')
+371:  printf '{"isa":"%s","features":[' "$(json_escape "$isa")"
+380:    printf ',"isc_count":%s}' "$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')"
+414:  parse_features "$isa" "$tmp/feat"
+524:    sort -u "$out" | sha256sum | awk '{print $1}'
+526:    printf '' | sha256sum | awk '{print $1}'
+
+$ sed -n '85,130p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+normalize_feature "$part" || die "feature invalide : $part"
+  done | uniq_lines
+}
+
+# Extrait les features sources dans un dossier temporaire. Écrit index.tsv
+# (id<TAB>nom) et <id>.body. Retourne 0 même si aucune feature : l'appelant
+# décide alors du repli `## Claims`.
+parse_features() {
+  local isa=$1 dir=$2
+  mkdir -p "$dir"
+  awk -v dir="$dir" '
+    function close_cur() { }
+    BEGIN { inf = 0; cur = "" }
+    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+    inf && /^##[ \t]+/ { inf = 0; cur = ""; next }
+    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+      line = $0
+      if (!match(line, /F[0-9]+(\.[0-9]+)?/)) next
+      id = substr(line, RSTART, RLENGTH)
+      rest = line
+      sub(/^###[ \t]+/, "", rest)
+      sub(/^F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—][ \t]*/, "", rest)
+      cur = id
+      print id "\t" rest >> (dir "/index.tsv")
+      next
+    }
+    inf && cur != "" { print >> (dir "/" cur ".body") }
+  ' "$isa"
+}
+
+parse_claims_fallback() {
+  local isa=$1 dir=$2
+  awk -v dir="$dir" '
+    BEGIN { inc = 0 }
+    /^##[ \t]+(Claims|Criteria|ISC Criteria)[ \t]*$/ { inc = 1; next }
+    inc && /^##[ \t]+/ { inc = 0 }
+    inc { print }
+  ' "$isa" > "$dir/ALL.body"
+  if [ -s "$dir/ALL.body" ]; then
+    printf 'ALL\tWhole ISA\n' > "$dir/index.tsv"
+  fi
+}
+
+extract_iscs() {
+  local body=$1
+  awk '
+
+→ Read .github/workflows/fr-max-parallel.yml [limit=50, offset=215]
+
+$ grep -n 'features\|matrix\|isa-features\|group\|F' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-parallel-plan.sh | head -80
+4:#   opencode/max-parallel-plan.sh matrix \
+5:#     --isa I [--features F1,F2] [--json]
+6:#     → JSON {matrix:[{feature,agent,target_agent,job_suffix}], features:[...]}
+10:#     --cache-dir D --isa I --feature F --repo R
+14:#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S] [--global PASS|BLOCK|SKIP|PENDING]
+17:#   opencode/max-parallel-plan.sh blocked-features \
+18:#     --cache-dir D --isa I --repo R [--features F1,F2]
+19:#     → features Max BLOCK (une par ligne)
+22:#     --cache-dir D --isa I --repo R [--features F1,F2]
+26:#     --cache-dir D --isa I --feature F --repo R
+55:  printf '%s' "$f" | grep -Eq '^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$' \
+64:parse_features_arg() {
+74:list_atomic_features() {
+79:    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+81:    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+83:      if (match(line, /F[0-9]+(\.[0-9]+)?/)) {
+90:resolve_features() {
+91:  local isa=$1 features_arg=${2-}
+92:  if [ -n "$features_arg" ]; then
+93:    parse_features_arg "$features_arg"
+97:  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+99:    list_atomic_features "$isa"
+105:cmd_matrix() {
+106:  local isa="" features_arg="" json=0
+110:      --features) features_arg=$2; shift 2 ;;
+112:      *) die "matrix : option inconnue : $1" ;;
+115:  [ -n "$isa" ] || die "matrix : --isa requis"
+120:  while IFS= read -r f; do
+123:  done < <(resolve_features "$isa" "$features_arg")
+124:  [ "${#feats[@]}" -gt 0 ] || die "matrix : aucune feature"
+127:    printf '{"features":['
+134:    printf '],"matrix":['
+155:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+190:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+202:  local cache="" isa="" repo="" features_arg="" sha="_" global="SKIP"
+208:      --features) features_arg=$2; shift 2 ;;
+224:  while IFS= read -r f; do
+226:  done < <(resolve_features "$isa" "$features_arg")
+228:  printf '| Feature | Max feature | Notes |\n'
+254:cmd_blocked_features() {
+255:  local cache="" isa="" repo="" features_arg=""
+261:      --features) features_arg=$2; shift 2 ;;
+262:      *) die "blocked-features : option inconnue : $1" ;;
+266:    die "blocked-features : arguments manquants"
+268:  [ -f "$isa" ] || die "blocked-features : ISA introuvable : $isa"
+269:  # Capturer resolve_features hors process-sub : un die dans < <(...) est sinon
+270:  # avalé et blocked-features / all-pass concluent à tort « aucun BLOCK ».
+272:  feat_list=$(resolve_features "$isa" "$features_arg") \
+273:    || die "blocked-features : resolve_features a échoué"
+274:  while IFS= read -r f; do
+282:  local cache="" isa="" repo="" features_arg=""
+288:      --features) features_arg=$2; shift 2 ;;
+297:  blocked=$(cmd_blocked_features --cache-dir "$cache" --isa "$isa" --repo "$repo" \
+298:    --features "$features_arg") \
+299:    || die "all-pass : blocked-features a échoué"
+324:  IFS='|' read -r verdict reason sha model hash <<< "$line"
+336:  matrix) cmd_matrix "$@" ;;
+339:  blocked-features) cmd_blocked_features "$@" ;;
+
+$ sed -n '60,105p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-parallel-plan.sh
+slug_job_token() {
+  printf '%s' "${1-}" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//; s/__*/_/g'
+}
+
+parse_features_arg() {
+  local raw=${1-}
+  raw=${raw//,/ }
+  local t
+  for t in $raw; do
+    [ -n "$t" ] || continue
+    normalize_feature_token "$t"
+  done
+}
+
+list_atomic_features() {
+  local isa=$1
+  [ -f "$isa" ] || die "ISA introuvable : $isa"
+  awk '
+    BEGIN { inf = 0 }
+    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+    inf && /^##[ \t]+/ { inf = 0; next }
+    inf && /^###[ \t]+F[0-9]+(\.[0-9]+)?[ \t]*[·\-–—]/ {
+      line = $0
+      if (match(line, /F[0-9]+(\.[0-9]+)?/)) {
+        print substr(line, RSTART, RLENGTH)
+      }
+    }
+  ' "$isa"
+}
+
+resolve_features() {
+  local isa=$1 features_arg=${2-}
+  if [ -n "$features_arg" ]; then
+    parse_features_arg "$features_arg"
+    return 0
+  fi
+  local ids
+  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+  if [ -z "$ids" ]; then
+    list_atomic_features "$isa"
+  else
+    printf '%s\n' "$ids"
+  fi
+}
+
+cmd_matrix() {
+
+$ sed -n '262,390p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+# Construit les groupes (fusion des features < 3 ISC) et expose :
+#   G_IDS, G_NAMES, G_ISCS, G_FILES (tableaux globaux)
+build_groups() {
+  local isa=$1
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local -a ids=() names=()
+  local id name
+  while IFS=$'\t' read -r id name; do
+    ids+=("$id"); names+=("$name")
+  done < "$tmp/feat/index.tsv"
+
+  G_IDS=(); G_NAMES=(); G_ISCS=(); G_FILES=()
+  local pending_id="" pending_name="" pending_iscs="" pending_files="" pending_count=0
+  local i iscs count files
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}; name=${names[$i]}
+    iscs=""
+    [ -f "$tmp/feat/$id.body" ] && iscs=$(extract_iscs "$tmp/feat/$id.body")
+    count=$(printf '%s\n' "$iscs" | awk 'NF{n++} END{print n+0}')
+    files=""
+    [ -f "$tmp/feat/$id.body" ] && files=$(extract_paths "$tmp/feat/$id.body")
+    # Test Strategy : les lignes de cette feature portent souvent le chemin du test.
+    local isc
+    while IFS= read -r isc; do
+      [ -n "$isc" ] || continue
+      files=$(printf '%s\n%s\n' "$files" "$(grep -E "^[[:space:]]*\|[[:space:]]*${isc//./\\.}[[:space:]]*\|" "$isa" 2>/dev/null || true)" | extract_paths /dev/stdin)
+    done <<< "$iscs"
+    files=$(printf '%s\n' "$files" | uniq_lines)
+
+    if [ "$count" -ge 3 ]; then
+      if [ -n "$pending_id" ]; then
+        id="$pending_id+$id"
+        name="$pending_name / $name"
+        iscs=$(printf '%s\n%s\n' "$pending_iscs" "$iscs" | uniq_lines)
+        files=$(printf '%s\n%s\n' "$pending_files" "$files" | uniq_lines)
+        pending_id=""; pending_name=""; pending_iscs=""; pending_files=""; pending_count=0
+      fi
+      G_IDS+=("$id"); G_NAMES+=("$name"); G_ISCS+=("$iscs"); G_FILES+=("$files")
+    else
+      if [ "${#G_IDS[@]}" -gt 0 ]; then
+        local j=$((${#G_IDS[@]} - 1))
+        G_IDS[j]="${G_IDS[j]}+$id"
+        G_NAMES[j]="${G_NAMES[j]} / $name"
+        G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "$iscs" | uniq_lines)
+        G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "$files" | uniq_lines)
+      else
+        if [ -n "$pending_id" ]; then
+          pending_id="$pending_id+$id"
+          pending_name="$pending_name / $name"
+          pending_iscs=$(printf '%s\n%s\n' "$pending_iscs" "$iscs" | uniq_lines)
+          pending_files=$(printf '%s\n%s\n' "$pending_files" "$files" | uniq_lines)
+          pending_count=$((pending_count + count))
+        else
+          pending_id="$id"; pending_name="$name"; pending_iscs="$iscs"; pending_files="$files"; pending_count=$count
+        fi
+      fi
+    fi
+  done
+  if [ -n "$pending_id" ]; then
+    if [ "${#G_IDS[@]}" -gt 0 ]; then
+      local j=$((${#G_IDS[@]} - 1))
+      G_IDS[j]="${G_IDS[j]}+$pending_id"
+      G_NAMES[j]="${G_NAMES[j]} / $pending_name"
+      G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "$pending_iscs" | uniq_lines)
+      G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "$pending_files" | uniq_lines)
+    else
+      G_IDS+=("$pending_id"); G_NAMES+=("$pending_name"); G_ISCS+=("$pending_iscs"); G_FILES+=("$pending_files")
+    fi
+  fi
+
+  # Une fusion peut laisser un groupe < 3 : on le fusionne encore avec un voisin.
+  local changed=1
+  while [ "$changed" -eq 1 ] && [ "${#G_IDS[@]}" -gt 1 ]; do
+    changed=0
+    for i in "${!G_IDS[@]}"; do
+      count=$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')
+      [ "$count" -lt 3 ] || continue
+      if [ "$i" -gt 0 ]; then
+        j=$((i - 1))
+      else
+        j=$((i + 1))
+      fi
+      G_IDS[j]="${G_IDS[j]}+${G_IDS[i]}"
+      G_NAMES[j]="${G_NAMES[j]} / ${G_NAMES[i]}"
+      G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "${G_ISCS[i]}" | uniq_lines)
+      G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "${G_FILES[i]}" | uniq_lines)
+      unset 'G_IDS[i]' 'G_NAMES[i]' 'G_ISCS[i]' 'G_FILES[i]'
+      G_IDS=("${G_IDS[@]}"); G_NAMES=("${G_NAMES[@]}"); G_ISCS=("${G_ISCS[@]}"); G_FILES=("${G_FILES[@]}")
+      changed=1
+      break
+    done
+  done
+}
+
+print_list_text() {
+  local i iscs files
+  for i in "${!G_IDS[@]}"; do
+    iscs=$(printf '%s\n' "${G_ISCS[i]}" | paste -sd, -)
+    files=$(printf '%s\n' "${G_FILES[i]}" | paste -sd, -)
+    printf '%s\t%s\t%s\t%s\n' "${G_IDS[i]}" "${G_NAMES[i]}" "$iscs" "$files"
+  done
+}
+
+print_list_json() {
+  local isa=$1 i first=1
+  printf '{"isa":"%s","features":[' "$(json_escape "$isa")"
+  for i in "${!G_IDS[@]}"; do
+    [ "$first" -eq 1 ] || printf ','
+    first=0
+    printf '{"id":"%s","name":"%s","iscs":' \
+      "$(json_escape "${G_IDS[i]}")" "$(json_escape "${G_NAMES[i]}")"
+    printf '%s\n' "${G_ISCS[i]}" | json_array
+    printf ',"files":'
+    printf '%s\n' "${G_FILES[i]}" | json_array
+    printf ',"isc_count":%s}' "$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')"
+  done
+  printf ']}\n'
+}
+
+cmd_list() {
+  local isa="" json=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      -*) die "option inconnue : $1" ;;
+
