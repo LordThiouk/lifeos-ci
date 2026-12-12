@@ -4026,3 +4026,199 @@ OK   wake dry : prompt ISA accepté
 PASS isa-pipeline-prompt-guard-test
 rc=0
 
+$ sed -n '40,70p;160,230p' .github/workflows/fr-close-max.yml
+required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      feature:
+        description: "Feature ISA relayée au préflight (--feature : F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        type: string
+        required: false
+        default: ""
+      preflight_feature:
+        description: "Feature pour FullRunPreflight seulement (Max global : union F1+F2, feature reste vide pour le prompt)"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "10"
+      model:
+        value: ${{ jobs.run.outputs.model }}
+      head_sha:
+        description: "SHA poussé par le run"
+        value: ${{ jobs.run.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: max
+      target_agent: Max
+      stop_after_step: "6"
+      chain_phase: verify
+      start_step: max
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      preflight_feature: ${{ inputs.preflight_feature }}
+      read_only_target: ${{ inputs.read_only_target }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+      no_cache: true
+      reject_cache_hit: true
+    secrets: inherit
+
+  next:
+    needs: run
+    if: inputs.chain && needs.run.outputs.status == 'ok'
+    uses: ./.github/workflows/_next.yml
+    with:
+      agent: max
+      status: ${{ needs.run.outputs.status }}
+      model: ${{ needs.run.outputs.model }}
+      head_sha: ${{ needs.run.outputs.head_sha }}
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      chain: ${{ inputs.chain }}
+    secrets: inherit
+
+$ sed -n '395,460p' .github/workflows/fr-fullrun.yml; echo ====; grep -n "only:\|run_global" .github/workflows/fr-fullrun.yml | head
+target_repo: ${{ inputs.target_repo }}
+      branch: ${{ inputs.branch }}
+      isa_path: ${{ inputs.isa_path }}
+      prompt_path: ${{ inputs.prompt_path }}
+      job_name: ${{ inputs.job_name }}
+      features: ${{ inputs.feature }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      retry_blocked: true
+      run_global: true
+    secrets: inherit
+
+  # Une étape qui a réussi sans commit ne doit pas laisser la chaîne continuer
+  # silencieusement : ce garde-fou échoue pour que `loop` relance (ou que le run
+  # apparaisse en échec). Les jobs sautés (phase ou `only`) sont ignorés ; `max`
+  # / `max_parallel` sont la dernière étape, leur absence de commit ne bloque plus rien.
+  gate:
+    needs:
+      - vera
+      - serena
+      - aditi_ui
+      - engineer
+      - anvil
+      - forge_code
+      - build_parallel
+      - code_review
+      - forge_audit
+      - silas
+      - verify_parallel
+      - max
+      - max_parallel
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Vérifier que chaque étape exécutée a produit un commit
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          ok=$(printf '%s' "$NEEDS_JSON" | jq -r '
+            ( [ to_entries[]
+                | select(.value.result != "success" and .value.result != "skipped")
+              ] | length == 0 )
+            and
+            ( [ to_entries[]
+                | select(.key != "max" and .key != "max_parallel")
+                | select(.value.result == "success")
+                | select((.value.outputs.status // "") != "ok" or (.value.outputs.head_sha // "") == "")
+              ] | length == 0 )
+          ')
+          if [ "$ok" = "true" ]; then
+            echo "Chaîne cohérente : chaque étape exécutée a produit un commit."
+            exit 0
+          fi
+          echo "::error::étape réussie sans commit (ou annulée) : chaîne bloquée"
+          exit 1
+
+  loop:
+    needs:
+      - vera
+      - serena
+      - aditi_ui
+      - engineer
+====
+74:      only:
+404:      run_global: true
+
+$ grep -n "pf_feature\|max-global-preflight-gate\|PREFLIGHT_FEATURE" .github/workflows/_agent-run.yml; echo ====; grep -n "Rafraîchir dash\|dash-refresh.sh upsert\|dash-refresh.sh build-state\|always() && !cancelled() && needs.route.result == 'success' && steps.agg" .github/workflows/isa-pipeline.yml; echo ====; grep -n "features: {}\|printf 'PASS'\|next=\$step" opencode/isa-pipeline-dash-refresh.sh
+160:      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+819:          # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
+822:          # Fail-closed (revue R1 #99) : si feature="" + PREFLIGHT_FEATURE, la porte
+823:          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
+825:          pf_feature="${PREFLIGHT_FEATURE:-}"
+826:          [ -n "$pf_feature" ] || pf_feature="${IN_FEATURE:-}"
+827:          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
+828:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+830:              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+835:              --preflight-feature "$PREFLIGHT_FEATURE" \
+838:          if [ -n "$pf_feature" ]; then
+839:            args+=(--feature "$pf_feature")
+====
+569:      - name: Rafraîchir dash PR (phase / échecs)
+570:        if: ${{ always() && !cancelled() && needs.route.result == 'success' && steps.agg.outcome == 'success' }}
+====
+23:    ok|already-done|done) printf 'PASS' ;;
+58:    error|fail|failure|timeout|quota|limit|oom|137) next=$step ;;
+115:      features: {},
+
+$ grep -n "existing=\|post_issue_comment\|patch_issue_comment\|raw=\$()" opencode/pr-review-comment.sh; echo ====; grep -n "isa-pipeline.yml branche dash-refresh" opencode/tests/isa-pipeline-dash-refresh-test.sh; grep -c "" opencode/tests/max-global-preflight-gate-test.sh
+55:post_issue_comment() {
+63:patch_issue_comment() {
+138:  local existing=""
+139:  existing=$(find_comment_id_by_marker "$repo" "$pr" "$marker" || true)
+150:    patch_issue_comment "$repo" "$existing" "$body"
+152:    post_issue_comment "$repo" "$pr" "$body"
+264:  post_issue_comment "$repo" "$pr" "$body"
+318:  post_issue_comment "$repo" "$pr" "$body"
+====
+69:ok "isa-pipeline.yml branche dash-refresh dans collect-status"
+102
+
+$ grep -n "raw=\$("$'"'"'"'\|printf '\[\]'" opencode/pr-review-comment.sh | head -3; sed -n '96,111p' opencode/pr-review-comment.sh
+/usr/bin/bash: -c: line 1: unexpected EOF while looking for matching `''
+
+→ Read opencode/pr-review-comment.sh [limit=16, offset=96]
