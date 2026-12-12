@@ -4742,3 +4742,90 @@ cmd_extract() {
     return 0
   fi
 
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+# Revue R1 — Max global `preflight_feature` (PR #99)
+
+VERDICT: BLOQUANT
+
+## Branchement (conforme)
+
+- `_agent-run.yml:827-837` : la porte n'est appelée que si `IN_FEATURE` est vide **et** `PREFLIGHT_FEATURE` non vide ; script absent → refus fail-closed (`:829-832`) ; appel avant `--feature` (`:838-840`). Conforme.
+- Couverture union : `max-global-preflight-gate.sh:112-142` (toute feature atomique de `## Features` doit figurer dans l'union) ; preuve test `max-global-preflight-gate-test.sh:57-62` (F3 omis → REFUS).
+- Claims ouvertes : scan de l'ISA entière `max-global-preflight-gate.sh:144-172` ; `* [ ]`, `**ANTI-1**`, `- [ ]ANTI-2` couverts (tests `:96-126`).
+- `[scope:human]` ouverte : `:170-172` ; cochée sans sig : `:174-181`.
+
+## Bloquant
+
+1. **La signature humaine n'est pas validée** (`opencode/max-global-preflight-gate.sh:26-27`, `:93-97`, `:174-181`).
+   `HUMAN_SIG_RE` accepte 8+ hex de n'importe quelle casse, sur n'importe quelle ligne du fichier, sans exiger la ligne `HUMAIN` ni vérifier le HMAC. `[human-sig:hmac-sha256:deadbeef]` passe (le test le traite comme valide : `opencode/tests/max-global-preflight-gate-test.sh:47`), alors que la forme réelle est `hmac-sha256:[0-9a-f]{64}` vérifiée par HMAC (`lifeos/LIFEOS/TOOLS/HumanTick.ts:46`, `:54-65`).
+   Mitigation aval partielle seulement : `FullRunBuildGuard.ts:239-253` ne recontrôle que les IDs `ISC-*` et uniquement en mode strict (preuve ancrée existante) ; une claim human non-ISC, ou une ISA legacy jamais ancrée, passe. `ISA_STAMP_KEY` est déjà dans l'environnement de l'étape (`_agent-run.yml:788`) : la vérification HMAC est faisable ici.
+   Constats reproduits : sig 8 hex acceptée ; sig 64 hex bidon acceptée ; sig placée dans `## Notes` acceptée ; sig d'un doublon d'ID acceptée.
+
+## Résidus
+
+- **Couverture vacue sur variantes de casse** : la porte exige `## Features` et `### F` majuscules (`max-global-preflight-gate.sh:32-39`) alors qu'IsaFeatures parse en insensible à la casse (`IsaFeatures.ts:7-8`, `:16-24`). `## features` + `### f3` → union F1+F2 acceptée (vérifié).
+- **`--preflight-feature` non validé en appartenance** : la porte ne contrôle que les omissions (`:130-142`). Avec `F1+F2+F9` (F9 inexistant), elle passe ; puis `extractFeatureBlock` renvoie null (`IsaFeatures.ts:56-66`), `openClaimIds` renvoie `[]` (`FullRunPreflight.ts:101-115`) : le préflight ne voit plus aucune claim ouverte. Atteignable via un token groupe car `isa-features.sh extract` ignore les features absentes (`opencode/isa-features.sh:399-431`).
+- **Claims ouvertes à ID non alphabétique ignorées** : `max-global-preflight-gate.sh:71` exige une lettre initiale ; LifeOS retombe sur le début de ligne (`FullRunPreflight.ts:101-115`). `- [ ] 1. encore ouvert` n'est pas vu par la porte (vérifié) ; `- [ ] faire …` l'est.
+- **Regex awk `\[` non portable** : `SCOPE_HUMAN_RE` (`:24`) passé à awk (`:58`). Sur gawk, `\[` devient `[` et « human … - » n'importe où déclenche le mode human (faux refus vérifié sur `[Scope:human …]` et `human-readable - …`) ; sur mawk (défaut Ubuntu) le comportement est correct.
+- **Sur-strict** : table de pointeurs legacy `## Features` sans `### F` → REFUS (`:136-138`, vérifié) ; `### F3 ·` sans nom est comptée comme feature par la porte mais pas par IsaFeatures (vérifié) ; `has_valid_human_sig` cherche la sig dans tout le fichier et un doublon d'ID suffit (`:96`, `:174-178`).
+
+## Tests
+
+- `opencode/tests/max-global-preflight-gate-test.sh` → PASS (dans cet environnement, gawk).
+- `opencode/tests/max-global-preflight-feature-test.sh` → PASS.
+- HEAD `c28a35f` ; aucun fichier du dépôt modifié (lecture seule).
+
+{"status":"fail"}
+Error: {
+  "name": "UnknownError",
+  "data": {
+    "message": "Unexpected server error. Check server logs for details.",
+    "ref": "err_5683d17d"
+  }
+}
+
+> build · mimo-v2.6-flash-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ git status --short | head -20; git branch --show-current; git log --oneline -5
+cursor/fix-max-global-dash-f30c
+c28a35f fix(max-global): détecte claims * [ ] (CRITERIA_RE LifeOS)
+2458760 fix(max-global): ferme fail-opens porte preflight (R1)
+0f2e87c fix(max-global): porte fail-closed preflight_feature (R1)
+e376a0d fix(isa-pipeline): Max global préflight + dash vivant
+f5917ed fix(isa-pipeline): pause-human avant max-global + gardes E2E (#98)
+
+✱ Glob "**/*preflight*" 5 matches
+→ Read opencode/max-global-preflight-gate.sh
+✱ Glob "**/_agent-run.yml" 0 matches
+✱ Glob ".github/**/*.yml" 0 matches
+✱ Grep "IN_FEATURE|PREFLIGHT_FEATURE" in . · 79 matches
+→ Read .github/workflows/_agent-run.yml [offset=780, limit=130]
+✱ Grep "FullRunPreflight|preflight_feature" in . · 56 matches
+
+$ grep -rn "^## Features" --include=*.md /home/runner/work/lifeos-ci/lifeos-ci/target | head -30; echo ---; grep -rn "^###[[:space:]]*F" --include=*.md /home/runner/work/lifeos-ci/lifeos-ci/target | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:35:## Features
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:47:## Features
+---
+/home/runner/work/lifeos-ci/lifeos-ci/target/INVENTAIRE.md:147:### Fichiers de noms différents mais de même rôle
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:37:### F0 · Auth / OTP / sécurité
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:45:### F1 · Upload photo / documents
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:53:### F2 · Offres / dispatch
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:61:### F2.1 · Statut en ligne (sous-feature)
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:67:### F3 · Paiement / wallet
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:75:### F4 · Notifications push
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:83:### F5 · Admin / validation chauffeur
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:91:### F6 · Localisation live
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md:99:### F7 · Qualité / bugs docs
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:49:### F0 · OTP / captures partagées
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:59:### F1 · Inscription photo / caméra / always-location
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:77:### F2 · CFG + bugs UI D-3…D-15
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md:89:### F3 · Dispatch / boot (D-1, D-9, D-12 run7)
+/home/runner/work/lifeos-ci/lifeos-ci/target/docs/plans/isa-pipeline-assembler.md:209:### Fin d’étape verte → relance `isa-pipeline.yml`
+/home/runner/work/lifeos-ci/lifeos-ci/target/docs/plans/isa-pipeline-assembler.md:216:### Fin `isa-human-tick.yml` réussie → réveil
+
+→ Read .github/workflows/opencode-fullrun.yml [limit=80, offset=715]
+→ Read opencode/tests/max-global-preflight-gate-test.sh
