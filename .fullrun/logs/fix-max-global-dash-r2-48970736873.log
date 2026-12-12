@@ -7762,3 +7762,687 @@ $ grep -rn "\-f model\|f model" .github/workflows/_agent-run.yml .github/workflo
 .github/workflows/fr-max-parallel.yml:564:            # Intentionnel : pas de -f model (ordre NIX).
 .github/workflows/isa-pipeline.yml:5:# Concurrence par (target_repo, branch, isa_path). Jamais main/master, jamais -f model.
 
+$ grep -rln "VERDICT:" --include=*.md . | head -20
+./REVIEW-AGENTS-LOAD.md
+./REVIEW-PR20.md
+./prompts/fix-max-global-dash-review-r2.md
+./prompts/pr20-review.md
+./prompts/fix-max-global-dash-review-r1.md
+./REVIEW.md
+
+$ grep -n -B5 -A40 "VERDICT:" REVIEW.md | head -120
+206-- Aucun secret passé dans l’étape opencode (`_agent-run.yml:337-408` n’expose pas `CI_TOKEN`/`OC_NOTIFY_KEY`). Les remotes target/extra sont checkouts avec `persist-credentials: false`; push lifeos/target utilise `GIT_ASKPASS`.
+207-- Aucun secret observé en dur dans les fichiers seed revus; `::add-mask::` utilisé pour l’en-tête base64 (`_agent-run.yml:170-171,200-201`).
+208-
+209-## Verdict
+210-
+211:VERDICT: À CORRIGER
+212-
+213-Corrections obligatoires :
+214-1. Figer les outils (`quota.sh`, `lifeos-guard.sh`, `notify.sh`, `gitleaks`) hors portée d’opencode et les exécuter par chemin absolu ; ne jamais exécuter un script du checkout `ci/` après opencode (§2.1).
+215-2. Isoler git pour tout push/commit post-agent : copie nue, `env -i`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `--no-verify`, aucun hook/filtre du workspace agent (§2.2).
+216-3. Séparer job opencode et job push/notify ; ne pas faire confiance à `GITHUB_ENV`, `GITHUB_OUTPUT` post-opencode, ni à `$RUNNER_TEMP` modifiable par l’agent ; revalider les inputs immuables (§2.3).
+217-4. Refuser toute modification de `.github/workflows` avant push (sauf exception explicitement documentée et contrôlée) (§2.4).
+218-5. Durcir `lifeos-guard.sh` : normalisation stricte URL (credentials, `www`, port, query/fragment, slash, `.git`), tests de contournement (§2.5).
+219-6. Rendre la lecture seule de `lifeos/` réellement non contournable quand `lifeos_write=false` (sandbox/propriétaire root/mount ro) et revalider avant décision (§2.6).
+220-7. Interdire `lifeos` en `target_repo`/`extra_repos` ou le router exclusivement vers le flux dédié `lifeos-ci/<job_name>` avec PR brouillon ; refuser `target_repo` dupliqué en `extra_repos` (§2.7).
+221-8. Reprendre la porte gitleaks existante : `--redact`, config/ignore au SHA de base, copie nue, binaire absolu, merge-base/branche, échec fermé (§2.8).
+222-9. Dans `_next.yml`, passer `lifeos_write` avec `-F` typé et ajouter `--ref "${GITHUB_REF_NAME}"` (ou ref de chaîne validée) (§2.9).
+223-10. Conditionner le chaînage à `needs.vera.result == 'success'` et à un statut `ok` fiable/non falsifiable ; ne jamais chaîner sur échec (§2.10).
+224-11. Durcir `quota.sh` contre faux positifs diff/contexte/code indenté/prose et ajouter tests de non-régression (§2.11).
+225-12. Ajouter `github.triggering_actor == 'LordThiouk'` aux conditions d’acteur (§2.12).
+226-13. Notification : `set +x`, clé/headers via stdin `curl -K -`, script figé ou inline ; ne pas exécuter depuis `ci/` modifiable (§2.13).
+227-14. Réduire `actions: write` dans `_next.yml` au strict nécessaire ou aligner sur le jeton réellement utilisé (§2.14).
+
+$ grep -rln '{"status":"pass"}' . | head; grep -rn 'VERDICT: CODE OK' -r . --include=*.md | head
+./opencode/verify-verdict.sh
+./opencode/verify-status-gate.sh
+./opencode/tests/isa-pipeline-timeout-test.sh
+./opencode/tests/verify-verdict-test.sh
+./opencode/tests/reject-cache-hit-test.sh
+./opencode/tests/upstream-fullrun/done-check-test.sh
+./opencode/tests/upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+./opencode/tests/verify-status-gate-test.sh
+./opencode/tests/agent-autostop-test.sh
+./opencode/autostop-watch.sh
+./prompts/fix-max-global-dash-review-r2.md:17:- `VERDICT: CODE OK` ou `VERDICT: BLOQUANT` ou `VERDICT: OK AVEC RÉSIDUS`
+./prompts/fix-max-global-dash-review-r1.md:17:- `VERDICT: CODE OK` ou `VERDICT: BLOQUANT` ou `VERDICT: OK AVEC RÉSIDUS`
+
+$ grep -rn "0 run Actions" --include=* -l . 2>/dev/null | grep -v '.git/' | head -20
+./prompts/fix-max-global-dash-review-r2.md
+
+$ git log --all --oneline --grep="antenly" | head -20
+f5917ed fix(isa-pipeline): pause-human avant max-global + gardes E2E (#98)
+fe6c723 fix(isa-pipeline): pause-human avant max-global + gardes E2E
+81c3635 prompts(antenly): Max feature + Max global pour lot D E2E
+078ea8d prompts(antenly): ht-demo fix ANTI-1 format for verify gate
+ac9cd18 prompts(antenly): ht-demo F2 build without tick (BLOCK loop)
+9ea833e prompts(antenly): ht-demo vera/serena sign steps lot C
+d79945b prompts(antenly): verify human-tick demo — human PENDING_HUMAN
+d3ad146 prompts(antenly): ht-demo fill+build lot C
+6a11ca1 prompts(antenly): Nix 19:55 — Forge F3 sur tip build #96
+b6b5112 prompts(antenly): Nix 19:20 — pics 1 fichier + build F3 Forge
+32dc1ab prompts(antenly): Nix 18:40 — ffprobe, simhash, ISC-19, verify F1–F9
+988d4e6 prompts(antenly): Nix 17:45 — sonde acr-pics, S5.3, Forge F1
+5a88c04 prompts(antenly): Nix 17:15 — S5.2 Aditi + code-review F1
+71c749b prompts(antenly): Nix 16:55 — acr-pics, S5.1, Silas F0
+b38cdb2 prompts(antenly): Nix 16:15 — ligne maison, S4.4, Forge F0
+4a2c89d prompts(antenly): Nix 16:15 — ligne maison, S4.4, Forge F0
+4c1793a prompts(antenly): fr-01 S4.3 r2 — commit tôt + re-ancre ISC-7/11
+591eb3c prompts(antenly): Nix 15:20 — montage maison, S4.3, sonde A3
+b8fac76 prompts(antenly): Nix 14:25 — maison 12-valeurs, S4.2, sonde A3
+91b5962 prompts(antenly): Nix 13:45 — S4.2 et sonde A3 (job 1)
+
+$ grep -rln "dash" opencode/tests/*.sh | head -20
+opencode/tests/isa-pipeline-bricks-test.sh
+opencode/tests/isa-pipeline-close-prep-test.sh
+opencode/tests/isa-pipeline-dash-refresh-test.sh
+opencode/tests/isa-pipeline-dashboard-test.sh
+opencode/tests/isa-pipeline-router-test.sh
+opencode/tests/run-all.sh
+
+$ grep -n "dash" opencode/tests/isa-pipeline-bricks-test.sh opencode/tests/isa-pipeline-dashboard-test.sh | head -40
+opencode/tests/isa-pipeline-bricks-test.sh:70:# Bug B : collect-status rafraîchit le dash (pas seulement pause-human)
+opencode/tests/isa-pipeline-bricks-test.sh:73:assert "isa-pipeline-dash-refresh.sh" in cs_text, "collect-status doit rafraîchir le dash"
+opencode/tests/isa-pipeline-dashboard-test.sh:2:# Tests dashboard ISA pipeline (lot P1) — render + upsert idempotent (mock gh).
+opencode/tests/isa-pipeline-dashboard-test.sh:9:D="$root/isa-pipeline-dashboard.sh"
+opencode/tests/isa-pipeline-dashboard-test.sh:73:printf '%s' "$body" | grep -Fq '<!-- isa-pipeline-dashboard:v1:ISA -->' \
+opencode/tests/isa-pipeline-dashboard-test.sh:74:  || ko "marqueur dashboard absent"
+opencode/tests/isa-pipeline-dashboard-test.sh:185:MARKER='<!-- isa-pipeline-dashboard:v1:ISA -->'
+opencode/tests/isa-pipeline-dashboard-test.sh:211:dry=$("$C" upsert-dashboard --repo LordThiouk/antenly --pr 97 --marker "$MARKER" \
+opencode/tests/isa-pipeline-dashboard-test.sh:218:OTHER='<!-- isa-pipeline-dashboard:v1:OTHER -->'
+opencode/tests/isa-pipeline-dashboard-test.sh:220:dry2=$("$C" upsert-dashboard --repo LordThiouk/antenly --pr 97 \
+opencode/tests/isa-pipeline-dashboard-test.sh:228:"$C" upsert-dashboard --repo 'a/b,c/d' --pr 1 --marker "$MARKER" \
+
+$ sed -n '1,120p' opencode/tests/run-all.sh
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-concurrency-test.sh
+  agent-autostop-test.sh
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-wippush-test.sh
+  agent-run-silence-test.sh
+  silence-watch-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  isa-features-test.sh
+  build-parallel-plan-test.sh
+  build-parallel-e2e-harness-test.sh
+  human-tick-pr-test.sh
+  isa-pipeline-concurrency-test.sh
+  isa-pipeline-advance-test.sh
+  isa-pipeline-wake-test.sh
+  isa-pipeline-prompt-guard-test.sh
+  isa-pipeline-timeout-test.sh
+  isa-pipeline-bricks-test.sh
+  isa-pipeline-close-prep-test.sh
+  isa-pipeline-stop-test.sh
+  verify-verdict-test.sh
+  verify-status-gate-test.sh
+  verify-mech-checks-test.sh
+  verify-workflow-test.sh
+  reject-cache-hit-test.sh
+  verify-parallel-plan-test.sh
+  max-parallel-plan-test.sh
+  isa-pipeline-router-test.sh
+  isa-pipeline-dashboard-test.sh
+  isa-pipeline-dash-refresh-test.sh
+  max-global-preflight-feature-test.sh
+  max-global-preflight-gate-test.sh
+  split-diff-test.sh
+  subagent-fail-test.sh
+  watchdog-test.sh
+  upstream-fullrun/agent-idle-test.sh
+  upstream-fullrun/allowed-repos-cwd-test.sh
+  upstream-fullrun/chain-step-test.sh
+  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+  upstream-fullrun/done-check-test.sh
+  upstream-fullrun/extra-repos-test.sh
+  upstream-fullrun/ffmpeg-install-test.sh
+  upstream-fullrun/first-link-prompt-test.sh
+  upstream-fullrun/hmac-state-test.sh
+  upstream-fullrun/hook-profile-install-test.sh
+  upstream-fullrun/leaklog-test.sh
+  upstream-fullrun/livelog-test.sh
+  upstream-fullrun/merge-signed-carry-test.sh
+  upstream-fullrun/oc-deadline-test.sh
+  upstream-fullrun/preannot-test.sh
+  upstream-fullrun/preflight-test.sh
+  upstream-fullrun/prompt-contract-test.sh
+  upstream-fullrun/stall-resume-test.sh
+  upstream-fullrun/start-step-test.sh
+  upstream-fullrun/stop-after-step-test.sh
+  upstream-fullrun/stop-step-target-agent-test.sh
+  upstream-fullrun/turn-end-test.sh
+  upstream-fullrun/unit-contract-test.sh
+  upstream-fullrun/wippush-test.sh
+  upstream-fullrun/with-emulators-test.sh
+)
+
+failed=0
+ran=0
+for name in "${TESTS[@]}"; do
+  t="$here/$name"
+  if [ ! -f "$t" ]; then
+    echo "::error::test listé mais absent : $t"
+    failed=1
+    continue
+  fi
+  ran=$((ran + 1))
+  echo "==> $name"
+  if bash "$t"; then
+    echo "<== ok $name"
+  else
+    echo "::error::test échoué : $t"
+    failed=1
+  fi
+done
+
+# Complétude : tout fichier *-test.sh présent doit figurer dans TESTS.
+for t in "$here"/*-test.sh; do
+  [ -f "$t" ] || continue
+  base=$(basename "$t")
+  found=0
+  for name in "${TESTS[@]}"; do
+    [ "$name" = "$base" ] && { found=1; break; }
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "::error::test non listé dans run-all.sh : $base"
+    failed=1
+  fi
+done
+
+if [ "$ran" -eq 0 ]; then
+  echo "::error::aucun test trouvé dans $here"
+
+$ bash opencode/tests/isa-pipeline-bricks-test.sh; echo "rc=$?"
+PASS isa-pipeline-bricks-test
+rc=0
+
+$ bash opencode/tests/isa-pipeline-dashboard-test.sh; echo "rc=$?"
+OK   render : marqueur, table, human, wake_pipeline=true, liens seuls
+OK   upsert #1 → created (1 commentaire)
+OK   upsert #2 → updated (toujours 1 commentaire, corps rafraîchi)
+OK   dry-run upsert idempotent (updated)
+OK   dry-run create si marqueur absent
+OK   extra_repos refusé
+ALL DASHBOARD UPSERT OK
+rc=0
+
+$ sed -n '1,145p' .github/workflows/isa-pipeline.yml
+name: ISA pipeline
+run-name: isa-pipe → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Assembleur ISA (lots P3–P4) — routeur + briques via uses: + close-prep + stops durs.
+# Concurrence par (target_repo, branch, isa_path). Jamais main/master, jamais -f model.
+# 0 minute produit : jobs lifeos-ci only (dispatch CI_TOKEN).
+# P4 : close-prep déterministe ; stop-timeout (124) / stop-oom (137) / stop-quota ; done no-op.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt produit (liste blanche)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      branch:
+        description: "Branche produit (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin ISA relatif (.md)"
+        type: string
+        required: true
+      job_name:
+        description: "Nom de job / run"
+        type: string
+        required: true
+        default: isa-pipeline
+      max_parallel:
+        description: "max_parallel grilles (défaut Papa = 2)"
+        type: string
+        required: false
+        default: "2"
+      timeout_minutes:
+        description: "timeout cellules opencode (défaut 28)"
+        type: string
+        required: false
+        default: "28"
+      prompt_path:
+        description: "Prompt briques (prompts:… ou target:…)"
+        type: string
+        required: false
+        default: "prompts:prompts/brick-fullrun.md"
+      features:
+        description: "Features (F1,F2). Vide = découverte ISA"
+        type: string
+        required: false
+        default: ""
+      pr_number:
+        description: "PR produit (dash / alerte)"
+        type: string
+        required: false
+        default: ""
+      step_status:
+        description: "Statut étape précédente (ok|timeout|quota|error|partial)"
+        type: string
+        required: false
+        default: "ok"
+      next_step:
+        description: "Étape à exécuter (vera|serena|build-parallel|…)"
+        type: string
+        required: false
+        default: "vera"
+      dry_run:
+        description: "Si true : pas d'appel brique ni re-dispatch réel"
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      target_repo:
+        type: string
+        required: true
+      branch:
+        type: string
+        required: true
+      isa_path:
+        type: string
+        required: true
+      job_name:
+        type: string
+        required: true
+      max_parallel:
+        type: string
+        required: false
+        default: "2"
+      timeout_minutes:
+        type: string
+        required: false
+        default: "28"
+      prompt_path:
+        type: string
+        required: false
+        default: "prompts:prompts/brick-fullrun.md"
+      features:
+        type: string
+        required: false
+        default: ""
+      pr_number:
+        type: string
+        required: false
+        default: ""
+      step_status:
+        type: string
+        required: false
+        default: "ok"
+      next_step:
+        type: string
+        required: false
+        default: "vera"
+      dry_run:
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      CI_TOKEN:
+        required: true
+    outputs:
+      status:
+        description: "ok | skipped | error"
+        value: ${{ jobs.advance.outputs.status }}
+      advanced:
+        description: "yes | no"
+        value: ${{ jobs.advance.outputs.advanced }}
+      next_step:
+        description: "Étape exécutée"
+        value: ${{ jobs.route.outputs.next_step }}
+      brick_status:
+        description: "Statut brique agrégé"
+        value: ${{ jobs.collect-status.outputs.brick_status }}
+
+permissions:
+  contents: read
+  actions: write
+
+$ git log --all --oneline --grep="dash" | head -30
+03a2991 chore(ci): journal en direct du run fix-max-global-dash-r1 (48970736975), 11:55 Dakar, clair — branche à supprimer après lecture
+95c4a31 chore(ci): journal en direct du run fix-max-global-dash-r1 (48970736975), 11:53 Dakar, clair — branche à supprimer après lecture
+dd2f6d9 chore(ci): journal en direct du run fix-max-global-dash-r1 (48970736975), 11:51 Dakar, clair — branche à supprimer après lecture
+e376a0d fix(isa-pipeline): Max global préflight + dash vivant
+bab57c6 docs(plans): plan assembleur ISA (isa-pipeline) (#92)
+d2d5210 feat(isa-pipeline): routeur + dashboard upsert (lot P1) (#93)
+6717895 prompts: lot P1 mini-revues B1 dashboard + B2 upsert (#93)
+8064287 prompts: revue lot P1 routeur + dashboard (PR #93)
+40c21ec feat(isa-pipeline): routeur déterministe + dashboard upsert (lot P1)
+abb78d9 docs(plans): verrouiller 5 décisions Papa (assembleur ISA)
+
+$ python3 -c "
+import yaml,sys
+for f in ['.github/workflows/isa-pipeline.yml','.github/workflows/_agent-run.yml','.github/workflows/fr-close-max.yml','.github/workflows/fr-max-parallel.yml']:
+    d=yaml.safe_load(open(f))
+    print(f,'OK')
+"
+.github/workflows/isa-pipeline.yml OK
+.github/workflows/_agent-run.yml OK
+.github/workflows/fr-close-max.yml OK
+.github/workflows/fr-max-parallel.yml OK
+
+$ grep -n "max_global:" -A 25 .github/workflows/fr-max-parallel.yml | sed -n '1,60p'
+431:  max_global:
+432-    needs:
+433-      - plan
+434-      - max_feature
+435-      - collect
+436-    if: |
+437-      always() && !cancelled()
+438-      && github.actor == 'LordThiouk'
+439-      && needs.plan.result == 'success'
+440-      && needs.max_feature.result == 'success'
+441-      && needs.collect.result == 'success'
+442-      && inputs.run_global
+443-      && needs.collect.outputs.all_pass == 'true'
+444-    uses: ./.github/workflows/fr-close-max.yml
+445-    with:
+446-      target_repo: ${{ inputs.target_repo }}
+447-      extra_repos: ""
+448-      lifeos_write: false
+449-      branch: ${{ inputs.branch }}
+450-      prompt_path: ${{ needs.plan.outputs.global_prompt }}
+451-      isa_path: ${{ inputs.isa_path }}
+452-      feature: ""
+453-      preflight_feature: ${{ needs.plan.outputs.preflight_feature }}
+454-      job_name: ${{ format('{0}-global', inputs.job_name) }}
+455-      lifeos_ref: ${{ inputs.lifeos_ref }}
+456-      timeout_minutes: ${{ inputs.global_timeout_minutes }}
+
+$ sed -n '1,120p' opencode/tests/isa-pipeline-dashboard-test.sh
+#!/usr/bin/env bash
+# Tests dashboard ISA pipeline (lot P1) — render + upsert idempotent (mock gh).
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/lib.sh"
+
+D="$root/isa-pipeline-dashboard.sh"
+C="$root/pr-review-comment.sh"
+[ -x "$D" ] || chmod +x "$D" "$C" "$root/human-tick-pr.sh" "$root/isa-features.sh"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+ISA="$tmp/ISA.md"
+cat > "$ISA" <<'EOF'
+## Features
+
+### F1 · Alpha
+
+- [x] ISC-A1: a1 [app: x]
+- [x] ISC-A2: a2 [app: x]
+- [ ] ISC-A3: a3 [app: x]
+
+### F2 · Beta
+
+- [ ] ISC-B1: b1 [app: x]
+- [ ] ISC-B2: b2 [app: x]
+- [ ] ISC-B3: Papa. [scope:human — tick démo]
+EOF
+
+STATE="$tmp/state.json"
+cat > "$STATE" <<'EOF'
+{
+  "head_sha": "abc1234",
+  "phase": "verify-parallel",
+  "next_step": "verify-parallel",
+  "reason": "features sans verify 3/3",
+  "vera": {"status": "PASS", "sha": "abc1234"},
+  "serena": {"status": "PASS", "sha": "abc1234"},
+  "max_global": "PENDING",
+  "features": {
+    "F1": {
+      "build": "PASS",
+      "code_review": "PASS",
+      "silas": "BLOCK",
+      "forge": "PENDING",
+      "max": "PENDING",
+      "retries": 0,
+      "links": {
+        "build": "https://example.test/build-f1",
+        "code_review": "https://example.test/cr-f1",
+        "silas": "https://example.test/silas-f1"
+      }
+    },
+    "F2": {
+      "build": "PASS",
+      "code_review": "PENDING",
+      "silas": "PENDING",
+      "forge": "PENDING",
+      "max": "PENDING",
+      "retries": 0
+    }
+  }
+}
+EOF
+
+# --- render ---
+body=$("$D" render --isa "$ISA" --state "$STATE" --repo LordThiouk/antenly --pr 97 \
+  --branch feature/p1-demo --head-sha abc1234 --next-step verify-parallel \
+  --max-parallel 2 --run-url https://example.test/run/1)
+printf '%s' "$body" | grep -Fq '<!-- isa-pipeline-dashboard:v1:ISA -->' \
+  || ko "marqueur dashboard absent"
+printf '%s' "$body" | grep -q 'Prochaine action Papa' || ko "prochaine action absente"
+printf '%s' "$body" | grep -q 'verify-parallel' || ko "next_step absent du corps"
+printf '%s' "$body" | grep -q '| Feature | Build | CR | Silas | Forge | Max |' \
+  || ko "table features absente"
+printf '%s' "$body" | grep -q 'https://example.test/build-f1' || ko "lien build absent"
+printf '%s' "$body" | grep -q 'ISC-B3' || ko "case human absente"
+printf '%s' "$body" | grep -q 'wake_pipeline: true' || ko "wake_pipeline=true absent du lien/inputs"
+printf '%s' "$body" | grep -q 'target_repo: antenly' || ko "target_repo doit être le nom court antenly"
+if printf '%s' "$body" | grep -q 'target_repo: LordThiouk/antenly'; then
+  ko "target_repo ne doit pas être OWNER/NAME"
+fi
+printf '%s' "$body" | grep -q 'isa-human-tick' || ko "lien isa-human-tick absent"
+printf '%s' "$body" | grep -qi "n'absorbe pas les revues" \
+  || ko "mention non-absorption absente"
+# Ne doit PAS coller une revue complète type « Points bloquants »
+if printf '%s' "$body" | grep -q '### Points bloquants'; then
+  ko "ne doit pas absorber les revues"
+fi
+ok "render : marqueur, table, human, wake_pipeline=true, liens seuls"
+
+# --- mock gh pour upsert idempotent ---
+: > "$tmp/gh.log"
+cat > "$tmp/mock-gh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+log=${PR_REVIEW_GH_LOG:?}
+printf '%s\n' "$*" >> "$log"
+args=("$@")
+method=GET
+path=""
+body_from_stdin=0
+i=0
+while [ "$i" -lt "${#args[@]}" ]; do
+  case "${args[$i]}" in
+    -X) method=${args[$((i + 1))]-}; i=$((i + 2)); continue ;;
+    --jq) i=$((i + 2)); continue ;;
+    -F)
+      val=${args[$((i + 1))]-}
+      case "$val" in
+        body=@-) body_from_stdin=1 ;;
+        body=@*)
+          f=${val#body=@}
+          [ -f "$f" ] && cat "$f" > "${PR_REVIEW_LAST_BODY:?}"
+          ;;
+      esac
+      i=$((i + 2)); continue
+
+$ sed -n '1,80p' opencode/tests/lib.sh; sed -n '120,260p' opencode/tests/isa-pipeline-dashboard-test.sh
+# shellcheck shell=bash
+# Outils communs aux tests locaux (sourcé). gitleaks : binaire du PATH, sinon version épinglée
+# téléchargée et vérifiée (sha256), comme dans le workflow.
+ok() { printf 'OK   %s\n' "$*"; }
+ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+# Faux jetons générés à l'exécution : jamais de valeur fixe dans le dépôt. Les clés AWS
+# « EXAMPLE » de la doc sont sur la liste blanche de gitleaks : inutilisables ici.
+rand_alnum() { head -c 256 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+fake_ghp() { printf 'ghp_%s' "$(rand_alnum 36)"; }
+fake_glpat() { printf 'glpat-%s' "$(rand_alnum 20)"; }
+find_gitleaks() {
+  local v="${GITLEAKS_VERSION:-8.30.1}" sum="${GITLEAKS_SHA256:-[REDACTED:hex64]}" d="$1"
+  if command -v gitleaks >/dev/null 2>&1; then command -v gitleaks; return; fi
+  curl -sSfL -o "$d/gitleaks.tgz" \
+    "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz" || return 1
+  echo "${sum}  $d/gitleaks.tgz" | sha256sum -c --quiet >/dev/null || return 1
+  tar -xzf "$d/gitleaks.tgz" -C "$d" gitleaks && printf '%s\n' "$d/gitleaks"
+}
+      i=$((i + 2)); continue
+      ;;
+    repos/*) path=${args[$i]}; i=$((i + 1)); continue ;;
+    *) i=$((i + 1)); continue ;;
+  esac
+done
+if [ "$body_from_stdin" -eq 1 ]; then
+  cat > "${PR_REVIEW_LAST_BODY:?}"
+fi
+
+store=${PR_REVIEW_STORE:?}
+mkdir -p "$store"
+
+case "$method:$path" in
+  GET:repos/*/issues/*/comments*)
+    if [ -f "$store/comments.json" ]; then
+      cat "$store/comments.json"
+    else
+      printf '[]\n'
+    fi
+    ;;
+  POST:repos/*/issues/*/comments)
+    id=$(cat "$store/next_id" 2>/dev/null || echo 100)
+    echo $((id + 1)) > "$store/next_id"
+    body=$(cat "${PR_REVIEW_LAST_BODY}")
+    url="https://example.test/c/${id}"
+    if [ -f "$store/comments.json" ]; then
+      jq -c --argjson id "$id" --arg body "$body" --arg url "$url" \
+        '. + [{id:$id, body:$body, html_url:$url}]' \
+        "$store/comments.json" > "$store/comments.json.new"
+    else
+      jq -nc --argjson id "$id" --arg body "$body" --arg url "$url" \
+        '[{id:$id, body:$body, html_url:$url}]' \
+        > "$store/comments.json.new"
+    fi
+    mv "$store/comments.json.new" "$store/comments.json"
+    jq -nc --argjson id "$id" --arg url "$url" \
+      '{id:$id, html_url:$url, action:"created"}'
+    ;;
+  PATCH:repos/*/issues/comments/*)
+    cid=${path##*/}
+    body=$(cat "${PR_REVIEW_LAST_BODY}")
+    url="https://example.test/c/${cid}"
+    jq -c --argjson id "$cid" --arg body "$body" \
+      'map(if .id == $id then .body=$body else . end)' \
+      "$store/comments.json" > "$store/comments.json.new"
+    mv "$store/comments.json.new" "$store/comments.json"
+    jq -nc --argjson id "$cid" --arg url "$url" \
+      '{id:$id, html_url:$url, action:"updated"}'
+    ;;
+  *)
+    echo "mock-gh: unhandled $method $path" >&2
+    exit 2
+    ;;
+esac
+MOCK
+chmod +x "$tmp/mock-gh"
+
+export PR_REVIEW_GH="$tmp/mock-gh"
+export PR_REVIEW_GH_LOG="$tmp/gh.log"
+export PR_REVIEW_STORE="$tmp/store"
+export PR_REVIEW_LAST_BODY="$tmp/last_body"
+mkdir -p "$PR_REVIEW_STORE"
+echo 100 > "$PR_REVIEW_STORE/next_id"
+
+MARKER='<!-- isa-pipeline-dashboard:v1:ISA -->'
+
+# 1er upsert → created
+out1=$("$D" upsert --isa "$ISA" --state "$STATE" --repo LordThiouk/antenly --pr 97 \
+  --branch feature/p1-demo --next-step verify-parallel --max-parallel 2)
+printf '%s' "$out1" | grep -q '"action":"created"' || ko "1er upsert devrait created : $out1"
+count=$(jq 'length' "$PR_REVIEW_STORE/comments.json")
+[ "$count" = 1 ] || ko "attendu 1 commentaire après create, got $count"
+ok "upsert #1 → created (1 commentaire)"
+
+# 2e upsert (même marqueur, corps mis à jour) → updated, toujours 1
+STATE2="$tmp/state2.json"
+jq '.next_step="max-parallel" | .phase="max-parallel" | .features.F1.silas="PASS" | .features.F1.forge="PASS"' \
+  "$STATE" > "$STATE2"
+out2=$("$D" upsert --isa "$ISA" --state "$STATE2" --repo LordThiouk/antenly --pr 97 \
+  --branch feature/p1-demo --next-step max-parallel --max-parallel 2)
+printf '%s' "$out2" | grep -q '"action":"updated"' || ko "2e upsert devrait updated : $out2"
+count=$(jq 'length' "$PR_REVIEW_STORE/comments.json")
+[ "$count" = 1 ] || ko "idempotent : toujours 1 commentaire, got $count"
+body_stored=$(jq -r '.[0].body' "$PR_REVIEW_STORE/comments.json")
+printf '%s' "$body_stored" | grep -Fq "$MARKER" || ko "marqueur perdu après update"
+printf '%s' "$body_stored" | grep -q 'max-parallel' || ko "corps non mis à jour"
+ok "upsert #2 → updated (toujours 1 commentaire, corps rafraîchi)"
+
+# dry-run → updated (commentaire existe)
+printf '%s\nbody\n' "$MARKER" > "$tmp/dry-body.md"
+dry=$("$C" upsert-dashboard --repo LordThiouk/antenly --pr 97 --marker "$MARKER" \
+  --body-file "$tmp/dry-body.md" --dry-run)
+printf '%s' "$dry" | grep -q 'action=updated' || ko "dry-run devrait updated : $dry"
+printf '%s' "$dry" | grep -q 'dry_run=true' || ko "dry_run flag absent"
+ok "dry-run upsert idempotent (updated)"
+
+# dry-run create path
+OTHER='<!-- isa-pipeline-dashboard:v1:OTHER -->'
+printf '%s\nother\n' "$OTHER" > "$tmp/dry-other.md"
+dry2=$("$C" upsert-dashboard --repo LordThiouk/antenly --pr 97 \
+  --marker "$OTHER" --body-file "$tmp/dry-other.md" --dry-run)
+printf '%s' "$dry2" | grep -q 'action=created' || ko "dry-run OTHER devrait created : $dry2"
+ok "dry-run create si marqueur absent"
+
+# Refuse extra_repos
+printf '%s\n' "$MARKER" > "$tmp/dry-extra.md"
+set +e
+"$C" upsert-dashboard --repo 'a/b,c/d' --pr 1 --marker "$MARKER" \
+  --body-file "$tmp/dry-extra.md" --dry-run >/dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || ko "extra_repos devrait exit 2, got $rc"
+ok "extra_repos refusé"
+
+echo "ALL DASHBOARD UPSERT OK"
+
