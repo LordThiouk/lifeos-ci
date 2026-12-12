@@ -5658,3 +5658,392 @@ function scopeBody(content: string, featureId?: string): { lines: string[]; titl
   return body === null ? null : { lines: body.split("\n"), title: null };
 }
 
+$ grep -n -A40 "^cmd_list()" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh | head -60; echo ===; grep -rn "fr-close-max" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/*.yml | grep -v "fr-close-max.yml:"
+385:cmd_list() {
+386-  local isa="" json=0
+387-  while [ "$#" -gt 0 ]; do
+388-    case "$1" in
+389-      --json) json=1; shift ;;
+390-      -*) die "option inconnue : $1" ;;
+391-      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+392-    esac
+393-  done
+394-  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+395-  build_groups "$isa"
+396-  if [ "$json" -eq 1 ]; then print_list_json "$isa"; else print_list_text; fi
+397-}
+398-
+399-cmd_extract() {
+400-  local isa="" feature="" format=text
+401-  while [ "$#" -gt 0 ]; do
+402-    case "$1" in
+403-      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+404-      --format) [ "$#" -ge 2 ] || die "--format sans valeur"; format=$2; shift 2 ;;
+405-      -*) die "option inconnue : $1" ;;
+406-      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+407-    esac
+408-  done
+409-  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+410-  [ -n "$feature" ] || die "--feature requis"
+411-
+412-  local tmp
+413-  tmp=$(new_tmpdir)
+414-  parse_features "$isa" "$tmp/feat"
+415-  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+416-
+417-  local -a wanted=()
+418-  local s
+419-  while IFS= read -r s; do [ -n "$s" ] && wanted+=("$s"); done < <(feature_set "$feature")
+420-  local id name found=0
+421-  local -a out_ids=() out_names=() out_iscs=() out_files=()
+422-  while IFS=$'\t' read -r id name; do
+423-    for s in "${wanted[@]}"; do
+424-      [ "$id" = "$s" ] || continue
+425-      found=1
+===
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-fullrun.yml:364:    uses: ./.github/workflows/fr-close-max.yml
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:444:    uses: ./.github/workflows/fr-close-max.yml
+
+$ grep -n -B3 -A12 "uses: ./.github/workflows/fr-close-max.yml" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-fullrun.yml; echo ===; grep -n "features:" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml | head; echo ===; grep -n -A25 "^build_groups()" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh | head -40
+361-      - silas
+362-      - verify_parallel
+363-    if: ${{ !cancelled() && inputs.only != 'max-parallel' && (inputs.only == 'max' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')) && (needs.silas.result == 'skipped' || (needs.silas.result == 'success' && needs.silas.outputs.status == 'ok' && needs.silas.outputs.head_sha != '')))) }}
+364:    uses: ./.github/workflows/fr-close-max.yml
+365-    with:
+366-      target_repo: ${{ inputs.target_repo }}
+367-      extra_repos: ${{ inputs.extra_repos }}
+368-      lifeos_write: ${{ inputs.lifeos_write }}
+369-      branch: ${{ inputs.branch }}
+370-      prompt_path: ${{ inputs.prompt_path }}
+371-      isa_path: ${{ inputs.isa_path }}
+372-      job_name: ${{ inputs.job_name }}
+373-      lifeos_ref: ${{ inputs.lifeos_ref }}
+374-      timeout_minutes: ${{ inputs.timeout_minutes }}
+375-      model: ${{ inputs.model }}
+376-      chain: false
+===
+43:      features:
+105:      features:
+155:      blocked_features:
+177:      features: ${{ steps.build.outputs.features }}
+285:      blocked_features: ${{ steps.summary.outputs.blocked_features }}
+286:      pass_features: ${{ steps.summary.outputs.pass_features }}
+===
+264:build_groups() {
+265-  local isa=$1
+266-  local tmp
+267-  tmp=$(new_tmpdir)
+268-  parse_features "$isa" "$tmp/feat"
+269-  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+270-
+271-  local -a ids=() names=()
+272-  local id name
+273-  while IFS=$'\t' read -r id name; do
+274-    ids+=("$id"); names+=("$name")
+275-  done < "$tmp/feat/index.tsv"
+276-
+277-  G_IDS=(); G_NAMES=(); G_ISCS=(); G_FILES=()
+278-  local pending_id="" pending_name="" pending_iscs="" pending_files="" pending_count=0
+279-  local i iscs count files
+280-  for i in "${!ids[@]}"; do
+281-    id=${ids[$i]}; name=${names[$i]}
+282-    iscs=""
+283-    [ -f "$tmp/feat/$id.body" ] && iscs=$(extract_iscs "$tmp/feat/$id.body")
+284-    count=$(printf '%s\n' "$iscs" | awk 'NF{n++} END{print n+0}')
+285-    files=""
+286-    [ -f "$tmp/feat/$id.body" ] && files=$(extract_paths "$tmp/feat/$id.body")
+287-    # Test Strategy : les lignes de cette feature portent souvent le chemin du test.
+288-    local isc
+289-    while IFS= read -r isc; do
+
+$ sed -n '38,60p' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml; echo ===; grep -rn "fr-max-parallel" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/*.yml | grep -v "fr-max-parallel.yml:"; echo ===; grep -rn -A20 "features:" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml | head -40
+required: true
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      features:
+        description: "Liste features (F1,F2,F3). Vide = découverte isa-features (groupes)."
+        type: string
+        required: false
+        default: ""
+      max_parallel:
+        description: "Nombre max de Max feature simultanés (défaut 3)"
+        type: string
+        required: false
+        default: "3"
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max opencode par Max feature (défaut 28)"
+        type: string
+===
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-fullrun.yml:393:    uses: ./.github/workflows/fr-max-parallel.yml
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml:290:    uses: ./.github/workflows/fr-max-parallel.yml
+===
+55:      features:
+56-        description: "Features (F1,F2). Vide = découverte ISA"
+57-        type: string
+58-        required: false
+59-        default: ""
+60-      pr_number:
+61-        description: "PR produit (dash / alerte)"
+62-        type: string
+63-        required: false
+64-        default: ""
+65-      step_status:
+66-        description: "Statut étape précédente (ok|timeout|quota|error|partial)"
+67-        type: string
+68-        required: false
+69-        default: "ok"
+70-      next_step:
+71-        description: "Étape à exécuter (vera|serena|build-parallel|…)"
+72-        type: string
+73-        required: false
+74-        default: "vera"
+75-      dry_run:
+--
+106:      features:
+107-        type: string
+108-        required: false
+109-        default: ""
+110-      pr_number:
+111-        type: string
+112-        required: false
+113-        default: ""
+114-      step_status:
+115-        type: string
+116-        required: false
+117-        default: "ok"
+118-      next_step:
+119-        type: string
+120-        required: false
+121-        default: "vera"
+122-      dry_run:
+123-        type: boolean
+
+$ sed -n '289,384p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+while IFS= read -r isc; do
+      [ -n "$isc" ] || continue
+      files=$(printf '%s\n%s\n' "$files" "$(grep -E "^[[:space:]]*\|[[:space:]]*${isc//./\\.}[[:space:]]*\|" "$isa" 2>/dev/null || true)" | extract_paths /dev/stdin)
+    done <<< "$iscs"
+    files=$(printf '%s\n' "$files" | uniq_lines)
+
+    if [ "$count" -ge 3 ]; then
+      if [ -n "$pending_id" ]; then
+        id="$pending_id+$id"
+        name="$pending_name / $name"
+        iscs=$(printf '%s\n%s\n' "$pending_iscs" "$iscs" | uniq_lines)
+        files=$(printf '%s\n%s\n' "$pending_files" "$files" | uniq_lines)
+        pending_id=""; pending_name=""; pending_iscs=""; pending_files=""; pending_count=0
+      fi
+      G_IDS+=("$id"); G_NAMES+=("$name"); G_ISCS+=("$iscs"); G_FILES+=("$files")
+    else
+      if [ "${#G_IDS[@]}" -gt 0 ]; then
+        local j=$((${#G_IDS[@]} - 1))
+        G_IDS[j]="${G_IDS[j]}+$id"
+        G_NAMES[j]="${G_NAMES[j]} / $name"
+        G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "$iscs" | uniq_lines)
+        G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "$files" | uniq_lines)
+      else
+        if [ -n "$pending_id" ]; then
+          pending_id="$pending_id+$id"
+          pending_name="$pending_name / $name"
+          pending_iscs=$(printf '%s\n%s\n' "$pending_iscs" "$iscs" | uniq_lines)
+          pending_files=$(printf '%s\n%s\n' "$pending_files" "$files" | uniq_lines)
+          pending_count=$((pending_count + count))
+        else
+          pending_id="$id"; pending_name="$name"; pending_iscs="$iscs"; pending_files="$files"; pending_count=$count
+        fi
+      fi
+    fi
+  done
+  if [ -n "$pending_id" ]; then
+    if [ "${#G_IDS[@]}" -gt 0 ]; then
+      local j=$((${#G_IDS[@]} - 1))
+      G_IDS[j]="${G_IDS[j]}+$pending_id"
+      G_NAMES[j]="${G_NAMES[j]} / $pending_name"
+      G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "$pending_iscs" | uniq_lines)
+      G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "$pending_files" | uniq_lines)
+    else
+      G_IDS+=("$pending_id"); G_NAMES+=("$pending_name"); G_ISCS+=("$pending_iscs"); G_FILES+=("$pending_files")
+    fi
+  fi
+
+  # Une fusion peut laisser un groupe < 3 : on le fusionne encore avec un voisin.
+  local changed=1
+  while [ "$changed" -eq 1 ] && [ "${#G_IDS[@]}" -gt 1 ]; do
+    changed=0
+    for i in "${!G_IDS[@]}"; do
+      count=$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')
+      [ "$count" -lt 3 ] || continue
+      if [ "$i" -gt 0 ]; then
+        j=$((i - 1))
+      else
+        j=$((i + 1))
+      fi
+      G_IDS[j]="${G_IDS[j]}+${G_IDS[i]}"
+      G_NAMES[j]="${G_NAMES[j]} / ${G_NAMES[i]}"
+      G_ISCS[j]=$(printf '%s\n%s\n' "${G_ISCS[j]}" "${G_ISCS[i]}" | uniq_lines)
+      G_FILES[j]=$(printf '%s\n%s\n' "${G_FILES[j]}" "${G_FILES[i]}" | uniq_lines)
+      unset 'G_IDS[i]' 'G_NAMES[i]' 'G_ISCS[i]' 'G_FILES[i]'
+      G_IDS=("${G_IDS[@]}"); G_NAMES=("${G_NAMES[@]}"); G_ISCS=("${G_ISCS[@]}"); G_FILES=("${G_FILES[@]}")
+      changed=1
+      break
+    done
+  done
+}
+
+print_list_text() {
+  local i iscs files
+  for i in "${!G_IDS[@]}"; do
+    iscs=$(printf '%s\n' "${G_ISCS[i]}" | paste -sd, -)
+    files=$(printf '%s\n' "${G_FILES[i]}" | paste -sd, -)
+    printf '%s\t%s\t%s\t%s\n' "${G_IDS[i]}" "${G_NAMES[i]}" "$iscs" "$files"
+  done
+}
+
+print_list_json() {
+  local isa=$1 i first=1
+  printf '{"isa":"%s","features":[' "$(json_escape "$isa")"
+  for i in "${!G_IDS[@]}"; do
+    [ "$first" -eq 1 ] || printf ','
+    first=0
+    printf '{"id":"%s","name":"%s","iscs":' \
+      "$(json_escape "${G_IDS[i]}")" "$(json_escape "${G_NAMES[i]}")"
+    printf '%s\n' "${G_ISCS[i]}" | json_array
+    printf ',"files":'
+    printf '%s\n' "${G_FILES[i]}" | json_array
+    printf ',"isc_count":%s}' "$(printf '%s\n' "${G_ISCS[i]}" | awk 'NF{n++} END{print n+0}')"
+  done
+  printf ']}\n'
+}
+
+$ grep -n -B5 -A35 "export function extractFeatureBlock" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts; echo ===; grep -n "featureId.split\|+\"\|includes(\"+\")\|split('+')\|split(\"+\")" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/*.ts | grep -v test | head -20
+60-
+61-/**
+62- * Bloc d'une feature ; pour un groupe `F2+F8`, bloc fusionné (id `F2+F8`, corps = corps de chaque feature, dans
+63- * l'ordre demandé). Un groupe dont une feature manque n'existe pas (null) : jamais une signature sur une partie.
+64- */
+65:export function extractFeatureBlock(content: string, featureId: string): IsaFeatureBlock | null {
+66-  const id = normalizeFeatureId(featureId);
+67-  const blocks = listFeatureBlocks(content);
+68-  const found = id.split("+").map((part) => blocks.find((b) => b.id.toUpperCase() === part.toUpperCase()));
+69-  if (found.some((b) => !b)) return null;
+70-  if (found.length === 1) return found[0]!;
+71-  const list = found as IsaFeatureBlock[];
+72-  return { id, name: list.map((b) => b.name).join(" + "), body: list.map((b) => b.body).join("\n") };
+73-}
+74-
+75-export function countFeatureCriteria(content: string, featureId: string): { checked: number; total: number } {
+76-  const block = extractFeatureBlock(content, featureId);
+77-  if (!block) return { checked: 0, total: 0 };
+78-  const lines = block.body.split("\n").filter((l) => CLAIM_LINE_RE.test(l.trim()));
+79-  const checked = lines.filter((l) => l.trim().startsWith("- [x]")).length;
+80-  return { checked, total: lines.length };
+81-}
+82-
+83-export function listFeatureClaimIds(content: string, featureId: string): string[] {
+84-  const block = extractFeatureBlock(content, featureId);
+85-  if (!block) return [];
+86-  const ids: string[] = [];
+87-  const re = /^- \[[ x]\]\s*([A-Za-z][A-Za-z0-9.-]*)/;
+88-  for (const line of block.body.split("\n")) {
+89-    const m = line.trim().match(re);
+90-    if (m) ids.push(m[1]!);
+91-  }
+92-  return ids;
+93-}
+94-
+95-// ── Périmètre de la porte build ─────────────────────────────────────────────────────────────────────────
+96-// Une claim qu'un build n'a pas le droit de cocher (acte humain de Papa, phase 2, différé) ne doit pas fermer
+97-// la porte build à vie. Le marqueur est explicite, écrit par l'auteur de l'ISA (jamais posé par un outil) :
+98-//   `[scope:human — raison]`, `[scope:phase-2 — raison]`, `[scope:deferred — raison]`
+99-// sur la ligne de la claim, ou dans le titre d'un bloc `###` (toutes ses claims sortent alors du périmètre).
+100-// La raison est obligatoire : un marqueur sans raison, ou avec un autre mot, est ignoré (la claim reste comptée).
+===
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerMatrix.ts:145:  "&", "*", "+", "-", "/", "\\", "|", "^", "~",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerMatrix.ts:326:  return count > 100 ? "100+" as any : count;
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:251:  "    | A   A +--A+",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:258:  "    +-----+",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:271:  "   |     A A     +---+",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:278:  "   +----------+",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:436:    `${f}${BOX.sv}${RESET} ${g}Work Items${RESET}${gd}..${RESET}: ${h}${(stats.workItems > 100 ? "100+" : String(stats.workItems)).padEnd(8)}${RESET} ${f}${BOX.sv}${RESET}`,
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:546:    "    |   AAA   +A-A+",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:557:    "+------------------------+",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:561:    "| Work Items.: " + (stats.workItems > 100 ? "100+" : String(stats.workItems)).padEnd(10) + " |",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:565:    "+------------------------+",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BannerRetro.ts:643:    " | A | +",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/BlockMessageGate.ts:110:      if (src[i] === "+") { i++; skipWs(); continue; }
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/Cortex.ts:302:async function main(){const result=await runCortex(process.argv.slice(2));process.stdout.write(JSON.stringify(result.envelope)+"\n");process.exit(result.exitCode);}
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/DAGrowth.ts:67:  positive: "+",
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/GoalBridge.ts:141:    text.match(/--target\s+"([^"]+)"/i)?.[1] ??
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/GoalBridge.ts:147:    text.match(/--goal\s+"([^"]+)"/i)?.[1] ??
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts:54:  const parts = raw.split("+").map((p) => {
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts:58:  return [...new Set(parts)].join("+");
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts:68:  const found = id.split("+").map((part) => blocks.find((b) => b.id.toUpperCase() === part.toUpperCase()));
+
+$ sed -n '1,60p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/IsaFeatures.ts
+#!/usr/bin/env bun
+/**
+ * IsaFeatures.ts — parse `## Features` blocks (`### F<n> · name` ou `### F<n>.<m> · name`) for feature-scoped FullRun.
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { extractCriteriaSection } from "../../hooks/lib/isa-utils";
+
+/** `### F2 · nom`, `### F2.1 · nom` (même grammaire que `opencode/isa-features.sh` de lifeos-ci). */
+const FEATURE_HEADING_RE = /^###\s+(F\d+(?:\.\d+)?)\s*[·\-–—]\s*(.+)$/im;
+const CLAIM_LINE_RE = /^- \[[ x]\]/;
+
+export interface IsaFeatureBlock {
+  id: string;
+  name: string;
+  body: string;
+}
+
+export function extractFeaturesSection(content: string): string | null {
+  const headingMatch = /^##\s+Features\b[^\n]*$/im.exec(content);
+  if (!headingMatch || headingMatch.index === undefined) return null;
+  const rest = content.slice(headingMatch.index + headingMatch[0].length);
+  const endMatch = rest.match(/\n##\s+(?!#)/);
+  return (endMatch ? rest.slice(0, endMatch.index) : rest).trim();
+}
+
+export function listFeatureBlocks(content: string): IsaFeatureBlock[] {
+  const section = extractFeaturesSection(content);
+  if (!section) return [];
+  const blocks: IsaFeatureBlock[] = [];
+  const re = new RegExp(FEATURE_HEADING_RE.source, "gim");
+  let match: RegExpExecArray | null;
+  const indices: { id: string; name: string; start: number; headerEnd: number }[] = [];
+  while ((match = re.exec(section)) !== null) {
+    const headerEnd = match.index + match[0].length;
+    indices.push({ id: normalizeFeatureId(match[1]!), name: match[2]!.trim(), start: match.index, headerEnd });
+  }
+  for (let i = 0; i < indices.length; i++) {
+    const cur = indices[i]!;
+    const nextStart = indices[i + 1]?.start ?? section.length;
+    blocks.push({
+      id: cur.id,
+      name: cur.name,
+      body: section.slice(cur.headerEnd, nextStart),
+    });
+  }
+  return blocks;
+}
+
+/** Feature seule (`F2`, `2`) ou groupe `F2+F8` (même grammaire que `isa-features.sh` et `_agent-run.yml`). */
+export const FEATURE_SPEC_RE = /^F?\d+(\.\d+)?(\+F?\d+(\.\d+)?)*$/i;
+
+export function normalizeFeatureId(raw: string): string {
+  const parts = raw.split("+").map((p) => {
+    const m = p.trim().match(/^F?(\d+(?:\.\d+)?)$/i);
+    return m ? `F${m[1]}` : p.trim().toUpperCase();
+  });
+  return [...new Set(parts)].join("+");
+}
+
