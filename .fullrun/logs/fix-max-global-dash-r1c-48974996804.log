@@ -4535,3 +4535,210 @@ max-global-preflight-feature-test.sh
 max-global-preflight-gate-test.sh
 max-parallel-plan-test.sh
 
+$ git -C /home/runner/work/lifeos-ci/lifeos-ci/target rev-parse --short HEAD; git -C /home/runner/work/lifeos-ci/lifeos-ci/target status --short | head
+c28a35f
+
+$ bash /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-feature-test.sh; echo rc=$?
+OK   Max global : feature="" + preflight_feature union (sans affaiblir buildGuard)
+OK   workflows Max global / préflight branchés
+PASS max-global-preflight-feature-test
+rc=0
+
+$ command -v mawk; mawk -W version 2>&1 | head -1; grep -rn "gawk\|mawk\|awk" /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/*.yml | head -10
+/usr/bin/mawk
+mawk 1.3.4 20260129
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:602:          v=$(opencode --version | awk '{print $NF}')
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:997:          BASE_SHA=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1537:              | awk 'NR==1{print $1}'
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_next.yml:166:            printf '%s\n' "$wf_src" | awk -v key="$1" '
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:225:              || g -C target ls-remote origin "refs/heads/$b" | awk '{print $1}')
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:429:            feat=$(printf '%s\n' "$out" | awk -F= '/^CONFLICT feature=/{print $2}' | awk '{print $1}')
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:430:            bb=$(printf '%s\n' "$out" | awk '/CONFLICT/{for(i=1;i<=NF;i++) if($i ~ /^build_branch=/){split($i,a,"="); print a[2]}}')
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:440:          final=$(printf '%s\n' "$out" | awk -F= '/^FINAL_SHA=/{print $2}')
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-fullrun.yml:508:          if printf '%s\n' "$wf_src" | awk '
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/inventory-opencode-free-models.yml:35:          v=$(opencode --version | awk '{print $NF}')
+
+$ T=/home/runner/work/_temp/oc-agent/opencode/gate; cd "$T"; printf '%s\n' '- [x] ISC-1: human-readable - docs' | mawk -v r='\[scope:[[:space:]]*[Hh][Uu][Mm][Aa][Nn][[:space:]]*[—–-]' '{print "mawk match=" ($0 ~ r)}' 2>&1; printf '%s\n' '- [x] ISC-1: human-readable - docs' | gawk -v r='\[scope:[[:space:]]*[Hh][Uu][Mm][Aa][Nn][[:space:]]*[—–-]' '{print "gawk match=" ($0 ~ r)}' 2>&1
+mawk match=0
+gawk: warning: escape sequence `\[' treated as plain `['
+gawk match=1
+
+$ sed -n 130,240p /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+awk '
+    {
+      line = $0
+      if (line !~ /^[[:space:]]*-/) next
+      sub(/^[[:space:]]*-[[:space:]]*/, "", line)
+      sub(/^-[[:space:]]*/, "", line)
+      sub(/^\[[ xX]\][[:space:]]*/, "", line)
+      gsub(/\*\*/, "", line)
+      if (line ~ /^(ISC|Bridge)-[A-Za-z0-9_.-]+:[[:space:]]*RETIR[ÉE]/) next
+      if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+        print substr(line, RSTART, RLENGTH)
+      }
+    }
+  ' "$body" | uniq_lines
+}
+
+# Chemins candidats : backticks et chemins nus avec une extension connue.
+extract_paths() {
+  local file=$1
+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+    | tr -d '`' \
+    | sed -E 's/[),;:]+$//' \
+    | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
+    | grep -vE '^(github|gitlab|bitbucket)\.' \
+    | uniq_lines || true
+}
+
+feature_files() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local id name body isc
+  local -a ids=() names=()
+  while IFS=$'\t' read -r id name; do
+    ids+=("$id"); names+=("$name")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0 raw
+  raw=$(new_tmpfile)
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      extract_paths "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        grep -E "^[[:space:]]*\|[[:space:]]*${isc//./\\.}[[:space:]]*\|" "$isa" 2>/dev/null >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done
+  if [ "$found" -eq 0 ]; then
+    rm -f "$raw"
+    return 1
+  fi
+  extract_paths "$raw" | uniq_lines
+  rm -f "$raw"
+}
+
+# Empreinte de l'état coché/décoché des ISC de la feature (indépendante des
+# chemins de code). Sort des lignes "<ISC-id><TAB><x| >" : utilisée par
+# cmd_hash pour qu'un PASS en cache ne soit jamais réutilisé si une case de
+# la feature a changé, même quand aucun fichier de code n'a bougé.
+feature_isc_states() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local id name body
+  local -a ids=() names=()
+  while IFS=$'\t' read -r id name; do
+    ids+=("$id"); names+=("$name")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      awk '
+        {
+          line = $0
+          if (line !~ /^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*(ISC|Bridge)-/) next
+          state = (line ~ /^[[:space:]]*-[[:space:]]*\[[xX]\]/) ? "x" : " "
+          sub(/^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*/, "", line)
+          gsub(/\*\*/, "", line)
+          if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+            printf "%s\t%s\n", substr(line, RSTART, RLENGTH), state
+          }
+        }
+      ' "$body"
+
+$ grep -n "cmd_extract\|feature introuvable\|cmd_hash\|feature_set" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh | head -30
+78:feature_set() {
+161:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+201:# cmd_hash pour qu'un PASS en cache ne soit jamais réutilisé si une case de
+207:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+258:    done < <(feature_set "$wanted")
+399:cmd_extract() {
+419:  while IFS= read -r s; do [ -n "$s" ] && wanted+=("$s"); done < <(feature_set "$feature")
+487:cmd_hash() {
+591:    hash=$(cmd_hash "$isa" --feature "${G_IDS[i]}" --repo "$repo")
+646:    extract) cmd_extract "$@" ;;
+649:    hash) cmd_hash "$@" ;;
+
+$ sed -n 399,450p /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+cmd_extract() {
+  local isa="" feature="" format=text
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --format) [ "$#" -ge 2 ] || die "--format sans valeur"; format=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local -a wanted=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && wanted+=("$s"); done < <(feature_set "$feature")
+  local id name found=0
+  local -a out_ids=() out_names=() out_iscs=() out_files=()
+  while IFS=$'\t' read -r id name; do
+    for s in "${wanted[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      out_ids+=("$id"); out_names+=("$name")
+      out_iscs+=("$(extract_iscs "$tmp/feat/$id.body")")
+      out_files+=("$(feature_files "$isa" "$id")")
+    done
+  done < "$tmp/feat/index.tsv"
+  [ "$found" -eq 1 ] || die "feature absente de l'ISA : $feature"
+
+  if [ "$format" = json ]; then
+    printf '{'
+    printf '"feature":"%s","blocks":[' "$(json_escape "$feature")"
+    local i first=1
+    for i in "${!out_ids[@]}"; do
+      [ "$first" -eq 1 ] || printf ','
+      first=0
+      printf '{"id":"%s","name":"%s","iscs":' \
+        "$(json_escape "${out_ids[$i]}")" "$(json_escape "${out_names[$i]}")"
+      printf '%s\n' "${out_iscs[$i]}" | json_array
+      printf ',"files":'
+      printf '%s\n' "${out_files[$i]}" | json_array
+      printf ',"body":"%s"}' "$(json_escape "$(cat "$tmp/feat/${out_ids[$i]}.body")")"
+    done
+    printf ']}\n'
+    return 0
+  fi
+
