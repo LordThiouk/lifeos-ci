@@ -101,6 +101,71 @@ print("merge ok")
 PY
 ok "scope_fp périmé → rewrite + merge step1"
 
+# 3b) Étapes 4–7 présentes (build signé) → ignorées (pas de buildSignGuardError)
+python3 - <<'PY'
+import json, os
+store = os.environ["MOCK_CARRY_STORE"]
+data = {
+  "1": {"status": "skipped", "at": "2026-12-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+  "2": {"status": "skipped", "at": "2026-12-01T00:00:00Z", "fp": "oldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldf", "scope_fp": "oldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldf", "sha": "oldsha"},
+  "3": {"status": "pass", "at": "2026-12-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+  "4": {"status": "pass", "at": "2026-12-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+  "5": {"status": "pass", "at": "2026-12-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+}
+open(store, "w").write(json.dumps(data))
+PY
+# Mock qui échouerait si step 4 était ré-assertée (simule buildSignGuardError)
+cat > "$tmp/FullRunCarryGuard.ts" <<'TS'
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+const STORE = process.env.MOCK_CARRY_STORE!;
+const FP = process.env.MOCK_FP || "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SHA = process.env.MOCK_SHA || "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+export function fingerprintOfIsaFile(_isa: string) {
+  return process.env.MOCK_FP_EMPTY === "1" ? "" : FP;
+}
+export function repoHead(_isa: string) {
+  return process.env.MOCK_SHA_NULL === "1" ? null : SHA;
+}
+export function readAllSignedSteps(_isa: string) {
+  if (!existsSync(STORE)) return null;
+  return JSON.parse(readFileSync(STORE, "utf8"));
+}
+export function exportCarry(isa: string, steps: Record<string, unknown>) {
+  if (steps["4"]) {
+    // Simule le refus FullRunCarry.buildSignGuardError quand step 4 est ré-assertée.
+    return false;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [id, raw] of Object.entries(steps)) {
+    const r = raw as Record<string, unknown>;
+    out[id] = {
+      status: r.status,
+      at: r.at,
+      fp: r.fp,
+      scope_fp: r.fp,
+      ...(r.sha !== undefined ? { sha: r.sha } : {}),
+    };
+  }
+  writeFileSync(STORE, JSON.stringify(out));
+  const carry = join(dirname(isa), "fullrun-carry.json");
+  writeFileSync(carry, JSON.stringify({ payload: { steps: out }, sig: "mock" }));
+  return true;
+}
+TS
+out=$(LIFEOS_CARRY_TS="$tmp/FullRunCarryGuard.ts" bun "$script" --isa "$tmp/work/ISA.md")
+echo "$out" | grep -q '"ok":true' || fail "drop4: $out"
+echo "$out" | grep -q '"wrote":true' || fail "drop4 wrote: $out"
+python3 - <<'PY'
+import json, os
+d = json.load(open(os.environ["MOCK_CARRY_STORE"]))
+assert "4" not in d and "5" not in d, d
+assert d["2"]["status"] == "pass" and d["2"]["scope_fp"] == os.environ["MOCK_FP"]
+assert "3" in d and d["3"]["status"] == "pass"
+print("plan-only ok")
+PY
+ok "étapes 4–7 droppées ; rewrite step2 OK malgré garde build"
+
 # 4) ISA sans critère
 out=$(MOCK_FP_EMPTY=1 bun "$script" --isa "$tmp/work/ISA.md" || true)
 echo "$out" | grep -q '"ok":false' || fail "empty fp: $out"
