@@ -9,7 +9,8 @@
 #     [--isa-rel PATH] [--out-recap F] [--dry-run]
 #
 # Préconditions (refus sinon, exit 3) :
-#   - toutes les cases ISC cochées ([x])
+#   - toutes les cases ISC/Bridge auto cochées ([x]) ;
+#     [scope:phase-2|deferred — raison≥3] ouverts exclus (aligné #101 / IsaFeatures)
 #   - aucune [scope:human] ouverte
 #   - max_global == PASS dans l'état
 #   - close_prep pas déjà DONE (alors no-op ok)
@@ -50,12 +51,42 @@ norm_status() {
   esac
 }
 
+# Compte les claims ouvertes hors [scope:phase-2|deferred — raison≥3]
+# (ligne ou titre ###), aligné max-global-preflight-gate / IsaFeatures.parseScopeTag.
 isa_all_checked() {
   local isa=$1 open
   open=$(awk '
+    BEGIN { fence=0; block_kind="" }
+    function scope_kind(s,   tag, kind, rest, reason) {
+      if (match(s, /\[scope:[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*[—–-][[:space:]]*[^\]]+\]/) == 0)
+        return ""
+      tag = substr(s, RSTART, RLENGTH)
+      sub(/^\[scope:[[:space:]]*/, "", tag)
+      sub(/\]$/, "", tag)
+      if (match(tag, /^[A-Za-z0-9_-]+/) == 0) return ""
+      kind = tolower(substr(tag, RSTART, RLENGTH))
+      rest = substr(tag, RSTART + RLENGTH)
+      sub(/^[[:space:]]+/, "", rest)
+      if (match(rest, /^[—–-]/) == 0) return ""
+      reason = substr(rest, RSTART + RLENGTH)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", reason)
+      if (length(reason) < 3) return ""
+      if (kind == "human") return "human"
+      if (kind == "phase-2") return "phase2"
+      if (kind == "deferred") return "deferred"
+      return ""
+    }
     /^```|^~~~/ { fence = !fence; next }
     fence { next }
-    /^- \[[ ]\] / { if (match($0, /(ISC|Bridge)-[A-Za-z0-9._-]+/)) c++ }
+    /^###[[:space:]]/ { block_kind = scope_kind($0); next }
+    /^#{1,2}[[:space:]]/ { block_kind=""; next }
+    /^- \[[ ]\] / {
+      if (match($0, /(ISC|Bridge)-[A-Za-z0-9._-]+/) == 0) next
+      own = scope_kind($0)
+      kind = (own != "") ? own : block_kind
+      if (kind == "phase2" || kind == "deferred") next
+      c++
+    }
     END { print c+0 }
   ' "$isa")
   [ "$open" = 0 ]
