@@ -91,8 +91,14 @@ if (step2Ok) {
   process.exit(0);
 }
 
+// Uniquement les étapes de planification (1–3). Ré-asserter 4–7 ici ferait
+// échouer exportCarry via buildSignGuardError (preuves build périmées) alors
+// que l'objectif est seulement de ré-ancrer vera/scope_fp — les étapes build+
+// seront re-prouvées plus bas dans la chaîne.
+const PLAN_IDS = new Set(["1", "2", "3"]);
 const merged = {};
 for (const [id, r] of Object.entries(prevSteps)) {
+  if (!PLAN_IDS.has(id)) continue;
   merged[id] = {
     status: r.status,
     at: r.at,
@@ -125,7 +131,8 @@ if (!wrote) {
       ok: false,
       wrote: false,
       step: 2,
-      reason: "exportCarry n'a rien écrit (clé d'empreinte ISA absente, ou hors dépôt git)",
+      reason:
+        "exportCarry n'a rien écrit (clé d'empreinte ISA absente, hors dépôt git, ou refus d'écriture)",
     }),
   );
   process.exit(1);
