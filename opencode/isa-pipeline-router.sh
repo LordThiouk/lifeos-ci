@@ -213,8 +213,9 @@ isa_all_checked() {
     fence { next }
     /^###[[:space:]]/ { block_kind = scope_kind($0); next }
     /^#{1,2}[[:space:]]/ { block_kind=""; next }
+    # ID claim immédiatement après la case (pas une mention ISC dans Remaining Work).
     /^- \[[ ]\] / {
-      if (match($0, /(ISC|Bridge)-[A-Za-z0-9._-]+/) == 0) next
+      if (match($0, /^- \[[ ]\] (\*\*)?(ISC|Bridge)-[A-Za-z0-9._-]+/) == 0) next
       own = scope_kind($0)
       kind = (own != "") ? own : block_kind
       if (kind == "phase2" || kind == "deferred") next
