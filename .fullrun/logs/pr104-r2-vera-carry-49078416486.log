@@ -2,3 +2,2157 @@
 > build · deepseek-v4.1-flash-free
 
 → Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd && ls -la && git status && git branch --show-current && git log --oneline -5
+/home/runner/work/lifeos-ci/lifeos-ci/target
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 13 06:50 .
+drwxr-xr-x 5 runner runner   4096 Dec 13 06:50 ..
+drwxr-xr-x 7 runner runner   4096 Dec 13 06:50 .git
+drwxr-xr-x 3 runner runner   4096 Dec 13 06:50 .github
+-rw-r--r-- 1 runner runner   3308 Dec 13 06:50 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 13 06:50 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 13 06:50 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 13 06:50 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 13 06:50 README.md
+-rw-r--r-- 1 runner runner 145083 Dec 13 06:50 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec 13 06:50 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec 13 06:50 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec 13 06:50 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec 13 06:50 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec 13 06:50 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec 13 06:50 TESTS-DIAG.md
+drwxr-xr-x 5 runner runner   4096 Dec 13 06:50 docs
+-rw-r--r-- 1 runner runner    929 Dec 13 06:50 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec 13 06:50 opencode
+drwxr-xr-x 2 runner runner   4096 Dec 13 06:50 prompts
+drwxr-xr-x 2 runner runner   4096 Dec 13 06:50 targets
+On branch cursor/vera-rewrite-carry-scope-fp-5924
+Your branch is up to date with 'origin/cursor/vera-rewrite-carry-scope-fp-5924'.
+
+nothing to commit, working tree clean
+cursor/vera-rewrite-carry-scope-fp-5924
+9e1aff8 fix(vera): rewrite carry étape 2 si scope_fp périmé (input)
+eabda34 Merge pull request #103 from LordThiouk/cursor/close-prep-claim-id-only-d865
+08c1c49 fix(isa-pipeline): isa_all_checked n'accepte que les IDs claim
+33886e4 Merge pull request #102 from LordThiouk/cursor/close-prep-phase2-exclude-d865
+e2b9de2 fix(isa-pipeline): close-prep/router excluent phase-2/deferred (#101)
+
+$ grep -rn "sign_vera_carry\|SIGN_VERA_CARRY\|rewrite carry vera\|sign_carry_step\|skip_sign_carry" opencode .github --include=* -l
+opencode/tests/build-parallel-plan-test.sh
+opencode/tests/sign-vera-carry-test.sh
+opencode/build-parallel-plan.sh
+.github/workflows/_agent-run.yml
+.github/workflows/fr-plan-vera.yml
+.github/workflows/fr-build-engineer.yml
+.github/workflows/fr-build-forge-code.yml
+.github/workflows/fr-sign-verify.yml
+.github/workflows/fr-build-feature.yml
+.github/workflows/fr-build-aditi-ui.yml
+.github/workflows/fr-build-anvil.yml
+
+$ git show --stat HEAD && echo "---DIFF---" && git show HEAD -- opencode | head -400
+commit 9e1aff880f79b05f616894e958acb51278396503
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Sun Dec 13 06:46:42 2026 +0000
+
+    fix(vera): rewrite carry étape 2 si scope_fp périmé (input)
+    
+    Voie mécanique absente sur main : sign_carry_step ne tourne qu'en
+    chain_phase=build. fr-plan-vera active sign_vera_carry → après PASS,
+    réécrit fullrun-carry.json étape 2 via exportCarry (0 modèle).
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+ .github/workflows/_agent-run.yml       |  51 ++++++++++++
+ .github/workflows/fr-plan-vera.yml     |   2 +
+ opencode/sign-vera-carry.mjs           | 142 +++++++++++++++++++++++++++++++++
+ opencode/tests/run-all.sh              |   1 +
+ opencode/tests/sign-vera-carry-test.sh | 119 +++++++++++++++++++++++++++
+ 5 files changed, 315 insertions(+)
+---DIFF---
+commit 9e1aff880f79b05f616894e958acb51278396503
+Author: Cursor Agent <cursoragent@cursor.com>
+Date:   Sun Dec 13 06:46:42 2026 +0000
+
+    fix(vera): rewrite carry étape 2 si scope_fp périmé (input)
+    
+    Voie mécanique absente sur main : sign_carry_step ne tourne qu'en
+    chain_phase=build. fr-plan-vera active sign_vera_carry → après PASS,
+    réécrit fullrun-carry.json étape 2 via exportCarry (0 modèle).
+    
+    Co-authored-by: Papa Diop <LordThiouk@users.noreply.github.com>
+
+diff --git a/opencode/sign-vera-carry.mjs b/opencode/sign-vera-carry.mjs
+new file mode 100755
+index 0000000..ae5a647
+--- /dev/null
++++ b/opencode/sign-vera-carry.mjs
+@@ -0,0 +1,142 @@
++#!/usr/bin/env bun
++/**
++ * Réécrit l'étape 2 (vera) de fullrun-carry.json si scope_fp est absent ou périmé.
++ * Aucun modèle. Miroir mécanique de sign-completeness-pre.mjs (étape 1) :
++ * FullRunSignBuild.ts ne couvre que les étapes 4–7.
++ *
++ * Usage :
++ *   LIFEOS_CARRY_TS=<…/FullRunCarry.ts> bun opencode/sign-vera-carry.mjs --isa <ISA.md>
++ *
++ * Prérequis : HOME pointe vers un répertoire contenant
++ *   .claude/LIFEOS/MEMORY/STATE/.isa-stamp-key (clé hex ≥32 octets).
++ *
++ * Sortie JSON {ok, wrote, step, sha, reason?} ; exit 0 si ok (y compris déjà à jour), sinon non nul.
++ */
++import { existsSync } from "node:fs";
++import { pathToFileURL } from "node:url";
++
++function parseCli(argv) {
++  const out = {};
++  for (let i = 0; i < argv.length; i++) {
++    const a = argv[i];
++    if (a !== "--isa") throw new Error(`argument inattendu : ${a}`);
++    const v = argv[i + 1];
++    if (v === undefined || v.startsWith("--")) throw new Error(`${a} sans valeur`);
++    out.isa = v;
++    i++;
++  }
++  return out;
++}
++
++const carryTs = process.env.LIFEOS_CARRY_TS ?? "";
++if (!carryTs || !existsSync(carryTs)) {
++  console.error("[sign-vera-carry] LIFEOS_CARRY_TS manquant ou fichier absent");
++  process.exit(64);
++}
++
++const {
++  exportCarry,
++  fingerprintOfIsaFile,
++  readAllSignedSteps,
++  repoHead,
++} = await import(pathToFileURL(carryTs).href);
++
++let args;
++try {
++  args = parseCli(process.argv.slice(2));
++} catch (e) {
++  console.error(`[sign-vera-carry] ${(e instanceof Error ? e.message : String(e))}`);
++  process.exit(64);
++}
++
++if (!args.isa) {
++  console.error("[sign-vera-carry] --isa manquant");
++  process.exit(64);
++}
++if (!existsSync(args.isa)) {
++  console.error("[sign-vera-carry] ISA introuvable");
++  process.exit(1);
++}
++
++const fp = fingerprintOfIsaFile(args.isa);
++if (!fp) {
++  console.log(JSON.stringify({ ok: false, wrote: false, step: 2, reason: "ISA sans critère : rien à signer" }));
++  process.exit(1);
++}
++
++const sha = repoHead(args.isa);
++if (sha === null) {
++  console.log(JSON.stringify({ ok: false, wrote: false, step: 2, reason: "git en erreur : dépôt illisible" }));
++  process.exit(1);
++}
++
++const prevSteps = readAllSignedSteps(args.isa) ?? {};
++const step2 = prevSteps["2"];
++const step2Fp = step2 ? (step2.scope_fp ?? step2.fp) : undefined;
++const step2Ok =
++  step2 &&
++  (step2.status === "pass" || step2.status === "skipped") &&
++  step2Fp === fp;
++
++if (step2Ok) {
++  console.log(
++    JSON.stringify({
++      ok: true,
++      wrote: false,
++      step: 2,
++      sha,
++      reason: "carry étape 2 déjà ancré sur scope_fp courant",
++    }),
++  );
++  process.exit(0);
++}
++
++const merged = {};
++for (const [id, r] of Object.entries(prevSteps)) {
++  merged[id] = {
++    status: r.status,
++    at: r.at,
++    fp: r.scope_fp ?? r.fp,
++    ...(r.progress_fp !== undefined ? { progressFp: r.progress_fp } : {}),
++    ...(r.progress_by_id !== undefined ? { progressById: r.progress_by_id } : {}),
++    ...(r.sha !== undefined ? { sha: r.sha } : {}),
++    ...(r.agents !== undefined ? { agents: r.agents } : {}),
++    ...(r.criteriaIds !== undefined ? { criteriaIds: r.criteriaIds } : {}),
++  };
++}
++
++merged["2"] = {
++  status: "pass",
++  at: new Date().toISOString(),
++  fp,
++  sha: sha || undefined,
++};
++
++const wrote = exportCarry(args.isa, merged);
++if (!wrote) {
++  const after = readAllSignedSteps(args.isa);
++  const s2 = after?.["2"];
++  if (s2 && (s2.status === "pass" || s2.status === "skipped") && (s2.scope_fp ?? s2.fp) === fp) {
++    console.log(JSON.stringify({ ok: true, wrote: false, step: 2, sha, reason: "carry déjà à jour" }));
++    process.exit(0);
++  }
++  console.log(
++    JSON.stringify({
++      ok: false,
++      wrote: false,
++      step: 2,
++      reason: "exportCarry n'a rien écrit (clé d'empreinte ISA absente, ou hors dépôt git)",
++    }),
++  );
++  process.exit(1);
++}
++
++console.log(
++  JSON.stringify({
++    ok: true,
++    wrote: true,
++    step: 2,
++    sha,
++    reason: step2 ? "scope_fp périmé : étape 2 réécrite" : "étape 2 absente : signée",
++  }),
++);
+diff --git a/opencode/tests/run-all.sh b/opencode/tests/run-all.sh
+index f7c023c..3529d43 100755
+--- a/opencode/tests/run-all.sh
++++ b/opencode/tests/run-all.sh
+@@ -46,6 +46,7 @@ TESTS=(
+   verify-mech-checks-test.sh
+   verify-workflow-test.sh
+   reject-cache-hit-test.sh
++  sign-vera-carry-test.sh
+   verify-parallel-plan-test.sh
+   max-parallel-plan-test.sh
+   isa-pipeline-router-test.sh
+diff --git a/opencode/tests/sign-vera-carry-test.sh b/opencode/tests/sign-vera-carry-test.sh
+new file mode 100755
+index 0000000..ece50f8
+--- /dev/null
++++ b/opencode/tests/sign-vera-carry-test.sh
+@@ -0,0 +1,119 @@
++#!/usr/bin/env bash
++# Tests unitaires sign-vera-carry.mjs (mock FullRunCarry, 0 lifeos, 0 réseau).
++set -euo pipefail
++here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
++root=$(cd "$here/../.." && pwd)
++script="$root/opencode/sign-vera-carry.mjs"
++
++fail() { echo "FAIL: $*" >&2; exit 1; }
++ok() { echo "ok: $*"; }
++
++command -v bun >/dev/null 2>&1 || fail "bun requis"
++[ -f "$script" ] || fail "script absent : $script"
++
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++
++# Mock FullRunCarry : empreinte fixe + store en mémoire fichier.
++cat > "$tmp/FullRunCarry.ts" <<'TS'
++import { readFileSync, writeFileSync, existsSync } from "node:fs";
++import { dirname, join } from "node:path";
++
++const STORE = process.env.MOCK_CARRY_STORE!;
++const FP = process.env.MOCK_FP || "[REDACTED:hex64]";
++const SHA = process.env.MOCK_SHA || "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
++
++export function fingerprintOfIsaFile(_isa: string) {
++  return process.env.MOCK_FP_EMPTY === "1" ? "" : FP;
++}
++export function repoHead(_isa: string) {
++  return process.env.MOCK_SHA_NULL === "1" ? null : SHA;
++}
++export function readAllSignedSteps(_isa: string) {
++  if (!existsSync(STORE)) return null;
++  return JSON.parse(readFileSync(STORE, "utf8"));
++}
++export function exportCarry(isa: string, steps: Record<string, unknown>) {
++  if (process.env.MOCK_EXPORT_FAIL === "1") return false;
++  const out: Record<string, unknown> = {};
++  for (const [id, raw] of Object.entries(steps)) {
++    const r = raw as Record<string, unknown>;
++    out[id] = {
++      status: r.status,
++      at: r.at,
++      fp: r.fp,
++      scope_fp: r.fp,
++      ...(r.sha !== undefined ? { sha: r.sha } : {}),
++    };
++  }
++  writeFileSync(STORE, JSON.stringify(out));
++  // Touche aussi un faux carry à côté de l'ISA pour simuler dirty git côté workflow.
++  const carry = join(dirname(isa), "fullrun-carry.json");
++  writeFileSync(carry, JSON.stringify({ payload: { steps: out }, sig: "mock" }));
++  return true;
++}
++TS
++
++mkdir -p "$tmp/work"
++printf '# ISA\n- [ ] **ISC-1** — x\n' > "$tmp/work/ISA.md"
++export LIFEOS_CARRY_TS="$tmp/FullRunCarry.ts"
++export MOCK_CARRY_STORE="$tmp/steps.json"
++export MOCK_FP="[REDACTED:hex64]"
++export MOCK_SHA="dddddddddddddddddddddddddddddddddddddddd"
++
++# 1) Étape 2 absente → écrit
++rm -f "$MOCK_CARRY_STORE"
++out=$(bun "$script" --isa "$tmp/work/ISA.md")
++echo "$out" | grep -q '"ok":true' || fail "absent: $out"
++echo "$out" | grep -q '"wrote":true' || fail "absent wrote: $out"
++echo "$out" | grep -q '"step":2' || fail "absent step: $out"
++ok "étape 2 absente → wrote"
++
++# 2) Déjà ancré → no-op
++out=$(bun "$script" --isa "$tmp/work/ISA.md")
++echo "$out" | grep -q '"ok":true' || fail "déjà: $out"
++echo "$out" | grep -q '"wrote":false' || fail "déjà wrote false: $out"
++echo "$out" | grep -q 'déjà ancré' || fail "déjà reason: $out"
++ok "étape 2 déjà ancrée → no-op"
++
++# 3) scope_fp périmé → rewrite
++python3 - <<'PY'
++import json, os
++store = os.environ["MOCK_CARRY_STORE"]
++data = {
++  "1": {"status": "pass", "at": "2026-12-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
++  "2": {"status": "skipped", "at": "2026-12-01T00:00:00Z", "fp": "oldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldf", "scope_fp": "oldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldf", "sha": "oldsha"},
++}
++open(store, "w").write(json.dumps(data))
++PY
++out=$(bun "$script" --isa "$tmp/work/ISA.md")
++echo "$out" | grep -q '"ok":true' || fail "stale: $out"
++echo "$out" | grep -q '"wrote":true' || fail "stale wrote: $out"
++echo "$out" | grep -q 'périmé' || fail "stale reason: $out"
++# step1 conservée
++python3 - <<'PY'
++import json, os
++d = json.load(open(os.environ["MOCK_CARRY_STORE"]))
++assert "1" in d and d["1"]["status"] == "pass", d
++assert d["2"]["status"] == "pass"
++assert d["2"]["scope_fp"] == os.environ["MOCK_FP"]
++print("merge ok")
++PY
++ok "scope_fp périmé → rewrite + merge step1"
++
++# 4) ISA sans critère
++out=$(MOCK_FP_EMPTY=1 bun "$script" --isa "$tmp/work/ISA.md" || true)
++echo "$out" | grep -q '"ok":false' || fail "empty fp: $out"
++ok "ISA sans critère → fail"
++
++# 5) Wiring _agent-run + fr-plan-vera
++wf="$root/.github/workflows/_agent-run.yml"
++vera="$root/.github/workflows/fr-plan-vera.yml"
++rg -q 'sign_vera_carry_step' "$wf" || fail "_agent-run sans sign_vera_carry_step"
++rg -q 'sign-vera-carry.mjs' "$wf" || fail "_agent-run sans sign-vera-carry.mjs"
++rg -q 'sign_vera_carry:' "$wf" || fail "_agent-run sans input sign_vera_carry"
++rg -q 'sign_vera_carry: true' "$vera" || fail "fr-plan-vera sans sign_vera_carry: true"
++rg -q 'SIGN_VERA_CARRY' "$wf" || fail "_agent-run sans env SIGN_VERA_CARRY"
++ok "wiring workflows"
++
++echo "PASS sign-vera-carry-test"
+
+$ cat opencode/sign-completeness-pre.mjs
+#!/usr/bin/env bun
+/**
+ * Signe l'étape 1 (completeness_pre) du fullrun-carry.json via FullRunCarry.exportCarry
+ * du lifeos cloné. Aucun modèle. FullRunSignBuild.ts ne couvre que les étapes 4–7.
+ *
+ * Usage :
+ *   LIFEOS_CARRY_TS=<…/FullRunCarry.ts> bun opencode/sign-completeness-pre.mjs --isa <ISA.md>
+ *
+ * Prérequis : HOME pointe vers un répertoire contenant
+ *   .claude/LIFEOS/MEMORY/STATE/.isa-stamp-key (clé hex ≥32 octets).
+ *
+ * Sortie JSON {ok, wrote, step, sha, reason?} ; exit 0 si ok, sinon non nul.
+ */
+import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+function parseCli(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a !== "--isa") throw new Error(`argument inattendu : ${a}`);
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith("--")) throw new Error(`${a} sans valeur`);
+    out.isa = v;
+    i++;
+  }
+  return out;
+}
+
+const carryTs = process.env.LIFEOS_CARRY_TS ?? "";
+if (!carryTs || !existsSync(carryTs)) {
+  console.error("[sign-completeness-pre] LIFEOS_CARRY_TS manquant ou fichier absent");
+  process.exit(64);
+}
+
+const {
+  exportCarry,
+  fingerprintOfIsaFile,
+  readAllSignedSteps,
+  repoHead,
+} = await import(pathToFileURL(carryTs).href);
+
+let args;
+try {
+  args = parseCli(process.argv.slice(2));
+} catch (e) {
+  console.error(`[sign-completeness-pre] ${(e instanceof Error ? e.message : String(e))}`);
+  process.exit(64);
+}
+
+if (!args.isa) {
+  console.error("[sign-completeness-pre] --isa manquant");
+  process.exit(64);
+}
+if (!existsSync(args.isa)) {
+  console.error("[sign-completeness-pre] ISA introuvable");
+  process.exit(1);
+}
+
+const fp = fingerprintOfIsaFile(args.isa);
+if (!fp) {
+  console.log(JSON.stringify({ ok: false, wrote: false, step: 1, reason: "ISA sans critère : rien à signer" }));
+  process.exit(1);
+}
+
+const sha = repoHead(args.isa);
+if (sha === null) {
+  console.log(JSON.stringify({ ok: false, wrote: false, step: 1, reason: "git en erreur : dépôt illisible" }));
+  process.exit(1);
+}
+
+const prevSteps = readAllSignedSteps(args.isa) ?? {};
+const merged = {};
+for (const [id, r] of Object.entries(prevSteps)) {
+  merged[id] = {
+    status: r.status,
+    at: r.at,
+    fp: r.scope_fp ?? r.fp,
+    ...(r.progress_fp !== undefined ? { progressFp: r.progress_fp } : {}),
+    ...(r.progress_by_id !== undefined ? { progressById: r.progress_by_id } : {}),
+    ...(r.sha !== undefined ? { sha: r.sha } : {}),
+    ...(r.agents !== undefined ? { agents: r.agents } : {}),
+    ...(r.criteriaIds !== undefined ? { criteriaIds: r.criteriaIds } : {}),
+  };
+}
+
+merged["1"] = {
+  status: "pass",
+  at: new Date().toISOString(),
+  fp,
+  sha: sha || undefined,
+};
+
+const wrote = exportCarry(args.isa, merged);
+if (!wrote) {
+  // exportCarry renvoie false aussi si le fichier est déjà identique : distinguer via relecture.
+  const after = readAllSignedSteps(args.isa);
+  const step1 = after?.["1"];
+  if (step1 && (step1.status === "pass" || step1.status === "skipped") && (step1.scope_fp ?? step1.fp) === fp) {
+    console.log(JSON.stringify({ ok: true, wrote: false, step: 1, sha, reason: "carry déjà à jour" }));
+    process.exit(0);
+  }
+  console.log(
+    JSON.stringify({
+      ok: false,
+      wrote: false,
+      step: 1,
+      reason: "exportCarry n'a rien écrit (clé d'empreinte ISA absente, ou hors dépôt git)",
+    }),
+  );
+  process.exit(1);
+}
+
+console.log(JSON.stringify({ ok: true, wrote: true, step: 1, sha }));
+
+$ grep -n "sign_vera_carry\|SIGN_VERA_CARRY\|sign-vera-carry\|sign_carry_step\|skip_sign_carry\|exportCarry" .github/workflows/_agent-run.yml .github/workflows/fr-plan-vera.yml
+.github/workflows/_agent-run.yml:64:      skip_sign_carry:
+.github/workflows/_agent-run.yml:69:      sign_vera_carry:
+.github/workflows/_agent-run.yml:169:      SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+.github/workflows/_agent-run.yml:170:      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
+.github/workflows/_agent-run.yml:1628:          sign_carry_step() {
+.github/workflows/_agent-run.yml:1691:          # Voie Vera rewrite carry si scope_fp change (input sign_vera_carry, fr-plan-vera).
+.github/workflows/_agent-run.yml:1692:          # Même famille que completeness_pre (étape 1) / sign_carry_step build (étape 4) :
+.github/workflows/_agent-run.yml:1694:          sign_vera_carry_step() {
+.github/workflows/_agent-run.yml:1696:            [ "${SIGN_VERA_CARRY:-}" = true ] || return 0
+.github/workflows/_agent-run.yml:1700:            local sv="${TOOLS_DIR}/opencode/sign-vera-carry.mjs"
+.github/workflows/_agent-run.yml:1701:            [ -f "$sv" ] || { echo "::warning::sign-vera-carry.mjs absent de TOOLS_DIR : carry vera non réécrit"; return 0; }
+.github/workflows/_agent-run.yml:1760:              echo "$r : skip_sign_carry — carry non signé (merge-back / sign-post-merge)"
+.github/workflows/_agent-run.yml:1762:              sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+.github/workflows/_agent-run.yml:1763:              sign_vera_carry_step "$dir" || fail "$r : rewrite carry vera (scope_fp) échouée"
+.github/workflows/fr-plan-vera.yml:153:      # Voie rewrite carry étape 2 si scope_fp change (input → _agent-run sign_vera_carry_step).
+.github/workflows/fr-plan-vera.yml:154:      sign_vera_carry: true
+
+$ sed -n '55,80p;160,175p;1600,1780p' .github/workflows/_agent-run.yml
+description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+        required: false
+        type: boolean
+        default: false
+      reject_cache_hit:
+        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+        required: false
+        type: boolean
+        default: false
+      skip_sign_carry:
+        description: "Build parallèle (lot B) : ne pas signer le carry mid-flight (signature après merge-back)"
+        required: false
+        type: boolean
+        default: false
+      sign_vera_carry:
+        description: "Vera : réécrire fullrun-carry étape 2 si scope_fp périmé/absent (après PASS, 0 modèle)"
+        required: false
+        type: boolean
+        default: false
+      skip_pr:
+        description: "Build parallèle (lot B) : ne pas créer de PR draft sur build/*"
+        required: false
+        type: boolean
+        default: false
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      NO_CACHE: ${{ inputs.no_cache }}
+      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+      SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
+      SKIP_PR: ${{ inputs.skip_pr }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_MODEL: ${{ inputs.model }}
+              "$refspec" >/dev/null
+            echo "Push OK : $r@$branch (${h:0:7})"
+          }
+
+          pr_for() {
+            local r="$1" branch="$2" existing base_branch
+            command -v gh >/dev/null 2>&1 || return 0
+            existing=$(gh pr list --repo "LordThiouk/$r" --head "$branch" \
+              --state open --json number --jq 'length' 2>/dev/null || echo 0)
+            if [ "$existing" = "0" ]; then
+              base_branch=$(gh api "repos/LordThiouk/$r" --jq .default_branch 2>/dev/null || echo main)
+              gh pr create --repo "LordThiouk/$r" --draft \
+                --base "$base_branch" --head "$branch" \
+                --title "lifeos-ci ${IN_AGENT} ${IN_JOB} (${branch})" \
+                --body "Run automatique lifeos-ci. PR en brouillon : revue humaine obligatoire, jamais de fusion automatique." \
+                >/dev/null || echo "::warning::$r : PR non créée (déjà ouverte ou droits insuffisants)"
+            else
+              echo "$r : PR déjà ouverte pour $branch"
+            fi
+          }
+
+          # Décisions Papa (2026-12-02) : signature AUTOMATIQUE du carry (fullrun-carry.json, voir
+          # FullRunCarry.ts dans lifeos) par le WORKFLOW lui-même après un build réussi (fr-build-*,
+          # build-noop) — jamais dépendante du prompt de l'agent, qui peut très bien ne jamais avancer
+          # l'ISA (cas build-noop). Commit ajouté AVANT le calcul de `count`/le push normal du dépôt
+          # cible : il part donc dans le MÊME push fast-forward, et c'est lui qui déclenche ce push même
+          # quand l'agent n'a lui-même rien commité (cas build-noop, racine de l'incident du 1er déc.
+          # 2026 : un build-noop "vert" ne signait jamais rien, le carry restait périmé pour toujours).
+          sign_carry_step() {
+            local dir="$1"
+            [ "${CHAIN_PHASE:-}" = build ] || return 0
+            [ "${OC_STATUS:-}" = ok ] || return 0
+            [ -n "${IN_ISA:-}" ] || return 0
+            local sb="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
+            [ -f "$sb" ] || { echo "::warning::FullRunSignBuild.ts absent de lifeos/ : carry non signé (lifeos_ref trop ancien ?)"; return 0; }
+            command -v bun >/dev/null 2>&1 || { echo "::error::bun absent : signature du carry impossible"; return 1; }
+            [ -n "${ISA_STAMP_KEY:-}" ] || {
+              echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
+              return 1
+            }
+            # Garde du build AVANT signature (incident 2 déc. 2026, lot Galass) : FullRunSignBuild.ts signe
+            # l'étape 4 "pass" sans jamais relire buildGuard (FullRunBuildGuard.ts). Un build-noop qui ne
+            # touche pas l'ISA (cas normal, agent sans mandat d'écrire dedans) signe alors un carry qui
+            # ROUVRE faussement verify : le prochain FullRunPreflight (t>4) relit buildGuard tout seul et
+            # redescend aussitôt à build ("garde du build : N périmée(s)"), en boucle — carry signé mais
+            # verify jamais débloqué. Décision Papa : soit le build re-ancre les preuves périmées (voir
+            # k3-*-lot-build-sign-carry.md), soit il ne signe rien. On vérifie donc ICI, avant d'appeler
+            # FullRunSignBuild.ts, que la garde passerait déjà — sinon on échoue au lieu de signer un carry
+            # trompeur.
+            local bg="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts"
+            if [ -f "$bg" ]; then
+              local gd="$RUNNER_TEMP/buildguard-check"
+              mkdir -p "$gd"
+              cat > "$gd/check.mjs" <<'NODE'
+              import { readFileSync } from "node:fs";
+              const { buildGuard, checkedIscIds } = await import(process.env.LIFEOS_BUILDGUARD_PATH);
+              const isaPath = process.env.LIFEOS_ISA_ABS;
+              const text = readFileSync(isaPath, "utf8");
+              const r = buildGuard(isaPath, text, checkedIscIds(text));
+              console.log(JSON.stringify(r));
+              process.exit(r.ok ? 0 : 1);
+          NODE
+              local guard_out guard_rc=0
+              guard_out=$(LIFEOS_BUILDGUARD_PATH="$bg" LIFEOS_ISA_ABS="$dir/$IN_ISA" bun "$gd/check.mjs" 2>&1) || guard_rc=$?
+              if [ "$guard_rc" -ne 0 ]; then
+                echo "::error::garde du build : preuves périmées avant signature, carry NON signé (re-ancre via ISATool tick --evidence puis relance) — $guard_out"
+                return 1
+              fi
+            else
+              echo "::warning::FullRunBuildGuard.ts absent de lifeos/ : garde du build non vérifiée avant signature (lifeos_ref trop ancien ?)"
+            fi
+            local key_home="$RUNNER_TEMP/carry-sign"
+            mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
+            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+            if ! HOME="$key_home" bun "$sb" --isa "$dir/$IN_ISA" --step 4; then
+              echo "::error::signature du carry (build) échouée : run en échec, jamais faussement vert"
+              return 1
+            fi
+            local carry_rel
+            carry_rel="$(dirname "$IN_ISA")/fullrun-carry.json"
+            if [ -n "$(gclean -C "$dir" status --porcelain -- "$carry_rel" 2>/dev/null)" ]; then
+              gclean -C "$dir" add -- "$carry_rel"
+              gclean -C "$dir" -c user.name="Papa Diop" \
+                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                commit --no-verify -q -m "fullrun(${IN_JOB}): signature carry build [skip ci]"
+              echo "Carry signé (build) : $carry_rel"
+            else
+              echo "Carry déjà à jour (build) : $carry_rel"
+            fi
+          }
+
+          # Voie Vera rewrite carry si scope_fp change (input sign_vera_carry, fr-plan-vera).
+          # Même famille que completeness_pre (étape 1) / sign_carry_step build (étape 4) :
+          # le workflow signe lui-même après PASS — jamais dépendant du prompt agent sondes-only.
+          sign_vera_carry_step() {
+            local dir="$1"
+            [ "${SIGN_VERA_CARRY:-}" = true ] || return 0
+            [ "${IN_AGENT:-}" = vera ] || return 0
+            [ "${OC_STATUS:-}" = ok ] || return 0
+            [ -n "${IN_ISA:-}" ] || return 0
+            local sv="${TOOLS_DIR}/opencode/sign-vera-carry.mjs"
+            [ -f "$sv" ] || { echo "::warning::sign-vera-carry.mjs absent de TOOLS_DIR : carry vera non réécrit"; return 0; }
+            local carry_ts="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunCarry.ts"
+            [ -f "$carry_ts" ] || { echo "::warning::FullRunCarry.ts absent de lifeos/ : carry vera non réécrit (lifeos_ref trop ancien ?)"; return 0; }
+            command -v bun >/dev/null 2>&1 || { echo "::error::bun absent : rewrite carry vera impossible"; return 1; }
+            [ -n "${ISA_STAMP_KEY:-}" ] || {
+              echo "::error::ISA_STAMP_KEY absente : rewrite carry vera impossible, run en échec"
+              return 1
+            }
+            local key_home="$RUNNER_TEMP/vera-carry-sign"
+            mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
+            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+            local out
+            out=$(HOME="$key_home" LIFEOS_CARRY_TS="$carry_ts" bun "$sv" --isa "$dir/$IN_ISA") || {
+              echo "::error::rewrite carry vera échoué : $out"
+              return 1
+            }
+            echo "$out"
+            echo "$out" | grep -q '"ok":true' || {
+              echo "::error::rewrite carry vera non ok : $out"
+              return 1
+            }
+            local carry_rel
+            carry_rel="$(dirname "$IN_ISA")/fullrun-carry.json"
+            if [ -n "$(gclean -C "$dir" status --porcelain -- "$carry_rel" 2>/dev/null)" ]; then
+              gclean -C "$dir" add -- "$carry_rel"
+              gclean -C "$dir" -c user.name="Papa Diop" \
+                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                commit --no-verify -q -m "fullrun(${IN_JOB}): rewrite carry vera scope_fp [skip ci]"
+              echo "Carry vera réécrit (scope_fp) : $carry_rel"
+            else
+              echo "Carry vera déjà à jour (scope_fp) : $carry_rel"
+            fi
+          }
+
+          while IFS=$'\t' read -r r dir base; do
+            [ -n "$r" ] || continue
+            [ -d "$dir/.git" ] || continue
+            if [ "$r" != "$TARGET_REPO" ]; then
+              # extra_repos en lecture seule : seul compte le fait qu'aucun push
+              # n'a eu lieu (référence distante inchangée). Le HEAD local est
+              # ignoré, l'agent peut changer de branche pour inspecter le dépôt.
+              remote=$(remote_sha "$dir" "$IN_BRANCH") \
+                || fail "$r : lecture de la référence distante $IN_BRANCH impossible"
+              if [ -n "$remote" ] && [ "$remote" != "$base" ]; then
+                fail "$r : référence distante $IN_BRANCH modifiée (extra en lecture seule)"
+              fi
+              echo "$r : extra en lecture seule, aucun push (HEAD local ignoré)"
+              continue
+            fi
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              echo "$r : verify en lecture seule, aucun push de la branche cible"
+              continue
+            fi
+            wip_commit "$r" "$dir" "$IN_BRANCH"
+            # Lot B : sur build/<isa>/<feature>-<run_id>, pas de signature ni PR mid-flight
+            # (signature + commentaires uniquement après merge-back sur la branche PR produit).
+            if [ "${SKIP_SIGN_CARRY:-}" = true ]; then
+              echo "$r : skip_sign_carry — carry non signé (merge-back / sign-post-merge)"
+            else
+              sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+              sign_vera_carry_step "$dir" || fail "$r : rewrite carry vera (scope_fp) échouée"
+            fi
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            count=$(gclean -C "$dir" rev-list --count "$base..$h")
+            if [ "$count" -eq 0 ]; then
+              echo "$r : aucun nouveau commit"
+              continue
+            fi
+            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+            if [ "${SKIP_PR:-}" = true ]; then
+              echo "$r : skip_pr — pas de PR draft sur $IN_BRANCH"
+            else
+              pr_for "$r" "$IN_BRANCH"
+            fi
+          done < "$STATE_DIR/bases"
+
+          # Verify/Max : état sur verify/<isa>/<feature>/<role> ou max/<isa>/<feature>, jamais
+
+$ git diff main...HEAD -- .github/workflows/_agent-run.yml
+fatal: bad revision 'main...HEAD'
+
+$ git diff main...HEAD -- .github/workflows/fr-plan-vera.yml && echo "=== OTHER BUILD WF sign_vera? ===" && grep -rn "sign_vera_carry" .github/workflows/
+fatal: bad revision 'main...HEAD'
+
+✗ git branch -a && git remote -v && git log --oneline origin/main -3 2>/dev/null || echo "no origin/main" failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ git branch -a; git log --oneline origin/main -3 2>/dev/null || echo "no origin/main"
+* cursor/vera-rewrite-carry-scope-fp-5924
+  remotes/origin/cursor/agent-idle-push-e410
+  remotes/origin/cursor/agent-run-parallel-plan-8312
+  remotes/origin/cursor/close-prep-claim-id-only-d865
+  remotes/origin/cursor/close-prep-phase2-exclude-d865
+  remotes/origin/cursor/driver-f5-19-prompt-e410
+  remotes/origin/cursor/driver-f6-prompts-e410
+  remotes/origin/cursor/e3-accel-forge-e410
+  remotes/origin/cursor/e3-backend-carry-e410
+  remotes/origin/cursor/e3-carry-build-papa-e410
+  remotes/origin/cursor/e3-disable-wip-carry-e410
+  remotes/origin/cursor/e3-disable-wip-on-fix-e410
+  remotes/origin/cursor/e3-forge-ms-mimo-e410
+  remotes/origin/cursor/e3-isa-stamp-seed-e410
+  remotes/origin/cursor/e3-lot-carry-pf2-e410
+  remotes/origin/cursor/e3-serena-key-hint-e410
+  remotes/origin/cursor/essai5-smoke-prep-e410
+  remotes/origin/cursor/etape-a-isa-replace-e410
+  remotes/origin/cursor/etape-a-slice-a1a8-e410
+  remotes/origin/cursor/f0-corpus-measure-8577
+  remotes/origin/cursor/f4-21-forge-prompt-e410
+  remotes/origin/cursor/f4-23-forge-prompt-e410
+  remotes/origin/cursor/f4-24-forge-prompt-e410
+  remotes/origin/cursor/f421-finish-prompt-e410
+  remotes/origin/cursor/f427-verify-prompt-e410
+  remotes/origin/cursor/f428-finish-prompt-e410
+  remotes/origin/cursor/f428-prompt-e410
+  remotes/origin/cursor/f430-finish-prompt-e410
+  remotes/origin/cursor/fix-max-global-dash-f30c
+  remotes/origin/cursor/fix-serena-stop-step-618d
+  remotes/origin/cursor/fix-sign-verify-carry-2033
+  remotes/origin/cursor/fr-completeness-pre-618d
+  remotes/origin/cursor/fr01-build-maison-serena-618d
+  remotes/origin/cursor/fr01-s12-and-verify-prompts-618d
+  remotes/origin/cursor/fullrun-ci-token-secrets-618d
+  remotes/origin/cursor/galass-prompts-e410
+  remotes/origin/cursor/isa-human-tick-f078
+  remotes/origin/cursor/isa-pipeline-assembler-plan-b11a
+  remotes/origin/cursor/isa-pipeline-e2e-fixes-7b01
+  remotes/origin/cursor/l5-backend-review-prompt-e410
+  remotes/origin/cursor/lifeos-clone-hang-e410
+  remotes/origin/cursor/lot-b-build-parallel-6af7
+  remotes/origin/cursor/lot-bugs-tests-prompt-e410
+  remotes/origin/cursor/lot-c-verify-parallel-a030
+  remotes/origin/cursor/lot-d-max-parallel-9b4b
+  remotes/origin/cursor/lot-isc10-etape2-prompt-e410
+  remotes/origin/cursor/lot-isc10-prompts-e410
+  remotes/origin/cursor/lot-otp-restore-ticks-e410
+  remotes/origin/cursor/lot-p1-router-dashboard-20c4
+  remotes/origin/cursor/lot-p2-chain-timeout-2155
+  remotes/origin/cursor/lot-p3-assembler-bricks-60b1
+  remotes/origin/cursor/lot-p4-close-prep-stop-fe69
+  remotes/origin/cursor/lot-rollup-camera-otp-e410
+  remotes/origin/cursor/lot-signup-relaunch-e410
+  remotes/origin/cursor/lot-w3-prompts-e410
+  remotes/origin/cursor/lot-w4-prompts-e410
+  remotes/origin/cursor/max-global-phase2-dropped-bc53
+  remotes/origin/cursor/models-txt-refresh-140c
+  remotes/origin/cursor/ms-f424-seq-prompts-e410
+  remotes/origin/cursor/ms-isc39-tick-prompt-e410
+  remotes/origin/cursor/nix-0000-prompts-618d
+  remotes/origin/cursor/nix-0100-builds-618d
+  remotes/origin/cursor/nix-0245-prompts-618d
+  remotes/origin/cursor/nix-0315-prompts-618d
+  remotes/origin/cursor/nix-0350-builds-618d
+  remotes/origin/cursor/nix-1250-prompts-618d
+  remotes/origin/cursor/nix-1310-prompts-618d
+  remotes/origin/cursor/nix-1345-prompts-618d
+  remotes/origin/cursor/nix-1425-prompts-618d
+  remotes/origin/cursor/nix-1520-prompts-618d
+  remotes/origin/cursor/nix-1615-prompts-618d
+  remotes/origin/cursor/nix-1655-prompts-618d
+  remotes/origin/cursor/nix-1715-prompts-618d
+  remotes/origin/cursor/nix-1745-prompts-618d
+  remotes/origin/cursor/nix-1840-prompts-618d
+  remotes/origin/cursor/nix-1920-prompts-618d
+  remotes/origin/cursor/nix-1955-prompts-618d
+  remotes/origin/cursor/nix-2250-prompts-618d
+  remotes/origin/cursor/opencode-free-models-probe-140c
+  remotes/origin/cursor/papa-f427-ticks-etape3-e410
+  remotes/origin/cursor/porte-cache-reject-9377
+  remotes/origin/cursor/precommit-carry-fail-closed-e048
+  remotes/origin/cursor/preflight-plan-map-e410
+  remotes/origin/cursor/reports-galass-chantiers-e410
+  remotes/origin/cursor/rescue-merge-push-e410
+  remotes/origin/cursor/restore-preflight-model-e410
+  remotes/origin/cursor/rider-ms-tiny-f429-e410
+  remotes/origin/cursor/runner-isolation-e410
+  remotes/origin/cursor/serena-prompts-advance-step3-618d
+  remotes/origin/cursor/silence-switch-e410
+  remotes/origin/cursor/sot-e3-prompts-e410
+  remotes/origin/cursor/task-model-deepseek-e410
+  remotes/origin/cursor/vera-prompts-advance-step2-618d
+  remotes/origin/cursor/vera-rewrite-carry-scope-fp-5924
+  remotes/origin/cursor/verify-quality-security-618d
+  remotes/origin/cursor/wire-livelog-e410
+  remotes/origin/cursor/wstunnel-proxy-e410
+  remotes/origin/feat/verify-par-feature-20261202
+  remotes/origin/fix/agent-auto-stop-20261202
+  remotes/origin/fix/agent-run-carry-auto-sign
+  remotes/origin/fix/agent-run-isa-stamp-key-20261201
+  remotes/origin/fix/agent-run-lifeos-unshallow
+  remotes/origin/fix/agent-run-verify-verdict-gate-20261201
+  remotes/origin/fix/agents-load-2026-11-26
+  remotes/origin/fix/autosave-carry-scope-isa
+  remotes/origin/fix/build-guard-before-sign-carry
+  remotes/origin/fix/evidence-basename-search-20261202
+  remotes/origin/fix/flutter-analyze-non-fatal-infos-20261202
+  remotes/origin/fix/max-close-start-step
+  remotes/origin/fix/opencode-1.19.6
+  remotes/origin/fix/sign-verify-feature-group
+  remotes/origin/fix/task-isa-stamp-key
+  remotes/origin/fix/verdict-cache-progress-fp
+  remotes/origin/fix/verify-branch-push-ff
+  remotes/origin/fix/verify-concurrency-20261202
+  remotes/origin/fix/verify-mech-extra-repos
+  remotes/origin/fix/verify-no-cache
+  remotes/origin/fix/wire-livelog-2026-11-26
+  remotes/origin/fr/agent-run-inputs
+  remotes/origin/fr/assemble
+  remotes/origin/fr/brick-build-aditi-ui
+  remotes/origin/fr/brick-build-anvil
+  remotes/origin/fr/brick-build-engineer
+  remotes/origin/fr/brick-build-forge-code
+  remotes/origin/fr/brick-close-max
+  remotes/origin/fr/brick-fullrun
+  remotes/origin/fr/brick-plan-serena
+  remotes/origin/fr/brick-verify-code-review
+  remotes/origin/fr/brick-verify-forge-audit
+  remotes/origin/fr/brick-verify-silas
+  remotes/origin/fr/brick-wire-inputs
+  remotes/origin/fr/fix-push
+  remotes/origin/fr/pipeline
+  remotes/origin/full/extra-repos-full
+  remotes/origin/fullrun-logs/e2e-fixes-r1-48922656363
+  remotes/origin/fullrun-logs/e2e-fixes-r2-48922656564
+  remotes/origin/fullrun-logs/e3-task-push-rescue-merge-46248882878
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r2-46845934285
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r3-46850440146
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r4-46852121522
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1-48970736975
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1b-48973699800
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1c-48974996804
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1d-48978856351
+  remotes/origin/fullrun-logs/fix-max-global-dash-r2-48970736873
+  remotes/origin/fullrun-logs/fix-max-global-dash-r2d-48979222075
+  remotes/origin/fullrun-logs/fix-verify-concurrency-46813463478
+  remotes/origin/fullrun-logs/fix-verify-concurrency-r3-46842249407
+  remotes/origin/fullrun-logs/isa-pipe-plan-rev-01-48832040206
+  remotes/origin/fullrun-logs/lot-b-rev-01b-48791567908
+  remotes/origin/fullrun-logs/lot-b-rev-02-48794649406
+  remotes/origin/fullrun-logs/lot-b-rev-03-48796428636
+  remotes/origin/fullrun-logs/lot-b-rev-04-48796428179
+  remotes/origin/fullrun-logs/lot-c-final-b1-48719456941
+  remotes/origin/fullrun-logs/lot-c-final-b2-48720819085
+  remotes/origin/fullrun-logs/lot-c-final-b2a-48729030013
+  remotes/origin/fullrun-logs/lot-c-final-b2b-48730454174
+  remotes/origin/fullrun-logs/lot-c-final-review-a2-48714904711
+  remotes/origin/fullrun-logs/lot-c-final-review-b2-48714904720
+  remotes/origin/fullrun-logs/lot-c-final-review-b2b1-48780089333
+  remotes/origin/fullrun-logs/lot-c-final-review-b2b2-48781750694
+  remotes/origin/fullrun-logs/lot-d-code-rereview-9e0ffea-48729064468
+  remotes/origin/fullrun-logs/lot-d-code-review-48719705526
+  remotes/origin/fullrun-logs/lot-d-code-review2-48722526232
+  remotes/origin/fullrun-logs/lot-d-opencode-review-b-48715816954
+  remotes/origin/fullrun-logs/lot-p1-rev-a-48835894159
+  remotes/origin/fullrun-logs/lot-p1-rev-b-48835894315
+  remotes/origin/fullrun-logs/lot-p1-rev-b1-48843097202
+  remotes/origin/fullrun-logs/lot-p1-rev-b2-48843097177
+  remotes/origin/fullrun-logs/lot-p2-rev-r1-48884853398
+  remotes/origin/fullrun-logs/lot-p2-rev-r2-48884853291
+  remotes/origin/fullrun-logs/lot-p3-rev-r1-48890409616
+  remotes/origin/fullrun-logs/lot-p3-rev-r2-48890409063
+  remotes/origin/fullrun-logs/lot-p4-rev-r1-48893661316
+  remotes/origin/fullrun-logs/lot-p4-rev-r2-48893661396
+  remotes/origin/fullrun-logs/n1-lifeos-fix-humantick-buildguard-46621839174
+  remotes/origin/fullrun-logs/n1b-lifeos-fix-humantick-buildguard-46625488855
+  remotes/origin/fullrun-logs/pipe-smoke-main2-45815967855
+  remotes/origin/fullrun-logs/pipe-smoke-t10-retest-45832427158
+  remotes/origin/fullrun-logs/pr101-phase2-r1-49063627949
+  remotes/origin/fullrun-logs/pr101-phase2-r2-49063627952
+  remotes/origin/fullrun-logs/pr102-r1-close-prep-phase2-49072958510
+  remotes/origin/fullrun-logs/pr102-r1b-close-prep-phase2-49075457587
+  remotes/origin/fullrun-logs/pr102-r2-close-prep-phase2-49072958359
+  remotes/origin/fullrun-logs/pr103-r1-claim-id-49076258379
+  remotes/origin/fullrun-logs/pr103-r2-claim-id-49076258438
+  remotes/origin/fullrun-logs/pr104-r1-vera-carry-49078416507
+  remotes/origin/fullrun-logs/proof-autostop-20261202-46854150059
+  remotes/origin/fullrun-logs/proof-autostop-write-20261202-46860552183
+  remotes/origin/fullrun-logs/review-pr74-completeness-48061865017
+  remotes/origin/fullrun-logs/review-pr75-serena-48160928288
+  remotes/origin/fullrun-logs/review-pr88-models-48702532539
+  remotes/origin/fullrun-logs/review-pr88-models-fix-48704416939
+  remotes/origin/fullrun-logs/smoke-direct1-45837936884
+  remotes/origin/fullrun-logs/smoke-old-0813-45839494834
+  remotes/origin/fullrun-logs/smoke-post27-45824600816
+  remotes/origin/fullrun-logs/smoke-post27b-45826380621
+  remotes/origin/fullrun-logs/smoke-proxy1-45828288794
+  remotes/origin/fullrun-logs/smoke-proxy2-45832536724
+  remotes/origin/fullrun-logs/smoke-quota-check-45909075240
+  remotes/origin/fullrun-logs/smoke-usbox3-45842094698
+  remotes/origin/fullrun-logs/smoke-wstunnel2-45835867455
+  remotes/origin/fullrun-logs/smoke-wstunnel3-45837074924
+  remotes/origin/fullrun-logs/verify-par-feature-46799287567
+  remotes/origin/fullrun-logs/verify-par-feature-46807002440
+  remotes/origin/fullrun-prompts
+  remotes/origin/main
+  remotes/origin/ops/host-lifeos-buildguard-fix-20261201
+  remotes/origin/pipe-smoke-main
+  remotes/origin/plan/agents-2026-11-25
+  remotes/origin/report
+  remotes/origin/review/bricks
+  remotes/origin/review/bricks-a
+  remotes/origin/review/bricks-c
+  remotes/origin/seed/socle-2026-11-25
+  remotes/origin/test/autostop-proof-20261202
+  remotes/origin/test/ci-old-0813
+  remotes/origin/test/verify-concurrency-proof-20261202
+  remotes/origin/verify/agents-load-cr
+  remotes/origin/verify/agents-load-forge
+  remotes/origin/verify/agents-load-silas
+eabda34 Merge pull request #103 from LordThiouk/cursor/close-prep-claim-id-only-d865
+08c1c49 fix(isa-pipeline): isa_all_checked n'accepte que les IDs claim
+33886e4 Merge pull request #102 from LordThiouk/cursor/close-prep-phase2-exclude-d865
+
+$ git diff main...HEAD -- .github/workflows/_agent-run.yml 2>&1 | head -5; git show-ref | head -20
+fatal: bad revision 'main...HEAD'
+9e1aff880f79b05f616894e958acb51278396503 refs/heads/cursor/vera-rewrite-carry-scope-fp-5924
+b835bcaac4a570a83e163ebd93179adfef25f65f refs/remotes/origin/cursor/agent-idle-push-e410
+da227cfb3c0b9cadad5f4004b0de5a3c0483925d refs/remotes/origin/cursor/agent-run-parallel-plan-8312
+08c1c49da937f1452b39e38c7b236df7b4de2208 refs/remotes/origin/cursor/close-prep-claim-id-only-d865
+e2b9de22148906ec054903f4b89fb7cc49f74322 refs/remotes/origin/cursor/close-prep-phase2-exclude-d865
+a6f2c5c16ac653ca0c9c80e830e9e57b7497faad refs/remotes/origin/cursor/driver-f5-19-prompt-e410
+794fb0afbded0f79fe36b7ec0219b826ac6c6e21 refs/remotes/origin/cursor/driver-f6-prompts-e410
+95dffac7b0b9aa67d8b080659e1c6a6dea046478 refs/remotes/origin/cursor/e3-accel-forge-e410
+bc279fedaecf291eab282d37adc35bf867cf67f2 refs/remotes/origin/cursor/e3-backend-carry-e410
+fadfd3f6bed99bb864cbb33a796c04368e4cb2b0 refs/remotes/origin/cursor/e3-carry-build-papa-e410
+3d916251c8b06b66449501b86433e88213726456 refs/remotes/origin/cursor/e3-disable-wip-carry-e410
+ee0d1a2ac0b87995a57712babdd28781d5d74928 refs/remotes/origin/cursor/e3-disable-wip-on-fix-e410
+3d916251c8b06b66449501b86433e88213726456 refs/remotes/origin/cursor/e3-forge-ms-mimo-e410
+3d916251c8b06b66449501b86433e88213726456 refs/remotes/origin/cursor/e3-isa-stamp-seed-e410
+de56e68d2bfbd5e39a984ed60c1f9391ef700cb7 refs/remotes/origin/cursor/e3-lot-carry-pf2-e410
+8952da5154a4535b6597ad7033a41cbf645be5c6 refs/remotes/origin/cursor/e3-serena-key-hint-e410
+ff2cdf9557af20f8e9f953603682cacdd0561ed3 refs/remotes/origin/cursor/essai5-smoke-prep-e410
+60b4530af0dd322e2d49c912d3e0ad0ad3fa1775 refs/remotes/origin/cursor/etape-a-isa-replace-e410
+c2c63e5236d765ef8f9746a9b60da25346693c58 refs/remotes/origin/cursor/etape-a-slice-a1a8-e410
+f6423767206621397e967b6770b366e5baf2cd4d refs/remotes/origin/cursor/f0-corpus-measure-8577
+
+$ git diff origin/main...HEAD -- .github/workflows/_agent-run.yml
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index dff5957..a9aa3bb 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -66,6 +66,11 @@ on:
+         required: false
+         type: boolean
+         default: false
++      sign_vera_carry:
++        description: "Vera : réécrire fullrun-carry étape 2 si scope_fp périmé/absent (après PASS, 0 modèle)"
++        required: false
++        type: boolean
++        default: false
+       skip_pr:
+         description: "Build parallèle (lot B) : ne pas créer de PR draft sur build/*"
+         required: false
+@@ -162,6 +167,7 @@ jobs:
+       NO_CACHE: ${{ inputs.no_cache }}
+       REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+       SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
++      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
+       SKIP_PR: ${{ inputs.skip_pr }}
+       IN_JOB: ${{ inputs.job_name }}
+       LIFEOS_REF: ${{ inputs.lifeos_ref }}
+@@ -1682,6 +1688,50 @@ jobs:
+             fi
+           }
+ 
++          # Voie Vera rewrite carry si scope_fp change (input sign_vera_carry, fr-plan-vera).
++          # Même famille que completeness_pre (étape 1) / sign_carry_step build (étape 4) :
++          # le workflow signe lui-même après PASS — jamais dépendant du prompt agent sondes-only.
++          sign_vera_carry_step() {
++            local dir="$1"
++            [ "${SIGN_VERA_CARRY:-}" = true ] || return 0
++            [ "${IN_AGENT:-}" = vera ] || return 0
++            [ "${OC_STATUS:-}" = ok ] || return 0
++            [ -n "${IN_ISA:-}" ] || return 0
++            local sv="${TOOLS_DIR}/opencode/sign-vera-carry.mjs"
++            [ -f "$sv" ] || { echo "::warning::sign-vera-carry.mjs absent de TOOLS_DIR : carry vera non réécrit"; return 0; }
++            local carry_ts="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunCarry.ts"
++            [ -f "$carry_ts" ] || { echo "::warning::FullRunCarry.ts absent de lifeos/ : carry vera non réécrit (lifeos_ref trop ancien ?)"; return 0; }
++            command -v bun >/dev/null 2>&1 || { echo "::error::bun absent : rewrite carry vera impossible"; return 1; }
++            [ -n "${ISA_STAMP_KEY:-}" ] || {
++              echo "::error::ISA_STAMP_KEY absente : rewrite carry vera impossible, run en échec"
++              return 1
++            }
++            local key_home="$RUNNER_TEMP/vera-carry-sign"
++            mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
++            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
++            local out
++            out=$(HOME="$key_home" LIFEOS_CARRY_TS="$carry_ts" bun "$sv" --isa "$dir/$IN_ISA") || {
++              echo "::error::rewrite carry vera échoué : $out"
++              return 1
++            }
++            echo "$out"
++            echo "$out" | grep -q '"ok":true' || {
++              echo "::error::rewrite carry vera non ok : $out"
++              return 1
++            }
++            local carry_rel
++            carry_rel="$(dirname "$IN_ISA")/fullrun-carry.json"
++            if [ -n "$(gclean -C "$dir" status --porcelain -- "$carry_rel" 2>/dev/null)" ]; then
++              gclean -C "$dir" add -- "$carry_rel"
++              gclean -C "$dir" -c user.name="Papa Diop" \
++                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
++                commit --no-verify -q -m "fullrun(${IN_JOB}): rewrite carry vera scope_fp [skip ci]"
++              echo "Carry vera réécrit (scope_fp) : $carry_rel"
++            else
++              echo "Carry vera déjà à jour (scope_fp) : $carry_rel"
++            fi
++          }
++
+           while IFS=$'\t' read -r r dir base; do
+             [ -n "$r" ] || continue
+             [ -d "$dir/.git" ] || continue
+@@ -1710,6 +1760,7 @@ jobs:
+               echo "$r : skip_sign_carry — carry non signé (merge-back / sign-post-merge)"
+             else
+               sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
++              sign_vera_carry_step "$dir" || fail "$r : rewrite carry vera (scope_fp) échouée"
+             fi
+             h=$(gclean -C "$dir" rev-parse HEAD)
+             head_sha="$h"
+
+$ git diff origin/main...HEAD -- .github/workflows/fr-plan-vera.yml; echo "=== grep sign_vera_carry all wf ==="; grep -rn "sign_vera_carry" .github/workflows/
+diff --git a/.github/workflows/fr-plan-vera.yml b/.github/workflows/fr-plan-vera.yml
+index 5f26ad7..e319b4e 100644
+--- a/.github/workflows/fr-plan-vera.yml
++++ b/.github/workflows/fr-plan-vera.yml
+@@ -150,6 +150,8 @@ jobs:
+       model: ${{ inputs.model }}
+       no_cache: true
+       reject_cache_hit: true
++      # Voie rewrite carry étape 2 si scope_fp change (input → _agent-run sign_vera_carry_step).
++      sign_vera_carry: true
+     secrets: inherit
+ 
+   next:
+=== grep sign_vera_carry all wf ===
+.github/workflows/_agent-run.yml:69:      sign_vera_carry:
+.github/workflows/_agent-run.yml:170:      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
+.github/workflows/_agent-run.yml:1691:          # Voie Vera rewrite carry si scope_fp change (input sign_vera_carry, fr-plan-vera).
+.github/workflows/_agent-run.yml:1694:          sign_vera_carry_step() {
+.github/workflows/_agent-run.yml:1763:              sign_vera_carry_step "$dir" || fail "$r : rewrite carry vera (scope_fp) échouée"
+.github/workflows/fr-plan-vera.yml:153:      # Voie rewrite carry étape 2 si scope_fp change (input → _agent-run sign_vera_carry_step).
+.github/workflows/fr-plan-vera.yml:154:      sign_vera_carry: true
+
+$ grep -n "IN_AGENT\|OC_STATUS\|IN_JOB:" .github/workflows/_agent-run.yml | head -40
+157:      IN_AGENT: ${{ inputs.agent }}
+172:      IN_JOB: ${{ inputs.job_name }}
+248:          [[ "$IN_AGENT" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || fail "agent invalide"
+440:          if [ "$IN_AGENT" = max ]; then
+443:            state_branch="verify/$slug/$fslug/$IN_AGENT"
+467:                rslug=$(printf '%s' "$IN_AGENT" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+482:              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+507:            printf -- '- Agent : %s\n' "$IN_AGENT"
+687:          if [ "${IN_AGENT:-}" != task ]; then
+760:          if [ "${IN_AGENT:-}" != task ]; then
+1396:          if { [ "$gate_applies" = true ] || [ "${IN_AGENT:-}" = task ]; } && [ -s "$STATE_DIR/task-done" ]; then
+1440:          OC_STATUS: ${{ steps.oc.outputs.status }}
+1446:            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+1475:            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+1488:          OC_STATUS: ${{ steps.oc.outputs.status }}
+1613:                --title "lifeos-ci ${IN_AGENT} ${IN_JOB} (${branch})" \
+1631:            [ "${OC_STATUS:-}" = ok ] || return 0
+1697:            [ "${IN_AGENT:-}" = vera ] || return 0
+1698:            [ "${OC_STATUS:-}" = ok ] || return 0
+1789:              if [ "$IN_AGENT" = max ]; then
+1792:                state_branch="verify/$slug/$fslug/$IN_AGENT"
+1899:          OC_STATUS: ${{ steps.oc.outputs.status }}
+1903:          case "${OC_STATUS:-erreur}" in
+1915:              echo "::error::run opencode non terminé : ${OC_STATUS:-erreur}"
+1931:          OC_STATUS: ${{ job.status }}
+
+$ sed -n '1,170p' .github/workflows/fr-plan-vera.yml
+name: FullRun Plan / Vera (lifeos-ci)
+run-name: FullRun Vera ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Premier agent FullRun : Plan / Vera. Puis enchaînement _next.yml si status == ok.
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces (vide = aucun)"
+        type: string
+        required: false
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture vers LordThiouk/lifeos (branche + PR uniquement)"
+        type: boolean
+        required: false
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible, déjà poussée (jamais main/master)"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "45"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: ""
+      chain:
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: string
+        required: true
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces (vide = aucun)"
+        type: string
+        required: false
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture vers LordThiouk/lifeos (branche + PR uniquement)"
+        type: boolean
+        required: false
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible, déjà poussée (jamais main/master)"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "45"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: ""
+      chain:
+        type: boolean
+        required: false
+        default: false
+
+    outputs:
+      status:
+        description: "Statut opencode du run"
+        value: ${{ jobs.run.outputs.status }}
+      model:
+        description: "Modèle opencode utilisé"
+        value: ${{ jobs.run.outputs.model }}
+      head_sha:
+        description: "SHA poussé par le run"
+        value: ${{ jobs.run.outputs.head_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: vera
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+      no_cache: true
+      reject_cache_hit: true
+      # Voie rewrite carry étape 2 si scope_fp change (input → _agent-run sign_vera_carry_step).
+      sign_vera_carry: true
+    secrets: inherit
+
+  next:
+    needs: run
+    if: inputs.chain && needs.run.outputs.status == 'ok'
+    uses: ./.github/workflows/_next.yml
+    with:
+      agent: vera
+      status: ${{ needs.run.outputs.status }}
+      model: ${{ needs.run.outputs.model }}
+      head_sha: ${{ needs.run.outputs.head_sha }}
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+
+$ grep -rn -- "-f model\|--model\|opencode run" opencode/sign-vera-carry.mjs opencode/tests/sign-vera-carry-test.sh .github/workflows/_agent-run.yml .github/workflows/fr-plan-vera.yml | head; echo "rc=$?"
+.github/workflows/_agent-run.yml:1115:          # `opencode run` n'a pas d'option --stop-after-step : cette consigne est lue
+.github/workflows/_agent-run.yml:1206:              opencode run --model "$m" \
+.github/workflows/_agent-run.yml:1307:          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+.github/workflows/_agent-run.yml:1414:            --model "${OC_MODEL:-}" \
+.github/workflows/_agent-run.yml:1477:            --model "$oc_model" >/dev/null
+.github/workflows/_agent-run.yml:1494:          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+rc=0
+
+$ grep -rn "fingerprintOfIsaFile\|exportCarry\|readAllSignedSteps\|repoHead\|scope_fp\|progress_fp" opencode/sign-vera-carry.mjs
+3: * Réécrit l'étape 2 (vera) de fullrun-carry.json si scope_fp est absent ou périmé.
+38:  exportCarry,
+39:  fingerprintOfIsaFile,
+40:  readAllSignedSteps,
+41:  repoHead,
+61:const fp = fingerprintOfIsaFile(args.isa);
+67:const sha = repoHead(args.isa);
+73:const prevSteps = readAllSignedSteps(args.isa) ?? {};
+75:const step2Fp = step2 ? (step2.scope_fp ?? step2.fp) : undefined;
+88:      reason: "carry étape 2 déjà ancré sur scope_fp courant",
+99:    fp: r.scope_fp ?? r.fp,
+100:    ...(r.progress_fp !== undefined ? { progressFp: r.progress_fp } : {}),
+115:const wrote = exportCarry(args.isa, merged);
+117:  const after = readAllSignedSteps(args.isa);
+119:  if (s2 && (s2.status === "pass" || s2.status === "skipped") && (s2.scope_fp ?? s2.fp) === fp) {
+128:      reason: "exportCarry n'a rien écrit (clé d'empreinte ISA absente, ou hors dépôt git)",
+140:    reason: step2 ? "scope_fp périmé : étape 2 réécrite" : "étape 2 absente : signée",
+
+$ bash opencode/tests/sign-vera-carry-test.sh 2>&1 | tail -30
+ok: étape 2 absente → wrote
+ok: étape 2 déjà ancrée → no-op
+merge ok
+ok: scope_fp périmé → rewrite + merge step1
+ok: ISA sans critère → fail
+opencode/tests/sign-vera-carry-test.sh: line 112: rg: command not found
+FAIL: _agent-run sans sign_vera_carry_step
+
+$ grep -rln "rg -q\|command -v rg\|rg " opencode/tests/*.sh | head -20; echo "---which rg---"; command -v rg || echo "rg absent"
+opencode/tests/agents-load-test.sh
+opencode/tests/isa-pipeline-bricks-test.sh
+opencode/tests/isa-pipeline-dashboard-test.sh
+opencode/tests/isa-pipeline-router-test.sh
+opencode/tests/sign-vera-carry-test.sh
+---which rg---
+rg absent
+
+$ grep -rn "ripgrep\|apt-get install\|rg " .github/workflows/*.yml opencode/tests/run-all.sh 2>/dev/null | head -20
+.github/workflows/_agent-run.yml:933:          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+.github/workflows/ci.yml:46:            sudo apt-get install -y --no-install-recommends shellcheck
+.github/workflows/ci.yml:55:      # ripgrep n'est plus fourni par l'image ubuntu-latest : les tests shell l'appellent (rg -q), et le step
+.github/workflows/ci.yml:57:      - name: Installer ripgrep (tests shell)
+.github/workflows/ci.yml:58:        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep && rg --version | head -1
+.github/workflows/ci.yml:113:        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+.github/workflows/opencode-fullrun.yml:383:      - name: Installer ripgrep (épinglé, sha256 vérifié)
+.github/workflows/opencode-fullrun.yml:386:          curl -sSfL -o "$f" "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+.github/workflows/opencode-fullrun.yml:388:          tar -xzf "$f" -C "$RUNNER_TEMP" "ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl/rg"
+.github/workflows/opencode-fullrun.yml:389:          sudo install -m 0755 "$RUNNER_TEMP/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
+.github/workflows/opencode-fullrun.yml:390:          rg --version | head -n1
+.github/workflows/opencode-fullrun.yml:427:        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+.github/workflows/opencode-fullrun.yml:2079:            next_state=$(jq -cn --arg ph "$next_phase" --arg n "$new_count" --arg pv "$RUN_ID" --arg nx "$new_next" --arg em "$emu_run" --arg hs "$has_val" \
+.github/workflows/opencode-fullrun.yml:2083:          prompts_json=$(jq -cn --arg b "${IN_PROMPT_BUILD:-}" --arg v "${IN_PROMPT_VERIFY:-}" --arg c "${IN_PROMPT_CLOSE:-}" \
+.github/workflows/opencode-fullrun.yml:2274:          jq -nc --arg job "$IN_JOB" --arg status "$status" --argjson duration "$dur" --arg log_tail "$tail" \
+.github/workflows/opencode-fullrun.yml:2275:            --arg event_id "$id" --arg run_id "$RUN_ID" --argjson errors "$errs_json" --arg pr_url "${PR_URL:-}" \
+.github/workflows/task.yml:85:    # uniquement (fichier umask 077 ; jamais affichée ; jamais arg de commande).
+
+$ ls -la /home/runner/work/lifeos-ci/lifeos-ci/ 2>/dev/null; find /home/runner/work/lifeos-ci -maxdepth 4 -name "FullRunCarry.ts" 2>/dev/null
+total 20
+drwxr-xr-x  5 runner runner 4096 Dec 13 06:50 .
+drwxr-xr-x  3 runner runner 4096 Dec 13 06:50 ..
+drwxr-xr-x  8 runner runner 4096 Dec 13 06:50 ci
+dr-xr-xr-x 16 runner runner 4096 Dec 13 06:50 lifeos
+drwxr-xr-x  8 runner runner 4096 Dec 13 06:50 target
+
+$ find /home/runner/work/lifeos-ci/lifeos-ci -maxdepth 3 -type d -name lifeos 2>/dev/null; ls /home/runner/work/lifeos-ci/lifeos-ci/target/opencode
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+feature-overlap.sh
+human-tick-pr.sh
+install-hook-profile.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dash-refresh.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-global-preflight-gate.sh
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+quota.sh
+redact-log.sh
+reject-cache-hit.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+sign-vera-carry.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+tests
+verify-mech-checks.sh
+verify-parallel-plan.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+
+$ find /home/runner/work/lifeos-ci/lifeos-ci/lifeos -name "FullRunCarry.ts" 2>/dev/null
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos | grep -i fullrun; echo "---"; ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS 2>/dev/null | grep -i fullrun
+---
+FullRunAgentNames.test.ts
+FullRunBuildGuard.test.ts
+FullRunBuildGuard.ts
+FullRunBuildGuardDottedIds.test.ts
+FullRunBuildGuardFeatureScope.test.ts
+FullRunBuildGuardHumanTick.test.ts
+FullRunBuildScope.test.ts
+FullRunCarry.test.ts
+FullRunCarry.ts
+FullRunDispatchDedupe.test.ts
+FullRunDoneAgents.test.ts
+FullRunEval.test.ts
+FullRunEval.ts
+FullRunEvalDottedIds.test.ts
+FullRunFeatureState.test.ts
+FullRunHardening.test.ts
+FullRunMandate.test.ts
+FullRunPipeline.test.ts
+FullRunPipeline.ts
+FullRunPreflight.mutation.ts
+FullRunPreflight.test.ts
+FullRunPreflight.ts
+FullRunScopeProgress.test.ts
+FullRunSerenaGate.test.ts
+FullRunSignBuild.test.ts
+FullRunSignBuild.ts
+FullRunSingleSource.test.ts
+FullRunStartStep.test.ts
+FullRunStepCli.test.ts
+FullRunStepJob.test.ts
+FullRunStopAfter.test.ts
+FullRunVerdict.test.ts
+FullRunVerdict.ts
+FullRunVerdictParse.ts
+
+$ grep -n "export function exportCarry\|export function fingerprintOfIsaFile\|export function readAllSignedSteps\|export function repoHead\|scope_fp\|function exportCarry" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts | head -40
+57:  scope_fp?: string;
+142: * incluse). Sert SEULEMENT à relire un report signé écrit avant `scope_fp` : sans elle, chaque carry existant
+217:export function fingerprintOfIsaFile(isaPath: string): string {
+250:export function repoHead(isaPath: string): string | null {
+286:export function exportCarry(
+312:        scope_fp: r.fp,
+385: * Le verdict signé porte-t-il sur le scope actuel ? Nouveau format : `scope_fp`. Ancien format (sans `scope_fp`) :
+387: * remis au nouveau format, pour que le prochain export n'écrive jamais une empreinte ancienne comme `scope_fp`.
+390:  if (r.scope_fp !== undefined) return r.scope_fp === L.fp ? r : null;
+391:  if (r.fp === L.fp) return { ...r, scope_fp: L.fp };
+392:  if (L.legacyFp && r.fp === L.legacyFp) return { ...r, fp: L.fp, scope_fp: L.fp };
+486:    const sameScope = (prev.scope_fp ?? prev.fp) === fp;
+514:export function readAllSignedSteps(isaPath: string): Record<string, CarryRecord> | null {
+538:      steps[String(id)] = scopeMatch(r, L) ?? { ...r, fp: L.fp, scope_fp: L.fp };
+610:      r = scopeMatch(r, L) ?? { ...r, fp: L.fp, scope_fp: L.fp };
+
+$ grep -n "step.*2\|vera\|\"2\"\|'2'\|STEP" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts | head -40
+8:// PLANIFICATION validées (1 completeness_pre, 2 vera, 3 serena), chacune avec l'empreinte des
+24://  - completeness_pre (1) n'a pas d'empreinte : à la reprise comme à start_step >= 2, CheckCompleteness (déterministe)
+41:/** completeness_pre, vera, serena : seules étapes reprises SANS start_step. */
+42:export const CARRY_STEP_IDS = [1, 2, 3] as const;
+45:const STEP_KEYS = ["scaffold", "completeness_pre", "vera", "serena", "build", "verify", "max", "close", "deploy"];
+49:  /** `id\u0000hash8` par ISC, pour les étapes 2 (vera) et 3 (serena) seulement — nomme ce qui a changé sans
+59:   *  comparent : un recochage ne peut alors redescendre qu'au build, jamais à vera/serena. */
+143: * retomberait à vera au premier run après la mise à jour. Même règle qu'avant : mêmes lignes ⇒ même verdict.
+161: * jamais à vera/serena, qui ne lisent que le scope — et le chaînage CI n'est pas cassé par une preuve écrite.
+526:  for (const id of CARRY_STEP_IDS) {
+582:    out.reasons.push(`étape ${start} (${STEP_KEYS[start]}) : ${why}`);
+589:  // modèle) ; fail → redescente à 1 avec les gaps. vera (2) et serena (3) jugent le plan au regard des ISC : leur
+621:      // jamais vera/serena, qui ne lisent que le scope. Une preuve ajoutée en verify ne casse pas la planification.
+
+$ sed -n '200,360p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+return i === -1 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
+  };
+  const prevMap = new Map(prevIds.map(split));
+  const curMap = new Map(curIds.map(split));
+  const msgs: string[] = [];
+  for (const [id, h] of curMap) {
+    if (!prevMap.has(id)) msgs.push(`${id} ajouté`);
+    else if (prevMap.get(id) !== h) msgs.push(`${id} modifié`);
+  }
+  for (const id of prevMap.keys()) if (!curMap.has(id)) msgs.push(`${id} retiré`);
+  return msgs;
+}
+
+export function carryPathForIsa(isaPath: string): string {
+  return join(dirname(isaPath), CARRY_FILE);
+}
+
+export function fingerprintOfIsaFile(isaPath: string): string {
+  try {
+    return planFingerprint(readFileSync(isaPath, "utf8"));
+  } catch {
+    return "";
+  }
+}
+
+export function progressFingerprintOfIsaFile(isaPath: string): string {
+  try {
+    return progressFingerprint(readFileSync(isaPath, "utf8"));
+  } catch {
+    return "";
+  }
+}
+
+function gitOut(cwd: string, args: string[]): { rc: number; out: string } {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 15_000 });
+  return { rc: r.status ?? 1, out: (r.stdout ?? "").trim() };
+}
+
+/**
+ * HEAD du dépôt de l'ISA ; "" hors dépôt git ; null si git échoue dans un dépôt.
+ *
+ * Piège multi-dépôts (revue M4, Galass) : lit TOUJOURS le dépôt qui contient physiquement
+ * l'ISA (dirname(isaPath)) — jamais un autre dépôt du même run. Un run Galass où l'ISA suivie
+ * est dans Galass_backend mais où le code de la tâche a été commité dans Galass_Rider ne sera
+ * jamais détecté ici : le SHA de Rider ne sera jamais comparé à ce HEAD. Toute preuve ancrée
+ * (recordBuildTask, les étapes 2/3 via FullRunPipeline) exige donc que le commit à prouver
+ * vive dans le MÊME dépôt que l'ISA suivie ; pour un run qui touche plusieurs dépôts, soit
+ * l'ISA bouge avec le code, soit l'orchestrateur appelle cette fonction (ou un futur
+ * paramètre --repo explicite) sur le dépôt réellement concerné plutôt que de supposer.
+ */
+export function repoHead(isaPath: string): string | null {
+  const dir = dirname(isaPath);
+  if (gitOut(dir, ["rev-parse", "--git-dir"]).rc !== 0) return "";
+  const h = gitOut(dir, ["rev-parse", "HEAD"]);
+  return h.rc === 0 && /^[0-9a-f]{40}$/.test(h.out) ? h.out : null;
+}
+
+function loadKey(): Buffer | null {
+  try {
+    const p = join(process.env.HOME ?? homedir(), ".claude/LIFEOS/MEMORY/STATE/.isa-stamp-key");
+    if (!existsSync(p)) return null;
+    const k = Buffer.from(readFileSync(p, "utf8").trim(), "hex");
+    return k.length >= 32 ? k : null;
+  } catch {
+    return null;
+  }
+}
+
+const sign = (payload: CarryPayload, key: Buffer): string =>
+  createHmac("sha256", key).update(JSON.stringify(payload)).digest("hex");
+
+/**
+ * Refus (texte) si l'étape 4 ne peut pas être signée : `buildGuard` échouerait juste après, à la porte verify.
+ * Même formulation que le refus de `proveStart` (« garde du build : … »). `null` = signature autorisée.
+ */
+export function buildSignGuardError(isaPath: string): string | null {
+  if (!existsSync(isaPath)) return "garde du build : ISA introuvable";
+  const text = readFileSync(isaPath, "utf8");
+  const g = buildGuard(isaPath, text, checkedIscIds(text));
+  return g.ok ? null : `garde du build : ${g.detail}`;
+}
+
+/**
+ * Écrit les étapes de planification validées. `steps` : enregistrements de l'état (clé = id).
+ * Retourne true si un fichier a été écrit. Sans clé ou sans étape reportable : ne touche à rien.
+ */
+export function exportCarry(
+  isaPath: string,
+  steps: Record<
+    string,
+    {
+      status: string;
+      at?: string;
+      fp?: string;
+      progressFp?: string;
+      progressById?: Record<string, "0" | "1">;
+      sha?: string;
+      agents?: string[];
+      criteriaIds?: string[];
+    }
+  >,
+): boolean {
+  const key = loadKey();
+  if (!key) return false;
+  const out: Record<string, CarryRecord> = {};
+  for (const id of CARRY_ALL_IDS) {
+    const r = steps[String(id)];
+    if (r && (r.status === "pass" || r.status === "skipped") && r.fp) {
+      out[String(id)] = {
+        status: r.status,
+        at: r.at,
+        fp: r.fp,
+        scope_fp: r.fp,
+        ...(r.progressFp !== undefined ? { progress_fp: r.progressFp } : {}),
+        ...(r.progressById !== undefined ? { progress_by_id: r.progressById } : {}),
+        ...(r.sha !== undefined ? { sha: r.sha } : {}),
+        ...(r.agents !== undefined ? { agents: r.agents } : {}),
+        ...(r.criteriaIds !== undefined ? { criteriaIds: r.criteriaIds } : {}),
+      };
+    }
+  }
+  const path = carryPathForIsa(isaPath);
+  if (!Object.keys(out).length) return false;
+  // Refus de signer l'étape 4 (build) si la porte verify la refuserait aussitôt (même garde que proveStart t>4) :
+  // build-sign ne doit jamais produire un carry étape 4 que `verify` redescendrait immédiatement.
+  if (out["4"] && buildSignGuardError(isaPath)) return false;
+  const head = repoHead(isaPath);
+  if (head === null) return false; // git en erreur : pas de report plutôt qu'un report non lié
+  let prev: CarryPayload | null = null;
+  try {
+    if (existsSync(path)) prev = (JSON.parse(readFileSync(path, "utf8")) as { payload?: CarryPayload }).payload ?? null;
+  } catch {
+    prev = null;
+  }
+  // `head` = le plus ancien commit d'étape (stable d'un enregistrement à l'autre) ; sans sha d'étape, le HEAD
+  // du fichier existant s'il décrit les mêmes étapes, sinon le HEAD actuel. Chaque étape a son propre sha.
+  const shas = Object.values(out).map((r) => r.sha).filter((x): x is string => !!x && /^[0-9a-f]{40}$/.test(x));
+  const sameSteps = prev && prev.v === 1 && prev.head !== undefined && JSON.stringify(prev.steps) === JSON.stringify(out);
+  const base = sameSteps ? prev!.head : head;
+  const payload: CarryPayload = {
+    v: 1,
+    isa: basename(dirname(isaPath)),
+    head: shas.length ? (out["1"]?.sha || shas[0]!) : base,
+    steps: out,
+  };
+  const text = JSON.stringify({ payload, sig: sign(payload, key) }, null, 2) + "\n";
+  try {
+    if (existsSync(path) && readFileSync(path, "utf8") === text) return false;
+    const tmp = `${path}.tmp-${process.pid}`;
+    writeFileSync(tmp, text, "utf8");
+    renameSync(tmp, path);
+    return true;
+  } catch {
+    return false; // jamais bloquant : sans report, le run repart simplement de l'étape 1
+  }
+}
+
+/** Retire le fichier quand plus aucune étape de planification n'est valable (retour arrière complet). */
+export function clearCarryIfEmpty(isaPath: string, steps: Record<string, { status: string; fp?: string }>): void {
+  const has = CARRY_ALL_IDS.some((id) => {
+    const r = steps[String(id)];
+
+$ sed -n '470,560p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+featureId: string,
+  agents: string[] | undefined,
+  prev: CarryRecord | undefined,
+): { ok: true; record: FeatureVerifyRecord; kept: number } | { ok: false; reason: string } {
+  const text = readFileSync(isaPath, "utf8");
+  const block = extractFeatureBlock(text, featureId);
+  if (!block) return { ok: false, reason: `feature ${featureId} introuvable dans l'ISA` };
+  const own = progressFingerprintByIsc(block.body);
+  if (!Object.keys(own).length) return { ok: false, reason: `feature ${featureId} sans critère : rien à signer` };
+  const fp = fingerprintOfIsaFile(isaPath);
+  if (!fp) return { ok: false, reason: "ISA sans critère : rien à signer" };
+  const sha = repoHead(isaPath);
+  if (!sha) return { ok: false, reason: "dépôt git illisible ou absent : verify non ancrable à un commit" };
+  const sc = codeScope(isaPath);
+  let keep: CarryRecord | undefined;
+  if (prev && prev.status === "pass" && prev.progress_by_id && prev.sha && /^[0-9a-f]{40}$/.test(prev.sha) && sc) {
+    const sameScope = (prev.scope_fp ?? prev.fp) === fp;
+    const reachable = gitOut(sc.root, ["cat-file", "-e", `${prev.sha}^{commit}`]).rc === 0;
+    if (sameScope && reachable && codeChangedSince(sc.root, prev.sha, sc.exclude) === false) keep = prev;
+  }
+  const progressById: Record<string, "0" | "1"> = { ...(keep?.progress_by_id ?? {}), ...own };
+  const kept = Object.keys(progressById).length - Object.keys(own).length;
+  let outAgents = agents;
+  if (keep && kept > 0) {
+    outAgents = agents ? agents.filter((a) => keep!.agents?.includes(a)) : undefined;
+  }
+  return {
+    ok: true,
+    kept,
+    record: {
+      status: "pass",
+      at: new Date().toISOString(),
+      fp,
+      progressFp: FEATURE_VERIFY_PROGRESS_FP,
+      progressById,
+      sha,
+      ...(outAgents !== undefined ? { agents: outAgents } : {}),
+    },
+  };
+}
+
+/** Toutes les étapes du fichier signé, telles quelles (sans filtrer sur l'empreinte actuelle) — pour un
+ *  outil qui doit AJOUTER une étape sans perdre les autres déjà signées (voir FullRunSignBuild.ts). null si
+ *  le fichier est absent, illisible ou d'une autre ISA (jamais une raison de partir d'un objet non vide). */
+export function readAllSignedSteps(isaPath: string): Record<string, CarryRecord> | null {
+  const L = loadVerified(isaPath);
+  return L.ok ? L.payload.steps : null;
+}
+
+/** Plus long préfixe 1..k (k ≤ 3) d'étapes signées dont l'empreinte est celle de l'ISA actuelle. */
+export function importCarry(isaPath: string): CarryResult | null {
+  const L = loadVerified(isaPath);
+  if (!L.ok) return null;
+  const steps: Record<string, CarryRecord> = {};
+  const trace: Record<string, string> = {};
+  let upTo = 0;
+  for (const id of CARRY_STEP_IDS) {
+    const r = L.payload.steps?.[String(id)];
+    if (!r || (r.status !== "pass" && r.status !== "skipped")) break;
+    if (id === 1) {
+      // Aucun verdict ancien n'est reporté sans ce contrôle : completeness_pre est rejouée sur l'ISA actuelle.
+      const c = recheckCompleteness(isaPath);
+      if (!c.ok) {
+        console.error(`[fullrun] ${c.detail} : reprise à l'étape 1`);
+        break;
+      }
+      trace["1"] = c.detail;
+      // completeness_pre n'a pas d'empreinte à comparer (rejouée ci-dessus) : record remis au format actuel.
+      steps[String(id)] = scopeMatch(r, L) ?? { ...r, fp: L.fp, scope_fp: L.fp };
+      upTo = id;
+      continue;
+    }
+    const m = scopeMatch(r, L);
+    if (!m) break;
+    steps[String(id)] = m;
+    upTo = id;
+  }
+  return upTo >= 1 ? { upTo, steps, trace } : null;
+}
+
+export interface StartProof {
+  /** Étape où le run démarre : la demandée si tout est prouvé, sinon la première étape non prouvée. */
+  start: number;
+  /** Enregistrements signés des étapes < start qui ont été prouvées (id → record). */
+  steps: Record<string, CarryRecord>;
+  /** Pourquoi le run a redescendu (vide si la porte demandée est ouverte). */
+  reasons: string[];
+  /** Trace du contrôle rejoué (id → texte), ex. « completeness_pre revérifiée : pass ». */
+  trace: Record<string, string>;
+  /** Compteurs seulement (jamais d'ID de claim) quand la redescente vient de FullRunBuildGuard — pour un résumé
+   *  stderr sans détail publiable (FullRunPreflight.ts). Absent si la redescente a une autre cause. */
+
+$ grep -n "TOOLS_DIR\|sign-completeness-pre\|sign_completeness\|completeness_pre" .github/workflows/_agent-run.yml | head -40
+138:  TOOLS_DIR: /opt/lifeos-ci-tools
+196:          T="$TOOLS_DIR"
+290:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+294:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+299:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+302:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+304:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+392:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+478:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+480:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+567:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+571:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+579:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+616:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+690:            bash "$TOOLS_DIR/opencode/install-hook-profile.sh" "$GITHUB_WORKSPACE/lifeos" "$oc_cfg" \
+762:            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+763:              "$TOOLS_DIR/opencode/config/opencode.json" \
+834:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+915:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+1068:            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+1096:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+1174:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+1185:            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+1195:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+1205:              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+1234:                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+1244:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1300:                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+1412:          out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
+1436:      # explicite. Le script est figé dans TOOLS_DIR (copie root, hors d'atteinte).
+1445:          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+1449:      # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
+1459:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+1467:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+1473:          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+1577:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
+1579:            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+1692:          # Même famille que completeness_pre (étape 1) / sign_carry_step build (étape 4) :
+1700:            local sv="${TOOLS_DIR}/opencode/sign-vera-carry.mjs"
+1701:            [ -f "$sv" ] || { echo "::warning::sign-vera-carry.mjs absent de TOOLS_DIR : carry vera non réécrit"; return 0; }
+
+$ grep -rn "sign-completeness-pre.mjs" .github/workflows/ opencode/tests/ | head
+.github/workflows/fr-completeness-pre.yml:9:# opencode/sign-completeness-pre.mjs → FullRunCarry.exportCarry du lifeos cloné.
+.github/workflows/fr-completeness-pre.yml:167:            bun "$GITHUB_WORKSPACE/tools/opencode/sign-completeness-pre.mjs" \
+
+$ grep -rn "lifeos-ci-tools\|TOOLS_DIR" .github/workflows/_agent-run.yml | head -30
+138:  TOOLS_DIR: /opt/lifeos-ci-tools
+196:          T="$TOOLS_DIR"
+198:          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+290:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+294:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+299:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+302:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+304:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+392:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+478:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+480:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+567:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+571:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+579:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+616:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+690:            bash "$TOOLS_DIR/opencode/install-hook-profile.sh" "$GITHUB_WORKSPACE/lifeos" "$oc_cfg" \
+762:            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+763:              "$TOOLS_DIR/opencode/config/opencode.json" \
+834:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+915:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+1068:            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+1096:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+1174:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+1185:            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+1195:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+1205:              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+1234:                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+1244:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1300:                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+1412:          out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
+
+$ grep -rn "lifeos-ci-tools" .github/workflows/*.yml | head -40
+.github/workflows/_agent-run.yml:138:  TOOLS_DIR: /opt/lifeos-ci-tools
+.github/workflows/_agent-run.yml:198:          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+
+$ sed -n '185,240p' .github/workflows/_agent-run.yml
+fetch-depth: 0
+          persist-credentials: false
+
+      # C1 : on fige une copie root-owned des outils de confiance AVANT opencode.
+      # L'agent peut éditer ci/ ; les étapes post-opencode n'exécutent plus rien de ci/.
+      # Modèle repris de galass-ci/.github/workflows/opencode-fullrun.yml (step
+      # « Outils de contrôle figés (root, avant opencode) », lignes 756-830) et de
+      # antenly-ci/.github/workflows/opencode-fullrun.yml (même step).
+      - name: Outils de confiance figés (root, avant opencode)
+        run: |
+          set -euo pipefail
+          T="$TOOLS_DIR"
+          # /opt est 0777 sur les runners hébergés : sans cela l'agent (même UID) pourrait
+          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+          sudo chmod go-w /opt
+          [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
+            || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          sudo rm -rf "$T" "$STATE_DIR"
+          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          sudo cp -a ci/opencode "$T/opencode"
+          sudo cp -a ci/targets "$T/targets"
+          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+          # Journal en direct : copie root dans /opt/fullrun-tools, même modèle que
+          # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+          # TARGET_REPO du run) et non de opencode/ (liste Galass historique).
+          FT=/opt/fullrun-tools; FL=/opt/fullrun-live
+          sudo install -d -o root -g root -m 0755 "$FT" "$FL"
+          # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
+          # progress, checkpoint, done_check, emu-e2e — hors de portée de l'agent.
+          sudo install -o root -g root -m 0755 \
+            ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+            ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+            ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+            ci/opencode/bench-capped \
+            ci/targets/allowed-repos.sh "$FT/"
+          sudo install -o root -g root -m 0644 \
+            ci/opencode/log-recipient.txt ci/opencode/autosave-deny.txt "$FT/"
+          # Visible dans le PATH d'opencode (préambule : `bench-capped` sans chemin).
+          sudo install -o root -g root -m 0755 "$FT/bench-capped" /usr/local/bin/bench-capped
+          command -v bench-capped >/dev/null \
+            || { echo "::error::bench-capped absent du PATH"; exit 1; }
+          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo find "$T" -type f -exec chmod 0644 {} +
+          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+          # Preuve : aucun fichier de confiance n'appartient à l'utilisateur du runner.
+          [ -z "$(find "$T" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils figés appartiennent encore au runner"; exit 1; }
+          [ -z "$(find "$FT" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils du journal en direct appartiennent encore au runner"; exit 1; }
+          echo "Outils figés dans $T et $FT (root, non modifiables par opencode)"
+
+      - name: Validation des entrées
+
+$ grep -rn "opt/lifeos-ci-tools\|cp .*opencode\|rsync\|install.*TOOLS\|TOOLS_DIR=" .github/workflows/*.yml docs/*.md README.md 2>/dev/null | head -30
+.github/workflows/_agent-run.yml:138:  TOOLS_DIR: /opt/lifeos-ci-tools
+.github/workflows/_agent-run.yml:198:          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+.github/workflows/_agent-run.yml:204:          sudo cp -a ci/opencode "$T/opencode"
+.github/workflows/_agent-run.yml:616:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+.github/workflows/_agent-run.yml:678:          cp -a lifeos/opencode/nix-lifeos.prompt.md \
+.github/workflows/opencode-fullrun.yml:442:          rsync -a --exclude /.git --exclude /secrets --exclude /opencode "$L/" "$HOME/.claude/"
+.github/workflows/opencode-fullrun.yml:455:          cp "$CI_DIR/opencode/config/opencode.json" "$C/opencode.json"
+.github/workflows/opencode-fullrun.yml:456:          cp -r "$L/opencode/agent" "$L/opencode/command" "$L/opencode/plugins" "$C/"
+.github/workflows/opencode-fullrun.yml:460:          cp "$L/opencode/package.json" "$C/package.json"
+.github/workflows/opencode-fullrun.yml:461:          cp "$L/opencode/nix-lifeos.prompt.md" "$HOME/.local/share/opencode-lifeos/"
+.github/workflows/opencode-fullrun.yml:508:      # est recréé VIDE à chaque lien chaîné (job = runner neuf, rsync ne copie que lifeos/). Sans
+.github/workflows/opencode-fullrun.yml:1761:      # est recréé VIDE à chaque lien chaîné (job = runner neuf, rsync ne copie que lifeos/). Sans
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode | head -50; echo "---has sign-vera---"; ls -l /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/sign-vera-carry.mjs /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/sign-vera-carry.mjs 2>&1
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+extra-repos.sh
+feature-overlap.sh
+human-tick-pr.sh
+install-hook-profile.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dash-refresh.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-global-preflight-gate.sh
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+quota.sh
+redact-log.sh
+reject-cache-hit.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+---has sign-vera---
+ls: cannot access '/home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/sign-vera-carry.mjs': No such file or directory
+-rwxr-xr-x 1 runner runner 3944 Dec 13 06:50 /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/sign-vera-carry.mjs
+
+$ ls -la /home/runner/work/lifeos-ci/lifeos-ci/ci | head; ls -la /home/runner/work/lifeos-ci/lifeos-ci/target/.git | head
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 13 06:50 .
+drwxr-xr-x 5 runner runner   4096 Dec 13 06:50 ..
+drwxr-xr-x 7 runner runner   4096 Dec 13 06:50 .git
+drwxr-xr-x 3 runner runner   4096 Dec 13 06:50 .github
+-rw-r--r-- 1 runner runner   3308 Dec 13 06:50 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 13 06:50 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 13 06:50 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 13 06:50 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 13 06:50 README.md
+total 100
+drwxr-xr-x 7 runner runner  4096 Dec 13 06:52 .
+drwxr-xr-x 8 runner runner  4096 Dec 13 06:50 ..
+-rw-r--r-- 1 runner runner 28319 Dec 13 06:50 FETCH_HEAD
+-rw-r--r-- 1 runner runner    56 Dec 13 06:50 HEAD
+-rw-r--r-- 1 runner runner   424 Dec 13 06:50 config
+-rw-r--r-- 1 runner runner    83 Dec 13 06:50 config.worktree
+-rwxr-xr-x 1 runner runner    73 Dec 13 06:50 description
+drwxr-xr-x 2 runner runner  4096 Dec 13 06:50 hooks
+-rw-r--r-- 1 runner runner 22493 Dec 13 06:51 index
+
+$ sed -n '1420,1530p' .github/workflows/_agent-run.yml
+echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          case "$out" in
+            PASS) ;;
+            BLOCK*)
+              echo "::error::$out"
+              exit 1
+              ;;
+            *)
+              echo "::error::sortie porte cache inattendue : $out"
+              exit 1
+              ;;
+          esac
+
+      # Porte quota du verify : quota/timeout/vide/erreur = rouge. Un run n'est
+      # vert que si le statut est `ok` ET que task_done.md porte un verdict PASS
+      # explicite. Le script est figé dans TOOLS_DIR (copie root, hors d'atteinte).
+      - name: Porte statut verify (quota = rouge)
+        if: always() && inputs.read_only_target && !cancelled()
+        env:
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+        run: |
+          set -euo pipefail
+          td="$RUNNER_TEMP/oc/task-done.gate"
+          sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
+          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+
+      # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
+      # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
+      # filtre, include ou alias du dépôt de l'agent n'est exécuté avec CI_TOKEN.
+      - name: Enregistrer le verdict dans le cache (verify)
+        if: always() && inputs.read_only_target && inputs.isa_path != ''
+        run: |
+          set -euo pipefail
+          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          mkdir -p "$cache"
+          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+          # Motif pour commentaires BLOCK complets (lot D / lot C) : corps task_done hors 1re ligne.
+          reason=""
+          if [ "$verdict" != PASS ]; then
+            reason=$(sudo tail -n +2 "$STATE_DIR/task-done" 2>/dev/null \
+              | tr '\n' ' ' | tr -s ' ' | head -c 240 | sed 's/[[:space:]]*$//' || true)
+            [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
+          fi
+          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+          oc_model=""
+          if [ -s "$STATE_DIR/oc-result" ]; then
+            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+          fi
+          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+            --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+            --verdict "$verdict" --reason "$reason" --sha "$(git -C target rev-parse HEAD)" \
+            --model "$oc_model" >/dev/null
+          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+
+      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+        id: push
+        if: always() && !cancelled()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+        run: |
+          set -euo pipefail
+          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          head_sha=""
+          [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          work=$(mktemp -d "$RUNNER_TEMP/push.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+
+          fail() { echo "::error::$1"; exit 1; }
+          gclean() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+
+          # Conserve le travail partiel de l'agent avant toute rebase : sans commit,
+          # `git rebase` refuse un arbre non propre (« cannot rebase: You have unstaged
+          # changes ») et le runner effacé perd tout. `git add -A` respecte .gitignore ;
+          # .fullrun (checkpoints, journaux, secrets) n'est jamais ajouté.
+          wipgit() {
+            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent \
+              GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+              GIT_ASKPASS=/bin/false \
+              git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                  -c commit.gpgsign=false "$@"
+          }
+          wip_commit() {
+            local r="$1" dir="$2" branch="$3"
+            [ -d "$dir/.git" ] || return 0
+            [ "$(wipgit -C "$dir" rev-parse --abbrev-ref HEAD)" = "$branch" ] || return 0
+            [ -n "$(wipgit -C "$dir" status --porcelain)" ] || return 0
+            wipgit -C "$dir" add -A
+            wipgit -C "$dir" reset -q -- .fullrun 2>/dev/null || true
+            if ! wipgit -C "$dir" diff --cached --quiet; then
+              wipgit -C "$dir" -c user.name="Papa Diop" \
+                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                commit --no-verify -q -m "wip(${IN_JOB}): partial work (agent stopped)" \
+                || fail "$r : commit du travail partiel impossible"
+              echo "$r : travail partiel conservé dans wip(${IN_JOB})"
+            fi
+          }
+
+$ sed -n '35,90p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+import { basename, dirname, join } from "node:path";
+import { buildGuard, checkedIscIds, codeChangedSince, codeScope } from "./FullRunBuildGuard";
+import { checkCompleteness } from "./CheckCompleteness";
+import { extractFeatureBlock } from "./IsaFeatures";
+
+export const CARRY_FILE = "fullrun-carry.json";
+/** completeness_pre, vera, serena : seules étapes reprises SANS start_step. */
+export const CARRY_STEP_IDS = [1, 2, 3] as const;
+/** Toutes les étapes dont le verdict est enregistré (la clé de porte les relit) ; jamais deploy (8). */
+export const CARRY_ALL_IDS = [1, 2, 3, 4, 5, 6, 7] as const;
+const STEP_KEYS = ["scaffold", "completeness_pre", "vera", "serena", "build", "verify", "max", "close", "deploy"];
+
+export interface CarryRecord {
+  status: "pass" | "skipped";
+  /** `id\u0000hash8` par ISC, pour les étapes 2 (vera) et 3 (serena) seulement — nomme ce qui a changé sans
+   *  jamais servir à la décision pass/fail (criteriaFingerprintDetail). Absent sur les enregistrements d'avant
+   *  ce champ : dégrade sans casser, message générique. */
+  criteriaIds?: string[];
+  at?: string;
+  /** Empreinte de DÉFINITION du périmètre (IDs + intitulés, hors coches/preuves/SHAs/logs/timestamps). */
+  fp: string;
+  /** Copie explicite de `fp` (nouveau format) : `fp` reste écrit pour les lecteurs d'avant ce champ. */
+  scope_fp?: string;
+  /** Empreinte de l'ÉTAT DE PROGRESSION (cases cochées) au moment de l'étape. Les étapes 4 à 7 la
+   *  comparent : un recochage ne peut alors redescendre qu'au build, jamais à vera/serena. */
+  progress_fp?: string;
+  /** Coche (`"0"` ou `"1"`) par critère (même clé `id\u0000hash8` que `criteriaFingerprintDetail`), au moment de
+   *  l'étape. Permet à `proveStart` de ne comparer, pour un verify de feature, que les critères DE CETTE feature :
+   *  cocher une ISC d'une autre feature ne fait alors plus redescendre un verify déjà signé. Absent sur les anciens
+   *  fichiers (dégrade vers la comparaison globale `progress_fp`, jamais vers une acceptation). */
+  progress_by_id?: Record<string, "0" | "1">;
+  /** Commit (40 hex) où l'étape a passé ; "" hors dépôt. Absent sur les anciens fichiers. */
+  sha?: string;
+  /** Étape verify : agents (noms normalisés) dont un PASS frais l'a fait passer. Absent sur les anciens fichiers. */
+  agents?: string[];
+}
+
+interface CarryPayload {
+  v: 1;
+  isa: string;
+  /** HEAD du dépôt à l'export ("" hors dépôt git). */
+  head: string;
+  steps: Record<string, CarryRecord>;
+}
+
+const CRITERIA_RE = /^\s*[-*] \[[ xX]\] /;
+/** ID en tête d'un critère, après la case : `ISC-1`, `ISC-F0-1`, `ANTI-2`, `ADM-3`… */
+const ID_PREFIX_RE = /^([A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*-\d+)\s*[:—–-]?\s*/;
+/** Métadonnées ajoutées après coup : marqueur de périmètre, SHA de preuve. Hors définition du scope. */
+const META_INLINE_RE = /\[(?:scope:[^\]]*|@[0-9A-Za-z_.-]{6,})\]/gi;
+const ISO_TS_RE = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z\b/g;
+const COMMENT_RE = /<!--[\s\S]*?-->/g;
+/** Segment de preuve en fin de ligne : `— preuve: …`, `– evidence …`, `-- test …`. */
+const PROOF_TAIL_RE = /\s*(?:—|–|--|-)\s*(?:preuve|evidence|proof|vérifié|verifie[ée]?|validé|validation|test)\b[\s\S]*$/i;
+/** Preuve entre parenthèses : `(preuve: …)`, `(test: …)`. */
+const PAREN_PROOF_RE = /\s*\((?:preuve|evidence|proof|vérifié|verifie[ée]?|validation|test)\b[^)]*\)\s*/gi;
+
