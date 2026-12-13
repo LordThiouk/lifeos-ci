@@ -166,19 +166,71 @@ print("plan-only ok")
 PY
 ok "étapes 4–7 droppées ; rewrite step2 OK malgré garde build"
 
+# 3c) Serena : step 2 déjà à jour + step 3 vieux scope_fp → rewrite step 3 ; 4–7 ignorées
+python3 - <<'PY'
+import json, os
+fp = os.environ["MOCK_FP"]
+sha = os.environ["MOCK_SHA"]
+store = os.environ["MOCK_CARRY_STORE"]
+data = {
+  "1": {"status": "skipped", "at": "2026-12-01T00:00:00Z", "fp": fp, "scope_fp": fp, "sha": sha},
+  "2": {"status": "pass", "at": "2026-12-13T16:59:00Z", "fp": fp, "scope_fp": fp, "sha": sha},
+  "3": {"status": "pass", "at": "2026-12-08T23:01:30Z", "fp": "393cf9d1oldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldf", "scope_fp": "393cf9d1oldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldfpoldf", "sha": "oldserenasha"},
+  "4": {"status": "pass", "at": "2026-12-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+  "5": {"status": "pass", "at": "2026-12-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+}
+open(store, "w").write(json.dumps(data))
+PY
+out=$(LIFEOS_CARRY_TS="$tmp/FullRunCarryGuard.ts" bun "$script" --isa "$tmp/work/ISA.md" --step 3)
+echo "$out" | grep -q '"ok":true' || fail "step3: $out"
+echo "$out" | grep -q '"wrote":true' || fail "step3 wrote: $out"
+echo "$out" | grep -q '"step":3' || fail "step3 id: $out"
+echo "$out" | grep -q 'étape 3 réécrite' || fail "step3 reason: $out"
+python3 - <<'PY'
+import json, os
+d = json.load(open(os.environ["MOCK_CARRY_STORE"]))
+fp = os.environ["MOCK_FP"]
+sha = os.environ["MOCK_SHA"]
+assert "4" not in d and "5" not in d, d
+assert d["2"]["status"] == "pass" and d["2"]["scope_fp"] == fp, d["2"]
+assert d["2"]["sha"] == sha, d["2"]
+assert d["3"]["status"] == "pass" and d["3"]["scope_fp"] == fp, d["3"]
+assert d["3"]["sha"] == sha, d["3"]
+print("serena step3 rewrite ok")
+PY
+ok "step 2 à jour + step 3 périmé → rewrite 3 ; 4–7 droppées"
+
+# 3d) --step 3 déjà ancré → no-op
+out=$(LIFEOS_CARRY_TS="$tmp/FullRunCarryGuard.ts" bun "$script" --isa "$tmp/work/ISA.md" --step 3)
+echo "$out" | grep -q '"ok":true' || fail "step3 déjà: $out"
+echo "$out" | grep -q '"wrote":false' || fail "step3 déjà wrote: $out"
+echo "$out" | grep -q 'déjà ancré' || fail "step3 déjà reason: $out"
+ok "étape 3 déjà ancrée → no-op"
+
+# 3e) --step hors plan (4) refusé
+rc=0
+out=$(bun "$script" --isa "$tmp/work/ISA.md" --step 4 2>&1) || rc=$?
+[ "$rc" -eq 64 ] || fail "step4 rc=$rc $out"
+echo "$out" | grep -q '2 (vera) ou 3 (serena)' || fail "step4 msg: $out"
+ok "--step 4 refusé (plan-only)"
+
 # 4) ISA sans critère
 out=$(MOCK_FP_EMPTY=1 bun "$script" --isa "$tmp/work/ISA.md" || true)
 echo "$out" | grep -q '"ok":false' || fail "empty fp: $out"
 ok "ISA sans critère → fail"
 
-# 5) Wiring _agent-run + fr-plan-vera
+# 5) Wiring _agent-run + fr-plan-vera + fr-plan-serena
 wf="$root/.github/workflows/_agent-run.yml"
 vera="$root/.github/workflows/fr-plan-vera.yml"
+serena="$root/.github/workflows/fr-plan-serena.yml"
 rg -q 'sign_vera_carry_step' "$wf" || fail "_agent-run sans sign_vera_carry_step"
 rg -q 'sign-vera-carry.mjs' "$wf" || fail "_agent-run sans sign-vera-carry.mjs"
 rg -q 'sign_vera_carry:' "$wf" || fail "_agent-run sans input sign_vera_carry"
 rg -q 'sign_vera_carry: true' "$vera" || fail "fr-plan-vera sans sign_vera_carry: true"
+rg -q 'sign_vera_carry: true' "$serena" || fail "fr-plan-serena sans sign_vera_carry: true"
 rg -q 'SIGN_VERA_CARRY' "$wf" || fail "_agent-run sans env SIGN_VERA_CARRY"
+rg -F -q 'serena) plan_step=3' "$wf" || fail "_agent-run sans mapping serena→étape 3"
+rg -F -q -- '--step "$plan_step"' "$wf" || fail "_agent-run sans --step plan"
 ok "wiring workflows"
 
 echo "PASS sign-vera-carry-test"
