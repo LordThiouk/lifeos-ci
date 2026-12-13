@@ -67,6 +67,10 @@ assert "autostop-watch.sh" in freeze, "autostop-watch.sh doit être figé hors d
 prompt = steps[idx("Préparer le prompt")].get("run", "")
 for needle in ("Exécution directe", "tout de suite", "arrête-toi immédiatement"):
     assert needle in prompt, "préambule workflow sans consigne directe : %r" % needle
+assert 'if [ "${CHAIN_PHASE:-}" = build ]; then' in prompt, \
+    "préambule build : re-ancrage conditionné à CHAIN_PHASE=build"
+assert "ISATool.ts tick --evidence" in prompt, \
+    "préambule build : ISATool tick --evidence obligatoire après tests rejoués"
 
 # Un seul step opencode, partagé par tous les rôles (task/build/fix/close/verify) :
 # l'arrêt auto s'applique donc identiquement, quel que soit chain_phase/target_agent.
