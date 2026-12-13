@@ -66,6 +66,11 @@ on:
         required: false
         type: boolean
         default: false
+      sign_vera_carry:
+        description: "Vera : réécrire fullrun-carry étape 2 si scope_fp périmé/absent (après PASS, 0 modèle)"
+        required: false
+        type: boolean
+        default: false
       skip_pr:
         description: "Build parallèle (lot B) : ne pas créer de PR draft sur build/*"
         required: false
@@ -162,6 +167,7 @@ jobs:
       NO_CACHE: ${{ inputs.no_cache }}
       REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
       SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
       SKIP_PR: ${{ inputs.skip_pr }}
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
@@ -1682,6 +1688,50 @@ jobs:
             fi
           }
 
+          # Voie Vera rewrite carry si scope_fp change (input sign_vera_carry, fr-plan-vera).
+          # Même famille que completeness_pre (étape 1) / sign_carry_step build (étape 4) :
+          # le workflow signe lui-même après PASS — jamais dépendant du prompt agent sondes-only.
+          sign_vera_carry_step() {
+            local dir="$1"
+            [ "${SIGN_VERA_CARRY:-}" = true ] || return 0
+            [ "${IN_AGENT:-}" = vera ] || return 0
+            [ "${OC_STATUS:-}" = ok ] || return 0
+            [ -n "${IN_ISA:-}" ] || return 0
+            local sv="${TOOLS_DIR}/opencode/sign-vera-carry.mjs"
+            [ -f "$sv" ] || { echo "::warning::sign-vera-carry.mjs absent de TOOLS_DIR : carry vera non réécrit"; return 0; }
+            local carry_ts="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunCarry.ts"
+            [ -f "$carry_ts" ] || { echo "::warning::FullRunCarry.ts absent de lifeos/ : carry vera non réécrit (lifeos_ref trop ancien ?)"; return 0; }
+            command -v bun >/dev/null 2>&1 || { echo "::error::bun absent : rewrite carry vera impossible"; return 1; }
+            [ -n "${ISA_STAMP_KEY:-}" ] || {
+              echo "::error::ISA_STAMP_KEY absente : rewrite carry vera impossible, run en échec"
+              return 1
+            }
+            local key_home="$RUNNER_TEMP/vera-carry-sign"
+            mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
+            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+            local out
+            out=$(HOME="$key_home" LIFEOS_CARRY_TS="$carry_ts" bun "$sv" --isa "$dir/$IN_ISA") || {
+              echo "::error::rewrite carry vera échoué : $out"
+              return 1
+            }
+            echo "$out"
+            echo "$out" | grep -q '"ok":true' || {
+              echo "::error::rewrite carry vera non ok : $out"
+              return 1
+            }
+            local carry_rel
+            carry_rel="$(dirname "$IN_ISA")/fullrun-carry.json"
+            if [ -n "$(gclean -C "$dir" status --porcelain -- "$carry_rel" 2>/dev/null)" ]; then
+              gclean -C "$dir" add -- "$carry_rel"
+              gclean -C "$dir" -c user.name="Papa Diop" \
+                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                commit --no-verify -q -m "fullrun(${IN_JOB}): rewrite carry vera scope_fp [skip ci]"
+              echo "Carry vera réécrit (scope_fp) : $carry_rel"
+            else
+              echo "Carry vera déjà à jour (scope_fp) : $carry_rel"
+            fi
+          }
+
           while IFS=$'\t' read -r r dir base; do
             [ -n "$r" ] || continue
             [ -d "$dir/.git" ] || continue
@@ -1710,6 +1760,7 @@ jobs:
               echo "$r : skip_sign_carry — carry non signé (merge-back / sign-post-merge)"
             else
               sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+              sign_vera_carry_step "$dir" || fail "$r : rewrite carry vera (scope_fp) échouée"
             fi
             h=$(gclean -C "$dir" rev-parse HEAD)
             head_sha="$h"
