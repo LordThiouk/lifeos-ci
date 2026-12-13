@@ -30,6 +30,10 @@ for needle in (
     "rejoue",
     "Interdit : cocher sans rejouer",
     "affaiblis pas buildGuard",
+    "re-ancrer une preuve périmée",
+    "hors du périmètre du PROMPT",
+    "prime sur l",
+    "interdiction d",
 ):
     assert needle in block, "préambule build incomplet : %r" % needle
 
@@ -44,6 +48,9 @@ for needle in (
     "re-coche à l'aveugle",
     "N'affaiblis pas buildGuard / proveStart / buildSignGuardError",
     "Ignore cette section si tu n'es pas en build",
+    "re-ancrer une preuve périmée",
+    "hors du périmètre du PROMPT",
+    "prime sur l'interdiction d'élargir",
 ):
     assert needle in preamble, "ci-preamble incomplet : %r" % needle
 i_push = preamble.index("Tu ne pousses rien")

@@ -65,6 +65,7 @@ Ignore cette section si tu n'es pas en build. Vera, Serena, verify, Max, close :
 
 - Si du code a changé depuis le dernier tick des ISC cochées, rejoue les tests/probes de **ces** ISC sur le SHA courant.
 - Uniquement si la sortie est réellement verte : `bun LIFEOS/TOOLS/ISATool.ts tick --evidence`. Interdit : re-coche à l'aveugle ; Edit/Write/sed sur ISA.md.
+- re-ancrer une preuve périmée (tests rejoués sur HEAD + ISATool tick --evidence, sans modifier le code de l'ISC) est autorisé même hors du périmètre du PROMPT et prime sur l'interdiction d'élargir.
 - N'affaiblis pas buildGuard / proveStart / buildSignGuardError.
 
 ## Preannot (seulement si le run en a besoin)
