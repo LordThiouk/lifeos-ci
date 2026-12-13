@@ -11,6 +11,7 @@ TESTS=(
   agent-autostop-test.sh
   agent-run-livelog-test.sh
   agent-run-preflight-test.sh
+  agent-run-build-reanchor-test.sh
   agent-run-wippush-test.sh
   agent-run-silence-test.sh
   silence-watch-test.sh

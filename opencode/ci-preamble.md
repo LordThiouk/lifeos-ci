@@ -59,6 +59,14 @@ Tu tournes sur un runner GitHub Actions public, pas sur la box. Suis le FullRun.
 - Modèles : principal et Forge `$OC_MODEL_MAIN`, Max `$OC_MODEL_MAX` (gratuits opencode).
 - Pas de VPS, pas de FreeLLM, pas de Mac. Pas de merge, pas de déploiement.
 
+## Preuves build (uniquement si cette passe est un build / chain_phase=build / étape 4)
+
+Ignore cette section si tu n'es pas en build. Vera, Serena, verify, Max, close : ne re-coche pas.
+
+- Si du code a changé depuis le dernier tick des ISC cochées, rejoue les tests/probes de **ces** ISC sur le SHA courant.
+- Uniquement si la sortie est réellement verte : `bun LIFEOS/TOOLS/ISATool.ts tick --evidence`. Interdit : re-coche à l'aveugle ; Edit/Write/sed sur ISA.md.
+- N'affaiblis pas buildGuard / proveStart / buildSignGuardError.
+
 ## Preannot (seulement si le run en a besoin)
 
 Le preannot (`ci.yml`, job `preannot-ina` : vrai inaSpeechSegmenter + TensorFlow CPU) tourne
