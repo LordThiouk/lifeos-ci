@@ -118,6 +118,27 @@ set -e
 echo "$out" | grep -q 'refuse:isc_open' || ko "phase-2 invalide : $out"
 ok "check refuse [scope:phase-2] sans raison"
 
+# Remaining Work mentionne ISC-… en prose → ne compte PAS comme claim ouverte
+cat > "$tmp/ISA-remaining.md" <<'EOF'
+# ISA
+
+## Features
+
+### F1 · x
+
+- [x] ISC-1 — done
+- [ ] ISC-6: [DROPPED] [scope:phase-2 — reporté, décision Papa du 11/11]
+- [x] ISC-3 — done
+
+## Remaining Work
+
+- [ ] Relire la part DEFERRED par station (ISC-8, ISC-36) — chemin humain.
+- [ ] Gel du corpus 24 h complet.
+EOF
+out=$(bash "$CP" check --isa "$tmp/ISA-remaining.md" --state "$state_ok")
+[ "$out" = ok ] || ko "Remaining Work ne doit pas compter comme ISC ouverte : $out"
+ok "check OK malgré Remaining Work citant ISC-…"
+
 # already-done
 state_done="$tmp/state-done.json"
 printf '%s\n' '{"max_global":"PASS","close_prep":"DONE"}' > "$state_done"
