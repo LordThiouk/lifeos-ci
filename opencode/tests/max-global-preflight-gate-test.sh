@@ -175,6 +175,66 @@ fi
 grep -Fq 'ISC-C1' "$tmp/err10" || ko "star list : $(cat "$tmp/err10")"
 ok "claim ouverte * [ ] ISC-C1 → REFUS"
 
+# --- phase-2 DROPPED ouvert : exclu (aligné FullRunPreflight / IsaFeatures) ---
+cat >"$tmp/phase2.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+### F2 · Vocab
+- [ ] ISC-6: [DROPPED — see Decisions 2026-11-11] [scope:phase-2 — décision Papa 2026-11-11]
+### F3 · Sample
+- [ ] ISC-10: [DROPPED — see Decisions 2026-11-11] [scope:phase-2 — décision Papa 2026-11-11]
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+bash "$G" check --isa "$tmp/phase2.md" --preflight-feature 'F1+F2+F3' \
+  || ko "ISC-6/10 phase-2 ouverts doivent passer"
+ok "ISC DROPPED [scope:phase-2] ouverts → OK (exclus)"
+
+# --- deferred ouvert : exclu ---
+cat >"$tmp/deferred.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+- [ ] ISC-7: extension [scope:deferred — reporté à FR-09]
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+bash "$G" check --isa "$tmp/deferred.md" --preflight-feature F1 \
+  || ko "deferred ouvert doit passer"
+ok "[scope:deferred] ouvert → OK (exclu)"
+
+# --- Remaining Work faux positifs (Gel/Phase) : ignorés (pas d'ID claim LifeOS) ---
+cat >"$tmp/remain.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+## Remaining Work
+- [ ] Gel du corpus 24 h complet
+- [ ] Phase 2 — publication artefact langue
+- [ ] Relire la part DEFERRED
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+bash "$G" check --isa "$tmp/remain.md" --preflight-feature F1 \
+  || ko "Remaining Work hors ISC/ANTI ne doit pas refuser"
+ok "Remaining Work (Gel/Phase/…) → ignoré"
+
+# --- phase-2 sans raison : inopérant → REFUS ---
+cat >"$tmp/p2bad.md" <<'EOF'
+## Features
+### F1 · A
+- [x] ISC-A1: ok
+- [ ] ISC-6: tombstone [scope:phase-2]
+## Verification
+- ISC-A1: ok [@abc1234]
+EOF
+if bash "$G" check --isa "$tmp/p2bad.md" --preflight-feature F1 2>"$tmp/err11"; then
+  ko "phase-2 sans raison doit refuser"
+fi
+grep -Fq 'ISC-6' "$tmp/err11" || ko "phase-2 invalide : $(cat "$tmp/err11")"
+ok "[scope:phase-2] sans raison → REFUS (marqueur inopérant)"
+
 # --- Wiring _agent-run ---
 wf=$(cd "$root/.." && pwd)/.github/workflows/_agent-run.yml
 grep -Fq 'max-global-preflight-gate.sh' "$wf" || ko "_agent-run doit appeler la porte"
