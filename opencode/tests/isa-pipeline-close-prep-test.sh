@@ -65,6 +65,59 @@ set -e
 echo "$out" | grep -q 'refuse:isc_open' || ko "refuse isc_open : $out"
 ok "check refuse ISC ouvertes"
 
+# ISC ouverte [scope:phase-2 — raison] (DROPPED) → OK (exclu, aligné #101)
+cat > "$tmp/ISA-phase2.md" <<'EOF'
+# ISA
+
+## Features
+
+### F1 · x
+
+- [x] ISC-1 — done
+- [ ] ISC-6: [DROPPED 2026-11-26 — reporté] [scope:phase-2 — reporté, décision Papa du 11/11]
+- [ ] ISC-10: [DROPPED 2026-11-26 — reporté] [scope:phase-2 — reporté, décision Papa du 11/11]
+- [x] ISC-3 — done
+EOF
+out=$(bash "$CP" check --isa "$tmp/ISA-phase2.md" --state "$state_ok")
+[ "$out" = ok ] || ko "phase-2 DROPPED ouverts doivent passer : $out"
+ok "check OK ISC DROPPED [scope:phase-2] ouverts"
+
+# ISC ouverte [scope:deferred — raison] → OK
+cat > "$tmp/ISA-deferred.md" <<'EOF'
+# ISA
+
+## Features
+
+### F1 · x
+
+- [x] ISC-1 — done
+- [ ] ISC-99: plus tard [scope:deferred — acte Papa hors build]
+- [x] ISC-3 — done
+EOF
+out=$(bash "$CP" check --isa "$tmp/ISA-deferred.md" --state "$state_ok")
+[ "$out" = ok ] || ko "deferred ouvert doit passer : $out"
+ok "check OK [scope:deferred] ouvert"
+
+# [scope:phase-2] sans raison (≥3) → marqueur inopérant → refuse
+cat > "$tmp/ISA-phase2-bad.md" <<'EOF'
+# ISA
+
+## Features
+
+### F1 · x
+
+- [x] ISC-1 — done
+- [ ] ISC-6: tombstone [scope:phase-2]
+- [x] ISC-3 — done
+EOF
+set +e
+out=$(bash "$CP" check --isa "$tmp/ISA-phase2-bad.md" --state "$state_ok")
+rc=$?
+set -e
+[ "$rc" = 3 ] || ko "phase-2 sans raison doit refuser (rc=$rc)"
+echo "$out" | grep -q 'refuse:isc_open' || ko "phase-2 invalide : $out"
+ok "check refuse [scope:phase-2] sans raison"
+
 # already-done
 state_done="$tmp/state-done.json"
 printf '%s\n' '{"max_global":"PASS","close_prep":"DONE"}' > "$state_done"

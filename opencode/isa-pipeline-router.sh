@@ -184,14 +184,42 @@ emit_decision() {
     }'
 }
 
+# Claims ouvertes hors [scope:phase-2|deferred — raison≥3] (ligne ou ###),
+# aligné max-global-preflight-gate / close-prep / IsaFeatures.parseScopeTag.
 isa_all_checked() {
-  local isa=$1
-  # Toute ligne claim avec case doit être [x].
-  local open
+  local isa=$1 open
   open=$(awk '
+    BEGIN { fence=0; block_kind="" }
+    function scope_kind(s,   tag, kind, rest, reason) {
+      if (match(s, /\[scope:[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*[—–-][[:space:]]*[^\]]+\]/) == 0)
+        return ""
+      tag = substr(s, RSTART, RLENGTH)
+      sub(/^\[scope:[[:space:]]*/, "", tag)
+      sub(/\]$/, "", tag)
+      if (match(tag, /^[A-Za-z0-9_-]+/) == 0) return ""
+      kind = tolower(substr(tag, RSTART, RLENGTH))
+      rest = substr(tag, RSTART + RLENGTH)
+      sub(/^[[:space:]]+/, "", rest)
+      if (match(rest, /^[—–-]/) == 0) return ""
+      reason = substr(rest, RSTART + RLENGTH)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", reason)
+      if (length(reason) < 3) return ""
+      if (kind == "human") return "human"
+      if (kind == "phase-2") return "phase2"
+      if (kind == "deferred") return "deferred"
+      return ""
+    }
     /^```|^~~~/ { fence = !fence; next }
     fence { next }
-    /^- \[[ ]\] / { if (match($0, /(ISC|Bridge)-[A-Za-z0-9._-]+/)) c++ }
+    /^###[[:space:]]/ { block_kind = scope_kind($0); next }
+    /^#{1,2}[[:space:]]/ { block_kind=""; next }
+    /^- \[[ ]\] / {
+      if (match($0, /(ISC|Bridge)-[A-Za-z0-9._-]+/) == 0) next
+      own = scope_kind($0)
+      kind = (own != "") ? own : block_kind
+      if (kind == "phase2" || kind == "deferred") next
+      c++
+    }
     END { print c+0 }
   ' "$isa")
   [ "$open" = 0 ]
@@ -457,10 +485,10 @@ cmd_decide() {
     esac
   fi
 
-  # Tout auto PASS, ISA 100 %, pas de human → close-prep (déterministe)
+  # Tout auto PASS, ISA closeable (phase-2/deferred exclus), pas de human → close-prep
   if [ "$all_build_pass" -eq 1 ] && [ "$all_verify_pass" -eq 1 ] && [ "$all_max_pass" -eq 1 ] \
     && [ "$max_global" = PASS ] && isa_all_checked "$isa"; then
-    emit_decision close-prep "ISA 100% + Max global PASS ; close déterministe" "" "$max_parallel" "$head_sha"
+    emit_decision close-prep "ISA closeable (phase-2/deferred exclus) + Max global PASS ; close déterministe" "" "$max_parallel" "$head_sha"
     return 0
   fi
 

@@ -218,6 +218,42 @@ out=$("$R" decide --isa "$ISA100" --state "$tmp/s9.json" --branch feature/p1 \
 [ "$(printf '%s' "$out" | jq -r '.next_step')" = close-prep ] || ko "close-prep attendu : $out"
 ok "close-prep (déterministe, llm=false)"
 
+# --- 9b. close-prep avec ISC DROPPED [scope:phase-2] encore ouvertes (≥3 ISC/feat) ---
+ISA_P2="$tmp/ISA-phase2.md"
+cat > "$ISA_P2" <<'EOF'
+## Features
+
+### F1 · Alpha
+
+- [x] ISC-A1: a1 [app: x]
+- [x] ISC-A2: a2 [app: x]
+- [ ] ISC-6: [DROPPED — phase 2] [scope:phase-2 — reporté, décision Papa du 11/11]
+
+### F2 · Beta
+
+- [x] ISC-B1: b1 [app: x]
+- [x] ISC-B2: b2 [app: x]
+- [ ] ISC-10: [DROPPED — phase 2] [scope:phase-2 — reporté, décision Papa du 11/11]
+
+### F3 · Gamma
+
+- [x] ISC-C1: c1 [app: x]
+- [x] ISC-C2: c2 [app: x]
+- [x] ISC-C3: c3 [app: x]
+EOF
+cp "$ISA_P2" "$tmp/repo/ISA.md"
+git -C "$tmp/repo" add ISA.md
+git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q -m 'phase2 dropped open'
+HEADP2=$(git -C "$tmp/repo" rev-parse HEAD)
+write_state "$tmp/s9b.json" "$(jq -nc --arg h "$HEADP2" --argjson fp "$feat_max" \
+  '{head_sha:$h,vera:{status:"PASS",sha:$h},serena:{status:"PASS",sha:$h},
+    features:{"F1":$fp,"F2":$fp,"F3":$fp},max_global:"PASS",close_prep:"PENDING"}')"
+out=$("$R" decide --isa "$ISA_P2" --state "$tmp/s9b.json" --branch feature/p1 \
+  --repo-dir "$tmp/repo" --head-sha "$HEADP2" --max-parallel 2)
+[ "$(printf '%s' "$out" | jq -r '.next_step')" = close-prep ] \
+  || ko "close-prep avec phase-2 ouverts attendu : $out"
+ok "close-prep OK malgré ISC DROPPED [scope:phase-2] ouvertes"
+
 # --- 10. stop-quota / stop-timeout / stop-oom (P4) ---
 write_state "$tmp/s10.json" "$(jq -nc --arg h "$HEAD" \
   '{head_sha:$h,last_stop:"quota",vera:{status:"PASS",sha:$h}}')"
