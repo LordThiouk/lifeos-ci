@@ -1,0 +1,121 @@
+# Mesure F0 ISC-1..5 Criteria exacts sur corpus HF réel (LordThiouk/antenly-corpus).
+# Aucun modèle opencode. Secret HF_TOKEN (même voie que hf_corpus fullrun).
+name: f0-corpus-measure
+on:
+  workflow_dispatch:
+    inputs:
+      antenly_ref:
+        description: "SHA ou branche antenly (tip ISA)"
+        required: true
+        default: "52c105e090588405261af7971b5320f48414da0b"
+      job_name:
+        description: "Libellé run"
+        required: false
+        default: "f0-corpus-94"
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout lifeos-ci (script mesure)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout antenly @ tip
+        uses: actions/checkout@v4
+        with:
+          repository: LordThiouk/antenly
+          ref: ${{ inputs.antenly_ref }}
+          token: ${{ secrets.CI_TOKEN }}
+          path: antenly
+          persist-credentials: false
+
+      - name: Setup Python + deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg >/dev/null
+          python3 -m pip install -q --upgrade pip
+          python3 -m pip install -q numpy huggingface_hub
+
+      - name: Corpus HF (hf_corpus / HF_TOKEN)
+        timeout-minutes: 30
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO: LordThiouk/antenly-corpus
+          HF_HUB_DISABLE_TELEMETRY: "1"
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          set +x
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "${HF_TOKEN:-}" ] || fail "HF_TOKEN absent (acte Papa requis)"
+          DEST="${RUNNER_TEMP}/antenly-corpus"
+          rm -rf "$DEST"
+          mkdir -p "$DEST"
+          LIST="${RUNNER_TEMP}/antenly-corpus.list"
+          cat >"$LIST" <<'EOF'
+          gha/41476977134/radio-slice-2-41476977134/lovefm/lovefm_s2_20261102T155944Z.opus
+          gha/41476977134/radio-slice-2-41476977134/sudfm/sudfm_s2_20261102T155944Z.opus
+          gha/41476977134/radio-slice-2-41476977134/zikfm/zikfm_s2_20261102T155944Z.opus
+          gha/41530389694/radio-slice-3-41530389694/lovefm/lovefm_s3_20261102T214031Z.opus
+          EOF
+          # trim leading spaces from heredoc
+          sed -i 's/^[[:space:]]*//' "$LIST"
+          LIST_FILE="$LIST" DEST="$DEST" HF_REPO="$HF_REPO" HF_TOKEN="$HF_TOKEN" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+
+          dest = Path(os.environ["DEST"])
+          names = [l for l in Path(os.environ["LIST_FILE"]).read_text(encoding="utf-8").splitlines() if l.strip()]
+          for name in names:
+              hf_hub_download(
+                  repo_id=os.environ["HF_REPO"],
+                  repo_type="dataset",
+                  filename=name,
+                  local_dir=str(dest),
+                  token=os.environ["HF_TOKEN"],
+              )
+              print(f"downloaded ok ({name.count('/')+1} path parts)", flush=True)
+          total = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file() and p.relative_to(dest).parts[0] != ".cache")
+          print(f"Corpus HF prêt : {len(names)} fichier(s), {total} octets", flush=True)
+          PY
+          echo "ANTENLY_CORPUS_DIR=$DEST" >> "$GITHUB_ENV"
+
+      - name: Mesures ISC-1..5 seuils exacts
+        env:
+          PREANNOT_ROOT: ${{ github.workspace }}/antenly/scripts/corpus
+          PREANNOT_OUT: ${{ runner.temp }}/f0-out
+          ANTENLY_CORPUS_DIR: ${{ env.ANTENLY_CORPUS_DIR }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$PREANNOT_OUT"
+          python3 opencode/tools/f0-corpus-measure/measure_f0_corpus.py | tee "$PREANNOT_OUT/measure.log"
+          test -f "$PREANNOT_OUT/f0-corpus-measures.json"
+          test -f "$PREANNOT_OUT/speed.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          out = pathlib.Path(os.environ["PREANNOT_OUT"])
+          report = json.loads((out / "f0-corpus-measures.json").read_text(encoding="utf-8"))
+          summary = {k: v for k, v in report.items() if k != "details"}
+          print("::notice::F0 pass_all=" + str(summary.get("pass_all")))
+          print(json.dumps(summary, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Upload artefacts F0
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f0-corpus-measures-${{ inputs.job_name }}
+          path: |
+            ${{ runner.temp }}/f0-out/f0-corpus-measures.json
+            ${{ runner.temp }}/f0-out/speed.json
+            ${{ runner.temp }}/f0-out/measure.log
+          if-no-files-found: warn
+          retention-days: 14
