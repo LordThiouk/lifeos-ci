@@ -150,4 +150,79 @@ if bash "$ADV" dispatch \
 fi
 ok "dispatch refuse main"
 
+# --- features : propagation + auto-escalate (4 cas) ---
+
+# 1) une feature → dispatch propage exactement ; pas d'auto-max
+: > "$tmp/gh.log"
+out=$(bash "$ADV" dispatch \
+  --repo LordThiouk/lifeos-ci --ref cursor/test \
+  --target-repo demo-repo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name isa-pipe-t \
+  --next-step verify-parallel --step-status ok \
+  --features F0 --dry-run)
+echo "$out" | grep -q 'features=F0' || ko "cas1 dispatch doit propager features=F0 : $out"
+if bash "$ADV" may-auto-escalate --to max-parallel --features F0 >/dev/null; then
+  ko "cas1 : auto-max interdit pour une seule feature"
+fi
+if bash "$ADV" may-auto-escalate --to close-prep --features F0 >/dev/null; then
+  ko "cas1 : auto close-prep interdit pour une seule feature"
+fi
+# build→verify reste autorisé (pas une escalade max)
+bash "$ADV" may-auto-escalate --to verify-parallel --features F0 >/dev/null \
+  || ko "cas1 : chaînage verify doit rester autorisé"
+ok "cas1 : une feature propagée, sans auto-max/close-prep"
+
+# 2) plusieurs features → même liste propagée (normalisée triée)
+norm=$(bash "$ADV" normalize-features --features "F2,F0,F1")
+[ "$norm" = "F0,F1,F2" ] || ko "cas2 normalize attendu F0,F1,F2 (vu $norm)"
+out=$(bash "$ADV" dispatch \
+  --repo LordThiouk/lifeos-ci --ref cursor/test \
+  --target-repo demo-repo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name isa-pipe-t \
+  --next-step verify-parallel --features "F2,F0,F1" --dry-run)
+echo "$out" | grep -q 'features=F0,F1,F2' || ko "cas2 dispatch liste propagée : $out"
+if bash "$ADV" may-auto-escalate --to max-parallel --features "F0,F1,F2" >/dev/null; then
+  ko "cas2 : sous-ensemble sans isa-features → pas d'auto-max"
+fi
+# couverture totale explicite → auto-max OK
+bash "$ADV" may-auto-escalate --to max-parallel \
+  --features "F0,F1,F2" --isa-features "F0,F1,F2" >/dev/null \
+  || ko "cas2 : couverture ISA entière doit autoriser auto-max"
+ok "cas2 : plusieurs features propagées à l'identique"
+
+# 3) sans features → comportement historique (auto-max OK, pas de -f features)
+out=$(bash "$ADV" dispatch \
+  --repo LordThiouk/lifeos-ci --ref cursor/test \
+  --target-repo demo-repo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name isa-pipe-t \
+  --next-step max-parallel --dry-run)
+echo "$out" | grep -q 'next_step=max-parallel' || ko "cas3 next_step max : $out"
+! echo "$out" | grep -q 'features=' || ko "cas3 : features vide ne doit pas passer -f features"
+bash "$ADV" may-auto-escalate --to max-parallel --features "" >/dev/null \
+  || ko "cas3 : features vide = ISA entière → auto-max"
+bash "$ADV" may-auto-escalate --to close-prep >/dev/null \
+  || ko "cas3 : sans --features → auto close-prep"
+[ "$(bash "$ADV" successor --step verify-parallel)" = max-parallel ] \
+  || ko "cas3 : successor verify→max inchangé"
+ok "cas3 : sans features comportement inchangé"
+
+# 4) features invalide → arrêt explicite fail-closed
+if bash "$ADV" normalize-features --features "F0,not-a-feature" >/dev/null 2>&1; then
+  ko "cas4 : token invalide doit échouer"
+fi
+if bash "$ADV" normalize-features --features "FEATURE0" >/dev/null 2>&1; then
+  ko "cas4 : FEATURE0 doit échouer"
+fi
+if bash "$ADV" dispatch \
+  --repo LordThiouk/lifeos-ci --ref r \
+  --target-repo demo-repo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j \
+  --features "bad!!" --dry-run >/dev/null 2>&1; then
+  ko "cas4 : dispatch features invalide doit fail-closed"
+fi
+if bash "$ADV" may-auto-escalate --to max-parallel --features "??" >/dev/null 2>&1; then
+  ko "cas4 : may-auto-escalate invalide doit fail-closed"
+fi
+ok "cas4 : features invalide → fail-closed"
+
 echo "PASS isa-pipeline-advance-test"
