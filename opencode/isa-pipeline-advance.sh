@@ -3,16 +3,23 @@
 #
 #   isa-pipeline-advance.sh should-advance --status S --next-step N
 #   isa-pipeline-advance.sh successor --step S
+#   isa-pipeline-advance.sh normalize-features --features CSV
+#   isa-pipeline-advance.sh may-auto-escalate --to STEP [--features CSV] [--isa-features CSV]
 #   isa-pipeline-advance.sh retry-cap --state FILE --feature F [--max N] [--record]
 #   isa-pipeline-advance.sh dispatch \
 #     --repo OWNER/NAME --ref REF \
 #     --target-repo R --branch B --isa-path I --job-name J \
 #     [--pr-number N] [--max-parallel N] [--timeout-minutes N] \
-#     [--next-step N] [--step-status S] [--prompt-path P] [--dry-run]
+#     [--next-step N] [--step-status S] [--prompt-path P] \
+#     [--features CSV] [--dry-run]
 #
 # Règles :
 #   - avance seulement si status=ok et next_step ∉ {pause-human,done,error,stop-*}
 #   - jamais -f model
+#   - features du parent propagées telles quelles (normalisées) au re-dispatch
+#   - run features limité : jamais d'auto max/close-prep (sauf couverture ISA entière)
+#   - features vide = ISA entière (comportement historique)
+#   - features invalides : fail-closed (exit 2)
 #   - retry BLOCK / feature : max 2 (défaut) puis pause
 #   - 0 min produit : tout tourne dans lifeos-ci (ce script ne clone pas le produit)
 #   - successor : carte nominale vera→…→close-prep (routeur réel peut surcharger)
@@ -27,8 +34,49 @@ DEFAULT_TIMEOUT_MINUTES=28
 
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
+}
+
+# Token feature : F<n> ou F<n>.<m>, groupes F1+F2 autorisés. Refuse le reste (fail-closed).
+# Écrit une ligne par id atomique (expand des « + », comme isa-features feature_set).
+normalize_feature_token() {
+  local f=${1-} part
+  local -a parts=()
+  f=${f^^}
+  f=${f//[[:space:]]/}
+  [ -n "$f" ] || return 1
+  printf '%s' "$f" | grep -Eq '^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$' || return 1
+  IFS='+' read -r -a parts <<< "$f"
+  for part in "${parts[@]}"; do
+    [ -n "$part" ] || continue
+    printf '%s\n' "$part"
+  done
+}
+
+# CSV → CSV normalisé (expand +, tri unique). Vide → ligne vide. Invalide → die.
+normalize_features_csv() {
+  local raw=${1-} t norm norm_lines rc
+  local -a out=()
+  raw=${raw//,/ }
+  for t in $raw; do
+    [ -n "$t" ] || continue
+    # normalize_feature_token peut écrire plusieurs lignes (groupe F1+F2).
+    set +e
+    norm_lines=$(normalize_feature_token "$t")
+    rc=$?
+    set -e
+    [ "$rc" -eq 0 ] || die "features invalide : $t"
+    while IFS= read -r norm; do
+      [ -n "$norm" ] || continue
+      out+=("$norm")
+    done <<< "$norm_lines"
+  done
+  if [ "${#out[@]}" -eq 0 ]; then
+    printf '\n'
+    return 0
+  fi
+  printf '%s\n' "${out[@]}" | awk 'NF && !seen[$0]++' | LC_ALL=C sort | paste -sd, -
 }
 
 gh_bin() { printf '%s' "${GH_BIN:-gh}"; }
@@ -145,10 +193,88 @@ cmd_successor() {
   esac
 }
 
+# Normalise / valide une CSV features (stdout). Vide OK. Invalide → exit 2.
+cmd_normalize_features() {
+  local features=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --features) features=${2-}; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "normalize-features : option inconnue : $1" ;;
+    esac
+  done
+  normalize_features_csv "$features"
+}
+
+# Couverture ISA entière ?
+# - features vide → oui (découverte ISA historique)
+# - sinon, chaque id de --isa-features doit être présent dans --features
+features_cover_all() {
+  local features_csv=$1 isa_csv=$2
+  local f i
+  local -A have=()
+  local -a _have=() _want=()
+  IFS=',' read -r -a _have <<< "$features_csv"
+  for f in "${_have[@]}"; do
+    [ -n "$f" ] || continue
+    have["$f"]=1
+  done
+  IFS=',' read -r -a _want <<< "$isa_csv"
+  local any=0
+  for i in "${_want[@]}"; do
+    [ -n "$i" ] || continue
+    any=1
+    [ -n "${have[$i]+x}" ] || return 1
+  done
+  [ "$any" -eq 1 ] || return 1
+  return 0
+}
+
+# Auto max / close-prep uniquement si features vide (ISA entière) OU couverture totale.
+# Exit 0 = yes, 1 = no. stdout : yes|no reason=…
+cmd_may_auto_escalate() {
+  local to="" features="" isa_features=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --to) to=${2-}; shift 2 ;;
+      --features) features=${2-}; shift 2 ;;
+      --isa-features) isa_features=${2-}; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "may-auto-escalate : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$to" ] || die "may-auto-escalate : --to requis"
+
+  local feat_norm isa_norm
+  feat_norm=$(normalize_features_csv "$features")
+  isa_norm=$(normalize_features_csv "$isa_features")
+
+  case "$to" in
+    max-parallel|max-global|close-prep) ;;
+    *)
+      printf 'yes reason=not_escalate_step:%s\n' "$to"
+      return 0
+      ;;
+  esac
+
+  if [ -z "$feat_norm" ]; then
+    printf 'yes reason=full_isa\n'
+    return 0
+  fi
+
+  if [ -n "$isa_norm" ] && features_cover_all "$feat_norm" "$isa_norm"; then
+    printf 'yes reason=covers_all_features\n'
+    return 0
+  fi
+
+  printf 'no reason=limited_features:%s\n' "$feat_norm"
+  return 1
+}
+
 cmd_dispatch() {
   local repo="" ref="" target="" branch="" isa="" job="" pr=""
   local max_parallel=$DEFAULT_MAX_PARALLEL timeout_min=$DEFAULT_TIMEOUT_MINUTES
-  local next_step="" step_status="" prompt_path=""
+  local next_step="" step_status="" prompt_path="" features=""
   local dry=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -164,6 +290,7 @@ cmd_dispatch() {
       --next-step) next_step=${2-}; shift 2 ;;
       --step-status) step_status=${2-}; shift 2 ;;
       --prompt-path) prompt_path=${2-}; shift 2 ;;
+      --features) features=${2-}; shift 2 ;;
       --dry-run) dry=1; shift ;;
       -h|--help) usage ;;
       *) die "dispatch : option inconnue : $1" ;;
@@ -180,6 +307,11 @@ cmd_dispatch() {
 
   local low=${branch,,}
   [[ "$low" != "main" && "$low" != "master" ]] || die "dispatch : branche interdite ($branch)"
+
+  local features_norm=""
+  if [ -n "$features" ]; then
+    features_norm=$(normalize_features_csv "$features")
+  fi
 
   # Jamais -f model (Papa / plan assembleur).
   local -a args=(
@@ -204,6 +336,9 @@ cmd_dispatch() {
   fi
   if [ -n "$prompt_path" ]; then
     args+=(-f "prompt_path=$prompt_path")
+  fi
+  if [ -n "$features_norm" ]; then
+    args+=(-f "features=$features_norm")
   fi
 
   if [ "$dry" -eq 1 ]; then
@@ -241,8 +376,10 @@ shift
 case "$cmd" in
   should-advance) cmd_should_advance "$@" ;;
   successor) cmd_successor "$@" ;;
+  normalize-features) cmd_normalize_features "$@" ;;
+  may-auto-escalate) cmd_may_auto_escalate "$@" ;;
   retry-cap) cmd_retry_cap "$@" ;;
   dispatch) cmd_dispatch "$@" ;;
   -h|--help) usage ;;
-  *) die "commande inconnue : $cmd (should-advance|successor|retry-cap|dispatch)" ;;
+  *) die "commande inconnue : $cmd (should-advance|successor|normalize-features|may-auto-escalate|retry-cap|dispatch)" ;;
 esac

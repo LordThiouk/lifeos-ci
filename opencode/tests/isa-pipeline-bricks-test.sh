@@ -72,6 +72,19 @@ cs_steps = jobs["collect-status"]["steps"]
 cs_text = "\n".join(str(s) for s in cs_steps)
 assert "isa-pipeline-dash-refresh.sh" in cs_text, "collect-status doit rafraîchir le dash"
 
+# Propagation features + gate auto max/close-prep (chaînage limité)
+assert "may-auto-escalate" in cs_text, "collect-status doit appeler may-auto-escalate"
+assert "pause-human" in cs_text and "features limitées" in cs_text, \
+    "collect-status doit basculer pause-human si features limitées"
+assert "IN_FEATURES" in cs_text, "collect-status doit lire IN_FEATURES"
+adv_steps = jobs["advance"]["steps"]
+adv_text = "\n".join(str(s) for s in adv_steps)
+assert "--features" in adv_text and "IN_FEATURES" in adv_text, \
+    "advance doit propager --features au dispatch"
+route_out = jobs["route"].get("outputs") or {}
+assert "features" in route_out, "route doit exposer outputs.features"
+assert "normalize-features" in open(path).read(), "route doit valider via normalize-features"
+
 # Défauts Papa
 on = y.get("on", y.get(True))
 for block in ("workflow_dispatch", "workflow_call"):

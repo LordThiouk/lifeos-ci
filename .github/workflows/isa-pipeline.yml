@@ -162,6 +162,7 @@ jobs:
       max_parallel: ${{ steps.decide.outputs.max_parallel }}
       prompt_path: ${{ steps.decide.outputs.prompt_path }}
       dry_run: ${{ steps.decide.outputs.dry_run }}
+      features: ${{ steps.decide.outputs.features }}
     defaults:
       run:
         shell: bash --noprofile --norc -euo pipefail {0}
@@ -181,9 +182,11 @@ jobs:
           IN_MAX: ${{ inputs.max_parallel }}
           IN_TIMEOUT: ${{ inputs.timeout_minutes }}
           IN_PROMPT: ${{ inputs.prompt_path }}
+          IN_FEATURES: ${{ inputs.features }}
           IN_DRY: ${{ inputs.dry_run }}
         run: |
           fail() { echo "::error::$1" >&2; exit 64; }
+          ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
           bash "$GITHUB_WORKSPACE/targets/allowed-repos.sh" check "$IN_TARGET"
           low="${IN_BRANCH,,}"
           [[ "$low" != "main" && "$low" != "master" ]] || fail "branch refusée : jamais main/master"
@@ -193,6 +196,18 @@ jobs:
             || fail "isa_path invalide"
           [[ "$IN_MAX" =~ ^[0-9]+$ && "$IN_MAX" -ge 1 ]] || fail "max_parallel invalide"
           [[ "$IN_TIMEOUT" =~ ^[0-9]+$ && "$IN_TIMEOUT" -ge 1 ]] || fail "timeout_minutes invalide"
+          # features : vide = ISA entière ; sinon normaliser (fail-closed si invalide).
+          features=""
+          if [ -n "${IN_FEATURES:-}" ]; then
+            set +e
+            features=$(bash "$ADV" normalize-features --features "$IN_FEATURES" 2>/tmp/feat-norm.err)
+            fn_rc=$?
+            set -e
+            if [ "$fn_rc" -ne 0 ]; then
+              err=$(tr '\n' ' ' </tmp/feat-norm.err)
+              fail "features invalide (fail-closed) : ${err:-$IN_FEATURES}"
+            fi
+          fi
           next="$IN_NEXT"
           [ -n "$next" ] || next="vera"
           case "$next" in
@@ -218,8 +233,9 @@ jobs:
             echo "max_parallel=$IN_MAX"
             echo "prompt_path=$prompt"
             echo "dry_run=$dry"
+            echo "features=$features"
           } >> "$GITHUB_OUTPUT"
-          echo "route P4 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT dry=$dry (0 LLM, 0 model)"
+          echo "route P4 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT features=${features:-∅} dry=$dry (0 LLM, 0 model)"
 
   # --- Briques réelles (uses: uniquement ; aucun fork) ---
 
@@ -261,7 +277,7 @@ jobs:
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ needs.route.outputs.prompt_path }}
       job_name: ${{ inputs.job_name }}
-      features: ${{ inputs.features }}
+      features: ${{ needs.route.outputs.features }}
       max_parallel: ${{ needs.route.outputs.max_parallel }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
     secrets: inherit
@@ -276,7 +292,7 @@ jobs:
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ needs.route.outputs.prompt_path }}
       job_name: ${{ inputs.job_name }}
-      features: ${{ inputs.features }}
+      features: ${{ needs.route.outputs.features }}
       max_parallel: ${{ needs.route.outputs.max_parallel }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
       # Boucle BLOCK → build mono-feature (dans la brique) ; porte no_cache + reject_cache_hit déjà dans fr-verify-parallel.
@@ -294,7 +310,7 @@ jobs:
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ needs.route.outputs.prompt_path }}
       job_name: ${{ inputs.job_name }}
-      features: ${{ inputs.features }}
+      features: ${{ needs.route.outputs.features }}
       max_parallel: ${{ needs.route.outputs.max_parallel }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
       # Sans ce relay, Max global reste au défaut fr-max (10) et timeout=28
@@ -487,6 +503,7 @@ jobs:
           IN_TARGET: ${{ inputs.target_repo }}
           IN_BRANCH: ${{ inputs.branch }}
           IN_ISA: ${{ inputs.isa_path }}
+          IN_FEATURES: ${{ needs.route.outputs.features }}
         run: |
           ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
           map_status() {
@@ -549,6 +566,37 @@ jobs:
               fi
               rm -rf "$tmpisa"
             fi
+            # Features limitées : jamais d'auto max/close-prep (sauf couverture ISA entière).
+            # Max explicite (next_step déjà max*) n'est pas concerné — seulement le chaînage.
+            case "$succ" in
+              max-parallel|max-global|close-prep)
+                isa_feats=""
+                if [ -n "${IN_FEATURES:-}" ] && [ -n "${GH_TOKEN:-}" ] \
+                  && [ -n "${IN_TARGET:-}" ] && [ -n "${IN_BRANCH:-}" ] && [ -n "${IN_ISA:-}" ]; then
+                  tmpcov=$(mktemp -d)
+                  auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+                  echo "::add-mask::$auth"
+                  if git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+                    clone --depth 1 --branch "$IN_BRANCH" \
+                    "https://github.com/LordThiouk/${IN_TARGET}.git" "$tmpcov/product" >/dev/null 2>&1; then
+                    if [ -f "$tmpcov/product/$IN_ISA" ]; then
+                      isa_feats=$(bash "$GITHUB_WORKSPACE/opencode/isa-features.sh" list \
+                        "$tmpcov/product/$IN_ISA" --json 2>/dev/null \
+                        | jq -r '[.features[].id] | join(",")' 2>/dev/null || true)
+                    fi
+                  else
+                    echo "::warning::clone ISA pour couverture features échoué ; fail-safe no auto-escalate"
+                  fi
+                  rm -rf "$tmpcov"
+                fi
+                if ! bash "$ADV" may-auto-escalate --to "$succ" \
+                  --features "${IN_FEATURES:-}" --isa-features "${isa_feats:-}" >/tmp/escalate.out; then
+                  esc=$(tr '\n' ' ' </tmp/escalate.out)
+                  echo "features limitées → pas d'auto $succ ($esc) ; pause-human"
+                  succ=pause-human
+                fi
+                ;;
+            esac
             chain=no
             if [ "$brick" = ok ]; then
               if bash "$ADV" should-advance --status ok --next-step "$succ" >/dev/null; then
@@ -566,7 +614,7 @@ jobs:
             echo "advance_next=$succ"
             echo "should_chain=$chain"
           } >> "$GITHUB_OUTPUT"
-          echo "collect : step=$NEXT brick=$brick advance_next=$succ chain=$chain"
+          echo "collect : step=$NEXT brick=$brick advance_next=$succ chain=$chain features=${IN_FEATURES:-∅}"
 
       # Dash vivant : phase courante + échecs (ne plus rester figé sur pause-human).
       - name: Rafraîchir dash PR (phase / échecs)
@@ -671,6 +719,7 @@ jobs:
           IN_MAX: ${{ needs.route.outputs.max_parallel }}
           IN_TIMEOUT: ${{ inputs.timeout_minutes }}
           IN_PROMPT: ${{ needs.route.outputs.prompt_path }}
+          IN_FEATURES: ${{ needs.route.outputs.features }}
           IN_DRY: ${{ needs.route.outputs.dry_run }}
         run: |
           ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
@@ -718,6 +767,10 @@ jobs:
           )
           if [ -n "${IN_PR:-}" ]; then
             dispatch_args+=(--pr-number "$IN_PR")
+          fi
+          # Propager exactement le périmètre features du run parent (vide = ISA entière).
+          if [ -n "${IN_FEATURES:-}" ]; then
+            dispatch_args+=(--features "$IN_FEATURES")
           fi
           bash "$ADV" "${dispatch_args[@]}" "${dry_args[@]}"
           echo "status=ok" >> "$GITHUB_OUTPUT"
