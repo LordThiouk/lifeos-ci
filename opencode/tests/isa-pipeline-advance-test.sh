@@ -188,6 +188,12 @@ fi
 bash "$ADV" may-auto-escalate --to max-parallel \
   --features "F0,F1,F2" --isa-features "F0,F1,F2" >/dev/null \
   || ko "cas2 : couverture ISA entière doit autoriser auto-max"
+# groupes F1+F2 expandés (aligné isa-features feature_set) → couverture OK
+norm_g=$(bash "$ADV" normalize-features --features "F1+F2")
+[ "$norm_g" = "F1,F2" ] || ko "cas2 expand F1+F2 → F1,F2 (vu $norm_g)"
+bash "$ADV" may-auto-escalate --to max-parallel \
+  --features "F1+F2" --isa-features "F1,F2" >/dev/null \
+  || ko "cas2 : F1+F2 doit couvrir isa F1,F2 pour auto-max"
 ok "cas2 : plusieurs features propagées à l'identique"
 
 # 3) sans features → comportement historique (auto-max OK, pas de -f features)

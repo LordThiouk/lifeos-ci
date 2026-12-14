@@ -39,24 +39,38 @@ usage() {
 }
 
 # Token feature : F<n> ou F<n>.<m>, groupes F1+F2 autorisés. Refuse le reste (fail-closed).
+# Écrit une ligne par id atomique (expand des « + », comme isa-features feature_set).
 normalize_feature_token() {
-  local f=${1-}
+  local f=${1-} part
+  local -a parts=()
   f=${f^^}
   f=${f//[[:space:]]/}
   [ -n "$f" ] || return 1
   printf '%s' "$f" | grep -Eq '^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$' || return 1
-  printf '%s\n' "$f"
+  IFS='+' read -r -a parts <<< "$f"
+  for part in "${parts[@]}"; do
+    [ -n "$part" ] || continue
+    printf '%s\n' "$part"
+  done
 }
 
-# CSV → CSV normalisé (tri unique). Vide → ligne vide. Invalide → die.
+# CSV → CSV normalisé (expand +, tri unique). Vide → ligne vide. Invalide → die.
 normalize_features_csv() {
-  local raw=${1-} t norm
+  local raw=${1-} t norm norm_lines rc
   local -a out=()
   raw=${raw//,/ }
   for t in $raw; do
     [ -n "$t" ] || continue
-    norm=$(normalize_feature_token "$t") || die "features invalide : $t"
-    out+=("$norm")
+    # normalize_feature_token peut écrire plusieurs lignes (groupe F1+F2).
+    set +e
+    norm_lines=$(normalize_feature_token "$t")
+    rc=$?
+    set -e
+    [ "$rc" -eq 0 ] || die "features invalide : $t"
+    while IFS= read -r norm; do
+      [ -n "$norm" ] || continue
+      out+=("$norm")
+    done <<< "$norm_lines"
   done
   if [ "${#out[@]}" -eq 0 ]; then
     printf '\n'
