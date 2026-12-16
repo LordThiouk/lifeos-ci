@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Tests de opencode/verify-raw-tests.sh : extraction des commandes déclarées,
+# exécution env minimal, porte de sortie brute (succès/échec) et empreinte vide.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+S="$HERE/../verify-raw-tests.sh"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+pass=0; fail=0
+ok() { echo "ok $1"; pass=$((pass + 1)); }
+ko() { echo "ko $1"; fail=$((fail + 1)); }
+eq() { [ "$1" = "$2" ] && ok "$3" || ko "$3 (attendu [$2], obtenu [$1])"; }
+
+# --- 1. extract-cmds : 0, 1 et 2 commandes déclarées ---
+printf '# prompt\nrien à faire\ntexte verify-test-cmd: ignoré\n' > "$T/p0"
+out=$(bash "$S" extract-cmds --prompt "$T/p0"); rc=$?
+eq "$rc" "0" "1a 0 commande -> code 0"
+eq "$out" "" "1b 0 commande -> sortie vide"
+
+printf 'intro\nverify-test-cmd: echo un\nfin\n' > "$T/p1"
+out=$(bash "$S" extract-cmds --prompt "$T/p1"); rc=$?
+eq "$rc" "0" "1c 1 commande -> code 0"
+eq "$out" "echo un" "1d 1 commande extraite"
+
+printf '  verify-test-cmd: echo un\nverify-test-cmd: echo deux\n' > "$T/p2"
+out=$(bash "$S" extract-cmds --prompt "$T/p2"); rc=$?
+eq "$rc" "0" "1e 2 commandes -> code 0"
+eq "$out" "$(printf 'echo un\necho deux')" "1f 2 commandes extraites (espaces de tête tolérés)"
+
+# --- 2. run : commande verte / rouge / aucune commande ---
+mkdir -p "$T/repo"
+printf 'verify-test-cmd: echo bonjour\n' > "$T/run-green.md"
+out=$(bash "$S" run --prompt "$T/run-green.md" --dir "$T/repo" --out "$T/green.log"); rc=$?
+eq "$rc" "0" "2a commande verte -> code 0"
+grep -q '^### verify-test-cmd: echo bonjour$' "$T/green.log" && ok "2b en-tête dans --out" || ko "2b en-tête absent"
+grep -q '^### rc=0$' "$T/green.log" && ok "2c rc=0 dans --out" || ko "2c rc=0 absent"
+printf '%s' "$out" | grep -q 'bonjour' && ok "2d sortie sur stdout" || ko "2d sortie stdout absente [$out]"
+grep -q 'bonjour' "$T/green.log" && ok "2e sortie dans --out" || ko "2e sortie --out absente"
+
+printf 'verify-test-cmd: echo oups >&2; exit 7\n' > "$T/run-red.md"
+out=$(bash "$S" run --prompt "$T/run-red.md" --dir "$T/repo" --out "$T/red.log" 2>&1); rc=$?
+eq "$rc" "1" "2f commande rouge -> code 1"
+grep -q '^### rc=7$' "$T/red.log" && ok "2g ### rc=7 dans --out" || ko "2g ### rc=7 absent"
+grep -q 'oups' "$T/red.log" && ok "2h stderr capturé dans --out" || ko "2h stderr absent"
+
+printf 'verify-test-cmd: printf "%s" "${CI_TOKEN:-absent}"\n' > "$T/run-env.md"
+CI_TOKEN=secret-test bash "$S" run --prompt "$T/run-env.md" --dir "$T/repo" --out "$T/env.log" >/dev/null
+grep -q 'absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
+
+out=$(bash "$S" run --prompt "$T/p0" --dir "$T/repo" --out "$T/none.log"); rc=$?
+eq "$rc" "0" "2j aucune commande -> code 0"
+grep -q '^### aucune commande déclarée$' "$T/none.log" && ok "2k marqueur aucune commande" || ko "2k marqueur absent"
+
+# --- 3. gate : signatures de succès / échec ---
+cat > "$T/pytest-ok.log" <<'EOF'
+============================= test session starts ==============================
+platform linux -- Python
+collected 1 item
+tests/test_a.py .
+============================== 1 passed in 0.01s ===============================
+EOF
+out=$(bash "$S" gate --log "$T/pytest-ok.log"); rc=$?
+eq "$rc" "0" "3a pytest vert -> code 0"
+eq "$out" "PASS" "3b pytest vert -> PASS"
+
+printf '============================== 1 passed in 0.01s ===============================\n' > "$T/no-session.log"
+out=$(bash "$S" gate --log "$T/no-session.log"); rc=$?
+eq "$rc" "1" "3c passed sans session -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3d passed sans session -> BLOCK" || ko "3d [$out]"
+
+cat > "$T/failed.log" <<'EOF'
+============================= test session starts ==============================
+============================== 1 passed, 1 failed in 0.01s ===============================
+EOF
+out=$(bash "$S" gate --log "$T/failed.log"); rc=$?
+eq "$rc" "1" "3e 1 failed -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3f 1 failed -> BLOCK" || ko "3f [$out]"
+
+: > "$T/empty.log"
+out=$(bash "$S" gate --log "$T/empty.log"); rc=$?
+eq "$rc" "1" "3g log vide -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3h log vide -> BLOCK" || ko "3h [$out]"
+
+cat > "$T/rc2.log" <<'EOF'
+============================= test session starts ==============================
+============================== 1 passed in 0.01s ===============================
+### rc=2
+EOF
+out=$(bash "$S" gate --log "$T/rc2.log"); rc=$?
+eq "$rc" "1" "3i ### rc=2 -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3j ### rc=2 -> BLOCK" || ko "3j [$out]"
+
+printf '00:01 +1: All tests passed!\n' > "$T/flutter.log"
+out=$(bash "$S" gate --log "$T/flutter.log"); rc=$?
+eq "$rc" "0" "3k flutter vert -> code 0"
+eq "$out" "PASS" "3l flutter vert -> PASS"
+
+# --- 4. empty-hash : hash vide -> BLOCK ; autre hash -> PASS ---
+empty_hash=$(printf '' | sha256sum | awk '{print $1}')
+out=$(bash "$S" empty-hash "$empty_hash"); rc=$?
+eq "$rc" "1" "4a hash vide -> code 1"
+eq "$out" "BLOCK empreinte de feature vide (aucun fichier ni ISC trouvé)" "4b hash vide -> message BLOCK"
+other_hash=$(printf 'contenu' | sha256sum | awk '{print $1}')
+out=$(bash "$S" empty-hash "$other_hash"); rc=$?
+eq "$rc" "0" "4c autre hash -> code 0"
+eq "$out" "PASS" "4d autre hash -> PASS"
+
+echo "résumé : $pass ok, $fail ko"
+[ "$fail" -eq 0 ]

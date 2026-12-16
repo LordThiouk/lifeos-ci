@@ -37,6 +37,8 @@ i_oc = idx("Exécuter opencode")
 i_cache = idx("Charger le cache des verdicts")
 i_prompt = idx("Préparer le prompt")
 i_gate = idx("Porte statut verify")
+i_raw = idx("Tests bruts (verify, mécanique)")
+i_rawgate = idx("Porte sortie brute des tests (verify)")
 i_persist = idx("Enregistrer le verdict")
 i_push = idx("Porte gitleaks")
 i_final = idx("Statut final")
@@ -44,6 +46,20 @@ assert i_pre < i_mech < i_ffmpeg < i_live < i_oc, "mécanique doit être après 
 assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et opencode"
 assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
 assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
+assert i_oc < i_raw < i_rawgate < i_persist, "tests bruts et porte doivent suivre opencode et précéder le verdict"
+for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_rawgate])):
+    cond = str(st.get("if", ""))
+    assert "always()" in cond and "read_only_target" in cond \
+        and "CHAIN_PHASE" in cond and "verify" in cond, \
+        "%s non conditionné au verify" % label
+raw = steps[i_raw].get("run", "")
+for needle in ("verify-raw-tests.sh", "extract-cmds", "run", "--prompt", "--dir target",
+               "--out", "redact-log.sh", "Sortie opencode (masquée)"):
+    assert needle in raw, "tests bruts incomplets : %r" % needle
+rawgate = steps[i_rawgate].get("run", "")
+for needle in ("verify-raw-tests.sh", "gate", "--log", "GITHUB_STEP_SUMMARY",
+               "raw-gate.txt", "exit 1"):
+    assert needle in rawgate, "porte sortie brute incomplète : %r" % needle
 
 gate = steps[i_gate].get("run", "")
 for needle in ("verify-status-gate.sh", "--status", "require-verdict", "OC_STATUS", "task-done"):
@@ -71,11 +87,13 @@ oc = steps[i_oc]
 assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
 
 cache = steps[i_cache].get("run", "")
-for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md"):
+for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md",
+               "verify-raw-tests.sh", "empty-hash"):
     assert needle in cache, "cache incomplet : %r" % needle
 
 persist = steps[i_persist].get("run", "")
-for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash"):
+for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash",
+               "verify-raw-tests.sh", "empty-hash", "raw-gate.txt", "verdict=BLOCK", "::error::"):
     assert needle in persist, "persistance incomplète : %r" % needle
 
 push = steps[i_push].get("run", "")
