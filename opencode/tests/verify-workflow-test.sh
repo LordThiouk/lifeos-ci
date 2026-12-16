@@ -150,9 +150,12 @@ assert "/tmp/lifeos-ocagent" in oc_run, "R5: sandbox agent sous /tmp/lifeos-ocag
 assert "ensure_traverse" in oc_run, "R5: o+x parents jusqu'à target"
 assert "UV_CACHE_DIR" in raw_run, "R6: UV_CACHE_DIR (pas HOME=/nonexistent pour uv)"
 assert "pytest --version" in raw_run, "R6: preuve pytest après uv sync"
-assert "--no-editable" in raw_run, "R6b: sync --no-editable requis"
+assert "uv sync --frozen --group dev --no-editable" not in raw_run \
+    and "uv sync --group dev --no-editable" not in raw_run, \
+    "R6b: sync --no-editable interdit (data files via Path(__file__))"
 assert "pytest inutilisable après relocate" in raw_run, \
-    "R6b: relocate shebang + preuve env-i après copie sealed"
+    "R6b: relocate shebang/.pth + preuve env-i après copie sealed"
+assert "relocate-venv-prefix.py" in raw_run, "R6b: relocate-venv-prefix.py manquant"
 assert "pkill -KILL -u" in oc_run, "R5: tuer tout l'uid agent après exécution"
 assert "processus agent encore vivant" in oc_run, "R5: échec si process survivant"
 

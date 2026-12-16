@@ -1738,16 +1738,17 @@ jobs:
               mkdir -p "$uv_cache"
               # N4 : guillemets simples — $1 argv. Ne jamais retomber sur un sync
               # sans groupe dev : sinon .venv vide de pytest → « Failed to spawn ».
-              # --no-editable : sinon .pth absolu vers sync_tmp → ModuleNotFound
-              # après rm (antenly_api invisible malgré pytest spawn OK).
+              # Éditable volontaire : --no-editable casse les data files résolus
+              # via Path(__file__) (ex. channels.csv → .venv/lib/data/…). Les
+              # .pth absolus sync_tmp sont relogés par relocate-venv-prefix.py.
               # shellcheck disable=SC2016
               if ! env PATH="${sealed_bin}:/usr/bin:/bin" \
                 HOME="$sync_tmp" UV_CACHE_DIR="$uv_cache" XDG_CACHE_HOME="$uv_cache" \
                 bash -c 'cd -- "$1" && {
-                  uv sync --frozen --group dev --no-editable \
-                    || uv sync --group dev --no-editable \
-                    || uv sync --frozen --all-groups --no-editable \
-                    || uv sync --all-groups --no-editable
+                  uv sync --frozen --group dev \
+                    || uv sync --group dev \
+                    || uv sync --frozen --all-groups \
+                    || uv sync --all-groups
                 } && uv run --no-sync pytest --version' _ "$proj"
               then
                 echo "::error::uv sync/pytest KO pour $proj (porte raw-tests inutilisable)"
@@ -1765,10 +1766,20 @@ jobs:
             # owned runner — cp -a depuis sync_tmp).
             python3 "$TOOLS_DIR/opencode/relocate-venv-prefix.py" \
               "$sync_tmp" "$sealed_work" "$sealed_work"
+            # Preuve .pth/.json : aucun absolu sync_tmp restant sous .venv.
+            if sudo grep -rF --include='*.pth' --include='*.json' --include='*.egg-link' \
+              -l -- "$sync_tmp" "$sealed_work" 2>/dev/null | head -n 1 | grep -q .
+            then
+              echo "::error::relocate incomplet — pth encore sync_tmp"
+              sudo grep -rF --include='*.pth' --include='*.json' -- "$sync_tmp" "$sealed_work" 2>/dev/null | head -n 20 || true
+              rm -rf "$sync_tmp"
+              exit 1
+            fi
             sudo chown -R root:root "$sealed_work"
             # Bins venv : a+rx explicite avant a-w (évite shebang non exécutable).
             sudo find "$sealed_work" -path '*/.venv/bin/*' -type f -exec chmod a+rx {} + 2>/dev/null || true
             # Preuve post-relocate (même env-i que verify-raw-tests) avant rm sync_tmp.
+            # collect-only : attrape ModuleNotFound (pytest --version seul ne suffit pas).
             prove_home=$(mktemp -d "$RUNNER_TEMP/uv-prove.XXXXXX")
             prove_ok=1
             while IFS= read -r lock; do
@@ -1778,14 +1789,17 @@ jobs:
               case "$proj_rel" in
                 .|*[!A-Za-z0-9_./+-]*|'') continue ;;
               esac
-              # shellcheck disable=SC2016  # $1/$2 = argv de bash -c (N4)
+              # shellcheck disable=SC2016  # $1/$2/$3 = argv de bash -c (N4)
+              # cache_dir hors sealed (root:root) — sinon PermissionError collect-only.
               if ! env -i \
                 PATH="${sealed_bin}:/usr/bin:/bin" \
                 HOME="$prove_home" TMPDIR="$prove_home" \
                 UV_CACHE_DIR="$prove_home" XDG_CACHE_HOME="$prove_home" \
                 UV_NO_SYNC=1 PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 \
-                bash -c 'cd -- "$1" && uv run --directory "$2" --no-sync pytest --version' \
-                  _ "$sealed_work" "$proj_rel"
+                bash -c 'cd -- "$1" && uv run --directory "$2" --no-sync pytest --version \
+                  && uv run --directory "$2" --no-sync pytest --collect-only -q \
+                    -o cache_dir="$3"' \
+                  _ "$sealed_work" "$proj_rel" "$prove_home/.pytest_cache"
               then
                 echo "::error::pytest inutilisable après relocate ($proj_rel)"
                 prove_ok=0

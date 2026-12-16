@@ -41,11 +41,15 @@ assert "--out -" in raw and "sudo tee" in raw, "log root via tee manquant"
 assert "UV_CACHE_DIR" in raw, "R6: UV_CACHE_DIR pour uv sync"
 assert "uv run --no-sync pytest --version" in raw, "R6: preuve pytest après sync"
 assert "uv sync/pytest KO" in raw, "R6: échec dur si sync sans pytest"
-assert "--no-editable" in raw, "R6b: uv sync --no-editable (évite .pth → sync_tmp)"
+assert "uv sync --frozen --group dev --no-editable" not in raw \
+    and "uv sync --group dev --no-editable" not in raw, \
+    "R6b: sync --no-editable interdit (casse Path(__file__) → data files)"
 assert "pytest inutilisable après relocate" in raw, \
-    "R6b: preuve post-relocate (shebang sync_tmp→sealed) manquante"
+    "R6b: preuve post-relocate (shebang/.pth sync_tmp→sealed) manquante"
 assert "relocate-venv-prefix.py" in raw, \
     "R6b: relocate-venv-prefix.py manquant"
+assert "relocate incomplet" in raw or "pth encore sync_tmp" in raw, \
+    "R6b: preuve .pth sans sync_tmp manquante"
 print("OK   workflow R5/R6 (uid agent, pkill -u, sync jetable, log tee)")
 PY
 ok "1 workflow R5/R6 structure"
