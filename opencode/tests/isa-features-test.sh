@@ -351,5 +351,32 @@ printf '%s\n' "$cmds" | grep -qi 'dans les logs' \
 n=$(printf '%s\n' "$cmds" | grep -c 'pytest' || true)
 [ "$n" -eq 1 ] && ok "15f une seule cmd pytest" || ko "15f $n cmds : [$cmds]"
 
+# --- 16. --directory = projet uv imbriqué (pas le 1er segment) ---
+cat > "$T/nested-isa.md" <<'EOF'
+## Features
+
+### F1 · nested uv
+
+- [x] **ISC-1** — tool: uv run --directory api pytest tests/a.py · anchors_to: literal
+- [x] **ISC-2** — preuve `tools/inventory/tests/test_pool_private.py`
+EOF
+mkdir -p "$T/nested-repo/api/tests" "$T/nested-repo/tools/inventory/tests"
+printf 'x\n' > "$T/nested-repo/api/tests/a.py"
+printf 'x\n' > "$T/nested-repo/api/pyproject.toml"
+printf 'x\n' > "$T/nested-repo/tools/inventory/tests/test_pool_private.py"
+printf 'x\n' > "$T/nested-repo/tools/inventory/pyproject.toml"
+git -C "$T/nested-repo" init -q
+git -C "$T/nested-repo" config user.email t@t.t
+git -C "$T/nested-repo" config user.name t
+git -C "$T/nested-repo" add -A && git -C "$T/nested-repo" commit -qm init
+
+cmds=$(bash "$S" test-cmds "$T/nested-isa.md" --feature F1 --repo "$T/nested-repo")
+printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest tests/a.py$' \
+  && ok "16a api reste --directory api" || ko "16a [$cmds]"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory tools/inventory pytest tests/test_pool_private.py$' \
+  && ok "16b inventory imbriqué (pas tools/)" || ko "16b [$cmds]"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory tools pytest' \
+  && ko "16c mauvais --directory tools : [$cmds]" || ok "16c pas de --directory tools seul"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

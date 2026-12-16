@@ -365,6 +365,27 @@ normalize_pytest_path_in_repo() {
   return 1
 }
 
+# Répertoire uv/pyproject pour un chemin sous --repo (remonte les parents).
+# Ex. tools/inventory/tests/foo.py → tools/inventory (pas tools/), sinon
+# « Failed to spawn: pytest » (F6 Silas 49781716571).
+uv_project_dir_for_path() {
+  local p=$1 repo=$2
+  local d
+  [ -n "$repo" ] && [ -d "$repo" ] || return 1
+  d=$(dirname "$p")
+  while [ -n "$d" ] && [ "$d" != "." ] && [ "$d" != "/" ]; do
+    if [ -f "$repo/$d/pyproject.toml" ] || [ -f "$repo/$d/uv.lock" ]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+    case "$d" in
+      */*) d=${d%/*} ;;
+      *) break ;;
+    esac
+  done
+  return 1
+}
+
 # Commandes de test mécaniques pour verify-raw-tests (lignes verify-test-cmd).
 # Sources :
 #   1) champ `tool:` du corps de feature + colonne tool du Test Strategy (ISC)
@@ -613,12 +634,18 @@ feature_test_cmds() {
       local gkey i
       for path in "${uniq_py[@]}"; do
         gkey=_root_
-        case "$path" in
-          */tests/*|*/test/*)
-            gkey=${path%%/*}
-            [ -n "$gkey" ] && [ "$gkey" != "$path" ] || gkey=_root_
-            ;;
-        esac
+        if gkey=$(uv_project_dir_for_path "$path" "$repo"); then
+          :
+        else
+          # Repli : 1er segment si */tests/* (fixtures / dépôt sans lock)
+          gkey=_root_
+          case "$path" in
+            */tests/*|*/test/*)
+              gkey=${path%%/*}
+              [ -n "$gkey" ] && [ "$gkey" != "$path" ] || gkey=_root_
+              ;;
+          esac
+        fi
         seen=0
         for i in "${!groups[@]}"; do
           if [ "${groups[$i]}" = "$gkey" ]; then
