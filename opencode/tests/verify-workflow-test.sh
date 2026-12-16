@@ -103,8 +103,9 @@ uv_run = steps[i_uv].get("run", "")
 assert "astral.sh/uv" in uv_run, "install uv incomplet"
 assert "/opt/lifeos-raw-tests/bin" in uv_run and "VERIFY_RAW_TESTS_BIN" in uv_run, \
     "uv doit être scellé hors ~/.local/bin"
-assert 'HOME}/.local/bin:${PATH}' not in uv_run.replace('"', "") \
-    or "sealed_bin" in uv_run, "PATH raw-tests ne doit pas privilégier ~/.local/bin"
+assert '>> "$GITHUB_ENV"' not in uv_run, \
+    "ne pas propager VERIFY_RAW_TESTS_BIN via GITHUB_ENV (isolation critique)"
+assert "sealed_bin" in uv_run, "install uv doit utiliser un bin scellé"
 
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
