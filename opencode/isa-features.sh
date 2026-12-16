@@ -332,6 +332,7 @@ feature_test_cmds() {
   local cmd path
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
+    # shellcheck disable=SC2016  # filtre littéral $< / ` — pas d'expansion voulue
     case "$cmd" in
       *'<'*|*'$('*|*'`'*) continue ;; # placeholders (<tap>, <probes.jsonl>) / expansions
     esac
