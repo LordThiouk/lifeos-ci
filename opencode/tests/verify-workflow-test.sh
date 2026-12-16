@@ -57,13 +57,18 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
         assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
 for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
-               "--dir \"$sealed_work\"", "--out", "git -C target archive",
+               "--dir \"$sealed_work\"", "--out", "freeze-git.sh",
                "/opt/lifeos-raw-tests/cmds", "/opt/lifeos-raw-tests/work",
+               "/opt/lifeos-raw-tests/git", "/opt/lifeos-raw-tests/raw-tests.log",
                "chmod 0555", "VERIFY_RAW_TESTS_BIN", "--require-sealed-dir",
-               "--check-repo", "--expect-head", "STATE_DIR/bases"):
+               "--check-repo", "--expect-head", "STATE_DIR/bases",
+               'bash -c \'cd -- "$1"', "chown -R"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
+assert "git -C target archive" not in raw, "ne plus archiver depuis target post-agent"
+assert 'bash -c "cd \\"$proj\\"' not in raw and "cd \\\"$proj\\\"" not in raw, \
+    "N4: pas d'interpolation $proj dans bash -c"
 assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
-# Régénération post-agent depuis objet git au SHA pré-agent (pas working tree).
+# Régénération post-agent depuis bare figé (pas working tree / config cible).
 assert "expect_head:$IN_ISA" in raw or "${expect_head}:$IN_ISA" in raw, \
     "cmds-file doit être régénéré depuis SHA pré-agent"
 # Jamais de validation via le log opencode (prompt / texte modèle).
@@ -113,13 +118,24 @@ assert '>> "$GITHUB_ENV"' not in uv_run, \
     "ne pas propager VERIFY_RAW_TESTS_BIN via GITHUB_ENV (isolation critique)"
 assert "sealed_bin" in uv_run, "install uv doit utiliser un bin scellé"
 raw_run = steps[i_raw].get("run", "")
-assert "git -C target archive" in raw_run and "setpriv" in raw_run, \
-    "checkout scellé + setpriv requis pour tests bruts"
+assert "freeze-git.sh" in raw_run and "archive" in raw_run and "setpriv" in raw_run, \
+    "checkout scellé via freeze-git + setpriv requis"
 assert "no-new-privs" in raw_run, "raw-tests sous setpriv --no-new-privs"
 assert "setpriv --reuid=" not in raw_run and "setpriv --regid=" not in raw_run \
     and "--init-groups" not in raw_run, \
     "pas reuid/initgroups sans CAP (initgroups failed → log vide)"
 assert "--dir target" not in raw_run, "ne plus exécuter sur target agent-modifiable"
+assert "sudo install -o root -g root -m 0444" in raw_run \
+    and "/opt/lifeos-raw-tests/raw-tests.log" in raw_run, \
+    "N5: log brut scellé root dans la même étape"
+# Freeze pré-agent
+bases = steps[idx("Enregistrer l'état de départ (root, hors portée de l'agent)")].get("run", "")
+assert "freeze-git.sh" in bases and "/opt/lifeos-raw-tests/git" in bases, \
+    "N3b: objets git figés avant agent"
+# Docker groupe
+tools = steps[idx("Outils de confiance figés (root, avant opencode)")].get("run", "")
+assert "docker" in tools and ("gpasswd" in tools or "deluser" in tools), \
+    "retirer le runner du groupe docker si présent"
 oc_run = steps[i_oc].get("run", "")
 assert "setpriv" in oc_run and "no-new-privs" in oc_run, \
     "opencode doit tourner sous setpriv --no-new-privs"

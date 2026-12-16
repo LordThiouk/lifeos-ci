@@ -128,6 +128,22 @@ out=$(bash "$S" validate-cmd 'pnpm test --dir /tmp'); rc=$?
 eq "$rc" "1" "0ag pnpm --dir -> refus"
 out=$(bash "$S" validate-cmd 'pnpm test -C /tmp'); rc=$?
 eq "$rc" "1" "0ah pnpm -C -> refus"
+out=$(bash "$S" validate-cmd 'npm test --node-options=--require=x'); rc=$?
+eq "$rc" "1" "0ai npm --node-options -> refus"
+out=$(bash "$S" validate-cmd 'npm test --globalconfig /tmp/npmrc'); rc=$?
+eq "$rc" "1" "0aj npm --globalconfig -> refus"
+out=$(bash "$S" validate-cmd 'yarn test --rcfile /tmp/yarnrc'); rc=$?
+eq "$rc" "1" "0ak yarn --rcfile -> refus"
+out=$(bash "$S" validate-cmd 'go test -modfile evil.mod'); rc=$?
+eq "$rc" "1" "0al go -modfile -> refus"
+out=$(bash "$S" validate-cmd 'go test -C /tmp'); rc=$?
+eq "$rc" "1" "0am go -C -> refus"
+out=$(bash "$S" validate-cmd 'cargo test --manifest-path evil/Cargo.toml'); rc=$?
+eq "$rc" "1" "0an cargo --manifest-path -> refus"
+out=$(bash "$S" validate-cmd 'pytest --pyargs evil'); rc=$?
+eq "$rc" "1" "0ao pytest --pyargs -> refus"
+out=$(bash "$S" validate-cmd 'pytest --inifile evil.ini'); rc=$?
+eq "$rc" "1" "0ap pytest --inifile -> refus"
 
 # --- 1. extract-cmds : diagnostic legacy (run n'utilise plus le prompt) ---
 printf '# prompt\nrien à faire\ntexte verify-test-cmd: ignoré\n' > "$T/p0"
@@ -271,6 +287,9 @@ eq "$rc" "1" "2ab dir writable -> code 1"
 grep -q 'BLOCK arbre de tests writable' "$T/n3-wdir.log" && ok "2ac BLOCK dir writable" || ko "2ac [$out]"
 
 # --- 3. gate : signatures de succès / échec ---
+# N5 : gate exige log non writable — sceller avant chaque appel.
+do_gate() { chmod a-w "$1" 2>/dev/null || true; bash "$S" gate --log "$1"; }
+
 cat > "$T/pytest-ok.log" <<'EOF'
 ### verify-test-cmd: pytest -q
 ============================= test session starts ==============================
@@ -280,12 +299,12 @@ tests/test_a.py .....
 ============================== 5 passed in 0.01s ===============================
 ### rc=0
 EOF
-out=$(bash "$S" gate --log "$T/pytest-ok.log"); rc=$?
+out=$(do_gate "$T/pytest-ok.log"); rc=$?
 eq "$rc" "0" "3a pytest vert (5 passed) -> code 0"
 eq "$out" "PASS" "3b pytest vert -> PASS"
 
 printf '### verify-test-cmd: pytest\n============================== 1 passed in 0.01s ===============================\n### rc=0\n' > "$T/no-session.log"
-out=$(bash "$S" gate --log "$T/no-session.log"); rc=$?
+out=$(do_gate "$T/no-session.log"); rc=$?
 eq "$rc" "1" "3c passed sans session -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3d passed sans session -> BLOCK" || ko "3d [$out]"
 
@@ -295,12 +314,12 @@ cat > "$T/failed.log" <<'EOF'
 ============================== 1 passed, 1 failed in 0.01s ===============================
 ### rc=0
 EOF
-out=$(bash "$S" gate --log "$T/failed.log"); rc=$?
+out=$(do_gate "$T/failed.log"); rc=$?
 eq "$rc" "1" "3e 1 failed -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3f 1 failed -> BLOCK" || ko "3f [$out]"
 
 : > "$T/empty.log"
-out=$(bash "$S" gate --log "$T/empty.log"); rc=$?
+out=$(do_gate "$T/empty.log"); rc=$?
 eq "$rc" "1" "3g log vide -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3h log vide -> BLOCK" || ko "3h [$out]"
 
@@ -310,17 +329,17 @@ cat > "$T/rc2.log" <<'EOF'
 ============================== 1 passed in 0.01s ===============================
 ### rc=2
 EOF
-out=$(bash "$S" gate --log "$T/rc2.log"); rc=$?
+out=$(do_gate "$T/rc2.log"); rc=$?
 eq "$rc" "1" "3i ### rc=2 -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3j ### rc=2 -> BLOCK" || ko "3j [$out]"
 
 printf '### verify-test-cmd: flutter test\n00:01 +1: All tests passed!\n### rc=0\n' > "$T/flutter.log"
-out=$(bash "$S" gate --log "$T/flutter.log"); rc=$?
+out=$(do_gate "$T/flutter.log"); rc=$?
 eq "$rc" "0" "3k flutter vert -> code 0"
 eq "$out" "PASS" "3l flutter vert -> PASS"
 
 printf '### verify-test-cmd: flutter test\n00:01 +0: All tests passed!\n### rc=0\n' > "$T/flutter-zero.log"
-out=$(bash "$S" gate --log "$T/flutter-zero.log"); rc=$?
+out=$(do_gate "$T/flutter-zero.log"); rc=$?
 eq "$rc" "1" "3k2 flutter +0 All tests passed -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3k3 flutter +0 -> BLOCK" || ko "3k3 [$out]"
 
@@ -330,7 +349,7 @@ cat > "$T/flutter-progress.log" <<'EOF'
 00:01 +1: All tests passed!
 ### rc=0
 EOF
-out=$(bash "$S" gate --log "$T/flutter-progress.log"); rc=$?
+out=$(do_gate "$T/flutter-progress.log"); rc=$?
 eq "$rc" "0" "3k4 flutter progression +0 puis +1 -> code 0"
 eq "$out" "PASS" "3k5 flutter progression -> PASS"
 
@@ -341,13 +360,31 @@ Je vais lancer les tests.
 ============================== 212 passed in 1.23s ===============================
 Tous les tests passent.
 EOF
-out=$(bash "$S" gate --log "$T/fake-opencode.log"); rc=$?
+out=$(do_gate "$T/fake-opencode.log"); rc=$?
 eq "$rc" "1" "3m log opencode faux 212 passed sans cmd -> code 1"
 printf '%s' "$out" | grep -q 'aucune commande de test déclarée' \
   && ok "3n log opencode sans cmd -> BLOCK (ignore 212 passed)" \
   || ko "3n [$out]"
 
-out=$(bash "$S" gate --log "$T/none.log"); rc=$?
+# N5 : log encore writable → BLOCK (réécriture démon)
+cp "$T/pytest-ok.log" "$T/writable-ok.log" 2>/dev/null \
+  || cat "$T/pytest-ok.log" > "$T/writable-ok.log"
+chmod u+w "$T/writable-ok.log"
+# Recreate content (pytest-ok may be a-w)
+cat > "$T/writable-ok.log" <<'EOF'
+### verify-test-cmd: pytest -q
+============================= test session starts ==============================
+============================== 5 passed in 0.01s ===============================
+### rc=0
+EOF
+chmod u+w "$T/writable-ok.log"
+out=$(bash "$S" gate --log "$T/writable-ok.log" 2>&1); rc=$?
+eq "$rc" "1" "3n5 writable log -> code 1"
+printf '%s' "$out" | grep -q 'fichier log writable' \
+  && ok "3n6 BLOCK log writable" || ko "3n6 [$out]"
+
+printf '### aucune commande déclarée\n' > "$T/none.log"
+out=$(do_gate "$T/none.log"); rc=$?
 eq "$rc" "1" "3o marqueur aucune commande -> code 1"
 printf '%s' "$out" | grep -q 'aucune commande de test déclarée' \
   && ok "3p marqueur aucune commande -> BLOCK" || ko "3p [$out]"
@@ -359,7 +396,7 @@ collected 0 items
 ============================== 0 passed in 0.01s ===============================
 ### rc=0
 EOF
-out=$(bash "$S" gate --log "$T/zero-passed.log"); rc=$?
+out=$(do_gate "$T/zero-passed.log"); rc=$?
 eq "$rc" "1" "3q 0 passed -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3r 0 passed -> BLOCK" || ko "3r [$out]"
 
@@ -369,7 +406,7 @@ bun test
 0 pass. 0 fail.
 ### rc=0
 EOF
-out=$(bash "$S" gate --log "$T/zero-pass-dot.log"); rc=$?
+out=$(do_gate "$T/zero-pass-dot.log"); rc=$?
 eq "$rc" "1" "3s 0 pass. -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3t 0 pass. -> BLOCK" || ko "3t [$out]"
 
@@ -379,7 +416,7 @@ cat > "$T/tests-zero.log" <<'EOF'
 Tests: 0 passed, 0 failed
 ### rc=0
 EOF
-out=$(bash "$S" gate --log "$T/tests-zero.log"); rc=$?
+out=$(do_gate "$T/tests-zero.log"); rc=$?
 eq "$rc" "1" "3u Tests: 0 passed -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3v Tests: 0 passed -> BLOCK" || ko "3v [$out]"
 
@@ -389,11 +426,21 @@ cat > "$T/no-tests-ran.log" <<'EOF'
 no tests ran
 ### rc=0
 EOF
-out=$(bash "$S" gate --log "$T/no-tests-ran.log"); rc=$?
+out=$(do_gate "$T/no-tests-ran.log"); rc=$?
 eq "$rc" "1" "3w no tests ran -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3x no tests ran -> BLOCK" || ko "3x [$out]"
 
-out=$(bash "$S" gate --log "$T/pytest-ok.log"); rc=$?
+# Recréer pytest-ok (peut être a-w après do_gate).
+cat > "$T/pytest-ok2.log" <<'EOF'
+### verify-test-cmd: pytest -q
+============================= test session starts ==============================
+platform linux -- Python
+collected 5 items
+tests/test_a.py .....
+============================== 5 passed in 0.01s ===============================
+### rc=0
+EOF
+out=$(do_gate "$T/pytest-ok2.log"); rc=$?
 eq "$rc" "0" "3y vrai 5 passed issu de la cmd -> code 0"
 eq "$out" "PASS" "3z vrai 5 passed issu de la cmd -> PASS"
 
@@ -402,7 +449,7 @@ cat > "$T/wl-block.log" <<'EOF'
 BLOCK commande de test refusée (liste blanche)
 ### rc=1
 EOF
-out=$(bash "$S" gate --log "$T/wl-block.log"); rc=$?
+out=$(do_gate "$T/wl-block.log"); rc=$?
 eq "$rc" "1" "3aa whitelist refus -> gate code 1"
 printf '%s' "$out" | grep -q 'commande en échec' && ok "3ab gate BLOCK rc" || ko "3ab [$out]"
 

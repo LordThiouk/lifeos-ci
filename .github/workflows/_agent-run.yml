@@ -202,6 +202,17 @@ jobs:
           sudo chmod go-w /opt
           [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
             || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          # Docker socket = root équivalent : retirer le runner du groupe si présent.
+          if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+            sudo gpasswd -d "$(id -un)" docker 2>/dev/null \
+              || sudo deluser "$(id -un)" docker 2>/dev/null \
+              || echo "::warning::impossible de retirer le runner du groupe docker"
+            if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+              echo "::error::runner encore dans le groupe docker"
+              exit 1
+            fi
+            echo "Runner retiré du groupe docker"
+          fi
           sudo rm -rf "$T" "$STATE_DIR"
           sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
           sudo cp -a ci/opencode "$T/opencode"
@@ -425,6 +436,21 @@ jobs:
           fi
           sudo chmod 0644 "$STATE_DIR/bases"
           echo "État de départ figé (root) dans $STATE_DIR"
+          # N3b : objets git figés AVANT l'agent (bundle neutre, sans replace/config cible).
+          # Les étapes raw-tests lisent ce bare, jamais target/.git après poison agent.
+          sealed_git=/opt/lifeos-raw-tests/git
+          sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests
+          sudo rm -rf "$sealed_git"
+          tmp_git=$(mktemp -d "$RUNNER_TEMP/freeze-git.XXXXXX")
+          bash "$TOOLS_DIR/opencode/freeze-git.sh" create \
+            --src "$GITHUB_WORKSPACE/target" --dest "$tmp_git/bare" --ref HEAD >/dev/null
+          sudo rm -rf "$sealed_git"
+          sudo mv "$tmp_git/bare" "$sealed_git"
+          sudo chown -R root:root "$sealed_git"
+          sudo chmod -R a-w "$sealed_git" || true
+          sudo chmod 0555 /opt/lifeos-raw-tests "$sealed_git" || true
+          rm -rf "$tmp_git"
+          echo "Objets git cibles figés dans $sealed_git (root, --no-replace-objects)"
 
       # Cache des verdicts : verify/<isa>/<feature>/<role> ou max/<isa>/<feature> (lot D), jamais la branche cible.
       - name: Charger le cache des verdicts (verify)
@@ -1354,8 +1380,11 @@ jobs:
             fi
             break
           done
-          # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
-          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          # Filet N5 : tuer opencode ET tout processus encore lié au sandbox agent
+          # (un démon orphelin peut sinon réécrire le log brut avant la porte).
+          pkill -KILL -f '(^|[ /])opencode( |$)' 2>/dev/null || true
+          pkill -KILL -f "$agent_tmp" 2>/dev/null || true
+          pkill -KILL -f "$RUNNER_TEMP/oc-agent" 2>/dev/null || true
           case "$status" in
             ok) stop_prog=ok ;;
             timeout) stop_prog=plafond ;;
@@ -1535,60 +1564,89 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
-          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          # N5 : log scellé root (pas $RUNNER_TEMP writable par un démon agent).
+          sealed_raw=/opt/lifeos-raw-tests/raw-tests.log
+          raw_tmp=$(mktemp "$RUNNER_TEMP/raw-tests.XXXXXX")
           mkdir -p "$RUNNER_TEMP/oc"
-          : > "$raw"
+          : > "$raw_tmp"
           # Empreinte pré-agent (root) — pas HEAD post-agent (commit possible).
           [ -f "$STATE_DIR/bases" ] || {
-            echo "BLOCK bases pré-agent absent" | tee "$raw"
+            echo "BLOCK bases pré-agent absent" | tee "$raw_tmp"
+            sudo install -o root -g root -m 0444 "$raw_tmp" "$sealed_raw"
+            rm -f "$raw_tmp"
             exit 0
           }
           expect_head=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
           [ -n "$expect_head" ] || {
-            echo "BLOCK SHA pré-agent absent pour $TARGET_REPO" | tee "$raw"
+            echo "BLOCK SHA pré-agent absent pour $TARGET_REPO" | tee "$raw_tmp"
+            sudo install -o root -g root -m 0444 "$raw_tmp" "$sealed_raw"
+            rm -f "$raw_tmp"
             exit 0
           }
-          # Régénération APRÈS agent depuis objet git au SHA figé (pas working tree).
+          sealed_git=/opt/lifeos-raw-tests/git
+          [ -d "$sealed_git" ] || {
+            echo "BLOCK objets git figés absents" | tee "$raw_tmp"
+            sudo install -o root -g root -m 0444 "$raw_tmp" "$sealed_raw"
+            rm -f "$raw_tmp"
+            exit 0
+          }
+          FG="$TOOLS_DIR/opencode/freeze-git.sh"
+          # Régénération depuis bare figé pré-agent (pas target/.git post-agent).
           sealed_dir=/opt/lifeos-raw-tests/cmds
           sealed_work=/opt/lifeos-raw-tests/work
           cmds_file="$sealed_dir/verify-test-cmds.txt"
           sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests "$sealed_dir"
           isa_blob=$(mktemp)
           also_blob=""
-          git -C target show "${expect_head}:$IN_ISA" > "$isa_blob" \
+          bash "$FG" show --git-dir "$sealed_git" \
+            --object "${expect_head}:$IN_ISA" > "$isa_blob" \
             || { echo "::error::ISA git introuvable : ${expect_head}:$IN_ISA"; exit 1; }
           also_args=()
           case "$IN_PROMPT" in
             target:*)
               pref="${IN_PROMPT#target:}"
-              if git -C target cat-file -e "${expect_head}:$pref" 2>/dev/null; then
+              if bash "$FG" cat-file-e --git-dir "$sealed_git" \
+                   --object "${expect_head}:$pref" 2>/dev/null; then
                 also_blob=$(mktemp)
-                git -C target show "${expect_head}:$pref" > "$also_blob"
+                bash "$FG" show --git-dir "$sealed_git" \
+                  --object "${expect_head}:$pref" > "$also_blob"
                 also_args=(--also "$also_blob")
               fi
               ;;
           esac
-          # Checkout neuf root du SHA pré-agent (pas la copie agent-modifiable).
+          # Checkout neuf depuis bare figé (pas archive de target agent-modifiable).
           sudo rm -rf "$sealed_work"
           sudo install -d -o root -g root -m 0755 "$sealed_work"
-          git -C target archive --format=tar "$expect_head" \
+          bash "$FG" archive --git-dir "$sealed_git" --treeish "$expect_head" \
             | sudo tar -xf - -C "$sealed_work"
-          # Sync uv sur l'arbre scellé (root), puis figer a-w (y compris .venv).
+          # N4 : sync SANS root ; bash -c 'cd "$1"' (pas d'interpolation $proj).
           sealed_bin="${VERIFY_RAW_TESTS_BIN:-/opt/lifeos-raw-tests/bin}"
           if [ -x "$sealed_bin/uv" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$sealed_work"
             while IFS= read -r lock; do
               [ -n "$lock" ] || continue
-              proj=$(dirname "$lock")
+              proj=$(dirname -- "$lock")
+              case "$proj" in
+                *[!A-Za-z0-9_./+-]*)
+                  echo "::error::chemin uv sync refusé"
+                  exit 1
+                  ;;
+              esac
               echo "uv sync : $proj"
-              sudo env PATH="${sealed_bin}:/usr/bin:/bin" HOME=/nonexistent \
-                bash -c "cd \"$proj\" && uv sync --frozen --group dev \
-                  || uv sync --group dev || uv sync --frozen || uv sync" \
-                || echo "::warning::uv sync échoué pour $proj (raw-tests pourra BLOCK)"
+              env PATH="${sealed_bin}:/usr/bin:/bin" HOME=/nonexistent \
+                bash -c 'cd -- "$1" && {
+                  uv sync --frozen --group dev \
+                    || uv sync --group dev \
+                    || uv sync --frozen \
+                    || uv sync
+                }' _ "$proj" \
+                || echo "::warning::uv sync échoué (raw-tests pourra BLOCK)"
             done < <(find "$sealed_work" -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
+            sudo chown -R root:root "$sealed_work"
           fi
           sudo chmod -R a-w "$sealed_work" || true
           sudo chmod 0555 "$sealed_work" || true
-          # --repo = target (objet git) ; exécution = sealed_work (archive SHA).
+          # --repo = target (contrôle HEAD) ; exécution = sealed_work (archive SHA).
           test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
             "$isa_blob" --feature "$IN_FEATURE" \
             --repo "$GITHUB_WORKSPACE/target" \
@@ -1614,10 +1672,33 @@ jobs:
             --check-repo target \
             --expect-head "$expect_head" \
             --require-sealed-dir \
-            --out "$raw" || true
+            --out "$raw_tmp" || true
+          # Sceller le log immédiatement (même étape) — plus de fenêtre de réécriture.
+          sudo install -o root -g root -m 0444 "$raw_tmp" "$sealed_raw"
+          rm -f "$raw_tmp"
           echo "::group::Sortie brute des tests"
-          cat "$raw" || true
+          sudo cat "$sealed_raw" || true
           echo "::endgroup::"
+          # Porte dans la même étape (N5) : lit uniquement le log root.
+          set +e
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$sealed_raw" 2>&1)
+          grc=$?
+          set -e
+          gatef_tmp=$(mktemp)
+          printf '%s\n' "$out" > "$gatef_tmp"
+          sudo install -o root -g root -m 0444 "$gatef_tmp" /opt/lifeos-raw-tests/raw-gate.txt
+          rm -f "$gatef_tmp"
+          cp /opt/lifeos-raw-tests/raw-gate.txt "$RUNNER_TEMP/oc/raw-gate.txt" 2>/dev/null \
+            || sudo cat /opt/lifeos-raw-tests/raw-gate.txt > "$RUNNER_TEMP/oc/raw-gate.txt"
+          echo "$out"
+          {
+            echo "### Porte sortie brute des tests (verify)"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$grc" -ne 0 ] || [ "$out" != "PASS" ]; then
+            echo "::error::$out"
+            exit 1
+          fi
 
       - name: Porte sortie brute des tests (verify)
         if: >-
@@ -1628,11 +1709,17 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
-          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          # Relecture du log scellé root (défense si l'étape précédente a été sautée).
+          sealed_raw=/opt/lifeos-raw-tests/raw-tests.log
           gatef="$RUNNER_TEMP/oc/raw-gate.txt"
           mkdir -p "$RUNNER_TEMP/oc"
+          [ -f "$sealed_raw" ] || { echo "::error::BLOCK fichier log scellé absent"; exit 1; }
+          if [ -w "$sealed_raw" ]; then
+            echo "::error::BLOCK fichier log scellé encore writable"
+            exit 1
+          fi
           set +e
-          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$sealed_raw" 2>&1)
           grc=$?
           set -e
           printf '%s\n' "$out" > "$gatef"
@@ -1723,7 +1810,8 @@ jobs:
           GIT_CONFIG_NOSYSTEM: "1"
         run: |
           set -euo pipefail
-          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          pkill -KILL -f '(^|[ /])opencode( |$)' 2>/dev/null || true
+          pkill -KILL -f "$RUNNER_TEMP/oc-agent" 2>/dev/null || true
           head_sha=""
           [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)

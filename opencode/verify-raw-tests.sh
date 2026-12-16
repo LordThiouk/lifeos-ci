@@ -29,9 +29,12 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Liste blanche juste avant bash -c / à l'émission test-cmds.
 # Refuse : ; & | $ ` < > ( ) newlines ; guillemets non équilibrés ;
 #          chemins absolus ; segments « .. » ; options dangereuses
-#          (pytest -p/-c/-o/--override-ini/--basetemp/--config-file/--confcutdir,
-#           go -exec/-toolexec, cargo --config, bun --preload/-r/--require,
-#           npm --prefix/--script-shell/--userconfig, yarn --cwd, pnpm --dir/-C).
+#          (pytest -p/-c/-o/--override-ini/--basetemp/--config-file/--confcutdir/
+#           --pyargs/--inifile,
+#           go -exec/-toolexec/-modfile/-C, cargo --config/--manifest-path,
+#           bun --preload/-r/--require,
+#           npm --prefix/--script-shell/--userconfig/--node-options/--globalconfig,
+#           yarn --cwd/--rcfile, pnpm --dir/-C).
 # Lanceurs : pytest | python -m pytest (+ uv run [--directory X]) ;
 #            flutter|bun|npm|pnpm|yarn|cargo|go test ; args relatifs sûrs
 #            (y compris go test ./...).
@@ -65,10 +68,10 @@ validate_test_cmd() {
   # Options qui chargent code / config / préfixe hors dépôt.
   # -p/-c/-o : aussi collés (-pevil). --config (cargo) ≠ --config-file (pytest).
   if printf '%s' "$bare" | grep -Eq \
-    '(^|[[:space:]])(-p|-c|-o|--override-ini|--basetemp|--config-file|--confcutdir|-exec|-toolexec|--config|--preload|--require|--prefix|--script-shell|--userconfig|--cwd)([=[:space:]]|$)'; then
+    '(^|[[:space:]])(-p|-c|-o|--override-ini|--basetemp|--config-file|--confcutdir|--pyargs|--inifile|-exec|-toolexec|-modfile|--config|--manifest-path|--preload|--require|--prefix|--script-shell|--userconfig|--node-options|--globalconfig|--cwd|--rcfile)([=[:space:]]|$)'; then
     return 1
   fi
-  # -p/-c/-o collés (ex. -pevil) ; -r seulement pour bun ; -C/--dir pour pnpm.
+  # -p/-c/-o collés (ex. -pevil) ; -r seulement pour bun ; -C/--dir pour pnpm/go.
   if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])-[pco][A-Za-z0-9_]'; then
     return 1
   fi
@@ -76,7 +79,7 @@ validate_test_cmd() {
      && printf '%s' "$bare" | grep -Eq '(^|[[:space:]])-r([=[:space:]]|$)'; then
     return 1
   fi
-  if printf '%s' "$bare" | grep -Eq '^pnpm([[:space:]]|$)' \
+  if printf '%s' "$bare" | grep -Eq '^(pnpm|go)([[:space:]]|$)' \
      && printf '%s' "$bare" | grep -Eq '(^|[[:space:]])(--dir|-C)([=[:space:]]|$)'; then
     return 1
   fi
@@ -169,14 +172,18 @@ assert_repo_frozen() {
     printf 'BLOCK dépôt de contrôle sans .git\n' | tee -a "$out"
     return 1
   }
-  head=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+  head=$(env -i PATH="${PATH:-/usr/bin:/bin}" HOME=/nonexistent \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false --no-replace-objects \
     -C "$check_repo" rev-parse HEAD 2>/dev/null || true)
   if [ -z "$head" ] || [ "$head" != "$expect_head" ]; then
     printf 'BLOCK HEAD a bougé (attendu %s, obtenu %s)\n' \
       "${expect_head:0:12}" "${head:0:12}" | tee -a "$out"
     return 1
   fi
-  status=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+  status=$(env -i PATH="${PATH:-/usr/bin:/bin}" HOME=/nonexistent \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false --no-replace-objects \
     -C "$check_repo" status --porcelain 2>/dev/null || echo DIRTY)
   if [ -n "$status" ]; then
     printf 'BLOCK working tree modifiable (git status non vide)\n' | tee -a "$out"
@@ -342,6 +349,10 @@ cmd_gate() {
   [ -n "$log" ] || die "gate : --log requis"
   [ -f "$log" ] || gate_block "fichier log absent"
   [ -s "$log" ] || gate_block "fichier log vide"
+  # N5 : un log encore writable par l'uid courant peut être réécrit par un démon.
+  if [ -w "$log" ]; then
+    gate_block "fichier log writable (exiger log scellé root)"
+  fi
   [ -f "$patterns" ] || gate_block "fichier de motifs absent"
 
   # Sans commande déclarée (verify-test-cmd), jamais PASS — même si le log
