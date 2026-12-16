@@ -47,15 +47,20 @@ assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et o
 assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
 assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
 assert i_oc < i_raw < i_rawgate < i_persist, "tests bruts et porte doivent suivre opencode et précéder le verdict"
+role_needles = ("code-review", "Forge", "Silas")
 for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_rawgate])):
     cond = str(st.get("if", ""))
     assert "always()" in cond and "read_only_target" in cond \
         and "CHAIN_PHASE" in cond and "verify" in cond, \
         "%s non conditionné au verify" % label
+    for role in role_needles:
+        assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
-for needle in ("verify-raw-tests.sh", "extract-cmds", "run", "--prompt", "--dir target",
-               "--out", "redact-log.sh", "Sortie opencode (masquée)"):
+for needle in ("verify-raw-tests.sh", "run", "--prompt", "--dir target", "--out"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
+# Jamais de validation via le log opencode (prompt / texte modèle).
+for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
+    assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
 rawgate = steps[i_rawgate].get("run", "")
 for needle in ("verify-raw-tests.sh", "gate", "--log", "GITHUB_STEP_SUMMARY",
                "raw-gate.txt", "exit 1"):
@@ -93,7 +98,8 @@ for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md"
 
 persist = steps[i_persist].get("run", "")
 for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash",
-               "verify-raw-tests.sh", "empty-hash", "raw-gate.txt", "verdict=BLOCK", "::error::"):
+               "verify-raw-tests.sh", "empty-hash", "raw-gate.txt", "verdict=BLOCK", "::error::",
+               "raw_tests_role", "code-review", "Forge", "Silas"):
     assert needle in persist, "persistance incomplète : %r" % needle
 
 push = steps[i_push].get("run", "")
@@ -130,7 +136,55 @@ for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code
     assert with_next["feature"] == "${{ inputs.feature }}"
     assert with_next["read_only_target"] is True
 
-print("OK   verify par feature branché : feature, mécanique, cache verify/*, quota et _next")
+# Max / close-max : chain_phase=verify mais agent=max — hors filtre raw-tests.
+# Prouve que les étapes max/close-max ne matchent pas le filtre de rôles.
+raw_cond = str(steps[i_raw].get("if", ""))
+assert "IN_AGENT == 'code-review'" in raw_cond
+assert "TARGET_AGENT == 'Forge'" in raw_cond
+assert "TARGET_AGENT == 'Silas'" in raw_cond
+for name, agent_key, target_key in (
+    ("fr-max-parallel.yml", "agent", "target_agent"),
+    ("fr-close-max.yml", "agent", "target_agent"),
+):
+    p = wf + "/" + name
+    w = yaml.safe_load(open(p))
+    # Job qui appelle _agent-run avec chain_phase verify
+    jobs = w["jobs"]
+    found = False
+    for jname, job in jobs.items():
+        with_ = job.get("with") or {}
+        if with_.get("chain_phase") != "verify":
+            continue
+        found = True
+        agent = with_.get(agent_key, "")
+        target = with_.get(target_key, "")
+        # Expressions GitHub possibles (matrix) ou littéraux max / Max
+        agent_s = str(agent)
+        target_s = str(target)
+        is_verify_role = (
+            agent_s == "code-review"
+            or "code-review" in agent_s and "matrix" not in agent_s
+            or target_s in ("Forge", "Silas", "code-reviewer")
+        )
+        # max_feature utilise matrix.agent (=max) ; close-max utilise agent: max
+        if "matrix" in agent_s:
+            # fr-max-parallel : matrice max, pas un rôle verify raw-tests
+            assert "matrix.agent" in agent_s, "%s agent matrice inattendu : %s" % (name, agent_s)
+            # Le filtre workflow exige code-review|Forge|Silas — max ne match pas
+            assert agent_s != "code-review"
+        else:
+            assert agent_s == "max" or target_s == "Max", \
+                "%s devrait être max/Max, obtenu agent=%r target=%r" % (name, agent_s, target_s)
+            assert not is_verify_role, "%s ne doit pas être un rôle raw-tests" % name
+        # Simulation du filtre : max n'active pas la porte
+        sim_agent = "max" if "matrix" in agent_s or agent_s == "max" else agent_s
+        sim_target = "Max" if sim_agent == "max" else target_s
+        matches = (sim_agent == "code-review" or sim_target in ("Forge", "Silas"))
+        assert not matches, \
+            "%s serait bloqué à tort par raw-tests (agent=%s target=%s)" % (name, sim_agent, sim_target)
+    assert found, "%s sans job chain_phase=verify" % name
+
+print("OK   verify par feature branché : feature, mécanique, cache verify/*, quota, rôles et _next")
 PY
 
 echo "PASS verify-workflow-test : workflows verify par feature"

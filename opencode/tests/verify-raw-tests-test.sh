@@ -52,24 +52,28 @@ grep -q '^### aucune commande déclarée$' "$T/none.log" && ok "2k marqueur aucu
 
 # --- 3. gate : signatures de succès / échec ---
 cat > "$T/pytest-ok.log" <<'EOF'
+### verify-test-cmd: pytest -q
 ============================= test session starts ==============================
 platform linux -- Python
-collected 1 item
-tests/test_a.py .
-============================== 1 passed in 0.01s ===============================
+collected 5 items
+tests/test_a.py .....
+============================== 5 passed in 0.01s ===============================
+### rc=0
 EOF
 out=$(bash "$S" gate --log "$T/pytest-ok.log"); rc=$?
-eq "$rc" "0" "3a pytest vert -> code 0"
+eq "$rc" "0" "3a pytest vert (5 passed) -> code 0"
 eq "$out" "PASS" "3b pytest vert -> PASS"
 
-printf '============================== 1 passed in 0.01s ===============================\n' > "$T/no-session.log"
+printf '### verify-test-cmd: pytest\n============================== 1 passed in 0.01s ===============================\n### rc=0\n' > "$T/no-session.log"
 out=$(bash "$S" gate --log "$T/no-session.log"); rc=$?
 eq "$rc" "1" "3c passed sans session -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3d passed sans session -> BLOCK" || ko "3d [$out]"
 
 cat > "$T/failed.log" <<'EOF'
+### verify-test-cmd: pytest
 ============================= test session starts ==============================
 ============================== 1 passed, 1 failed in 0.01s ===============================
+### rc=0
 EOF
 out=$(bash "$S" gate --log "$T/failed.log"); rc=$?
 eq "$rc" "1" "3e 1 failed -> code 1"
@@ -81,6 +85,7 @@ eq "$rc" "1" "3g log vide -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3h log vide -> BLOCK" || ko "3h [$out]"
 
 cat > "$T/rc2.log" <<'EOF'
+### verify-test-cmd: pytest
 ============================= test session starts ==============================
 ============================== 1 passed in 0.01s ===============================
 ### rc=2
@@ -89,10 +94,75 @@ out=$(bash "$S" gate --log "$T/rc2.log"); rc=$?
 eq "$rc" "1" "3i ### rc=2 -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3j ### rc=2 -> BLOCK" || ko "3j [$out]"
 
-printf '00:01 +1: All tests passed!\n' > "$T/flutter.log"
+printf '### verify-test-cmd: flutter test\n00:01 +1: All tests passed!\n### rc=0\n' > "$T/flutter.log"
 out=$(bash "$S" gate --log "$T/flutter.log"); rc=$?
 eq "$rc" "0" "3k flutter vert -> code 0"
 eq "$out" "PASS" "3l flutter vert -> PASS"
+
+# --- 3m–3p. bloquants revue : faux log opencode, 0 passed, vrai 5 passed ---
+cat > "$T/fake-opencode.log" <<'EOF'
+# journal opencode (prompt + texte modèle) — PAS une sortie de commande
+Je vais lancer les tests.
+============================= test session starts ==============================
+============================== 212 passed in 1.23s ===============================
+Tous les tests passent.
+EOF
+out=$(bash "$S" gate --log "$T/fake-opencode.log"); rc=$?
+eq "$rc" "1" "3m log opencode faux 212 passed sans cmd -> code 1"
+printf '%s' "$out" | grep -q 'aucune commande de test déclarée' \
+  && ok "3n log opencode sans cmd -> BLOCK (ignore 212 passed)" \
+  || ko "3n [$out]"
+
+out=$(bash "$S" gate --log "$T/none.log"); rc=$?
+eq "$rc" "1" "3o marqueur aucune commande -> code 1"
+printf '%s' "$out" | grep -q 'aucune commande de test déclarée' \
+  && ok "3p marqueur aucune commande -> BLOCK" || ko "3p [$out]"
+
+cat > "$T/zero-passed.log" <<'EOF'
+### verify-test-cmd: pytest -q
+============================= test session starts ==============================
+collected 0 items
+============================== 0 passed in 0.01s ===============================
+### rc=0
+EOF
+out=$(bash "$S" gate --log "$T/zero-passed.log"); rc=$?
+eq "$rc" "1" "3q 0 passed -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3r 0 passed -> BLOCK" || ko "3r [$out]"
+
+cat > "$T/zero-pass-dot.log" <<'EOF'
+### verify-test-cmd: bun test
+bun test
+0 pass. 0 fail.
+### rc=0
+EOF
+out=$(bash "$S" gate --log "$T/zero-pass-dot.log"); rc=$?
+eq "$rc" "1" "3s 0 pass. -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3t 0 pass. -> BLOCK" || ko "3t [$out]"
+
+cat > "$T/tests-zero.log" <<'EOF'
+### verify-test-cmd: npm test
+============================= test session starts ==============================
+Tests: 0 passed, 0 failed
+### rc=0
+EOF
+out=$(bash "$S" gate --log "$T/tests-zero.log"); rc=$?
+eq "$rc" "1" "3u Tests: 0 passed -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3v Tests: 0 passed -> BLOCK" || ko "3v [$out]"
+
+cat > "$T/no-tests-ran.log" <<'EOF'
+### verify-test-cmd: pytest
+============================= test session starts ==============================
+no tests ran
+### rc=0
+EOF
+out=$(bash "$S" gate --log "$T/no-tests-ran.log"); rc=$?
+eq "$rc" "1" "3w no tests ran -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3x no tests ran -> BLOCK" || ko "3x [$out]"
+
+# vrai 5 passed issu de la cmd (déjà 3a/3b) — rejoue pour lisibilité du bloquant
+out=$(bash "$S" gate --log "$T/pytest-ok.log"); rc=$?
+eq "$rc" "0" "3y vrai 5 passed issu de la cmd -> code 0"
+eq "$out" "PASS" "3z vrai 5 passed issu de la cmd -> PASS"
 
 # --- 4. empty-hash : hash vide -> BLOCK ; autre hash -> PASS ---
 empty_hash=$(printf '' | sha256sum | awk '{print $1}')

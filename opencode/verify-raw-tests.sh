@@ -98,6 +98,26 @@ gate_block() {
   exit 1
 }
 
+# Retourne 0 si $re correspond dans $log ; si $re a un groupe capturant (),
+# le premier groupe doit être un entier > 0 (nombre de tests passés).
+gate_match_ok() {
+  local re=$1 log=$2 line
+  if [[ "$re" != *"("* ]]; then
+    grep -Eq -- "$re" "$log" 2>/dev/null
+    return
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    if [[ "$line" =~ $re ]]; then
+      local count=${BASH_REMATCH[1]-}
+      if [[ "$count" =~ ^[0-9]+$ ]] && [ "$count" -gt 0 ]; then
+        return 0
+      fi
+    fi
+  done < "$log"
+  return 1
+}
+
 cmd_gate() {
   local log="" patterns="$script_dir/raw-test-patterns.txt"
   while [ "$#" -gt 0 ]; do
@@ -113,10 +133,20 @@ cmd_gate() {
   [ -s "$log" ] || gate_block "fichier log vide"
   [ -f "$patterns" ] || gate_block "fichier de motifs absent"
 
+  # Sans commande déclarée (verify-test-cmd), jamais PASS — même si le log
+  # opencode (prompt / texte modèle) contient un faux « N passed ».
+  if grep -Eq '^### aucune commande déclarée$' "$log" 2>/dev/null; then
+    gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
+  fi
+
   local line rcval
+  local saw_cmd=0
   while IFS= read -r line; do
     line=${line%$'\r'}
     case "$line" in
+      '### verify-test-cmd:'*)
+        saw_cmd=1
+        ;;
       '### rc='*)
         rcval=${line#'### rc='}
         rcval=${rcval%%[[:space:]]*}
@@ -127,6 +157,8 @@ cmd_gate() {
         ;;
     esac
   done < "$log"
+  # La porte ne lit que la sortie brute de la commande lancée dans ce job.
+  [ "$saw_cmd" -eq 1 ] || gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
 
   local -a ok_tool=() ok_re=() fail_re=()
   local kind f2 f3 rest
@@ -181,7 +213,7 @@ cmd_gate() {
       [ "${ok_tool[$i]}" = "$t" ] || continue
       found_tool=1
       re=${ok_re[$i]}
-      if ! grep -Eq -- "$re" "$log" 2>/dev/null; then
+      if ! gate_match_ok "$re" "$log"; then
         tool_ok=0
         break
       fi

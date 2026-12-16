@@ -1463,34 +1463,34 @@ jobs:
           bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
             --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
 
+      # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
+      # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
+      # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
+      # de verify-raw-tests.sh run compte ; sans verify-test-cmd → BLOCK.
       - name: Tests bruts (verify, mécanique)
-        if: always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify' && !cancelled()
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
         run: |
           set -euo pipefail
           raw="$RUNNER_TEMP/oc/raw-tests.log"
           mkdir -p "$RUNNER_TEMP/oc"
-          cmds=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" extract-cmds \
-            --prompt "$RUNNER_TEMP/oc/prompt.md") || cmds=""
-          if [ -n "$cmds" ]; then
-            bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
-              --prompt "$RUNNER_TEMP/oc/prompt.md" --dir target --out "$raw" || true
-          else
-            live="$RUNNER_TEMP/oc/opencode.log"
-            masked="$RUNNER_TEMP/oc/opencode.masked.log"
-            : > "$raw"
-            if [ -s "$live" ]; then
-              if OC_ISA_KEY_FILE="$RUNNER_TEMP/oc-agent/home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
-                   bash "$TOOLS_DIR/opencode/redact-log.sh" "$live" "$masked" 2>/dev/null; then
-                cp "$masked" "$raw"
-              fi
-            fi
-            echo "::group::Sortie opencode (masquée)"
-            cat "$raw" || true
-            echo "::endgroup::"
-          fi
+          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+            --prompt "$RUNNER_TEMP/oc/prompt.md" --dir target --out "$raw" || true
+          echo "::group::Sortie brute des tests"
+          cat "$raw" || true
+          echo "::endgroup::"
 
       - name: Porte sortie brute des tests (verify)
-        if: always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify' && !cancelled()
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
         run: |
           set -euo pipefail
           raw="$RUNNER_TEMP/oc/raw-tests.log"
@@ -1533,10 +1533,15 @@ jobs:
           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
           gate_reason=""
-          if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
-            gate_reason=$empty_res
-          fi
-          if [ "${CHAIN_PHASE:-}" = "verify" ]; then
+          # empty-hash + raw-gate : réservés aux rôles verify (code-review / Forge / Silas),
+          # pas à Max (fr-max-parallel / fr-close-max, chain_phase=verify).
+          raw_tests_role=0
+          case "${IN_AGENT:-}" in code-review) raw_tests_role=1 ;; esac
+          case "${TARGET_AGENT:-}" in Forge|Silas) raw_tests_role=1 ;; esac
+          if [ "${CHAIN_PHASE:-}" = "verify" ] && [ "$raw_tests_role" -eq 1 ]; then
+            if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
+              gate_reason=$empty_res
+            fi
             raw_gate="$RUNNER_TEMP/oc/raw-gate.txt"
             if [ ! -f "$raw_gate" ]; then
               [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests absente"
