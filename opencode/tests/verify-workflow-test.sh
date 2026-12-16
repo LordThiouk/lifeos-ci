@@ -115,10 +115,17 @@ assert "sealed_bin" in uv_run, "install uv doit utiliser un bin scellé"
 raw_run = steps[i_raw].get("run", "")
 assert "git -C target archive" in raw_run and "setpriv" in raw_run, \
     "checkout scellé + setpriv requis pour tests bruts"
+assert "no-new-privs" in raw_run, "raw-tests sous setpriv --no-new-privs"
+assert "setpriv --reuid=" not in raw_run and "setpriv --regid=" not in raw_run \
+    and "--init-groups" not in raw_run, \
+    "pas reuid/initgroups sans CAP (initgroups failed → log vide)"
 assert "--dir target" not in raw_run, "ne plus exécuter sur target agent-modifiable"
 oc_run = steps[i_oc].get("run", "")
 assert "setpriv" in oc_run and "no-new-privs" in oc_run, \
     "opencode doit tourner sous setpriv --no-new-privs"
+assert "setpriv --reuid=" not in oc_run and "setpriv --regid=" not in oc_run \
+    and "--init-groups" not in oc_run, \
+    "opencode: pas reuid/initgroups (runner non-root → rc=127)"
 
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):

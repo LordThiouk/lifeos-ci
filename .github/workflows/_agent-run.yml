@@ -1239,11 +1239,11 @@ jobs:
             autostop_pid=$!
             # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
             # évite bash -c '…$1…' (SC2016 actionlint).
-            # setpriv --no-new-privs : l'agent (NOPASSWD) ne peut plus s'élever via sudo.
-            uid=$(id -u); gid=$(id -g)
+            # setpriv --no-new-privs seul : déjà uid runner.
+            # reuid+initgroups sans CAP → « initgroups failed » (rc=127, agent mort).
             oc_wrap=(env -i)
             if [ -x /usr/bin/setpriv ]; then
-              oc_wrap=(/usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups --no-new-privs -- env -i)
+              oc_wrap=(/usr/bin/setpriv --no-new-privs -- env -i)
             fi
             (cd target && "${oc_wrap[@]}" \
               PATH="/usr/local/bin:/usr/bin:/bin" \
@@ -1603,11 +1603,10 @@ jobs:
           rm -f "$isa_blob" "$tmp_cmds"
           [ -n "$also_blob" ] && rm -f "$also_blob"
           export VERIFY_RAW_TESTS_BIN="$sealed_bin"
-          # setpriv --no-new-privs : pas d'élévation sudo depuis les tests.
-          uid=$(id -u); gid=$(id -g)
+          # setpriv --no-new-privs seul (pas reuid/initgroups sans CAP).
           run_wrap=(env)
           if [ -x /usr/bin/setpriv ]; then
-            run_wrap=(/usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups --no-new-privs --)
+            run_wrap=(/usr/bin/setpriv --no-new-privs --)
           fi
           "${run_wrap[@]}" bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
             --cmds-file "$cmds_file" \
