@@ -81,6 +81,8 @@ prompt = steps[i_prompt].get("run", "")
 assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
 assert "Preuves citées" in prompt and "Consigne verify" in prompt
 assert "ne modifie pas la cible" in prompt
+assert "test-cmds" in prompt and "verify-test-cmd:" in prompt, \
+    "prompt verify doit injecter verify-test-cmd depuis isa-features test-cmds"
 
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):

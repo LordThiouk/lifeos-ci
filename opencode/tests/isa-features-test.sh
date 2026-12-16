@@ -177,5 +177,67 @@ bash "$S" changed "$DRIVER" --feature F2 --repo "$repo2" --base main >/dev/null 
 after=$(git -C "$repo2" status --porcelain)
 eq "$after" "$before" "11 aucune écriture dans le dépôt cible"
 
+# --- 12. hash : **ISC** gras + layout workspace `target/` (Actions) ---
+cat > "$T/bold-isa.md" <<'EOF'
+## Features
+### F9 · gras
+- [ ] **ISC-91** — claim a · tool: uv run pytest api/tests/a.py · anchors_to: literal
+- [x] **ISC-92** — claim b · tool: uv run pytest api/tests/b.py · anchors_to: literal
+- [x] **ISC-93** — claim c · tool: flutter test · anchors_to: literal
+EOF
+empty_repo="$T/empty-repo"; mkdir -p "$empty_repo"
+git -C "$empty_repo" init -q
+git -C "$empty_repo" config user.email t@t.t
+git -C "$empty_repo" config user.name t
+printf 'x\n' > "$empty_repo/README"
+git -C "$empty_repo" add -A && git -C "$empty_repo" commit -qm init
+h_bold=$(bash "$S" hash "$T/bold-isa.md" --feature F9 --repo "$empty_repo")
+empty_sha=$(printf '' | sha256sum | awk '{print $1}')
+[ "$h_bold" != "$empty_sha" ] && ok "12a hash non vide avec **ISC** et sans fichier mappé" \
+  || ko "12a hash vide malgré **ISC** ($h_bold)"
+sed -i 's/- \[x\] \*\*ISC-92\*\*/- [ ] **ISC-92**/' "$T/bold-isa.md"
+h_bold2=$(bash "$S" hash "$T/bold-isa.md" --feature F9 --repo "$empty_repo")
+[ "$h_bold" != "$h_bold2" ] && ok "12b toggle **ISC-92** change le hash" \
+  || ko "12b hash inchangé après toggle gras"
+
+ws="$T/ws"; mkdir -p "$ws/target/api/tests"
+git -C "$ws/target" init -q
+git -C "$ws/target" config user.email t@t.t
+git -C "$ws/target" config user.name t
+printf 'body\n' > "$ws/target/api/tests/a.py"
+printf 'body\n' > "$ws/target/api/tests/b.py"
+git -C "$ws/target" add -A && git -C "$ws/target" commit -qm init
+cat > "$T/paths-isa.md" <<'EOF'
+## Features
+### F8 · paths
+- [x] ISC-81: a [preuve: api/tests/a.py]
+- [x] ISC-82: b [preuve: api/tests/b.py]
+- [x] ISC-83: c [preuve: api/tests/a.py]
+EOF
+(
+  cd "$ws"
+  h_ws=$(bash "$S" hash "$T/paths-isa.md" --feature F8 --repo target)
+  [ "$h_ws" != "$empty_sha" ] && ok "12c hash-object sous target/ (pas de double préfixe)" \
+    || ko "12c hash vide sous layout target/ ($h_ws)"
+)
+
+# --- 13. test-cmds : agrège pytest, ignore placeholders ---
+cmds=$(bash "$S" test-cmds "$T/bold-isa.md" --feature F9)
+printf '%s\n' "$cmds" | grep -q '^uv run pytest api/tests/a.py api/tests/b.py -q$' \
+  && ok "13a test-cmds agrège pytest" || ko "13a test-cmds pytest : [$cmds]"
+printf '%s\n' "$cmds" | grep -qx 'flutter test' \
+  && ok "13b test-cmds garde flutter test" || ko "13b flutter absent : [$cmds]"
+cat > "$T/ph-isa.md" <<'EOF'
+## Features
+### F7 · ph
+- [x] ISC-71: x · tool: scripts/x.py --probes <probes.jsonl> · anchors_to: literal
+- [x] ISC-72: y · tool: uv run pytest api/tests/y.py · anchors_to: literal
+- [x] ISC-73: z · tool: uv run pytest api/tests/z.py · anchors_to: literal
+EOF
+cmds=$(bash "$S" test-cmds "$T/ph-isa.md" --feature F7)
+printf '%s\n' "$cmds" | grep -q 'probes' && ko "13c placeholder fuité" || ok "13c placeholder ignoré"
+printf '%s\n' "$cmds" | grep -q '^uv run pytest api/tests/y.py api/tests/z.py -q$' \
+  && ok "13d pytest restants agrégés" || ko "13d [$cmds]"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

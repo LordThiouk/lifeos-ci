@@ -5,6 +5,7 @@
 #   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
 #   opencode/isa-features.sh files <isa> --feature <id>
 #   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh test-cmds <isa> --feature <id>
 #   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
 #   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
 #   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
@@ -146,9 +147,11 @@ extract_iscs() {
 # Chemins candidats : backticks et chemins nus avec une extension connue.
 extract_paths() {
   local file=$1
-  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+  # jsonl avant json : sinon `<probes.jsonl>` est tronqué en `probes.json`.
+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
     | tr -d '`' \
-    | sed -E 's/[),;:]+$//' \
+    | sed -E 's/[),;:<>]+$//' \
+    | sed -E 's/^[<]+//' \
     | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
     | grep -vE '^(github|gitlab|bitbucket)\.' \
     | uniq_lines || true
@@ -226,13 +229,16 @@ feature_isc_states() {
       found=1
       body="$tmp/feat/$id.body"
       [ -f "$body" ] || continue
+      # Comme extract_iscs / max-global-preflight-gate : ** optionnels autour de l'id
+      # (`- [x] **ISC-3** — …`). Sinon aucune ligne progress → hash vide e3b0c442…
+      # quand les chemins ne hashent pas non plus.
       awk '
         {
           line = $0
+          gsub(/\*\*/, "", line)
           if (line !~ /^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*(ISC|Bridge)-/) next
           state = (line ~ /^[[:space:]]*-[[:space:]]*\[[xX]\]/) ? "x" : " "
           sub(/^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*/, "", line)
-          gsub(/\*\*/, "", line)
           if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
             printf "%s\t%s\n", substr(line, RSTART, RLENGTH), state
           }
@@ -257,6 +263,114 @@ feature_evidence() {
       grep -iE 'preuve|evidence' "$tmp/feat/$id.body" || true
     done < <(feature_set "$wanted")
   done < "$tmp/feat/index.tsv" | extract_paths /dev/stdin | uniq_lines
+}
+
+# Commandes de test mécaniques pour verify-raw-tests (lignes verify-test-cmd).
+# Source : champ `tool:` du corps de feature + colonne tool du Test Strategy
+# pour les ISC de la feature. Ne garde que les runners reconnus (pytest,
+# flutter test, bun/npm/pnpm/yarn test, cargo test, go test).
+feature_test_cmds() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local raw
+  raw=$(new_tmpfile)
+  local id body isc
+  local -a ids=()
+  while IFS=$'\t' read -r id _; do
+    ids+=("$id")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      # `· tool: <cmd> ·` ou `tool: <cmd>` en fin de ligne de claim
+      awk '
+        {
+          line = $0
+          if (match(line, /tool:[[:space:]]+/)) {
+            cmd = substr(line, RSTART + RLENGTH)
+            sub(/[[:space:]]*[·•].*$/, "", cmd)
+            sub(/[[:space:]]*\|.*$/, "", cmd)
+            sub(/[[:space:]]+$/, "", cmd)
+            if (cmd != "") print cmd
+          }
+        }
+      ' "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        # Colonne tool du Test Strategy (5e cellule)
+        awk -F'|' -v id="$isc" '
+          {
+            for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+            if (NF < 6) next
+            if ($2 != id) next
+            cmd = $6
+            if (cmd != "" && cmd != "tool") print cmd
+          }
+        ' "$isa" >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done
+  [ "$found" -eq 1 ] || { rm -f "$raw"; return 1; }
+
+  # Filtre runners + dédup ; agrège les chemins pytest en une commande.
+  local -a pytest_paths=() other_cmds=()
+  local cmd path
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    case "$cmd" in
+      *'<'*|*'$('*|*'`'*) continue ;; # placeholders (<tap>, <probes.jsonl>) / expansions
+    esac
+    if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(uv[[:space:]]+run[[:space:]]+)?pytest([[:space:]]|$)'; then
+      # Extraire les chemins .py de la commande
+      while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        pytest_paths+=("$path")
+      done < <(printf '%s\n' "$cmd" | grep -oE '[A-Za-z0-9_./-]+\.py' || true)
+      # S'il n'y a aucun .py, garder la commande telle quelle
+      if ! printf '%s\n' "$cmd" | grep -qE '[A-Za-z0-9_./-]+\.py'; then
+        other_cmds+=("$cmd")
+      fi
+    elif printf '%s' "$cmd" | grep -Eq '^(flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test)\b'; then
+      other_cmds+=("$cmd")
+    fi
+  done < <(uniq_lines < "$raw")
+  rm -f "$raw"
+
+  if [ "${#pytest_paths[@]}" -gt 0 ]; then
+    # Dédup chemins en préservant l'ordre
+    local -a uniq_py=()
+    local seen p2
+    for path in "${pytest_paths[@]}"; do
+      seen=0
+      for p2 in "${uniq_py[@]:-}"; do
+        [ "$p2" = "$path" ] && { seen=1; break; }
+      done
+      [ "$seen" -eq 0 ] && uniq_py+=("$path")
+    done
+    printf 'uv run pytest'
+    for path in "${uniq_py[@]}"; do
+      printf ' %s' "$path"
+    done
+    printf ' -q\n'
+  fi
+  if [ "${#other_cmds[@]}" -gt 0 ]; then
+    printf '%s\n' "${other_cmds[@]}" | uniq_lines
+  fi
 }
 
 # Construit les groupes (fusion des features < 3 ISC) et expose :
@@ -484,6 +598,20 @@ cmd_evidence() {
   feature_evidence "$isa" "$feature"
 }
 
+cmd_test_cmds() {
+  local isa="" feature=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  feature_test_cmds "$isa" "$feature"
+}
+
 cmd_hash() {
   local isa="" feature="" repo=""
   while [ "$#" -gt 0 ]; do
@@ -504,10 +632,13 @@ cmd_hash() {
   local p blob
   while IFS= read -r p; do
     [ -n "$p" ] || continue
+    # `git -C "$repo"` se place dans le dépôt : le chemin passé à hash-object
+    # doit être relatif à ce dépôt (`$p`), jamais `$repo/$p` (sinon double
+    # préfixe `target/target/...` depuis le workspace Actions → blob vide).
     if [ -f "$repo/$p" ]; then
-      blob=$(git -C "$repo" hash-object "$repo/$p" 2>/dev/null || true)
+      blob=$(git -C "$repo" hash-object "$p" 2>/dev/null || true)
       [ -n "$blob" ] && printf '%s\t%s\n' "$p" "$blob" >> "$out"
-    elif blob=$(git -C "$repo" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+    elif blob=$(git -C "$repo" rev-parse --verify "HEAD:$p" 2>/dev/null); then
       printf '%s\t%s\n' "$p" "$blob" >> "$out"
     fi
   done < <(feature_files "$isa" "$feature")
@@ -646,6 +777,7 @@ main() {
     extract) cmd_extract "$@" ;;
     files) cmd_files "$@" ;;
     evidence) cmd_evidence "$@" ;;
+    test-cmds) cmd_test_cmds "$@" ;;
     hash) cmd_hash "$@" ;;
     changed) cmd_changed "$@" ;;
     filter) cmd_filter "$@" ;;

@@ -605,6 +605,19 @@ jobs:
             printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
             printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
             printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+            # Porte raw-tests : déclarer verify-test-cmd depuis les tools ISA
+            # (pytest / flutter / bun…), même si le PROMPT build n'en a pas.
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+                "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+              if [ -n "$test_cmds" ]; then
+                printf '\n### Commandes de test (mécaniques)\n\n' >> "$pfile"
+                while IFS= read -r tcmd; do
+                  [ -n "$tcmd" ] || continue
+                  printf 'verify-test-cmd: %s\n' "$tcmd" >> "$pfile"
+                done <<< "$test_cmds"
+              fi
+            fi
           elif [ -n "$IN_ISA" ]; then
             printf '\n\n## ISA\n\n' >> "$pfile"
             git -C target show "HEAD:$IN_ISA" >> "$pfile" \
