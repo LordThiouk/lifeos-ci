@@ -83,6 +83,9 @@ assert "Preuves citées" in prompt and "Consigne verify" in prompt
 assert "ne modifie pas la cible" in prompt
 assert "test-cmds" in prompt and "verify-test-cmd:" in prompt, \
     "prompt verify doit injecter verify-test-cmd depuis isa-features test-cmds"
+i_uv = idx("Installer uv (raw-tests verify)")
+assert i_oc < i_uv < i_raw, "uv doit être installé après opencode et avant les tests bruts"
+assert "astral.sh/uv" in steps[i_uv].get("run", ""), "install uv incomplet"
 
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):

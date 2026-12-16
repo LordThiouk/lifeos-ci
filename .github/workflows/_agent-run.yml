@@ -1480,6 +1480,26 @@ jobs:
       # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
       # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
       # de verify-raw-tests.sh run compte ; sans verify-test-cmd → BLOCK.
+      # uv : les tools ISA Antenly déclarent souvent `uv run pytest` ; sans uv dans
+      # le PATH du sandbox raw-tests → rc=127 (vu F6 run 49710479250).
+      - name: Installer uv (raw-tests verify)
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
+        run: |
+          set -euo pipefail
+          if command -v uv >/dev/null 2>&1; then
+            echo "uv déjà présent : $(command -v uv)"
+            exit 0
+          fi
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          uv --version
+
       - name: Tests bruts (verify, mécanique)
         if: >-
           always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
@@ -1491,6 +1511,7 @@ jobs:
           set -euo pipefail
           raw="$RUNNER_TEMP/oc/raw-tests.log"
           mkdir -p "$RUNNER_TEMP/oc"
+          export PATH="${HOME}/.local/bin:${PATH}"
           bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
             --prompt "$RUNNER_TEMP/oc/prompt.md" --dir target --out "$raw" || true
           echo "::group::Sortie brute des tests"

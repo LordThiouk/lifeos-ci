@@ -70,6 +70,10 @@ cmd_run() {
 
   local sandbox
   sandbox=$(mktemp -d)
+  # PATH : outils système + bins utilisateur du runner (uv, etc.). HOME/TMPDIR
+  # restent dans le sandbox pour ne pas fuiter de secrets du job.
+  local runner_home="${HOME:-/home/runner}"
+  local run_path="/usr/local/bin:/usr/bin:/bin:${runner_home}/.local/bin:${runner_home}/.cargo/bin"
   local rc_all=0 cmd rc
   for cmd in "${cmds[@]}"; do
     [ -n "$cmd" ] || continue
@@ -77,7 +81,7 @@ cmd_run() {
     set +e
     ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
         env -i \
-          PATH="/usr/local/bin:/usr/bin:/bin" \
+          PATH="$run_path" \
           HOME="$sandbox" \
           TMPDIR="$sandbox" \
           LANG=C.UTF-8 \
