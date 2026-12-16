@@ -182,10 +182,11 @@ assert_repo_frozen() {
     printf 'BLOCK dépôt de contrôle sans .git\n' | emit_to_out "$out"
     return 1
   }
+  # safe.directory=* : lit même si target a été chowné uid agent (porte post-R5).
   head=$(env -i PATH="${PATH:-/usr/bin:/bin}" HOME=/nonexistent \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-    git -c core.hooksPath=/dev/null -c core.fsmonitor=false --no-replace-objects \
-    -C "$check_repo" rev-parse HEAD 2>/dev/null || true)
+    git -c safe.directory='*' -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    --no-replace-objects -C "$check_repo" rev-parse HEAD 2>/dev/null || true)
   if [ -z "$head" ] || [ "$head" != "$expect_head" ]; then
     printf 'BLOCK HEAD a bougé (attendu %s, obtenu %s)\n' \
       "${expect_head:0:12}" "${head:0:12}" | emit_to_out "$out"
@@ -193,8 +194,8 @@ assert_repo_frozen() {
   fi
   status=$(env -i PATH="${PATH:-/usr/bin:/bin}" HOME=/nonexistent \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-    git -c core.hooksPath=/dev/null -c core.fsmonitor=false --no-replace-objects \
-    -C "$check_repo" status --porcelain 2>/dev/null || echo DIRTY)
+    git -c safe.directory='*' -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    --no-replace-objects -C "$check_repo" status --porcelain 2>/dev/null || echo DIRTY)
   if [ -n "$status" ]; then
     printf 'BLOCK working tree modifiable (git status non vide)\n' | emit_to_out "$out"
     return 1

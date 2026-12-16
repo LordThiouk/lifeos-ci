@@ -1147,12 +1147,24 @@ jobs:
           agent_tmpdir="$agent_tmp/tmp-agent"
           watch_dir="$RUNNER_TEMP/oc/watch"
           mkdir -p "$agent_tmp" "$watch_dir" "$RUNNER_TEMP/oc"
-          sudo mkdir -p "$agent_home" "$agent_tmpdir"
+          sudo mkdir -p "$agent_home" "$agent_tmpdir" \
+            "$agent_home/.local/share/opencode" "$agent_home/.cache" \
+            "$agent_home/.config"
+          # R5 : $RUNNER_TEMP/_temp est souvent 0700 — sans o+x, ocagent ne peut
+          # pas traverser jusqu'à HOME/TMPDIR ni lire OPENCODE_CONFIG/prompt.
+          chmod o+x "$RUNNER_TEMP" 2>/dev/null || true
+          chmod 0755 "$agent_tmp"
           sudo chown -R "$AGENT_UID:$AGENT_GID" "$agent_home" "$agent_tmpdir"
           # Cible writable uniquement par l'uid agent pendant l'exécution.
           sudo chown -R "$AGENT_UID:$AGENT_GID" target
-          # Configs lisibles par l'agent (fichiers créés par le runner).
+          # Toujours rendre la cible au runner (même si set -e coupe plus bas).
+          restore_target_owner() {
+            sudo chown -R "$(id -u):$(id -g)" target 2>/dev/null || true
+          }
+          trap restore_target_owner EXIT
+          # Configs lisibles par l'agent ; oc/ reste inscriptible par le runner.
           chmod -R a+rX "$RUNNER_TEMP/oc" 2>/dev/null || true
+          chmod -R u+rwX "$RUNNER_TEMP/oc" 2>/dev/null || true
           # Porte dure : jamais de repli silencieux sur l'agent par défaut.
           # check-agent.sh affiche agent, fiche et mode, et échoue en ::error::.
           if [ -n "$TARGET_AGENT" ]; then
@@ -1294,6 +1306,9 @@ jobs:
             (cd target && "${oc_wrap[@]}" \
               PATH="/usr/local/bin:/usr/bin:/bin" \
               HOME="$agent_home" TMPDIR="$agent_tmpdir" LANG=C.UTF-8 \
+              USER="$AGENT_USER" LOGNAME="$AGENT_USER" \
+              XDG_CACHE_HOME="$agent_home/.cache" \
+              XDG_DATA_HOME="$agent_home/.local/share" \
               CHAIN_PHASE="$CHAIN_PHASE" \
               "${agent_env[@]}" \
               "${hf_env[@]}" \
@@ -1305,6 +1320,18 @@ jobs:
               "Lis $RUNNER_TEMP/oc/prompt.md et exécute-le complètement.") 2>&1 | \
               tee -a "$live_log" > "$log"
             rc=${PIPESTATUS[0]}
+            if [ "$rc" -ne 0 ]; then
+              echo "wrap rc=$rc uid=$AGENT_UID — queue journal :" | tee -a "$live_log"
+              tail -n 40 "$log" 2>/dev/null | tee -a "$live_log" || true
+              if [ ! -s "$log" ]; then
+                echo "wrap vide — diagnostique setpriv :" | tee -a "$live_log"
+                sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+                  --init-groups --no-new-privs -- \
+                  env -i PATH="/usr/local/bin:/usr/bin:/bin" HOME="$agent_home" \
+                  bash -c 'id; ls -ld "$HOME" "$HOME/.." 2>&1; command -v opencode; opencode --version' \
+                  2>&1 | tee -a "$live_log" || true
+              fi
+            fi
             kill "$watch_pid" 2>/dev/null || true
             wait "$watch_pid" 2>/dev/null || true
             kill "$autostop_pid" 2>/dev/null || true
@@ -1405,7 +1432,8 @@ jobs:
           sudo pkill -KILL -u "$AGENT_UID" 2>/dev/null || true
           left=1
           for _ in 1 2 3 4 5 6 7 8; do
-            left=$(ps -u "$AGENT_UID" -o pid= 2>/dev/null | wc -l | tr -d ' ')
+            # ps -u sans process → rc=1 ; pipefail+set -e ne doit pas tuer le step.
+            left=$( { ps -u "$AGENT_UID" -o pid= 2>/dev/null || true; } | wc -l | tr -d ' ')
             [[ "$left" =~ ^[0-9]+$ ]] || left=0
             [ "$left" -eq 0 ] && break
             sleep 1
@@ -1414,10 +1442,11 @@ jobs:
           if [ "$left" -ne 0 ]; then
             echo "::error::$left processus agent encore vivant(s) (uid=$AGENT_UID)"
             ps -u "$AGENT_UID" -o pid,ppid,cmd || true
+            restore_target_owner
             exit 1
           fi
-          # Rendre la cible au runner pour les étapes suivantes.
-          sudo chown -R "$(id -u):$(id -g)" target
+          restore_target_owner
+          trap - EXIT
           case "$status" in
             ok) stop_prog=ok ;;
             timeout) stop_prog=plafond ;;
@@ -1662,9 +1691,12 @@ jobs:
                   ;;
               esac
               echo "uv sync : $proj"
+              uv_cache="$sync_tmp/.uv-cache"
+              mkdir -p "$uv_cache"
               # N4 : guillemets simples volontairement — $1 passé en argv, pas interpolé.
               # shellcheck disable=SC2016
-              env PATH="${sealed_bin}:/usr/bin:/bin" HOME=/nonexistent \
+              env PATH="${sealed_bin}:/usr/bin:/bin" \
+                HOME="$sync_tmp" UV_CACHE_DIR="$uv_cache" XDG_CACHE_HOME="$uv_cache" \
                 bash -c 'cd -- "$1" && {
                   uv sync --frozen --group dev \
                     || uv sync --group dev \

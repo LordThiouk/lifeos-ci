@@ -27,12 +27,16 @@ oc = steps["Exécuter opencode (quota/erreur, bascule bornée)"]["run"]
 assert "pkill -KILL -u" in oc, "pkill -u manquant"
 assert "--reuid=" in oc and "--init-groups" in oc, "reuid/init-groups manquant"
 assert "sudo -n /usr/bin/setpriv" in oc, "sudo setpriv manquant"
+assert 'chmod o+x "$RUNNER_TEMP"' in oc, "traversée RUNNER_TEMP pour uid agent"
+assert 'chmod 0755 "$agent_tmp"' in oc, "agent_tmp traversable par ocagent"
+assert "ps -u" in oc and "|| true" in oc, "pipefail: ps vide ne doit pas tuer le step"
 raw = [s for s in wf["jobs"]["run"]["steps"]
        if str(s.get("name", "")).startswith("Tests bruts")][0]["run"]
 assert "sync_tmp" in raw, "copie jetable manquante"
 assert 'chown -R "$(id -u):$(id -g)" "$sealed_work"' not in raw, \
     "chown sealed_work interdit"
 assert "--out -" in raw and "sudo tee" in raw, "log root via tee manquant"
+assert "UV_CACHE_DIR" in raw, "R6: UV_CACHE_DIR pour uv sync"
 print("OK   workflow R5/R6 (uid agent, pkill -u, sync jetable, log tee)")
 PY
 ok "1 workflow R5/R6 structure"
