@@ -99,6 +99,11 @@ out=$(bash "$S" gate --log "$T/flutter.log"); rc=$?
 eq "$rc" "0" "3k flutter vert -> code 0"
 eq "$out" "PASS" "3l flutter vert -> PASS"
 
+printf '### verify-test-cmd: flutter test\n00:01 +0: All tests passed!\n### rc=0\n' > "$T/flutter-zero.log"
+out=$(bash "$S" gate --log "$T/flutter-zero.log"); rc=$?
+eq "$rc" "1" "3k2 flutter +0 -> code 1"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3k3 flutter +0 -> BLOCK" || ko "3k3 [$out]"
+
 # --- 3m–3p. bloquants revue : faux log opencode, 0 passed, vrai 5 passed ---
 cat > "$T/fake-opencode.log" <<'EOF'
 # journal opencode (prompt + texte modèle) — PAS une sortie de commande
@@ -168,7 +173,7 @@ eq "$out" "PASS" "3z vrai 5 passed issu de la cmd -> PASS"
 empty_hash=$(printf '' | sha256sum | awk '{print $1}')
 out=$(bash "$S" empty-hash "$empty_hash"); rc=$?
 eq "$rc" "1" "4a hash vide -> code 1"
-eq "$out" "BLOCK empreinte de feature vide (aucun fichier ni ISC trouvé)" "4b hash vide -> message BLOCK"
+eq "$out" "BLOCK empreinte de feature vide (aucun fichier ni critère trouvé)" "4b hash vide -> message BLOCK"
 other_hash=$(printf 'contenu' | sha256sum | awk '{print $1}')
 out=$(bash "$S" empty-hash "$other_hash"); rc=$?
 eq "$rc" "0" "4c autre hash -> code 0"

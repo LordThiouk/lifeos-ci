@@ -234,7 +234,7 @@ cmd_empty_hash() {
   local empty_hash
   empty_hash=$(printf '' | sha256sum | awk '{print $1}')
   if [ "$hash" = "$empty_hash" ]; then
-    printf 'BLOCK empreinte de feature vide (aucun fichier ni ISC trouvé)\n'
+    printf 'BLOCK empreinte de feature vide (aucun fichier ni critère trouvé)\n'
     exit 1
   fi
   printf 'PASS\n'
