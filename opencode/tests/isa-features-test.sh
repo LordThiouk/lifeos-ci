@@ -223,8 +223,8 @@ EOF
 
 # --- 13. test-cmds : agrège pytest, ignore placeholders ---
 cmds=$(bash "$S" test-cmds "$T/bold-isa.md" --feature F9)
-printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest tests/a.py tests/b.py -q$' \
-  && ok "13a test-cmds agrège pytest (--directory api)" || ko "13a test-cmds pytest : [$cmds]"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest tests/a.py tests/b.py$' \
+  && ok "13a test-cmds agrège pytest (--directory api, sans -q)" || ko "13a test-cmds pytest : [$cmds]"
 printf '%s\n' "$cmds" | grep -qx 'flutter test' \
   && ok "13b test-cmds garde flutter test" || ko "13b flutter absent : [$cmds]"
 cat > "$T/ph-isa.md" <<'EOF'
@@ -236,8 +236,8 @@ cat > "$T/ph-isa.md" <<'EOF'
 EOF
 cmds=$(bash "$S" test-cmds "$T/ph-isa.md" --feature F7)
 printf '%s\n' "$cmds" | grep -q 'probes' && ko "13c placeholder fuité" || ok "13c placeholder ignoré"
-printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest tests/y.py tests/z.py -q$' \
-  && ok "13d pytest restants agrégés (--directory)" || ko "13d [$cmds]"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest tests/y.py tests/z.py$' \
+  && ok "13d pytest restants agrégés (--directory, sans -q)" || ko "13d [$cmds]"
 # Chemins hors projet commun : pas de --directory
 cat > "$T/mixed-isa.md" <<'EOF'
 ## Features
@@ -247,8 +247,10 @@ cat > "$T/mixed-isa.md" <<'EOF'
 - [x] ISC-83: c · tool: uv run pytest tests/root2.py · anchors_to: literal
 EOF
 cmds=$(bash "$S" test-cmds "$T/mixed-isa.md" --feature F8)
-printf '%s\n' "$cmds" | grep -q '^uv run pytest tests/root.py other/tests/x.py tests/root2.py -q$' \
+printf '%s\n' "$cmds" | grep -q '^uv run pytest tests/root.py other/tests/x.py tests/root2.py$' \
   && ok "13e sans préfixe commun : pas de --directory" || ko "13e [$cmds]"
+printf '%s\n' "$cmds" | grep -q ' -q' && ko "13f -q interdit (porte exige session starts)" \
+  || ok "13f agrégat sans -q"
 
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

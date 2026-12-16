@@ -382,6 +382,9 @@ feature_test_cmds() {
         esac
       done
     fi
+    # Pas de -q : la porte raw-tests exige « test session starts » + « = N passed »
+    # (voir raw-test-patterns.txt / cas 3c). -q masque ces lignes → faux BLOCK
+    # malgré rc=0 et « 73 passed » (F6 run 49713223659).
     if [ "$strip_ok" -eq 1 ]; then
       printf 'uv run --directory %s pytest' "$proj"
       for path in "${uniq_py[@]}"; do
@@ -394,7 +397,7 @@ feature_test_cmds() {
         printf ' %s' "$path"
       done
     fi
-    printf ' -q\n'
+    printf '\n'
   fi
   if [ "${#other_cmds[@]}" -gt 0 ]; then
     printf '%s\n' "${other_cmds[@]}" | uniq_lines
