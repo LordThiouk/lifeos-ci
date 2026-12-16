@@ -252,5 +252,59 @@ printf '%s\n' "$cmds" | grep -q '^uv run pytest tests/root.py other/tests/x.py t
 printf '%s\n' "$cmds" | grep -q ' -q' && ko "13f -q interdit (porte exige session starts)" \
   || ok "13f agrégat sans -q"
 
+# --- 14. test-cmds : preuves / Verification / --also (pas seulement tool:) ---
+cat > "$T/proof-isa.md" <<'EOF'
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | test | pytest | 0 fail | uv run pytest api/tests/a.py | literal |
+| ISC-2 | test | pytest | 0 fail | uv run pytest api/tests/b.py | literal |
+
+## Features
+
+### F1 · preuve hors tool
+
+- [x] **ISC-1** — claim a · tool: uv run pytest api/tests/a.py · anchors_to: literal
+- [x] **ISC-2** — claim b · tool: uv run pytest api/tests/b.py · anchors_to: literal
+
+## Verification
+
+- ISC-1: PYTHONPATH=api/src pytest api/tests/a.py -q -> 3 passed ; aussi api/tests/extra_from_verif.py
+- ISC-2: stall URL — voir api/tests/worker_unit.py L10
+EOF
+cat > "$T/proof-prompt.md" <<'EOF'
+## Faire
+Dans `api/tests/prompt_only.py` et/ou `test_bare_sibling.py` :
+1. stall URL1
+Preuve : sortie brute pytest.
+EOF
+mkdir -p "$T/proof-repo/api/tests"
+printf 'x\n' > "$T/proof-repo/api/tests/a.py"
+printf 'x\n' > "$T/proof-repo/api/tests/b.py"
+printf 'x\n' > "$T/proof-repo/api/tests/extra_from_verif.py"
+printf 'x\n' > "$T/proof-repo/api/tests/worker_unit.py"
+printf 'x\n' > "$T/proof-repo/api/tests/prompt_only.py"
+printf 'x\n' > "$T/proof-repo/api/tests/test_bare_sibling.py"
+git -C "$T/proof-repo" init -q
+git -C "$T/proof-repo" config user.email t@t.t
+git -C "$T/proof-repo" config user.name t
+git -C "$T/proof-repo" add -A && git -C "$T/proof-repo" commit -qm init
+
+cmds=$(bash "$S" test-cmds "$T/proof-isa.md" --feature F1 \
+  --repo "$T/proof-repo" --also "$T/proof-prompt.md")
+printf '%s\n' "$cmds" | grep -q 'tests/a.py' && ok "14a tool a.py présent" || ko "14a [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/b.py' && ok "14b tool b.py présent" || ko "14b [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/extra_from_verif.py' \
+  && ok "14c Verification → extra_from_verif.py" || ko "14c [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/worker_unit.py' \
+  && ok "14d Verification → worker_unit.py" || ko "14d [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/prompt_only.py' \
+  && ok "14e --also prompt → prompt_only.py" || ko "14e [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/test_bare_sibling.py' \
+  && ok "14f bare test_*.py résolu sous api/tests/" || ko "14f [$cmds]"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest' \
+  && ok "14g agrégat --directory api" || ko "14g [$cmds]"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

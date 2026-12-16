@@ -5,7 +5,7 @@
 #   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
 #   opencode/isa-features.sh files <isa> --feature <id>
 #   opencode/isa-features.sh evidence <isa> --feature <id>
-#   opencode/isa-features.sh test-cmds <isa> --feature <id>
+#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>] [--also <md>]…
 #   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
 #   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
 #   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
@@ -265,10 +265,69 @@ feature_evidence() {
   done < "$tmp/feat/index.tsv" | extract_paths /dev/stdin | uniq_lines
 }
 
+# Vrai si le chemin ressemble à un fichier de test (générique, pas métier).
+is_test_path() {
+  local p=$1 base
+  base=$(basename "$p")
+  case "$p" in
+    */tests/*|*/test/*) return 0 ;;
+  esac
+  case "$base" in
+    test_*.py|*_test.py|*_test.dart|test_*.dart) return 0 ;;
+  esac
+  return 1
+}
+
+# Résout un chemin de test relatif / bare contre le dépôt et les siblings connus.
+# Args : <path> <repo> [sibling paths...]
+resolve_test_path() {
+  local p=$1 repo=$2
+  shift 2 || true
+  local found cand dir s
+  case "$p" in
+    */*)
+      printf '%s\n' "$p"
+      return 0
+      ;;
+  esac
+  # Nom nu (ex. test_foo.py) : chercher sous repo, sinon coller au dir des siblings.
+  if [ -n "$repo" ] && [ -d "$repo" ]; then
+    found=$(git -C "$repo" ls-files -- "$p" "*/$p" 2>/dev/null | head -n 1 || true)
+    if [ -z "$found" ]; then
+      found=$(find "$repo" -type f -name "$p" 2>/dev/null | head -n 1 | sed "s|^$repo/||" || true)
+    fi
+    if [ -n "$found" ]; then
+      printf '%s\n' "$found"
+      return 0
+    fi
+  fi
+  for s in "$@"; do
+    case "$s" in
+      */*)
+        dir=$(dirname "$s")
+        cand="$dir/$p"
+        if [ -n "$repo" ] && [ -f "$repo/$cand" ]; then
+          printf '%s\n' "$cand"
+          return 0
+        fi
+        # sans repo : premier sibling dir (fixtures)
+        printf '%s\n' "$cand"
+        return 0
+        ;;
+    esac
+  done
+  printf '%s\n' "$p"
+}
+
 # Commandes de test mécaniques pour verify-raw-tests (lignes verify-test-cmd).
-# Source : champ `tool:` du corps de feature + colonne tool du Test Strategy
-# pour les ISC de la feature. Ne garde que les runners reconnus (pytest,
-# flutter test, bun/npm/pnpm/yarn test, cargo test, go test).
+# Sources :
+#   1) champ `tool:` du corps de feature + colonne tool du Test Strategy (ISC)
+#   2) chemins de tests cités dans le corps / preuves de la feature
+#   3) section ## Verification de l'ISA pour les ISC de la feature
+#   4) fichiers --also (ex. prompt verify) : chemins de tests cités
+# Ne garde que les runners reconnus (pytest, flutter test, bun/npm/… test…).
+# Options via variables : FEATURE_TEST_CMDS_ALSO (paths séparés par :) ;
+# FEATURE_TEST_CMDS_REPO (dépôt cible pour résoudre les noms nus).
 feature_test_cmds() {
   local isa=$1 wanted=$2
   local -a sources=()
@@ -281,10 +340,11 @@ feature_test_cmds() {
   parse_features "$isa" "$tmp/feat"
   [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
 
-  local raw
+  local raw proof_paths
   raw=$(new_tmpfile)
+  proof_paths=$(new_tmpfile)
   local id body isc
-  local -a ids=()
+  local -a ids=() feature_iscs=()
   while IFS=$'\t' read -r id _; do
     ids+=("$id")
   done < "$tmp/feat/index.tsv"
@@ -297,6 +357,8 @@ feature_test_cmds() {
       found=1
       body="$tmp/feat/$id.body"
       [ -f "$body" ] || continue
+      # Chemins de tests cités dans le corps (preuves, backticks, etc.)
+      extract_paths "$body" >> "$proof_paths" || true
       # `· tool: <cmd> ·` ou `tool: <cmd>` en fin de ligne de claim
       awk '
         {
@@ -312,6 +374,7 @@ feature_test_cmds() {
       ' "$body" >> "$raw"
       while IFS= read -r isc; do
         [ -n "$isc" ] || continue
+        feature_iscs+=("$isc")
         # Colonne tool du Test Strategy (5e cellule)
         awk -F'|' -v id="$isc" '
           {
@@ -325,10 +388,51 @@ feature_test_cmds() {
       done < <(extract_iscs "$body")
     done
   done
-  [ "$found" -eq 1 ] || { rm -f "$raw"; return 1; }
+  [ "$found" -eq 1 ] || { rm -f "$raw" "$proof_paths"; return 1; }
+
+  # ## Verification : lignes ancrées aux ISC de la feature (preuves rejouées).
+  if [ "${#feature_iscs[@]}" -gt 0 ]; then
+    awk -v ids="$(printf '%s\n' "${feature_iscs[@]}")" '
+      BEGIN {
+        n = split(ids, a, "\n")
+        for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1
+        in_v = 0
+      }
+      /^##[ \t]+Verification[ \t]*$/ { in_v = 1; next }
+      in_v && /^##[ \t]+/ { in_v = 0 }
+      in_v {
+        for (id in want) if (index($0, id) > 0) { print; next }
+      }
+    ' "$isa" >> "$proof_paths" || true
+  fi
+
+  # Fichiers additionnels (prompt verify, etc.)
+  local also_file
+  if [ -n "${FEATURE_TEST_CMDS_ALSO:-}" ]; then
+    IFS=':'
+    # shellcheck disable=SC2086
+    for also_file in $FEATURE_TEST_CMDS_ALSO; do
+      IFS=$' \t\n'
+      [ -n "$also_file" ] && [ -f "$also_file" ] || continue
+      extract_paths "$also_file" >> "$proof_paths" || true
+      # Commandes pytest / flutter explicites dans le prompt
+      awk '
+        {
+          line = $0
+          if (match(line, /(uv[[:space:]]+run[[:space:]]+)?pytest[[:space:]][^`]+/)) {
+            print substr(line, RSTART, RLENGTH)
+          }
+          if (match(line, /flutter[[:space:]]+test[[:space:]][^`]+/)) {
+            print substr(line, RSTART, RLENGTH)
+          }
+        }
+      ' "$also_file" >> "$raw" || true
+    done
+    IFS=$' \t\n'
+  fi
 
   # Filtre runners + dédup ; agrège les chemins pytest en une commande.
-  local -a pytest_paths=() other_cmds=()
+  local -a pytest_paths=() other_cmds=() dart_paths=()
   local cmd path
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
@@ -351,6 +455,65 @@ feature_test_cmds() {
     fi
   done < <(uniq_lines < "$raw")
   rm -f "$raw"
+
+  # Fusionner chemins de tests cités (preuves / Verification / --also).
+  # Inclut aussi les noms `test_foo` sans .py s'ils existent sous --repo
+  # (ex. Verification « test_worker_v2_unit test_stall_… » — seul le fichier compte).
+  local repo="${FEATURE_TEST_CMDS_REPO:-}"
+  local resolved bare
+  {
+    extract_paths "$proof_paths" || true
+    if [ -n "$repo" ] && [ -d "$repo" ]; then
+      grep -oE '\btest_[A-Za-z0-9_]+\b' "$proof_paths" 2>/dev/null | while IFS= read -r bare; do
+        [ -n "$bare" ] || continue
+        case "$bare" in
+          *.py) printf '%s\n' "$bare" ;;
+          *)
+            # Ne garder que si un vrai fichier test_*.py existe dans le dépôt
+            if git -C "$repo" ls-files -- "$bare.py" "*/$bare.py" 2>/dev/null | grep -q .; then
+              printf '%s\n' "$bare.py"
+            elif find "$repo" -type f -name "$bare.py" 2>/dev/null | grep -q .; then
+              printf '%s\n' "$bare.py"
+            fi
+            ;;
+        esac
+      done
+    fi
+  } > "$tmp/proof-paths.list" || true
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    is_test_path "$path" || continue
+    case "$path" in
+      *.py)
+        resolved=$(resolve_test_path "$path" "$repo" "${pytest_paths[@]:-}")
+        [ -n "$resolved" ] && pytest_paths+=("$resolved")
+        ;;
+      *.dart)
+        resolved=$(resolve_test_path "$path" "$repo" "${dart_paths[@]:-}")
+        [ -n "$resolved" ] && dart_paths+=("$resolved")
+        ;;
+    esac
+  done < <(uniq_lines < "$tmp/proof-paths.list")
+  rm -f "$proof_paths"
+
+  if [ "${#dart_paths[@]}" -gt 0 ]; then
+    local -a uniq_dart=()
+    local seen d2
+    for path in "${dart_paths[@]}"; do
+      seen=0
+      for d2 in "${uniq_dart[@]:-}"; do
+        [ "$d2" = "$path" ] && { seen=1; break; }
+      done
+      [ "$seen" -eq 0 ] && uniq_dart+=("$path")
+    done
+    if [ "${#uniq_dart[@]}" -gt 0 ]; then
+      printf 'flutter test'
+      for path in "${uniq_dart[@]}"; do
+        printf ' %s' "$path"
+      done
+      printf '\n'
+    fi
+  fi
 
   if [ "${#pytest_paths[@]}" -gt 0 ]; then
     # Dédup chemins en préservant l'ordre
@@ -631,17 +794,24 @@ cmd_evidence() {
 }
 
 cmd_test_cmds() {
-  local isa="" feature=""
+  local isa="" feature="" repo="" also=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+      --also)
+        [ "$#" -ge 2 ] || die "--also sans valeur"
+        if [ -n "$also" ]; then also="$also:$2"; else also=$2; fi
+        shift 2
+        ;;
       -*) die "option inconnue : $1" ;;
       *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
     esac
   done
   [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
   [ -n "$feature" ] || die "--feature requis"
-  feature_test_cmds "$isa" "$feature"
+  FEATURE_TEST_CMDS_REPO=$repo FEATURE_TEST_CMDS_ALSO=$also \
+    feature_test_cmds "$isa" "$feature"
 }
 
 cmd_hash() {

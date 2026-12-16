@@ -605,11 +605,24 @@ jobs:
             printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
             printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
             printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
-            # Porte raw-tests : déclarer verify-test-cmd depuis les tools ISA
-            # (pytest / flutter / bun…), même si le PROMPT build n'en a pas.
+            # Porte raw-tests : declare verify-test-cmd depuis tools ISA +
+            # chemins de tests cites dans preuves / Verification / prompt
+            # (pytest / flutter / bun…), meme si le PROMPT build n'a pas de
+            # ligne verify-test-cmd.
             if [ "$READ_ONLY_TARGET" = true ]; then
+              also_args=()
+              case "$IN_PROMPT" in
+                target:*)
+                  pref="${IN_PROMPT#target:}"
+                  if [ -f "$GITHUB_WORKSPACE/target/$pref" ]; then
+                    also_args=(--also "$GITHUB_WORKSPACE/target/$pref")
+                  fi
+                  ;;
+              esac
               test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
-                "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+                "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+                --repo "$GITHUB_WORKSPACE/target" \
+                "${also_args[@]}" 2>/dev/null || true)
               if [ -n "$test_cmds" ]; then
                 printf '\n### Commandes de test (mécaniques)\n\n' >> "$pfile"
                 while IFS= read -r tcmd; do
