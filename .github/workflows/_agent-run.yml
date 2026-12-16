@@ -1172,12 +1172,22 @@ jobs:
             sudo rm -f /home/box
           fi
           sudo ln -s "$agent_home" /home/box
-          # Sonde dure avant wrap (échoue ici plutôt qu'en 11× rc=1 silencieux).
+          # Sonde sandbox /tmp.
           sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
             --init-groups --no-new-privs -- \
             env -i PATH="/usr/bin:/bin" HOME="$agent_home" TMPDIR="$agent_tmpdir" \
             bash -c 'echo ok > "$TMPDIR/probe.pid" && test -r "$HOME/../opencode.json"' \
             || { echo "::error::sandbox ocagent non writable/lisible sous $agent_root"; exit 1; }
+          # R5 : workspaces GHA souvent 0700 — ocagent doit traverser jusqu'à target
+          # (sinon opencode : EACCES lstat .../target). o+x sans o+r = traverse sans list.
+          ensure_traverse() {
+            local p="$1"
+            while [ -n "$p" ] && [ "$p" != "/" ]; do
+              sudo chmod o+x "$p" 2>/dev/null || chmod o+x "$p" 2>/dev/null || true
+              p=$(dirname -- "$p")
+            done
+          }
+          ensure_traverse "$GITHUB_WORKSPACE/target"
           # Cible writable uniquement par l'uid agent pendant l'exécution.
           sudo chown -R "$AGENT_UID:$AGENT_GID" target
           # Toujours rendre la cible au runner (même si set -e coupe plus bas).
@@ -1185,6 +1195,13 @@ jobs:
             sudo chown -R "$(id -u):$(id -g)" target 2>/dev/null || true
           }
           trap restore_target_owner EXIT
+          # Sonde : lstat/cwd target en tant qu'uid agent (repro EACCES opencode).
+          sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+            --init-groups --no-new-privs -- \
+            env -i PATH="/usr/bin:/bin" HOME="$agent_home" \
+            bash -c 'cd -- "$1" && test -r . && ls -ld . >/dev/null' _ \
+            "$GITHUB_WORKSPACE/target" \
+            || { echo "::error::target inaccessible pour ocagent (traversée parents ?)"; exit 1; }
           # Porte dure : jamais de repli silencieux sur l'agent par défaut.
           # check-agent.sh affiche agent, fiche et mode, et échoue en ::error::.
           if [ -n "$TARGET_AGENT" ]; then

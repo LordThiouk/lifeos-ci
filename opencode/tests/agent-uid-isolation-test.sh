@@ -29,6 +29,8 @@ assert "--reuid=" in oc and "--init-groups" in oc, "reuid/init-groups manquant"
 assert "sudo -n /usr/bin/setpriv" in oc, "sudo setpriv manquant"
 assert "/tmp/lifeos-ocagent" in oc, "sandbox agent sous /tmp (hors RUNNER_TEMP 0700)"
 assert "sandbox ocagent non writable" in oc, "sonde sandbox avant wrap"
+assert "ensure_traverse" in oc and "o+x" in oc, "traversée parents jusqu'à target"
+assert "target inaccessible pour ocagent" in oc, "sonde lstat target uid agent"
 assert "ps -u" in oc and "|| true" in oc, "pipefail: ps vide ne doit pas tuer le step"
 raw = [s for s in wf["jobs"]["run"]["steps"]
        if str(s.get("name", "")).startswith("Tests bruts")][0]["run"]
