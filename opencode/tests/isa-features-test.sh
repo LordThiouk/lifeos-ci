@@ -306,5 +306,50 @@ printf '%s\n' "$cmds" | grep -q 'tests/test_bare_sibling.py' \
 printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest' \
   && ok "14g agrégat --directory api" || ko "14g [$cmds]"
 
+# --- 15. mélange tests/ + api/tests/ + prose pytest (régression F6 49778964052) ---
+cat > "$T/mix-proof-isa.md" <<'EOF'
+## Features
+
+### F1 · mix paths
+
+- [x] **ISC-1** — tool: uv run --directory api pytest tests/ingest/a.py · anchors_to: literal
+- [x] **ISC-2** — tool: uv run --directory api pytest tests/ingest/b.py · anchors_to: literal
+
+## Verification
+
+- ISC-1: voir api/tests/ingest/a.py et api/tests/ingest/extra.py
+EOF
+cat > "$T/mix-proof-prompt.md" <<'EOF'
+Preuves : `api/tests/ingest/worker_v2.py` et `api/tests/ingest/ingest_scripts.py`.
+Lancer pytest dans les logs / preuves du job.
+EOF
+mkdir -p "$T/mix-repo/api/tests/ingest"
+printf 'x\n' > "$T/mix-repo/api/tests/ingest/a.py"
+printf 'x\n' > "$T/mix-repo/api/tests/ingest/b.py"
+printf 'x\n' > "$T/mix-repo/api/tests/ingest/extra.py"
+printf 'x\n' > "$T/mix-repo/api/tests/ingest/worker_v2.py"
+printf 'x\n' > "$T/mix-repo/api/tests/ingest/ingest_scripts.py"
+printf 'x\n' > "$T/mix-repo/api/pyproject.toml"
+git -C "$T/mix-repo" init -q
+git -C "$T/mix-repo" config user.email t@t.t
+git -C "$T/mix-repo" config user.name t
+git -C "$T/mix-repo" add -A && git -C "$T/mix-repo" commit -qm init
+
+cmds=$(bash "$S" test-cmds "$T/mix-proof-isa.md" --feature F1 \
+  --repo "$T/mix-repo" --also "$T/mix-proof-prompt.md")
+printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest' \
+  && ok "15a mix tests/+api/tests/ → --directory api" || ko "15a [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/ingest/worker_v2.py' \
+  && ok "15b preuve worker_v2 dans cmd" || ko "15b [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/ingest/ingest_scripts.py' \
+  && ok "15c preuve ingest_scripts dans cmd" || ko "15c [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/ingest/extra.py' \
+  && ok "15d Verification extra.py" || ko "15d [$cmds]"
+printf '%s\n' "$cmds" | grep -qi 'dans les logs' \
+  && ko "15e prose pytest fuitée : [$cmds]" || ok "15e prose pytest rejetée"
+# Une seule ligne pytest (pas de 2e cmd prose)
+n=$(printf '%s\n' "$cmds" | grep -c 'pytest' || true)
+[ "$n" -eq 1 ] && ok "15f une seule cmd pytest" || ko "15f $n cmds : [$cmds]"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

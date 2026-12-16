@@ -319,6 +319,52 @@ resolve_test_path() {
   printf '%s\n' "$p"
 }
 
+# Normalise un chemin pytest contre le dépôt (et indices --directory).
+# - existe tel quel → inchangé
+# - `tests/…` + hint/proj → `proj/tests/…` si le fichier y est
+# - sinon cherche `*/tests/…` dans le dépôt
+# Retourne 1 si --repo est posé et aucun fichier réel (chemin fantôme / prose).
+normalize_pytest_path_in_repo() {
+  local p=$1 repo=$2
+  shift 2 || true
+  local hint found cand
+  if [ -z "$repo" ] || [ ! -d "$repo" ]; then
+    printf '%s\n' "$p"
+    return 0
+  fi
+  if [ -f "$repo/$p" ]; then
+    printf '%s\n' "$p"
+    return 0
+  fi
+  for hint in "$@"; do
+    [ -n "$hint" ] || continue
+    case "$p" in
+      tests/*|test/*)
+        cand="$hint/$p"
+        if [ -f "$repo/$cand" ]; then
+          printf '%s\n' "$cand"
+          return 0
+        fi
+        ;;
+    esac
+  done
+  case "$p" in
+    tests/*|test/*)
+      found=$(git -C "$repo" ls-files -- "*/$p" 2>/dev/null | head -n 1 || true)
+      if [ -z "$found" ]; then
+        found=$(find "$repo" -type f -path "*/$p" 2>/dev/null | head -n 1 | sed "s|^$repo/||" || true)
+      fi
+      if [ -n "$found" ]; then
+        printf '%s\n' "$found"
+        return 0
+      fi
+      return 1
+      ;;
+  esac
+  # Chemin déjà préfixé mais absent → fantôme
+  return 1
+}
+
 # Commandes de test mécaniques pour verify-raw-tests (lignes verify-test-cmd).
 # Sources :
 #   1) champ `tool:` du corps de feature + colonne tool du Test Strategy (ISC)
@@ -432,8 +478,8 @@ feature_test_cmds() {
   fi
 
   # Filtre runners + dédup ; agrège les chemins pytest en une commande.
-  local -a pytest_paths=() other_cmds=() dart_paths=()
-  local cmd path
+  local -a pytest_paths=() other_cmds=() dart_paths=() dir_hints=()
+  local cmd path hint leftover
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
     # shellcheck disable=SC2016  # filtre littéral $< / ` — pas d'expansion voulue
@@ -441,14 +487,23 @@ feature_test_cmds() {
       *'<'*|*'$('*|*'`'*) continue ;; # placeholders (<tap>, <probes.jsonl>) / expansions
     esac
     if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(uv[[:space:]]+run[[:space:]]+)?pytest([[:space:]]|$)'; then
+      # Conserver --directory des tool: (sinon tests/… perd le projet api/).
+      if printf '%s' "$cmd" | grep -Eq -- '--directory[[:space:]]+[^[:space:]]+'; then
+        hint=$(printf '%s' "$cmd" | sed -nE 's/.*--directory[[:space:]]+([^[:space:]]+).*/\1/p' | head -n1)
+        [ -n "$hint" ] && dir_hints+=("$hint")
+      fi
       # Extraire les chemins .py de la commande
       while IFS= read -r path; do
         [ -n "$path" ] || continue
         pytest_paths+=("$path")
       done < <(printf '%s\n' "$cmd" | grep -oE '[A-Za-z0-9_./-]+\.py' || true)
-      # S'il n'y a aucun .py, garder la commande telle quelle
+      # Sans .py : n'accepter que runner + flags (rejeter prose « pytest dans les logs… »)
       if ! printf '%s\n' "$cmd" | grep -qE '[A-Za-z0-9_./-]+\.py'; then
-        other_cmds+=("$cmd")
+        leftover=$cmd
+        leftover=$(printf '%s' "$leftover" | sed -E 's/\buv[[:space:]]+run[[:space:]]+//g; s/\bpytest\b//g')
+        leftover=$(printf '%s' "$leftover" | sed -E 's/[[:space:]]-+[A-Za-z0-9_.=-]+//g')
+        leftover=$(printf '%s' "$leftover" | tr -d '[:space:]')
+        [ -z "$leftover" ] && other_cmds+=("$cmd")
       fi
     elif printf '%s' "$cmd" | grep -Eq '^(flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test)\b'; then
       other_cmds+=("$cmd")
@@ -516,52 +571,134 @@ feature_test_cmds() {
   fi
 
   if [ "${#pytest_paths[@]}" -gt 0 ]; then
-    # Dédup chemins en préservant l'ordre
+    # Dédup + normalisation repo (tests/… ↔ api/tests/… ; drop fantômes)
     local -a uniq_py=()
-    local seen p2
+    local seen p2 norm
+    local -a hint_uniq=()
+    for hint in "${dir_hints[@]:-}"; do
+      seen=0
+      for p2 in "${hint_uniq[@]:-}"; do
+        [ "$p2" = "$hint" ] && { seen=1; break; }
+      done
+      [ "$seen" -eq 0 ] && hint_uniq+=("$hint")
+    done
     for path in "${pytest_paths[@]}"; do
+      if ! norm=$(normalize_pytest_path_in_repo "$path" "$repo" "${hint_uniq[@]:-}"); then
+        continue
+      fi
+      [ -n "$norm" ] || continue
       seen=0
       for p2 in "${uniq_py[@]:-}"; do
-        [ "$p2" = "$path" ] && { seen=1; break; }
+        [ "$p2" = "$norm" ] && { seen=1; break; }
       done
-      [ "$seen" -eq 0 ] && uniq_py+=("$path")
+      [ "$seen" -eq 0 ] && uniq_py+=("$norm")
     done
-    # Si tous les chemins partagent un préfixe projet (`api/tests/...`),
-    # lancer via `uv run --directory <proj>` (pyproject/uv.lock y vivent ;
-    # depuis la racine → « Failed to spawn: pytest », vu F6 Antenly).
+    # Sans repo : dédup simple (comportement historique des fixtures 13*).
+    if [ "${#uniq_py[@]}" -eq 0 ] && [ -z "$repo" ]; then
+      for path in "${pytest_paths[@]}"; do
+        seen=0
+        for p2 in "${uniq_py[@]:-}"; do
+          [ "$p2" = "$path" ] && { seen=1; break; }
+        done
+        [ "$seen" -eq 0 ] && uniq_py+=("$path")
+      done
+    fi
+    # Pas de -q : la porte raw-tests exige « test session starts » + « = N passed ».
+    # Avec --repo : après normalisation, grouper par projet (évite mélange
+    # tests/… + api/tests/… → « Failed to spawn: pytest », F6 49778964052).
+    # Sans --repo : une seule commande (fixtures 13e : préfixe non commun).
     local proj="" rest strip_ok=1
-    local first=${uniq_py[0]}
-    case "$first" in
-      */tests/*|*/test/*)
-        proj=${first%%/*}
-        [ -n "$proj" ] && [ "$proj" != "$first" ] || strip_ok=0
-        ;;
-      *) strip_ok=0 ;;
-    esac
-    if [ "$strip_ok" -eq 1 ]; then
+    if [ -n "$repo" ] && [ "${#uniq_py[@]}" -gt 0 ]; then
+      local -a groups=() group_paths=()
+      local gkey i
       for path in "${uniq_py[@]}"; do
+        gkey=_root_
         case "$path" in
-          "$proj"/tests/*|"$proj"/test/*) ;;
-          *) strip_ok=0; break ;;
+          */tests/*|*/test/*)
+            gkey=${path%%/*}
+            [ -n "$gkey" ] && [ "$gkey" != "$path" ] || gkey=_root_
+            ;;
         esac
+        seen=0
+        for i in "${!groups[@]}"; do
+          if [ "${groups[$i]}" = "$gkey" ]; then
+            group_paths[$i]="${group_paths[$i]} $path"
+            seen=1
+            break
+          fi
+        done
+        if [ "$seen" -eq 0 ]; then
+          groups+=("$gkey")
+          group_paths+=("$path")
+        fi
       done
+      for i in "${!groups[@]}"; do
+        gkey=${groups[$i]}
+        # shellcheck disable=SC2206
+        local -a paths=( ${group_paths[$i]} )
+        if [ "$gkey" != _root_ ]; then
+          printf 'uv run --directory %s pytest' "$gkey"
+          for path in "${paths[@]}"; do
+            rest=${path#"$gkey"/}
+            printf ' %s' "$rest"
+          done
+        else
+          printf 'uv run pytest'
+          for path in "${paths[@]}"; do
+            printf ' %s' "$path"
+          done
+        fi
+        printf '\n'
+      done
+    elif [ "${#uniq_py[@]}" -gt 0 ]; then
+      local first=${uniq_py[0]}
+      case "$first" in
+        */tests/*|*/test/*)
+          proj=${first%%/*}
+          [ -n "$proj" ] && [ "$proj" != "$first" ] || strip_ok=0
+          ;;
+        *) strip_ok=0 ;;
+      esac
+      if [ "$strip_ok" -eq 1 ]; then
+        for path in "${uniq_py[@]}"; do
+          case "$path" in
+            "$proj"/tests/*|"$proj"/test/*) ;;
+            *) strip_ok=0; break ;;
+          esac
+        done
+      fi
+      if [ "$strip_ok" -eq 0 ] && [ "${#hint_uniq[@]}" -eq 1 ]; then
+        local all_tests=1
+        for path in "${uniq_py[@]}"; do
+          case "$path" in
+            tests/*|test/*) ;;
+            *) all_tests=0; break ;;
+          esac
+        done
+        if [ "$all_tests" -eq 1 ]; then
+          printf 'uv run --directory %s pytest' "${hint_uniq[0]}"
+          for path in "${uniq_py[@]}"; do
+            printf ' %s' "$path"
+          done
+          printf '\n'
+          strip_ok=2
+        fi
+      fi
+      if [ "$strip_ok" -eq 1 ]; then
+        printf 'uv run --directory %s pytest' "$proj"
+        for path in "${uniq_py[@]}"; do
+          rest=${path#"$proj"/}
+          printf ' %s' "$rest"
+        done
+        printf '\n'
+      elif [ "$strip_ok" -eq 0 ]; then
+        printf 'uv run pytest'
+        for path in "${uniq_py[@]}"; do
+          printf ' %s' "$path"
+        done
+        printf '\n'
+      fi
     fi
-    # Pas de -q : la porte raw-tests exige « test session starts » + « = N passed »
-    # (voir raw-test-patterns.txt / cas 3c). -q masque ces lignes → faux BLOCK
-    # malgré rc=0 et « 73 passed » (F6 run 49713223659).
-    if [ "$strip_ok" -eq 1 ]; then
-      printf 'uv run --directory %s pytest' "$proj"
-      for path in "${uniq_py[@]}"; do
-        rest=${path#"$proj"/}
-        printf ' %s' "$rest"
-      done
-    else
-      printf 'uv run pytest'
-      for path in "${uniq_py[@]}"; do
-        printf ' %s' "$path"
-      done
-    fi
-    printf '\n'
   fi
   if [ "${#other_cmds[@]}" -gt 0 ]; then
     printf '%s\n' "${other_cmds[@]}" | uniq_lines
