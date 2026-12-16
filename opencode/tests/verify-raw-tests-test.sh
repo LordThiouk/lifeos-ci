@@ -444,6 +444,18 @@ out=$(do_gate "$T/pytest-ok2.log"); rc=$?
 eq "$rc" "0" "3y vrai 5 passed issu de la cmd -> code 0"
 eq "$out" "PASS" "3z vrai 5 passed issu de la cmd -> PASS"
 
+# Hotfix : « .*([0-9]+) passed » glouton capturait « 0 » dans « 210 passed ».
+cat > "$T/two-ten-passed.log" <<'EOF'
+### verify-test-cmd: pytest -q
+============================= test session starts ==============================
+collected 210 items
+============================== 210 passed in 1.23s ===============================
+### rc=0
+EOF
+out=$(do_gate "$T/two-ten-passed.log"); rc=$?
+eq "$rc" "0" "3z2 210 passed -> code 0 (pas capture gloutonne du 0)"
+eq "$out" "PASS" "3z3 210 passed -> PASS"
+
 cat > "$T/wl-block.log" <<'EOF'
 ### verify-test-cmd: pytest; echo pwned
 BLOCK commande de test refusée (liste blanche)
