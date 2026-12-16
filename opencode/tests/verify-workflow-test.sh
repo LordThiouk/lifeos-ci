@@ -149,6 +149,7 @@ assert "sudo -n /usr/bin/setpriv" in oc_run, "R5: setpriv via sudo (CAP_SETUID)"
 assert "/tmp/lifeos-ocagent" in oc_run, "R5: sandbox agent sous /tmp/lifeos-ocagent"
 assert "ensure_traverse" in oc_run, "R5: o+x parents jusqu'à target"
 assert "UV_CACHE_DIR" in raw_run, "R6: UV_CACHE_DIR (pas HOME=/nonexistent pour uv)"
+assert "pytest --version" in raw_run, "R6: preuve pytest après uv sync"
 assert "pkill -KILL -u" in oc_run, "R5: tuer tout l'uid agent après exécution"
 assert "processus agent encore vivant" in oc_run, "R5: échec si process survivant"
 

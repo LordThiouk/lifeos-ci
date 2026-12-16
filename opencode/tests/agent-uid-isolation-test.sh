@@ -39,6 +39,8 @@ assert 'chown -R "$(id -u):$(id -g)" "$sealed_work"' not in raw, \
     "chown sealed_work interdit"
 assert "--out -" in raw and "sudo tee" in raw, "log root via tee manquant"
 assert "UV_CACHE_DIR" in raw, "R6: UV_CACHE_DIR pour uv sync"
+assert "uv run --no-sync pytest --version" in raw, "R6: preuve pytest après sync"
+assert "uv sync/pytest KO" in raw, "R6: échec dur si sync sans pytest"
 print("OK   workflow R5/R6 (uid agent, pkill -u, sync jetable, log tee)")
 PY
 ok "1 workflow R5/R6 structure"

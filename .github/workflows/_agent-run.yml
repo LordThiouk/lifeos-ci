@@ -1736,27 +1736,36 @@ jobs:
               echo "uv sync : $proj"
               uv_cache="$sync_tmp/.uv-cache"
               mkdir -p "$uv_cache"
-              # N4 : guillemets simples volontairement — $1 passé en argv, pas interpolé.
+              # N4 : guillemets simples — $1 argv. Ne jamais retomber sur un sync
+              # sans groupe dev : sinon .venv vide de pytest → « Failed to spawn ».
               # shellcheck disable=SC2016
-              env PATH="${sealed_bin}:/usr/bin:/bin" \
+              if ! env PATH="${sealed_bin}:/usr/bin:/bin" \
                 HOME="$sync_tmp" UV_CACHE_DIR="$uv_cache" XDG_CACHE_HOME="$uv_cache" \
                 bash -c 'cd -- "$1" && {
                   uv sync --frozen --group dev \
                     || uv sync --group dev \
-                    || uv sync --frozen \
-                    || uv sync
-                }' _ "$proj" \
-                || echo "::warning::uv sync échoué (raw-tests pourra BLOCK)"
+                    || uv sync --frozen --all-groups \
+                    || uv sync --all-groups
+                } && uv run --no-sync pytest --version' _ "$proj"
+              then
+                echo "::error::uv sync/pytest KO pour $proj (porte raw-tests inutilisable)"
+                rm -rf "$sync_tmp"
+                exit 1
+              fi
             done < <(find "$sync_tmp" -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
             # Remplacer l'arbre scellé par le résultat (root) — sealed_work jamais chown runner.
             sudo rm -rf "$sealed_work"
             sudo mkdir -p "$sealed_work"
             sudo cp -a "$sync_tmp/." "$sealed_work/"
             sudo chown -R root:root "$sealed_work"
+            # Bins venv : a+rx explicite avant a-w (évite shebang non exécutable).
+            sudo find "$sealed_work" -path '*/.venv/bin/*' -type f -exec chmod a+rx {} + 2>/dev/null || true
             rm -rf "$sync_tmp"
           fi
           sudo chmod -R a-w "$sealed_work" || true
           sudo chmod 0555 "$sealed_work" || true
+          # Re-poser +x sur les entrypoints après a-w (a-w retire w, pas x — ceinture).
+          sudo find "$sealed_work" -path '*/.venv/bin/*' -type f -exec chmod a+rx {} + 2>/dev/null || true
           # --repo = target (contrôle HEAD) ; exécution = sealed_work (archive SHA).
           test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
             "$isa_blob" --feature "$IN_FEATURE" \

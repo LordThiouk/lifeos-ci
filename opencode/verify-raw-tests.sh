@@ -311,6 +311,8 @@ cmd_run() {
           PATH="$run_path" \
           HOME="$sandbox" \
           TMPDIR="$sandbox" \
+          UV_CACHE_DIR="$sandbox" \
+          XDG_CACHE_HOME="$sandbox" \
           PYTHONDONTWRITEBYTECODE=1 \
           UV_NO_SYNC=1 \
           LANG=C.UTF-8 \
