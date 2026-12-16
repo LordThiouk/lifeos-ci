@@ -56,8 +56,10 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
     for role in role_needles:
         assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
-for needle in ("verify-raw-tests.sh", "run", "--prompt", "--dir target", "--out"):
+for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
+               "--dir target", "--out"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
+assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
 # Jamais de validation via le log opencode (prompt / texte modèle).
 for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
@@ -81,8 +83,15 @@ prompt = steps[i_prompt].get("run", "")
 assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
 assert "Preuves citées" in prompt and "Consigne verify" in prompt
 assert "ne modifie pas la cible" in prompt
-assert "test-cmds" in prompt and "verify-test-cmd:" in prompt, \
-    "prompt verify doit injecter verify-test-cmd depuis isa-features test-cmds"
+assert "test-cmds" in prompt and "verify-test-cmds.txt" in prompt, \
+    "prompt verify doit écrire cmds dans verify-test-cmds.txt"
+assert "printf 'verify-test-cmd:" not in prompt \
+    and 'printf "verify-test-cmd:' not in prompt \
+    and "verify-test-cmd: %s" not in prompt, \
+    "ne plus écrire le préfixe magique verify-test-cmd: dans le prompt"
+inject_run = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
+assert "chmod a-w" in inject_run and "prompt.md" in inject_run, \
+    "chmod a-w prompt.md après injection mécanique"
 i_uv = idx("Installer uv (raw-tests verify)")
 assert i_oc < i_uv < i_raw, "uv doit être installé après opencode et avant les tests bruts"
 assert "astral.sh/uv" in steps[i_uv].get("run", ""), "install uv incomplet"

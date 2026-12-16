@@ -365,9 +365,19 @@ normalize_pytest_path_in_repo() {
   return 1
 }
 
+# Émet une cmd seulement si la liste blanche verify-raw-tests l'accepte.
+emit_safe_test_cmd() {
+  local c=$1
+  local vrt
+  vrt="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/verify-raw-tests.sh"
+  [ -f "$vrt" ] || return 0
+  bash "$vrt" validate-cmd "$c" >/dev/null 2>&1 || return 0
+  printf '%s\n' "$c"
+}
+
 # Répertoire uv/pyproject pour un chemin sous --repo (remonte les parents).
-# Ex. tools/inventory/tests/foo.py → tools/inventory (pas tools/), sinon
-# « Failed to spawn: pytest » (F6 Silas 49781716571).
+# Ex. tools/inventory/tests/foo.py → tools/inventory (pas le 1er segment seul),
+# sinon « Failed to spawn: pytest ».
 uv_project_dir_for_path() {
   local p=$1 repo=$2
   local d
@@ -503,10 +513,13 @@ feature_test_cmds() {
   local cmd path hint leftover
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
-    # shellcheck disable=SC2016  # filtre littéral $< / ` — pas d'expansion voulue
-    case "$cmd" in
-      *'<'*|*'$('*|*'`'*) continue ;; # placeholders (<tap>, <probes.jsonl>) / expansions
-    esac
+    # shellcheck disable=SC2016  # filtre littéral $ ` — pas d'expansion voulue
+    # Métacaractères / injections : refusés avant agrégation (liste blanche finale aussi).
+    if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+       || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+       || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+      continue
+    fi
     if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(uv[[:space:]]+run[[:space:]]+)?pytest([[:space:]]|$)'; then
       # Conserver --directory des tool: (sinon tests/… perd le projet api/).
       if printf '%s' "$cmd" | grep -Eq -- '--directory[[:space:]]+[^[:space:]]+'; then
@@ -527,7 +540,10 @@ feature_test_cmds() {
         [ -z "$leftover" ] && other_cmds+=("$cmd")
       fi
     elif printf '%s' "$cmd" | grep -Eq '^(flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test)\b'; then
-      other_cmds+=("$cmd")
+      if bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/verify-raw-tests.sh" \
+           validate-cmd "$cmd" >/dev/null 2>&1; then
+        other_cmds+=("$cmd")
+      fi
     fi
   done < <(uniq_lines < "$raw")
   rm -f "$raw"
@@ -626,9 +642,9 @@ feature_test_cmds() {
     fi
     # Pas de -q : la porte raw-tests exige « test session starts » + « = N passed ».
     # Avec --repo : après normalisation, grouper par projet (évite mélange
-    # tests/… + api/tests/… → « Failed to spawn: pytest », F6 49778964052).
+    # tests/… + api/tests/… → « Failed to spawn: pytest »).
     # Sans --repo : une seule commande (fixtures 13e : préfixe non commun).
-    local proj="" rest strip_ok=1
+    local proj="" rest strip_ok=1 built
     if [ -n "$repo" ] && [ "${#uniq_py[@]}" -gt 0 ]; then
       local -a groups=() group_paths=()
       local gkey i
@@ -664,18 +680,18 @@ feature_test_cmds() {
         # shellcheck disable=SC2206
         local -a paths=( ${group_paths[$i]} )
         if [ "$gkey" != _root_ ]; then
-          printf 'uv run --directory %s pytest' "$gkey"
+          built=$(printf 'uv run --directory %s pytest' "$gkey")
           for path in "${paths[@]}"; do
             rest=${path#"$gkey"/}
-            printf ' %s' "$rest"
+            built=$(printf '%s %s' "$built" "$rest")
           done
         else
-          printf 'uv run pytest'
+          built=$(printf 'uv run pytest')
           for path in "${paths[@]}"; do
-            printf ' %s' "$path"
+            built=$(printf '%s %s' "$built" "$path")
           done
         fi
-        printf '\n'
+        emit_safe_test_cmd "$built"
       done
     elif [ "${#uniq_py[@]}" -gt 0 ]; then
       local first=${uniq_py[0]}
@@ -703,32 +719,35 @@ feature_test_cmds() {
           esac
         done
         if [ "$all_tests" -eq 1 ]; then
-          printf 'uv run --directory %s pytest' "${hint_uniq[0]}"
+          built=$(printf 'uv run --directory %s pytest' "${hint_uniq[0]}")
           for path in "${uniq_py[@]}"; do
-            printf ' %s' "$path"
+            built=$(printf '%s %s' "$built" "$path")
           done
-          printf '\n'
+          emit_safe_test_cmd "$built"
           strip_ok=2
         fi
       fi
       if [ "$strip_ok" -eq 1 ]; then
-        printf 'uv run --directory %s pytest' "$proj"
+        built=$(printf 'uv run --directory %s pytest' "$proj")
         for path in "${uniq_py[@]}"; do
           rest=${path#"$proj"/}
-          printf ' %s' "$rest"
+          built=$(printf '%s %s' "$built" "$rest")
         done
-        printf '\n'
+        emit_safe_test_cmd "$built"
       elif [ "$strip_ok" -eq 0 ]; then
-        printf 'uv run pytest'
+        built=$(printf 'uv run pytest')
         for path in "${uniq_py[@]}"; do
-          printf ' %s' "$path"
+          built=$(printf '%s %s' "$built" "$path")
         done
-        printf '\n'
+        emit_safe_test_cmd "$built"
       fi
     fi
   fi
   if [ "${#other_cmds[@]}" -gt 0 ]; then
-    printf '%s\n' "${other_cmds[@]}" | uniq_lines
+    while IFS= read -r built; do
+      [ -n "$built" ] || continue
+      emit_safe_test_cmd "$built"
+    done < <(printf '%s\n' "${other_cmds[@]}" | uniq_lines)
   fi
 }
 

@@ -605,11 +605,12 @@ jobs:
             printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
             printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
             printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
-            # Porte raw-tests : declare verify-test-cmd depuis tools ISA +
-            # chemins de tests cites dans preuves / Verification / prompt
-            # (pytest / flutter / bun…), meme si le PROMPT build n'a pas de
-            # ligne verify-test-cmd.
+            # Porte raw-tests : cmds mécaniques dans un fichier dédié (pas le
+            # prompt / ISA — évite injection verify-test-cmd: depuis le modèle
+            # ou le corps de feature). Liste blanche dans verify-raw-tests.sh.
             if [ "$READ_ONLY_TARGET" = true ]; then
+              cmds_file="$RUNNER_TEMP/oc/verify-test-cmds.txt"
+              : > "$cmds_file"
               also_args=()
               case "$IN_PROMPT" in
                 target:*)
@@ -624,12 +625,15 @@ jobs:
                 --repo "$GITHUB_WORKSPACE/target" \
                 "${also_args[@]}" 2>/dev/null || true)
               if [ -n "$test_cmds" ]; then
-                printf '\n### Commandes de test (mécaniques)\n\n' >> "$pfile"
                 while IFS= read -r tcmd; do
                   [ -n "$tcmd" ] || continue
-                  printf 'verify-test-cmd: %s\n' "$tcmd" >> "$pfile"
+                  printf '%s\n' "$tcmd" >> "$cmds_file"
                 done <<< "$test_cmds"
+                # Info agent seulement — préfixe verify-test-cmd: volontairement absent.
+                printf '\n### Commandes de test (mécaniques, hors prompt)\n\n' >> "$pfile"
+                sed 's/^/- /' "$cmds_file" >> "$pfile"
               fi
+              chmod a-w "$cmds_file" 2>/dev/null || true
             fi
           elif [ -n "$IN_ISA" ]; then
             printf '\n\n## ISA\n\n' >> "$pfile"
@@ -970,6 +974,8 @@ jobs:
             cat "$RUNNER_TEMP/oc/mech.json"
             printf '\n```\n'
           } >> "$RUNNER_TEMP/oc/prompt.md"
+          # Agent lit prompt.md : interdire toute écriture (injection verify-test-cmd).
+          chmod a-w "$RUNNER_TEMP/oc/prompt.md"
 
       - name: Installer ffmpeg
         run: |
@@ -1492,9 +1498,9 @@ jobs:
       # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
       # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
       # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
-      # de verify-raw-tests.sh run compte ; sans verify-test-cmd → BLOCK.
-      # uv : les tools ISA Antenly déclarent souvent `uv run pytest` ; sans uv dans
-      # le PATH du sandbox raw-tests → rc=127 (vu F6 run 49710479250).
+      # de verify-raw-tests.sh run compte ; sans cmds-file → BLOCK.
+      # uv : les tools ISA déclarent souvent `uv run pytest` ; sans uv dans
+      # le PATH du sandbox raw-tests → rc=127.
       - name: Installer uv (raw-tests verify)
         if: >-
           always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
@@ -1511,8 +1517,8 @@ jobs:
             export PATH="$HOME/.local/bin:$PATH"
           fi
           uv --version
-          # Sync projets uv sous target (ex. antenly api/) : sans sync,
-          # `uv run pytest` → « Failed to spawn: pytest » (F6 49711722487).
+          # Sync projets uv sous target (ex. api/, tools/*/): sans sync,
+          # `uv run pytest` → « Failed to spawn: pytest ».
           if [ -d target ]; then
             while IFS= read -r lock; do
               [ -n "$lock" ] || continue
@@ -1538,10 +1544,13 @@ jobs:
         run: |
           set -euo pipefail
           raw="$RUNNER_TEMP/oc/raw-tests.log"
+          cmds_file="$RUNNER_TEMP/oc/verify-test-cmds.txt"
           mkdir -p "$RUNNER_TEMP/oc"
           export PATH="${HOME}/.local/bin:${PATH}"
+          # Fichier dédié pipeline uniquement — jamais prompt.md / ISA.
+          [ -f "$cmds_file" ] || : > "$cmds_file"
           bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
-            --prompt "$RUNNER_TEMP/oc/prompt.md" --dir target --out "$raw" || true
+            --cmds-file "$cmds_file" --dir target --out "$raw" || true
           echo "::group::Sortie brute des tests"
           cat "$raw" || true
           echo "::endgroup::"

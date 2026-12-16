@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Porte « sortie brute des tests » et « empreinte vide » pour verify.
 #
-#   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
-#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh validate-cmd <commande>
+#   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>   # legacy / diagnostic
+#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N]
 #   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
 #   opencode/verify-raw-tests.sh empty-hash <hash>
 #
-# extract-cmds : commandes déclarées par des lignes `verify-test-cmd: <commande>`.
-# run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
-#                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+# validate-cmd : liste blanche (lanceurs connus + args sûrs) ; code 0/1.
+# extract-cmds : lit encore `verify-test-cmd:` (diagnostic) — run ne l'utilise plus.
+# run          : lit UNIQUEMENT --cmds-file (écrit par le pipeline), valide chaque
+#                ligne, exécute via bash -c env -i ; refuse métacaractères.
 # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
 # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
 set -euo pipefail
@@ -16,11 +18,57 @@ set -euo pipefail
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste blanche juste avant bash -c / à l'émission test-cmds.
+# Refuse : ; & | $ ` < > ( ) newlines ; guillemets non équilibrés.
+# Lanceurs : pytest | python -m pytest (+ uv run [--directory X]) ;
+#            flutter|bun|npm|pnpm|yarn|cargo|go test ; args [A-Za-z0-9_./+=:@-]+.
+validate_test_cmd() {
+  local cmd=$1
+  local dq sq
+  case "$cmd" in
+    ''|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  # Métacaractères d'injection (pas de case : > ) cassent le parseur).
+  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+    return 1
+  fi
+  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+  # Après retrait des guillemets : uniquement chars sûrs + espaces
+  local bare
+  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+  case "$bare" in
+    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+  esac
+  if printf '%s' "$bare" | grep -Eq \
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python[[:space:]]+-m[[:space:]]+pytest)([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
+    return 0
+  fi
+  if printf '%s' "$bare" | grep -Eq \
+    '^(flutter|bun|npm|pnpm|yarn|cargo|go)[[:space:]]+test([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
+    return 0
+  fi
+  return 1
+}
+
+cmd_validate_cmd() {
+  [ "$#" -ge 1 ] || die "validate-cmd : commande manquante"
+  if validate_test_cmd "$1"; then
+    printf 'PASS\n'
+    return 0
+  fi
+  printf 'BLOCK commande de test refusée (liste blanche)\n'
+  return 1
+}
 
 cmd_extract_cmds() {
   local prompt=""
@@ -32,6 +80,7 @@ cmd_extract_cmds() {
     esac
   done
   [ -n "$prompt" ] && [ -f "$prompt" ] || die "extract-cmds : prompt introuvable"
+  # Diagnostic uniquement — run n'utilise plus le prompt (injection ISA / agent).
   awk '
     { sub(/\r$/, "") }
     /^[[:space:]]*verify-test-cmd:[[:space:]]*[^[:space:]]/ {
@@ -43,10 +92,14 @@ cmd_extract_cmds() {
 }
 
 cmd_run() {
-  local prompt="" dir="" out="" timeout_min=15
+  local cmds_file="" dir="" out="" timeout_min=15
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --cmds-file) [ "$#" -ge 2 ] || die "--cmds-file sans valeur"; cmds_file=$2; shift 2 ;;
+      --prompt)
+        # Refus explicite : ne plus exécuter des cmds glissées dans le prompt / ISA.
+        die "run : --prompt interdit (utiliser --cmds-file écrit par le pipeline)"
+        ;;
       --dir) [ "$#" -ge 2 ] || die "--dir sans valeur"; dir=$2; shift 2 ;;
       --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
       --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
@@ -54,7 +107,7 @@ cmd_run() {
       *) die "run : option inconnue : $1" ;;
     esac
   done
-  [ -n "$prompt" ] && [ -f "$prompt" ] || die "run : prompt introuvable"
+  [ -n "$cmds_file" ] && [ -f "$cmds_file" ] || die "run : --cmds-file introuvable"
   [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
   [ -n "$out" ] || die "run : --out requis"
   [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
@@ -62,7 +115,12 @@ cmd_run() {
   : > "$out"
 
   local -a cmds=()
-  mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    [ -n "$line" ] || continue
+    cmds+=("$line")
+  done < "$cmds_file"
   if [ "${#cmds[@]}" -eq 0 ]; then
     printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
     return 0
@@ -78,6 +136,12 @@ cmd_run() {
   for cmd in "${cmds[@]}"; do
     [ -n "$cmd" ] || continue
     printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
+    if ! validate_test_cmd "$cmd"; then
+      printf 'BLOCK commande de test refusée (liste blanche)\n' | tee -a "$out"
+      printf '### rc=1\n' | tee -a "$out"
+      rc_all=1
+      continue
+    fi
     set +e
     ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
         env -i \
@@ -249,6 +313,7 @@ main() {
   [ -n "$cmd" ] || usage
   shift || true
   case "$cmd" in
+    validate-cmd) cmd_validate_cmd "$@" ;;
     extract-cmds) cmd_extract_cmds "$@" ;;
     run) cmd_run "$@" ;;
     gate) cmd_gate "$@" ;;

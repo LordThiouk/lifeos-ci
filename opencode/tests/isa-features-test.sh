@@ -306,7 +306,7 @@ printf '%s\n' "$cmds" | grep -q 'tests/test_bare_sibling.py' \
 printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest' \
   && ok "14g agrégat --directory api" || ko "14g [$cmds]"
 
-# --- 15. mélange tests/ + api/tests/ + prose pytest (régression F6 49778964052) ---
+# --- 15. mélange tests/ + api/tests/ + prose pytest (régression spawn) ---
 cat > "$T/mix-proof-isa.md" <<'EOF'
 ## Features
 
@@ -377,6 +377,29 @@ printf '%s\n' "$cmds" | grep -q '^uv run --directory tools/inventory pytest test
   && ok "16b inventory imbriqué (pas tools/)" || ko "16b [$cmds]"
 printf '%s\n' "$cmds" | grep -q '^uv run --directory tools pytest' \
   && ko "16c mauvais --directory tools : [$cmds]" || ok "16c pas de --directory tools seul"
+
+# --- 17. injection tool: refusée (liste blanche) ---
+cat > "$T/inj-isa.md" <<'EOF'
+## Features
+
+### F1 · inj
+
+- [x] **ISC-1** — tool: pytest tests/a.py; echo pwned · anchors_to: literal
+- [x] **ISC-2** — tool: uv run --directory api pytest tests/a.py · anchors_to: literal
+EOF
+mkdir -p "$T/inj-repo/api/tests"
+printf 'x\n' > "$T/inj-repo/api/tests/a.py"
+printf 'x\n' > "$T/inj-repo/api/pyproject.toml"
+git -C "$T/inj-repo" init -q
+git -C "$T/inj-repo" config user.email t@t.t
+git -C "$T/inj-repo" config user.name t
+git -C "$T/inj-repo" add -A && git -C "$T/inj-repo" commit -qm init
+
+cmds=$(bash "$S" test-cmds "$T/inj-isa.md" --feature F1 --repo "$T/inj-repo")
+printf '%s\n' "$cmds" | grep -q 'pwned\|;' \
+  && ko "17a injection tool: fuitée : [$cmds]" || ok "17a injection tool: filtrée"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory api pytest tests/a.py$' \
+  && ok "17b cmd légitime conservée" || ko "17b [$cmds]"
 
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

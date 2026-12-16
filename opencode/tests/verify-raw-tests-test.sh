@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests de opencode/verify-raw-tests.sh : extraction des commandes déclarées,
-# exécution env minimal, porte de sortie brute (succès/échec) et empreinte vide.
+# Tests de opencode/verify-raw-tests.sh : liste blanche, cmds-file,
+# exécution env minimal, porte de sortie brute et empreinte vide.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/../verify-raw-tests.sh"
@@ -10,7 +10,55 @@ ok() { echo "ok $1"; pass=$((pass + 1)); }
 ko() { echo "ko $1"; fail=$((fail + 1)); }
 eq() { [ "$1" = "$2" ] && ok "$3" || ko "$3 (attendu [$2], obtenu [$1])"; }
 
-# --- 1. extract-cmds : 0, 1 et 2 commandes déclarées ---
+mkdir -p "$T/repo" "$T/fakehome/.local/bin"
+# Stubs dans HOME/.local/bin : run utilise env -i PATH=…:$HOME/.local/bin
+install_stubs() {
+  cat > "$T/fakehome/.local/bin/pytest" <<'EOF'
+#!/bin/sh
+echo "============================= test session starts =============================="
+echo "============================== 5 passed in 0.01s ==============================="
+exit 0
+EOF
+  cat > "$T/fakehome/.local/bin/uv" <<'EOF'
+#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    run) shift ;;
+    --directory) shift; shift ;;
+    pytest) shift; exec pytest "$@" ;;
+    *) shift ;;
+  esac
+done
+exit 1
+EOF
+  chmod +x "$T/fakehome/.local/bin/pytest" "$T/fakehome/.local/bin/uv"
+}
+install_stubs
+export HOME="$T/fakehome"
+export PATH="$T/fakehome/.local/bin:/usr/bin:/bin"
+
+# --- 0. validate-cmd : légitimes vs injection ---
+out=$(bash "$S" validate-cmd 'uv run --directory api pytest tests/a.py'); rc=$?
+eq "$rc" "0" "0a uv run --directory api pytest -> PASS"
+out=$(bash "$S" validate-cmd 'uv run --directory tools/inventory pytest tests/test_pool_private.py'); rc=$?
+eq "$rc" "0" "0b tools/inventory pytest -> PASS"
+out=$(bash "$S" validate-cmd 'flutter test'); rc=$?
+eq "$rc" "0" "0c flutter test -> PASS"
+out=$(bash "$S" validate-cmd 'pytest; echo pwned'); rc=$?
+eq "$rc" "1" "0d ; injection -> refus"
+printf '%s' "$out" | grep -q 'BLOCK' && ok "0e ; message BLOCK" || ko "0e [$out]"
+out=$(bash "$S" validate-cmd 'pytest && true'); rc=$?
+eq "$rc" "1" "0f && injection -> refus"
+out=$(bash "$S" validate-cmd 'pytest | cat'); rc=$?
+eq "$rc" "1" "0g pipe -> refus"
+out=$(bash "$S" validate-cmd 'pytest ${IFS}'); rc=$?
+eq "$rc" "1" "0h \${IFS} -> refus"
+out=$(bash "$S" validate-cmd 'echo bonjour'); rc=$?
+eq "$rc" "1" "0i echo hors liste blanche -> refus"
+out=$(bash "$S" validate-cmd 'pytest "unbalanced'); rc=$?
+eq "$rc" "1" "0j guillemet non équilibré -> refus"
+
+# --- 1. extract-cmds : diagnostic legacy (run n'utilise plus le prompt) ---
 printf '# prompt\nrien à faire\ntexte verify-test-cmd: ignoré\n' > "$T/p0"
 out=$(bash "$S" extract-cmds --prompt "$T/p0"); rc=$?
 eq "$rc" "0" "1a 0 commande -> code 0"
@@ -26,29 +74,65 @@ out=$(bash "$S" extract-cmds --prompt "$T/p2"); rc=$?
 eq "$rc" "0" "1e 2 commandes -> code 0"
 eq "$out" "$(printf 'echo un\necho deux')" "1f 2 commandes extraites (espaces de tête tolérés)"
 
-# --- 2. run : commande verte / rouge / aucune commande ---
-mkdir -p "$T/repo"
-printf 'verify-test-cmd: echo bonjour\n' > "$T/run-green.md"
-out=$(bash "$S" run --prompt "$T/run-green.md" --dir "$T/repo" --out "$T/green.log"); rc=$?
+# --- 2. run : --cmds-file uniquement ; --prompt interdit ---
+printf 'pytest\n' > "$T/cmds-green.txt"
+out=$(bash "$S" run --cmds-file "$T/cmds-green.txt" --dir "$T/repo" --out "$T/green.log"); rc=$?
 eq "$rc" "0" "2a commande verte -> code 0"
-grep -q '^### verify-test-cmd: echo bonjour$' "$T/green.log" && ok "2b en-tête dans --out" || ko "2b en-tête absent"
+grep -q '^### verify-test-cmd: pytest$' "$T/green.log" && ok "2b en-tête dans --out" || ko "2b en-tête absent"
 grep -q '^### rc=0$' "$T/green.log" && ok "2c rc=0 dans --out" || ko "2c rc=0 absent"
-printf '%s' "$out" | grep -q 'bonjour' && ok "2d sortie sur stdout" || ko "2d sortie stdout absente [$out]"
-grep -q 'bonjour' "$T/green.log" && ok "2e sortie dans --out" || ko "2e sortie --out absente"
+printf '%s' "$out" | grep -q '5 passed' && ok "2d sortie sur stdout" || ko "2d sortie stdout absente [$out]"
+grep -q '5 passed' "$T/green.log" && ok "2e sortie dans --out" || ko "2e sortie --out absente"
 
-printf 'verify-test-cmd: echo oups >&2; exit 7\n' > "$T/run-red.md"
-out=$(bash "$S" run --prompt "$T/run-red.md" --dir "$T/repo" --out "$T/red.log" 2>&1); rc=$?
-eq "$rc" "1" "2f commande rouge -> code 1"
-grep -q '^### rc=7$' "$T/red.log" && ok "2g ### rc=7 dans --out" || ko "2g ### rc=7 absent"
-grep -q 'oups' "$T/red.log" && ok "2h stderr capturé dans --out" || ko "2h stderr absent"
+printf 'pytest --fail\n' > "$T/cmds-badflag.txt"
+# --fail may pass validate; stub always exits 0. Use a cmd that fails validation instead.
+printf 'pytest; exit 7\n' > "$T/cmds-red.txt"
+out=$(bash "$S" run --cmds-file "$T/cmds-red.txt" --dir "$T/repo" --out "$T/red.log" 2>&1); rc=$?
+eq "$rc" "1" "2f injection ; -> code 1"
+grep -q 'BLOCK commande de test refusée' "$T/red.log" && ok "2g refus liste blanche dans --out" || ko "2g [$T/red.log]"
+grep -q '^### rc=1$' "$T/red.log" && ok "2h ### rc=1 dans --out" || ko "2h ### rc=1 absent"
+# Ne doit PAS avoir exécuté quoi que ce soit après ;
+grep -qv 'pwned\|spawn' "$T/red.log" || true
+! grep -q 'pwned' "$T/red.log" && ok "2h2 pas d'exécution post-;" || ko "2h2 fuite exécution"
 
-printf 'verify-test-cmd: printf "%s" "${CI_TOKEN:-absent}"\n' > "$T/run-env.md"
-CI_TOKEN=secret-test bash "$S" run --prompt "$T/run-env.md" --dir "$T/repo" --out "$T/env.log" >/dev/null
+# Env minimal : stub pytest qui affiche une var
+cat > "$T/fakehome/.local/bin/pytest" <<'EOF'
+#!/bin/sh
+printf '%s\n' "${CI_TOKEN:-absent}"
+echo "============================= test session starts =============================="
+echo "============================== 1 passed in 0.01s ==============================="
+exit 0
+EOF
+chmod +x "$T/fakehome/.local/bin/pytest"
+printf 'pytest\n' > "$T/cmds-env.txt"
+CI_TOKEN=secret-test HOME="$T/fakehome" bash "$S" run --cmds-file "$T/cmds-env.txt" --dir "$T/repo" --out "$T/env.log" >/dev/null
 grep -q 'absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
+install_stubs
 
-out=$(bash "$S" run --prompt "$T/p0" --dir "$T/repo" --out "$T/none.log"); rc=$?
+: > "$T/cmds-none.txt"
+out=$(bash "$S" run --cmds-file "$T/cmds-none.txt" --dir "$T/repo" --out "$T/none.log"); rc=$?
 eq "$rc" "0" "2j aucune commande -> code 0"
 grep -q '^### aucune commande déclarée$' "$T/none.log" && ok "2k marqueur aucune commande" || ko "2k marqueur absent"
+
+# --prompt interdit
+out=$(bash "$S" run --prompt "$T/p1" --dir "$T/repo" --out "$T/forbid.log" 2>&1); rc=$?
+[ "$rc" -ne 0 ] && ok "2l --prompt interdit (rc!=0)" || ko "2l --prompt encore accepté"
+printf '%s' "$out" | grep -qi 'cmds-file\|interdit\|prompt' && ok "2m message --prompt" || ko "2m [$out]"
+
+# verify-test-cmd: glissée dans un « prompt » ne doit PAS être exécutée via cmds-file vide
+printf 'verify-test-cmd: pytest; echo INJECT\n' > "$T/prompt-inject.md"
+: > "$T/cmds-empty2.txt"
+bash "$S" run --cmds-file "$T/cmds-empty2.txt" --dir "$T/repo" --out "$T/no-inject.log" >/dev/null
+grep -q 'aucune commande déclarée' "$T/no-inject.log" && ok "2n prompt injecté ignoré (cmds-file vide)" || ko "2n"
+! grep -q 'INJECT' "$T/no-inject.log" && ok "2o pas d'INJECT" || ko "2o fuite"
+
+# Légitimes actuels pipeline
+printf 'uv run --directory api pytest tests/ingest/test_ingest_scripts.py tests/ingest/test_worker_v2_unit.py\n' > "$T/cmds-legit-api.txt"
+printf 'uv run --directory tools/inventory pytest tests/test_pool_private.py\n' >> "$T/cmds-legit-api.txt"
+install_stubs
+out=$(HOME="$T/fakehome" bash "$S" run --cmds-file "$T/cmds-legit-api.txt" --dir "$T/repo" --out "$T/legit.log"); rc=$?
+eq "$rc" "0" "2p cmds légitimes api+inventory -> code 0"
+grep -c '^### verify-test-cmd:' "$T/legit.log" | grep -qx 2 && ok "2q 2 cmds exécutées" || ko "2q"
+grep -q 'tools/inventory' "$T/legit.log" && ok "2r inventory dans log" || ko "2r"
 
 # --- 3. gate : signatures de succès / échec ---
 cat > "$T/pytest-ok.log" <<'EOF'
@@ -104,7 +188,6 @@ out=$(bash "$S" gate --log "$T/flutter-zero.log"); rc=$?
 eq "$rc" "1" "3k2 flutter +0 All tests passed -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3k3 flutter +0 -> BLOCK" || ko "3k3 [$out]"
 
-# Progression réelle : ligne +0: intermédiaire puis +1: + résumé → PASS
 cat > "$T/flutter-progress.log" <<'EOF'
 ### verify-test-cmd: flutter test
 00:00 +0: loading /tmp/app/test/widget_test.dart
@@ -115,7 +198,6 @@ out=$(bash "$S" gate --log "$T/flutter-progress.log"); rc=$?
 eq "$rc" "0" "3k4 flutter progression +0 puis +1 -> code 0"
 eq "$out" "PASS" "3k5 flutter progression -> PASS"
 
-# --- 3m–3p. bloquants revue : faux log opencode, 0 passed, vrai 5 passed ---
 cat > "$T/fake-opencode.log" <<'EOF'
 # journal opencode (prompt + texte modèle) — PAS une sortie de commande
 Je vais lancer les tests.
@@ -175,12 +257,21 @@ out=$(bash "$S" gate --log "$T/no-tests-ran.log"); rc=$?
 eq "$rc" "1" "3w no tests ran -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3x no tests ran -> BLOCK" || ko "3x [$out]"
 
-# vrai 5 passed issu de la cmd (déjà 3a/3b) — rejoue pour lisibilité du bloquant
 out=$(bash "$S" gate --log "$T/pytest-ok.log"); rc=$?
 eq "$rc" "0" "3y vrai 5 passed issu de la cmd -> code 0"
 eq "$out" "PASS" "3z vrai 5 passed issu de la cmd -> PASS"
 
-# --- 4. empty-hash : hash vide -> BLOCK ; autre hash -> PASS ---
+# gate : BLOCK liste blanche dans le log brut (rc=1) → BLOCK porte
+cat > "$T/wl-block.log" <<'EOF'
+### verify-test-cmd: pytest; echo pwned
+BLOCK commande de test refusée (liste blanche)
+### rc=1
+EOF
+out=$(bash "$S" gate --log "$T/wl-block.log"); rc=$?
+eq "$rc" "1" "3aa whitelist refus -> gate code 1"
+printf '%s' "$out" | grep -q 'commande en échec' && ok "3ab gate BLOCK rc" || ko "3ab [$out]"
+
+# --- 4. empty-hash ---
 empty_hash=$(printf '' | sha256sum | awk '{print $1}')
 out=$(bash "$S" empty-hash "$empty_hash"); rc=$?
 eq "$rc" "1" "4a hash vide -> code 1"
