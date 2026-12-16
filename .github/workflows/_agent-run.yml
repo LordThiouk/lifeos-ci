@@ -1141,20 +1141,43 @@ jobs:
           AGENT_USER=$(sudo cat "$STATE_DIR/agent-user" 2>/dev/null || echo ocagent)
           AGENT_UID=$(id -u "$AGENT_USER")
           AGENT_GID=$(id -g "$AGENT_USER")
-          # agent_tmp / journaux / flags : I/O runner. HOME + TMPDIR : uid agent.
+          # I/O runner (journaux/flags) sous RUNNER_TEMP ; sandbox uid agent sous /tmp
+          # (traversable) — $RUNNER_TEMP/_temp reste souvent 0700 et bloque ocagent
+          # même après chmod o+x (parents work/ ou race umask).
           agent_tmp="$RUNNER_TEMP/oc-agent"
-          agent_home="$agent_tmp/home"
-          agent_tmpdir="$agent_tmp/tmp-agent"
           watch_dir="$RUNNER_TEMP/oc/watch"
           mkdir -p "$agent_tmp" "$watch_dir" "$RUNNER_TEMP/oc"
-          sudo mkdir -p "$agent_home" "$agent_tmpdir" \
+          chmod -R u+rwX "$RUNNER_TEMP/oc" 2>/dev/null || true
+          agent_root="/tmp/lifeos-ocagent"
+          sudo rm -rf "$agent_root"
+          sudo mkdir -p "$agent_root"
+          if [ -d "$agent_tmp/home" ]; then
+            sudo cp -a "$agent_tmp/home" "$agent_root/home"
+          else
+            sudo mkdir -p "$agent_root/home"
+          fi
+          agent_home="$agent_root/home"
+          agent_tmpdir="$agent_root/tmp"
+          sudo mkdir -p "$agent_tmpdir" \
             "$agent_home/.local/share/opencode" "$agent_home/.cache" \
             "$agent_home/.config"
-          # R5 : $RUNNER_TEMP/_temp est souvent 0700 — sans o+x, ocagent ne peut
-          # pas traverser jusqu'à HOME/TMPDIR ni lire OPENCODE_CONFIG/prompt.
-          chmod o+x "$RUNNER_TEMP" 2>/dev/null || true
-          chmod 0755 "$agent_tmp"
-          sudo chown -R "$AGENT_UID:$AGENT_GID" "$agent_home" "$agent_tmpdir"
+          # Configs : copie dans le sandbox (pas de dépendance à la traversée _temp).
+          sudo cp -a "$RUNNER_TEMP/oc/opencode.json" "$agent_root/opencode.json"
+          sudo cp -a "$RUNNER_TEMP/oc/prompt.md" "$agent_root/prompt.md"
+          sudo chmod a+r "$agent_root/opencode.json" "$agent_root/prompt.md"
+          sudo chown -R "$AGENT_UID:$AGENT_GID" "$agent_root"
+          sudo chmod 0755 "$agent_root" "$agent_tmpdir"
+          # /home/box : certains prompts LifeOS s'y attendent.
+          if [ -L /home/box ] || [ -e /home/box ]; then
+            sudo rm -f /home/box
+          fi
+          sudo ln -s "$agent_home" /home/box
+          # Sonde dure avant wrap (échoue ici plutôt qu'en 11× rc=1 silencieux).
+          sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+            --init-groups --no-new-privs -- \
+            env -i PATH="/usr/bin:/bin" HOME="$agent_home" TMPDIR="$agent_tmpdir" \
+            bash -c 'echo ok > "$TMPDIR/probe.pid" && test -r "$HOME/../opencode.json"' \
+            || { echo "::error::sandbox ocagent non writable/lisible sous $agent_root"; exit 1; }
           # Cible writable uniquement par l'uid agent pendant l'exécution.
           sudo chown -R "$AGENT_UID:$AGENT_GID" target
           # Toujours rendre la cible au runner (même si set -e coupe plus bas).
@@ -1162,14 +1185,11 @@ jobs:
             sudo chown -R "$(id -u):$(id -g)" target 2>/dev/null || true
           }
           trap restore_target_owner EXIT
-          # Configs lisibles par l'agent ; oc/ reste inscriptible par le runner.
-          chmod -R a+rX "$RUNNER_TEMP/oc" 2>/dev/null || true
-          chmod -R u+rwX "$RUNNER_TEMP/oc" 2>/dev/null || true
           # Porte dure : jamais de repli silencieux sur l'agent par défaut.
           # check-agent.sh affiche agent, fiche et mode, et échoue en ::error::.
           if [ -n "$TARGET_AGENT" ]; then
             bash "$TOOLS_DIR/opencode/check-agent.sh" \
-              "$RUNNER_TEMP/oc/opencode.json" \
+              "$agent_root/opencode.json" \
               "$agent_home/.claude/agents" \
               "$TARGET_AGENT"
           fi
@@ -1313,11 +1333,11 @@ jobs:
               "${agent_env[@]}" \
               "${hf_env[@]}" \
               "${proxy_env[@]}" \
-              OPENCODE_CONFIG="$RUNNER_TEMP/oc/opencode.json" \
+              OPENCODE_CONFIG="$agent_root/opencode.json" \
               bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
               opencode run --model "$m" \
               "${agent_args[@]}" \
-              "Lis $RUNNER_TEMP/oc/prompt.md et exécute-le complètement.") 2>&1 | \
+              "Lis $agent_root/prompt.md et exécute-le complètement.") 2>&1 | \
               tee -a "$live_log" > "$log"
             rc=${PIPESTATUS[0]}
             if [ "$rc" -ne 0 ]; then
@@ -1550,7 +1570,10 @@ jobs:
         run: |
           set -euo pipefail
           oc="$RUNNER_TEMP/oc/oc-result.gate"
-          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+          mkdir -p "$RUNNER_TEMP/oc"
+          rm -f "$oc"
+          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | tee "$oc" >/dev/null || : > "$oc"
+          chmod u+rw "$oc" 2>/dev/null || true
           out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
             --enabled "${REJECT_CACHE_HIT:-false}" \
             --model "${OC_MODEL:-}" \
@@ -1583,7 +1606,10 @@ jobs:
         run: |
           set -euo pipefail
           td="$RUNNER_TEMP/oc/task-done.gate"
-          sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
+          mkdir -p "$RUNNER_TEMP/oc"
+          rm -f "$td"
+          sudo cat "$STATE_DIR/task-done" 2>/dev/null | tee "$td" >/dev/null || : > "$td"
+          chmod u+rw "$td" 2>/dev/null || true
           bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
             --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
 
@@ -1757,9 +1783,11 @@ jobs:
           printf '%s\n' "$out" > "$gatef_tmp"
           sudo install -o root -g root -m 0444 "$gatef_tmp" /opt/lifeos-raw-tests/raw-gate.txt
           rm -f "$gatef_tmp"
-          # 0444 : lisible sans sudo ; secours via tee (pas de redirect sous sudo).
-          cp /opt/lifeos-raw-tests/raw-gate.txt "$RUNNER_TEMP/oc/raw-gate.txt" 2>/dev/null \
-            || sudo cat /opt/lifeos-raw-tests/raw-gate.txt | tee "$RUNNER_TEMP/oc/raw-gate.txt" >/dev/null
+          # Copie runner-writable (0644) : un cp d'un 0444 root bloque le re-printf suivant.
+          mkdir -p "$RUNNER_TEMP/oc"
+          rm -f "$RUNNER_TEMP/oc/raw-gate.txt"
+          sudo cat /opt/lifeos-raw-tests/raw-gate.txt | tee "$RUNNER_TEMP/oc/raw-gate.txt" >/dev/null
+          chmod u+rw "$RUNNER_TEMP/oc/raw-gate.txt" 2>/dev/null || true
           echo "$out"
           {
             echo "### Porte sortie brute des tests (verify)"
@@ -1792,7 +1820,9 @@ jobs:
           out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$sealed_raw" 2>&1)
           grc=$?
           set -e
+          rm -f "$gatef"
           printf '%s\n' "$out" > "$gatef"
+          chmod u+rw "$gatef" 2>/dev/null || true
           echo "$out"
           {
             echo "### Porte sortie brute des tests (verify)"
@@ -1886,6 +1916,7 @@ jobs:
           fi
           pkill -KILL -f '(^|[ /])opencode( |$)' 2>/dev/null || true
           pkill -KILL -f "$RUNNER_TEMP/oc-agent" 2>/dev/null || true
+          pkill -KILL -f /tmp/lifeos-ocagent 2>/dev/null || true
           head_sha=""
           [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)

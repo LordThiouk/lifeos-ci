@@ -27,8 +27,8 @@ oc = steps["Exécuter opencode (quota/erreur, bascule bornée)"]["run"]
 assert "pkill -KILL -u" in oc, "pkill -u manquant"
 assert "--reuid=" in oc and "--init-groups" in oc, "reuid/init-groups manquant"
 assert "sudo -n /usr/bin/setpriv" in oc, "sudo setpriv manquant"
-assert 'chmod o+x "$RUNNER_TEMP"' in oc, "traversée RUNNER_TEMP pour uid agent"
-assert 'chmod 0755 "$agent_tmp"' in oc, "agent_tmp traversable par ocagent"
+assert "/tmp/lifeos-ocagent" in oc, "sandbox agent sous /tmp (hors RUNNER_TEMP 0700)"
+assert "sandbox ocagent non writable" in oc, "sonde sandbox avant wrap"
 assert "ps -u" in oc and "|| true" in oc, "pipefail: ps vide ne doit pas tuer le step"
 raw = [s for s in wf["jobs"]["run"]["steps"]
        if str(s.get("name", "")).startswith("Tests bruts")][0]["run"]
