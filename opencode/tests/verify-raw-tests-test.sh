@@ -101,8 +101,19 @@ eq "$out" "PASS" "3l flutter vert -> PASS"
 
 printf '### verify-test-cmd: flutter test\n00:01 +0: All tests passed!\n### rc=0\n' > "$T/flutter-zero.log"
 out=$(bash "$S" gate --log "$T/flutter-zero.log"); rc=$?
-eq "$rc" "1" "3k2 flutter +0 -> code 1"
+eq "$rc" "1" "3k2 flutter +0 All tests passed -> code 1"
 printf '%s' "$out" | grep -q '^BLOCK ' && ok "3k3 flutter +0 -> BLOCK" || ko "3k3 [$out]"
+
+# Progression réelle : ligne +0: intermédiaire puis +1: + résumé → PASS
+cat > "$T/flutter-progress.log" <<'EOF'
+### verify-test-cmd: flutter test
+00:00 +0: loading /tmp/app/test/widget_test.dart
+00:01 +1: All tests passed!
+### rc=0
+EOF
+out=$(bash "$S" gate --log "$T/flutter-progress.log"); rc=$?
+eq "$rc" "0" "3k4 flutter progression +0 puis +1 -> code 0"
+eq "$out" "PASS" "3k5 flutter progression -> PASS"
 
 # --- 3m–3p. bloquants revue : faux log opencode, 0 passed, vrai 5 passed ---
 cat > "$T/fake-opencode.log" <<'EOF'
