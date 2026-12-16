@@ -22,6 +22,10 @@
 # - Si le processus disparaît avant l'arrêt : exit 0 sans flag.
 set -euo pipefail
 
+# Cross-uid (agent dédié) : sudo kill si dispo, sinon kill local.
+# shellcheck source=opencode/proc-signal.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/proc-signal.sh"
+
 task_done=""
 pid_file=""
 flag=""
@@ -87,7 +91,7 @@ pid=""
 while [ -z "$pid" ]; do
   if [ -f "$pid_file" ]; then
     raw=$(tr -d ' \t\r\n' < "$pid_file" 2>/dev/null || true)
-    if [[ "$raw" =~ ^[0-9]+$ ]] && kill -0 "$raw" 2>/dev/null; then
+    if [[ "$raw" =~ ^[0-9]+$ ]] && proc_alive "$raw"; then
       pid="$raw"
       break
     fi
@@ -104,13 +108,15 @@ stop_agent() { # $1 = raison
   fi
   : > "$flag"
 
-  # Couper timeout + enfants, puis filet opencode run.
-  pkill -TERM -P "$pid" 2>/dev/null || true
-  kill -TERM "$pid" 2>/dev/null || true
+  # Couper timeout + enfants (sudo si autre uid), puis filet opencode run.
+  proc_pkill_children TERM "$pid"
+  proc_kill TERM "$pid"
   sleep 2
-  pkill -KILL -P "$pid" 2>/dev/null || true
-  kill -KILL "$pid" 2>/dev/null || true
-  pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+  proc_pkill_children KILL "$pid"
+  proc_kill KILL "$pid"
+  sudo -n pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null \
+    || pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null \
+    || true
   exit 0
 }
 
@@ -128,7 +134,7 @@ done_since=""
 last_activity=""
 prev_sig=""
 
-while kill -0 "$pid" 2>/dev/null; do
+while proc_alive "$pid"; do
   now=$(date +%s)
   if task_done_valid; then
     sig=$(signature)
@@ -150,7 +156,7 @@ while kill -0 "$pid" 2>/dev/null; do
     fi
   fi
   sleep "$poll"
-  kill -0 "$pid" 2>/dev/null || exit 0
+  proc_alive "$pid" || exit 0
 done
 
 exit 0

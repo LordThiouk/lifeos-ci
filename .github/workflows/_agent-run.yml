@@ -202,19 +202,26 @@ jobs:
           sudo chmod go-w /opt
           [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
             || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
-          # Docker socket = root équivalent : retirer le runner du groupe si présent.
-          if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
-            sudo gpasswd -d "$(id -un)" docker 2>/dev/null \
-              || sudo deluser "$(id -un)" docker 2>/dev/null \
-              || echo "::warning::impossible de retirer le runner du groupe docker"
-            if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
-              echo "::error::runner encore dans le groupe docker"
-              exit 1
-            fi
-            echo "Runner retiré du groupe docker"
+          # Utilisateur dédié pour l'agent (pas sudo, pas docker). Retirer le
+          # runner d'un groupe en session déjà ouverte est sans effet.
+          AGENT_USER=ocagent
+          if ! id -u "$AGENT_USER" >/dev/null 2>&1; then
+            sudo useradd --system --user-group --create-home \
+              --home-dir "/var/lib/${AGENT_USER}" --shell /usr/sbin/nologin \
+              "$AGENT_USER"
+          fi
+          if id -nG "$AGENT_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+            echo "::error::utilisateur agent dans le groupe docker"
+            exit 1
+          fi
+          if id -nG "$AGENT_USER" 2>/dev/null | tr ' ' '\n' | grep -qx sudo; then
+            echo "::error::utilisateur agent dans le groupe sudo"
+            exit 1
           fi
           sudo rm -rf "$T" "$STATE_DIR"
           sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          printf '%s\n' "$AGENT_USER" | sudo tee "$STATE_DIR/agent-user" >/dev/null
+          sudo chmod 0644 "$STATE_DIR/agent-user"
           sudo cp -a ci/opencode "$T/opencode"
           sudo cp -a ci/targets "$T/targets"
           sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
@@ -229,6 +236,7 @@ jobs:
             ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
             ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
             ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/proc-signal.sh \
             ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
             ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
             ci/opencode/bench-capped \
@@ -1130,9 +1138,21 @@ jobs:
           LIVE_BRANCH: ${{ steps.live.outputs.branch }}
         run: |
           set -euo pipefail
+          AGENT_USER=$(sudo cat "$STATE_DIR/agent-user" 2>/dev/null || echo ocagent)
+          AGENT_UID=$(id -u "$AGENT_USER")
+          AGENT_GID=$(id -g "$AGENT_USER")
+          # agent_tmp / journaux / flags : I/O runner. HOME + TMPDIR : uid agent.
           agent_tmp="$RUNNER_TEMP/oc-agent"
           agent_home="$agent_tmp/home"
-          mkdir -p "$agent_tmp" "$agent_home"
+          agent_tmpdir="$agent_tmp/tmp-agent"
+          watch_dir="$RUNNER_TEMP/oc/watch"
+          mkdir -p "$agent_tmp" "$watch_dir" "$RUNNER_TEMP/oc"
+          sudo mkdir -p "$agent_home" "$agent_tmpdir"
+          sudo chown -R "$AGENT_UID:$AGENT_GID" "$agent_home" "$agent_tmpdir"
+          # Cible writable uniquement par l'uid agent pendant l'exécution.
+          sudo chown -R "$AGENT_UID:$AGENT_GID" target
+          # Configs lisibles par l'agent (fichiers créés par le runner).
+          chmod -R a+rX "$RUNNER_TEMP/oc" 2>/dev/null || true
           # Porte dure : jamais de repli silencieux sur l'agent par défaut.
           # check-agent.sh affiche agent, fiche et mode, et échoue en ::error::.
           if [ -n "$TARGET_AGENT" ]; then
@@ -1232,13 +1252,15 @@ jobs:
               break
             fi
             log="$agent_tmp/run-${m##*/}.log"
-            marker="$agent_tmp/attempt.start"
-            pid_file="$agent_tmp/oc.pid"
-            silence_flag="$agent_tmp/silence.flag"
-            autostop_flag="$agent_tmp/autostop.flag"
+            marker="$watch_dir/attempt.start"
+            # pid dans sandbox agent (oc-wrap écrit en tant qu'uid agent).
+            pid_file="$agent_tmpdir/oc.pid"
+            silence_flag="$watch_dir/silence.flag"
+            autostop_flag="$watch_dir/autostop.flag"
             : > "$agent_tmp/oc-tail"
             : > "$log"
-            rm -f "$pid_file" "$silence_flag" "$autostop_flag"
+            sudo rm -f "$pid_file"
+            rm -f "$silence_flag" "$autostop_flag"
             touch "$marker"
             set +e
             # Watchdog silence en parallèle : kill + flag si le journal stagne.
@@ -1265,15 +1287,13 @@ jobs:
             autostop_pid=$!
             # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
             # évite bash -c '…$1…' (SC2016 actionlint).
-            # setpriv --no-new-privs seul : déjà uid runner.
-            # reuid+initgroups sans CAP → « initgroups failed » (rc=127, agent mort).
-            oc_wrap=(env -i)
-            if [ -x /usr/bin/setpriv ]; then
-              oc_wrap=(/usr/bin/setpriv --no-new-privs -- env -i)
-            fi
+            # sudo setpriv : reuid/regid/init-groups OK (CAP_SETUID via root).
+            oc_wrap=(sudo -n /usr/bin/setpriv
+              --reuid="$AGENT_UID" --regid="$AGENT_GID"
+              --init-groups --no-new-privs -- env -i)
             (cd target && "${oc_wrap[@]}" \
               PATH="/usr/local/bin:/usr/bin:/bin" \
-              HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
+              HOME="$agent_home" TMPDIR="$agent_tmpdir" LANG=C.UTF-8 \
               CHAIN_PHASE="$CHAIN_PHASE" \
               "${agent_env[@]}" \
               "${hf_env[@]}" \
@@ -1380,11 +1400,24 @@ jobs:
             fi
             break
           done
-          # Filet N5 : tuer opencode ET tout processus encore lié au sandbox agent
-          # (un démon orphelin peut sinon réécrire le log brut avant la porte).
-          pkill -KILL -f '(^|[ /])opencode( |$)' 2>/dev/null || true
-          pkill -KILL -f "$agent_tmp" 2>/dev/null || true
-          pkill -KILL -f "$RUNNER_TEMP/oc-agent" 2>/dev/null || true
+          # R5 : tuer TOUT l'uid agent (démon setsid/renommé inclus), pas seulement
+          # pkill -f (rate les processus renommés).
+          sudo pkill -KILL -u "$AGENT_UID" 2>/dev/null || true
+          left=1
+          for _ in 1 2 3 4 5 6 7 8; do
+            left=$(ps -u "$AGENT_UID" -o pid= 2>/dev/null | wc -l | tr -d ' ')
+            [[ "$left" =~ ^[0-9]+$ ]] || left=0
+            [ "$left" -eq 0 ] && break
+            sleep 1
+            sudo pkill -KILL -u "$AGENT_UID" 2>/dev/null || true
+          done
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left processus agent encore vivant(s) (uid=$AGENT_UID)"
+            ps -u "$AGENT_UID" -o pid,ppid,cmd || true
+            exit 1
+          fi
+          # Rendre la cible au runner pour les étapes suivantes.
+          sudo chown -R "$(id -u):$(id -g)" target
           case "$status" in
             ok) stop_prog=ok ;;
             timeout) stop_prog=plafond ;;
@@ -1402,7 +1435,7 @@ jobs:
           printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
           sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
           rm -f "$res"
-          echo "opencode : status=$status model=$used rc=${rc:-}"
+          echo "opencode : status=$status model=$used rc=${rc:-} agent_uid=$AGENT_UID"
 
       - name: Statut opencode (publié hors de portée de l'agent)
         id: oc
@@ -1564,30 +1597,23 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
-          # N5 : log scellé root (pas $RUNNER_TEMP writable par un démon agent).
+          # R5 : log écrit directement en root via sudo tee (pas mktemp sous $RUNNER_TEMP).
           sealed_raw=/opt/lifeos-raw-tests/raw-tests.log
-          raw_tmp=$(mktemp "$RUNNER_TEMP/raw-tests.XXXXXX")
           mkdir -p "$RUNNER_TEMP/oc"
-          : > "$raw_tmp"
+          seal_log() { printf '%s\n' "$1" | sudo tee "$sealed_raw" >/dev/null; sudo chmod 0444 "$sealed_raw"; }
           # Empreinte pré-agent (root) — pas HEAD post-agent (commit possible).
           [ -f "$STATE_DIR/bases" ] || {
-            echo "BLOCK bases pré-agent absent" | tee "$raw_tmp"
-            sudo install -o root -g root -m 0444 "$raw_tmp" "$sealed_raw"
-            rm -f "$raw_tmp"
+            seal_log "BLOCK bases pré-agent absent"
             exit 0
           }
           expect_head=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
           [ -n "$expect_head" ] || {
-            echo "BLOCK SHA pré-agent absent pour $TARGET_REPO" | tee "$raw_tmp"
-            sudo install -o root -g root -m 0444 "$raw_tmp" "$sealed_raw"
-            rm -f "$raw_tmp"
+            seal_log "BLOCK SHA pré-agent absent pour $TARGET_REPO"
             exit 0
           }
           sealed_git=/opt/lifeos-raw-tests/git
           [ -d "$sealed_git" ] || {
-            echo "BLOCK objets git figés absents" | tee "$raw_tmp"
-            sudo install -o root -g root -m 0444 "$raw_tmp" "$sealed_raw"
-            rm -f "$raw_tmp"
+            seal_log "BLOCK objets git figés absents"
             exit 0
           }
           FG="$TOOLS_DIR/opencode/freeze-git.sh"
@@ -1619,16 +1645,19 @@ jobs:
           sudo install -d -o root -g root -m 0755 "$sealed_work"
           bash "$FG" archive --git-dir "$sealed_git" --treeish "$expect_head" \
             | sudo tar -xf - -C "$sealed_work"
-          # N4 : sync SANS root ; bash -c 'cd "$1"' (pas d'interpolation $proj).
+          # R6 : uv sync dans copie jetable — JAMAIS chown de l'arbre scellé.
           sealed_bin="${VERIFY_RAW_TESTS_BIN:-/opt/lifeos-raw-tests/bin}"
           if [ -x "$sealed_bin/uv" ]; then
-            sudo chown -R "$(id -u):$(id -g)" "$sealed_work"
+            sync_tmp=$(mktemp -d "$RUNNER_TEMP/uv-sync.XXXXXX")
+            sudo cp -a "$sealed_work/." "$sync_tmp/"
+            sudo chown -R "$(id -u):$(id -g)" "$sync_tmp"
             while IFS= read -r lock; do
               [ -n "$lock" ] || continue
               proj=$(dirname -- "$lock")
               case "$proj" in
                 *[!A-Za-z0-9_./+-]*)
                   echo "::error::chemin uv sync refusé"
+                  rm -rf "$sync_tmp"
                   exit 1
                   ;;
               esac
@@ -1643,8 +1672,13 @@ jobs:
                     || uv sync
                 }' _ "$proj" \
                 || echo "::warning::uv sync échoué (raw-tests pourra BLOCK)"
-            done < <(find "$sealed_work" -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
+            done < <(find "$sync_tmp" -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
+            # Remplacer l'arbre scellé par le résultat (root) — sealed_work jamais chown runner.
+            sudo rm -rf "$sealed_work"
+            sudo mkdir -p "$sealed_work"
+            sudo cp -a "$sync_tmp/." "$sealed_work/"
             sudo chown -R root:root "$sealed_work"
+            rm -rf "$sync_tmp"
           fi
           sudo chmod -R a-w "$sealed_work" || true
           sudo chmod 0555 "$sealed_work" || true
@@ -1663,25 +1697,26 @@ jobs:
           rm -f "$isa_blob" "$tmp_cmds"
           [ -n "$also_blob" ] && rm -f "$also_blob"
           export VERIFY_RAW_TESTS_BIN="$sealed_bin"
-          # setpriv --no-new-privs seul (pas reuid/initgroups sans CAP).
+          # setpriv --no-new-privs (tests) ; log root via sudo tee (pas de fenêtre mktemp).
           run_wrap=(env)
           if [ -x /usr/bin/setpriv ]; then
             run_wrap=(/usr/bin/setpriv --no-new-privs --)
           fi
+          sudo install -o root -g root -m 0644 /dev/null "$sealed_raw"
+          set +e
           "${run_wrap[@]}" bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
             --cmds-file "$cmds_file" \
             --dir "$sealed_work" \
             --check-repo target \
             --expect-head "$expect_head" \
             --require-sealed-dir \
-            --out "$raw_tmp" || true
-          # Sceller le log immédiatement (même étape) — plus de fenêtre de réécriture.
-          sudo install -o root -g root -m 0444 "$raw_tmp" "$sealed_raw"
-          rm -f "$raw_tmp"
+            --out - 2>&1 | sudo tee "$sealed_raw" >/dev/null
+          set -e
+          sudo chmod 0444 "$sealed_raw"
           echo "::group::Sortie brute des tests"
           sudo cat "$sealed_raw" || true
           echo "::endgroup::"
-          # Porte dans la même étape (N5) : lit uniquement le log root.
+          # Porte dans la même étape : lit uniquement le log root.
           set +e
           out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$sealed_raw" 2>&1)
           grc=$?
@@ -1813,6 +1848,10 @@ jobs:
           GIT_CONFIG_NOSYSTEM: "1"
         run: |
           set -euo pipefail
+          # Filet : uid agent + motifs historiques.
+          if AGENT_USER=$(sudo cat "$STATE_DIR/agent-user" 2>/dev/null); then
+            sudo pkill -KILL -u "$(id -u "$AGENT_USER")" 2>/dev/null || true
+          fi
           pkill -KILL -f '(^|[ /])opencode( |$)' 2>/dev/null || true
           pkill -KILL -f "$RUNNER_TEMP/oc-agent" 2>/dev/null || true
           head_sha=""

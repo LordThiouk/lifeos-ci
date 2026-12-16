@@ -47,6 +47,7 @@ TESTS=(
   verify-raw-tests-test.sh
   freeze-git-test.sh
   install-sealed-uv-test.sh
+  agent-uid-isolation-test.sh
   verify-mech-checks-test.sh
   verify-workflow-test.sh
   reject-cache-hit-test.sh

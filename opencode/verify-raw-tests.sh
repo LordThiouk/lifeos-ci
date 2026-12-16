@@ -163,13 +163,23 @@ cmd_extract_cmds() {
   ' "$prompt"
 }
 
+# Append au log fichier, ou stdout seul si out=-.
+emit_to_out() {
+  local out=$1
+  if [ "$out" = "-" ]; then
+    cat
+  else
+    tee -a "$out"
+  fi
+}
+
 # Vérifie que le dépôt agent n'a pas bougé (HEAD + working tree propre).
 # Écrit BLOCK dans $1 (fichier log) et retourne 1 si refus.
 assert_repo_frozen() {
   local out=$1 check_repo=$2 expect_head=$3
   local head status
   [ -d "$check_repo/.git" ] || [ -f "$check_repo/.git" ] || {
-    printf 'BLOCK dépôt de contrôle sans .git\n' | tee -a "$out"
+    printf 'BLOCK dépôt de contrôle sans .git\n' | emit_to_out "$out"
     return 1
   }
   head=$(env -i PATH="${PATH:-/usr/bin:/bin}" HOME=/nonexistent \
@@ -178,7 +188,7 @@ assert_repo_frozen() {
     -C "$check_repo" rev-parse HEAD 2>/dev/null || true)
   if [ -z "$head" ] || [ "$head" != "$expect_head" ]; then
     printf 'BLOCK HEAD a bougé (attendu %s, obtenu %s)\n' \
-      "${expect_head:0:12}" "${head:0:12}" | tee -a "$out"
+      "${expect_head:0:12}" "${head:0:12}" | emit_to_out "$out"
     return 1
   fi
   status=$(env -i PATH="${PATH:-/usr/bin:/bin}" HOME=/nonexistent \
@@ -186,7 +196,7 @@ assert_repo_frozen() {
     git -c core.hooksPath=/dev/null -c core.fsmonitor=false --no-replace-objects \
     -C "$check_repo" status --porcelain 2>/dev/null || echo DIRTY)
   if [ -n "$status" ]; then
-    printf 'BLOCK working tree modifiable (git status non vide)\n' | tee -a "$out"
+    printf 'BLOCK working tree modifiable (git status non vide)\n' | emit_to_out "$out"
     return 1
   fi
   return 0
@@ -221,12 +231,15 @@ cmd_run() {
       || die "run : --check-repo et --expect-head requis ensemble"
     [[ "$expect_head" =~ ^[a-fA-F0-9]{40,64}$ ]] || die "run : --expect-head invalide"
   fi
-  mkdir -p "$(dirname "$out")"
-  : > "$out"
+  # --out - : stdout seul (le pipeline peut sudo tee vers un fichier root).
+  if [ "$out" != "-" ]; then
+    mkdir -p "$(dirname "$out")"
+    : > "$out"
+  fi
 
   # Juste avant lecture : cmds-file + parent non writable (bloque rm+recreate).
   if ! cmds_file_is_sealed "$cmds_file"; then
-    printf 'BLOCK cmds-file modifiable (fichier ou dossier parent writable)\n' | tee -a "$out"
+    printf 'BLOCK cmds-file modifiable (fichier ou dossier parent writable)\n' | emit_to_out "$out"
     return 1
   fi
 
@@ -238,7 +251,7 @@ cmd_run() {
   # Pipeline : --dir = checkout root non writable (pas la copie agent).
   if [ "$require_sealed_dir" -eq 1 ] && [ -w "$dir" ]; then
     printf 'BLOCK arbre de tests writable (exiger checkout root non modifiable)\n' \
-      | tee -a "$out"
+      | emit_to_out "$out"
     return 1
   fi
 
@@ -250,10 +263,11 @@ cmd_run() {
     cmds+=("$line")
   done < "$cmds_file"
   if [ "${#cmds[@]}" -eq 0 ]; then
-    printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
+    printf '%s\n' '### aucune commande déclarée' | emit_to_out "$out"
     return 0
   fi
 
+  emit() { emit_to_out "$out"; }
   local sandbox
   sandbox=$(mktemp -d)
   # PATH : uniquement bins non writable par le runner (+ VERIFY_RAW_TESTS_BIN).
@@ -263,30 +277,30 @@ cmd_run() {
   local rc_all=0 cmd rc
   for cmd in "${cmds[@]}"; do
     [ -n "$cmd" ] || continue
-    printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
+    printf '### verify-test-cmd: %s\n' "$cmd" | emit
     if ! validate_test_cmd "$cmd"; then
-      printf 'BLOCK commande de test refusée (liste blanche)\n' | tee -a "$out"
-      printf '### rc=1\n' | tee -a "$out"
+      printf 'BLOCK commande de test refusée (liste blanche)\n' | emit
+      printf '### rc=1\n' | emit
       rc_all=1
       continue
     fi
     # Re-vérifier le scellement juste avant chaque exec (TOCTOU).
     if ! cmds_file_is_sealed "$cmds_file"; then
-      printf 'BLOCK cmds-file devenu modifiable avant exec\n' | tee -a "$out"
-      printf '### rc=1\n' | tee -a "$out"
+      printf 'BLOCK cmds-file devenu modifiable avant exec\n' | emit
+      printf '### rc=1\n' | emit
       rc_all=1
       break
     fi
     if [ -n "$check_repo" ]; then
       assert_repo_frozen "$out" "$check_repo" "$expect_head" || {
-        printf '### rc=1\n' | tee -a "$out"
+        printf '### rc=1\n' | emit
         rc_all=1
         break
       }
     fi
     if [ "$require_sealed_dir" -eq 1 ] && [ -w "$dir" ]; then
-      printf 'BLOCK arbre de tests devenu writable avant exec\n' | tee -a "$out"
-      printf '### rc=1\n' | tee -a "$out"
+      printf 'BLOCK arbre de tests devenu writable avant exec\n' | emit
+      printf '### rc=1\n' | emit
       rc_all=1
       break
     fi
@@ -299,10 +313,10 @@ cmd_run() {
           PYTHONDONTWRITEBYTECODE=1 \
           UV_NO_SYNC=1 \
           LANG=C.UTF-8 \
-          bash -c "$cmd" ) 2>&1 | tee -a "$out"
+          bash -c "$cmd" ) 2>&1 | emit
     rc=${PIPESTATUS[0]}
     set -e
-    printf '### rc=%s\n' "$rc" | tee -a "$out"
+    printf '### rc=%s\n' "$rc" | emit
     if [ "$rc" -ne 0 ]; then
       rc_all=1
     fi

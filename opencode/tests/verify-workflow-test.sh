@@ -57,16 +57,23 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
         assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
 for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
-               "--dir \"$sealed_work\"", "--out", "freeze-git.sh",
+               "--dir \"$sealed_work\"", "--out -", "freeze-git.sh",
                "/opt/lifeos-raw-tests/cmds", "/opt/lifeos-raw-tests/work",
                "/opt/lifeos-raw-tests/git", "/opt/lifeos-raw-tests/raw-tests.log",
                "chmod 0555", "VERIFY_RAW_TESTS_BIN", "--require-sealed-dir",
                "--check-repo", "--expect-head", "STATE_DIR/bases",
-               'bash -c \'cd -- "$1"', "chown -R"):
+               'bash -c \'cd -- "$1"', "uv-sync", "sudo tee"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
 assert "git -C target archive" not in raw, "ne plus archiver depuis target post-agent"
 assert 'bash -c "cd \\"$proj\\"' not in raw and "cd \\\"$proj\\\"" not in raw, \
     "N4: pas d'interpolation $proj dans bash -c"
+# R6 : sync sur copie jetable — jamais chown de sealed_work au runner.
+assert 'chown -R "$(id -u):$(id -g)" "$sealed_work"' not in raw, \
+    "R6: ne jamais chown l'arbre scellé au runner"
+assert "sync_tmp" in raw and 'chown -R "$(id -u):$(id -g)" "$sync_tmp"' in raw, \
+    "R6: uv sync doit tourner dans une copie jetable"
+assert "mktemp \"$RUNNER_TEMP/raw-tests" not in raw and "raw_tmp=$(mktemp" not in raw, \
+    "R5: pas de log mktemp sous RUNNER_TEMP"
 assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
 # Régénération post-agent depuis bare figé (pas working tree / config cible).
 assert "expect_head:$IN_ISA" in raw or "${expect_head}:$IN_ISA" in raw, \
@@ -121,27 +128,26 @@ raw_run = steps[i_raw].get("run", "")
 assert "freeze-git.sh" in raw_run and "archive" in raw_run and "setpriv" in raw_run, \
     "checkout scellé via freeze-git + setpriv requis"
 assert "no-new-privs" in raw_run, "raw-tests sous setpriv --no-new-privs"
-assert "setpriv --reuid=" not in raw_run and "setpriv --regid=" not in raw_run \
-    and "--init-groups" not in raw_run, \
-    "pas reuid/initgroups sans CAP (initgroups failed → log vide)"
 assert "--dir target" not in raw_run, "ne plus exécuter sur target agent-modifiable"
-assert "sudo install -o root -g root -m 0444" in raw_run \
-    and "/opt/lifeos-raw-tests/raw-tests.log" in raw_run, \
-    "N5: log brut scellé root dans la même étape"
+assert "/opt/lifeos-raw-tests/raw-tests.log" in raw_run and "sudo tee" in raw_run, \
+    "R5: log brut écrit directement en root (sudo tee)"
 # Freeze pré-agent
 bases = steps[idx("Enregistrer l'état de départ (root, hors portée de l'agent)")].get("run", "")
 assert "freeze-git.sh" in bases and "/opt/lifeos-raw-tests/git" in bases, \
     "N3b: objets git figés avant agent"
-# Docker groupe
+# Utilisateur agent dédié (gpasswd session inutile)
 tools = steps[idx("Outils de confiance figés (root, avant opencode)")].get("run", "")
-assert "docker" in tools and ("gpasswd" in tools or "deluser" in tools), \
-    "retirer le runner du groupe docker si présent"
+assert "useradd" in tools and "ocagent" in tools, "créer utilisateur agent dédié"
+assert "gpasswd -d" not in tools and "deluser" not in tools, \
+    "ne plus retirer le runner du groupe docker en session"
 oc_run = steps[i_oc].get("run", "")
 assert "setpriv" in oc_run and "no-new-privs" in oc_run, \
     "opencode doit tourner sous setpriv --no-new-privs"
-assert "setpriv --reuid=" not in oc_run and "setpriv --regid=" not in oc_run \
-    and "--init-groups" not in oc_run, \
-    "opencode: pas reuid/initgroups (runner non-root → rc=127)"
+assert "--reuid=" in oc_run and "--regid=" in oc_run and "--init-groups" in oc_run, \
+    "R5: sudo setpriv reuid/regid/init-groups pour uid agent"
+assert "sudo -n /usr/bin/setpriv" in oc_run, "R5: setpriv via sudo (CAP_SETUID)"
+assert "pkill -KILL -u" in oc_run, "R5: tuer tout l'uid agent après exécution"
+assert "processus agent encore vivant" in oc_run, "R5: échec si process survivant"
 
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
