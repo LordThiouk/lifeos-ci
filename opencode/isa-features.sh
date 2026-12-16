@@ -649,7 +649,7 @@ feature_test_cmds() {
         seen=0
         for i in "${!groups[@]}"; do
           if [ "${groups[$i]}" = "$gkey" ]; then
-            group_paths[$i]="${group_paths[$i]} $path"
+            group_paths[i]="${group_paths[$i]} $path"
             seen=1
             break
           fi
