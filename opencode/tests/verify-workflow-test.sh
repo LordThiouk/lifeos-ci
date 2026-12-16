@@ -57,9 +57,13 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
         assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
 for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
-               "--dir target", "--out"):
+               "--dir target", "--out", "git -C target show", "HEAD:",
+               "/opt/lifeos-raw-tests/cmds", "chmod 0555", "VERIFY_RAW_TESTS_BIN"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
 assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
+# Régénération post-agent depuis git ; pas de cmds-file pré-agent exécuté.
+assert "git -C target show" in raw and "HEAD:$IN_ISA" in raw, \
+    "cmds-file doit être régénéré depuis objet git après agent"
 # Jamais de validation via le log opencode (prompt / texte modèle).
 for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
@@ -83,18 +87,24 @@ prompt = steps[i_prompt].get("run", "")
 assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
 assert "Preuves citées" in prompt and "Consigne verify" in prompt
 assert "ne modifie pas la cible" in prompt
-assert "test-cmds" in prompt and "verify-test-cmds.txt" in prompt, \
-    "prompt verify doit écrire cmds dans verify-test-cmds.txt"
+assert "test-cmds" in prompt, "prompt verify doit lister les cmds (info agent)"
 assert "printf 'verify-test-cmd:" not in prompt \
     and 'printf "verify-test-cmd:' not in prompt \
     and "verify-test-cmd: %s" not in prompt, \
     "ne plus écrire le préfixe magique verify-test-cmd: dans le prompt"
+# cmds exécutables ne sont plus écrits au prompt-time dans RUNNER_TEMP
+assert "verify-test-cmds.txt" not in prompt or "hors prompt" in prompt
 inject_run = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
 assert "chmod a-w" in inject_run and "prompt.md" in inject_run, \
     "chmod a-w prompt.md après injection mécanique"
 i_uv = idx("Installer uv (raw-tests verify)")
 assert i_oc < i_uv < i_raw, "uv doit être installé après opencode et avant les tests bruts"
-assert "astral.sh/uv" in steps[i_uv].get("run", ""), "install uv incomplet"
+uv_run = steps[i_uv].get("run", "")
+assert "astral.sh/uv" in uv_run, "install uv incomplet"
+assert "/opt/lifeos-raw-tests/bin" in uv_run and "VERIFY_RAW_TESTS_BIN" in uv_run, \
+    "uv doit être scellé hors ~/.local/bin"
+assert 'HOME}/.local/bin:${PATH}' not in uv_run.replace('"', "") \
+    or "sealed_bin" in uv_run, "PATH raw-tests ne doit pas privilégier ~/.local/bin"
 
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):

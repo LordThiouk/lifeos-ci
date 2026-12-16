@@ -605,12 +605,9 @@ jobs:
             printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
             printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
             printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
-            # Porte raw-tests : cmds mécaniques dans un fichier dédié (pas le
-            # prompt / ISA — évite injection verify-test-cmd: depuis le modèle
-            # ou le corps de feature). Liste blanche dans verify-raw-tests.sh.
+            # Porte raw-tests : aperçu info agent seulement. Le cmds-file
+            # exécutable est régénéré APRÈS opencode (objet git), scellé root.
             if [ "$READ_ONLY_TARGET" = true ]; then
-              cmds_file="$RUNNER_TEMP/oc/verify-test-cmds.txt"
-              : > "$cmds_file"
               also_args=()
               case "$IN_PROMPT" in
                 target:*)
@@ -625,15 +622,10 @@ jobs:
                 --repo "$GITHUB_WORKSPACE/target" \
                 "${also_args[@]}" 2>/dev/null || true)
               if [ -n "$test_cmds" ]; then
-                while IFS= read -r tcmd; do
-                  [ -n "$tcmd" ] || continue
-                  printf '%s\n' "$tcmd" >> "$cmds_file"
-                done <<< "$test_cmds"
                 # Info agent seulement — préfixe verify-test-cmd: volontairement absent.
                 printf '\n### Commandes de test (mécaniques, hors prompt)\n\n' >> "$pfile"
-                sed 's/^/- /' "$cmds_file" >> "$pfile"
+                printf '%s\n' "$test_cmds" | sed 's/^/- /' >> "$pfile"
               fi
-              chmod a-w "$cmds_file" 2>/dev/null || true
             fi
           elif [ -n "$IN_ISA" ]; then
             printf '\n\n## ISA\n\n' >> "$pfile"
@@ -1510,15 +1502,24 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
-          export PATH="${HOME}/.local/bin:${PATH}"
+          # Bin scellé root : le PATH des tests bruts ignore ~/.local/bin
+          # (writable par l'agent → faux lanceur).
+          sealed_bin=/opt/lifeos-raw-tests/bin
+          sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests "$sealed_bin"
           if ! command -v uv >/dev/null 2>&1; then
             curl -LsSf https://astral.sh/uv/install.sh | sh
-            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.local/bin:$PATH"
+            export PATH="${HOME}/.local/bin:${PATH}"
           fi
+          uv_src=$(command -v uv || true)
+          [ -n "$uv_src" ] || uv_src="${HOME}/.local/bin/uv"
+          [ -x "$uv_src" ] || { echo "::error::uv introuvable après install"; exit 1; }
+          sudo install -o root -g root -m 0755 "$uv_src" "$sealed_bin/uv"
+          sudo chmod 0555 "$sealed_bin"
+          export VERIFY_RAW_TESTS_BIN="$sealed_bin"
+          export PATH="${sealed_bin}:${PATH}"
           uv --version
-          # Sync projets uv sous target (ex. api/, tools/*/): sans sync,
-          # `uv run pytest` → « Failed to spawn: pytest ».
+          # Sync projets uv sous target (objets suivis : uv.lock via find borné).
+          # Sans sync, `uv run pytest` → « Failed to spawn: pytest ».
           if [ -d target ]; then
             while IFS= read -r lock; do
               [ -n "$lock" ] || continue
@@ -1533,6 +1534,7 @@ jobs:
               ) || echo "::warning::uv sync échoué pour $proj (raw-tests pourra BLOCK)"
             done < <(find target -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
           fi
+          echo "VERIFY_RAW_TESTS_BIN=$sealed_bin" >> "$GITHUB_ENV"
 
       - name: Tests bruts (verify, mécanique)
         if: >-
@@ -1544,11 +1546,41 @@ jobs:
         run: |
           set -euo pipefail
           raw="$RUNNER_TEMP/oc/raw-tests.log"
-          cmds_file="$RUNNER_TEMP/oc/verify-test-cmds.txt"
           mkdir -p "$RUNNER_TEMP/oc"
-          export PATH="${HOME}/.local/bin:${PATH}"
-          # Fichier dédié pipeline uniquement — jamais prompt.md / ISA.
-          [ -f "$cmds_file" ] || : > "$cmds_file"
+          # Régénération APRÈS agent depuis objet git (pas working tree / prompt).
+          # Scellage root : fichier + parent non writable par le runner.
+          sealed_dir=/opt/lifeos-raw-tests/cmds
+          cmds_file="$sealed_dir/verify-test-cmds.txt"
+          sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests "$sealed_dir"
+          isa_blob=$(mktemp)
+          also_blob=""
+          git -C target show "HEAD:$IN_ISA" > "$isa_blob" \
+            || { echo "::error::ISA git introuvable : HEAD:$IN_ISA"; exit 1; }
+          also_args=()
+          case "$IN_PROMPT" in
+            target:*)
+              pref="${IN_PROMPT#target:}"
+              if git -C target cat-file -e "HEAD:$pref" 2>/dev/null; then
+                also_blob=$(mktemp)
+                git -C target show "HEAD:$pref" > "$also_blob"
+                also_args=(--also "$also_blob")
+              fi
+              ;;
+          esac
+          test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+            "$isa_blob" --feature "$IN_FEATURE" \
+            --repo "$GITHUB_WORKSPACE/target" \
+            "${also_args[@]}" 2>/dev/null || true)
+          tmp_cmds=$(mktemp)
+          : > "$tmp_cmds"
+          if [ -n "$test_cmds" ]; then
+            printf '%s\n' "$test_cmds" > "$tmp_cmds"
+          fi
+          sudo install -o root -g root -m 0444 "$tmp_cmds" "$cmds_file"
+          sudo chmod 0555 "$sealed_dir"
+          rm -f "$isa_blob" "$tmp_cmds"
+          [ -n "$also_blob" ] && rm -f "$also_blob"
+          export VERIFY_RAW_TESTS_BIN="${VERIFY_RAW_TESTS_BIN:-/opt/lifeos-raw-tests/bin}"
           bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
             --cmds-file "$cmds_file" --dir target --out "$raw" || true
           echo "::group::Sortie brute des tests"

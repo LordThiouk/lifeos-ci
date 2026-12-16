@@ -9,8 +9,8 @@
 #
 # validate-cmd : liste blanche (lanceurs connus + args sûrs) ; code 0/1.
 # extract-cmds : lit encore `verify-test-cmd:` (diagnostic) — run ne l'utilise plus.
-# run          : lit UNIQUEMENT --cmds-file (écrit par le pipeline), valide chaque
-#                ligne, exécute via bash -c env -i ; refuse métacaractères.
+# run          : lit UNIQUEMENT --cmds-file scellé (fichier+parent non writable),
+#                valide chaque ligne, PATH sans dirs writable, bash -c env -i.
 # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
 # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
 set -euo pipefail
@@ -25,12 +25,14 @@ usage() {
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # Liste blanche juste avant bash -c / à l'émission test-cmds.
-# Refuse : ; & | $ ` < > ( ) newlines ; guillemets non équilibrés.
+# Refuse : ; & | $ ` < > ( ) newlines ; guillemets non équilibrés ;
+#          chemins absolus ; « .. » ; options dangereuses (-p/-c/--override-ini/
+#          --basetemp, go -exec, cargo --config, bun --preload, npm --prefix).
 # Lanceurs : pytest | python -m pytest (+ uv run [--directory X]) ;
-#            flutter|bun|npm|pnpm|yarn|cargo|go test ; args [A-Za-z0-9_./+=:@-]+.
+#            flutter|bun|npm|pnpm|yarn|cargo|go test ; args relatifs sûrs.
 validate_test_cmd() {
   local cmd=$1
-  local dq sq
+  local dq sq bare
   case "$cmd" in
     ''|*$'\n'*|*$'\r'*) return 1 ;;
   esac
@@ -43,14 +45,24 @@ validate_test_cmd() {
   dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
   sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
   [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
-  # Après retrait des guillemets : uniquement chars sûrs + espaces
-  local bare
   bare=$(printf '%s' "$cmd" | tr -d "\"'")
   case "$bare" in
     *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
   esac
+  # Pas de traversal ni chemin absolu (token commençant par /).
+  [[ "$bare" == *..* ]] && return 1
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+    return 1
+  fi
+  # Options qui chargent code / config / préfixe hors dépôt.
   if printf '%s' "$bare" | grep -Eq \
-    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python[[:space:]]+-m[[:space:]]+pytest)([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
+    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+    return 1
+  fi
+  # --directory autorise des segments relatifs (tools/sub) ; les absolus
+  # sont déjà refusés plus haut ((^|[[:space:]])/).
+  if printf '%s' "$bare" | grep -Eq \
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./+-]+)?[[:space:]]+)?(pytest|python[[:space:]]+-m[[:space:]]+pytest)([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
     return 0
   fi
   if printf '%s' "$bare" | grep -Eq \
@@ -58,6 +70,42 @@ validate_test_cmd() {
     return 0
   fi
   return 1
+}
+
+# cmds-file scellé : fichier et dossier parent non inscriptibles par l'uid courant
+# (chmod a-w seul est insuffisant : rm+recreate si le parent est writable).
+cmds_file_is_sealed() {
+  local f=$1
+  local d
+  [ -f "$f" ] || return 1
+  d=$(dirname -- "$f")
+  [ -d "$d" ] || return 1
+  # -w vrai ⇒ l'uid courant peut modifier / remplacer.
+  if [ -w "$f" ] || [ -w "$d" ]; then
+    return 1
+  fi
+  return 0
+}
+
+# PATH des tests bruts : uniquement des répertoires NON inscriptibles par
+# l'uid courant (+ VERIFY_RAW_TESTS_BIN scellé optionnel pour uv, etc.).
+build_safe_run_path() {
+  local -a cands=()
+  local d out=""
+  [ -n "${VERIFY_RAW_TESTS_BIN:-}" ] && cands+=("$VERIFY_RAW_TESTS_BIN")
+  cands+=(/usr/local/bin /usr/bin /bin)
+  for d in "${cands[@]}"; do
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    [ -w "$d" ] && continue
+    if [ -n "$out" ]; then
+      out="${out}:$d"
+    else
+      out=$d
+    fi
+  done
+  # Au minimum les bins système usuels (même s'ils étaient filtrés à tort).
+  [ -n "$out" ] || out="/usr/bin:/bin"
+  printf '%s\n' "$out"
 }
 
 cmd_validate_cmd() {
@@ -114,6 +162,12 @@ cmd_run() {
   mkdir -p "$(dirname "$out")"
   : > "$out"
 
+  # Juste avant lecture : cmds-file + parent non writable (bloque rm+recreate).
+  if ! cmds_file_is_sealed "$cmds_file"; then
+    printf 'BLOCK cmds-file modifiable (fichier ou dossier parent writable)\n' | tee -a "$out"
+    return 1
+  fi
+
   local -a cmds=()
   local line
   while IFS= read -r line || [ -n "$line" ]; do
@@ -128,10 +182,10 @@ cmd_run() {
 
   local sandbox
   sandbox=$(mktemp -d)
-  # PATH : outils système + bins utilisateur du runner (uv, etc.). HOME/TMPDIR
-  # restent dans le sandbox pour ne pas fuiter de secrets du job.
-  local runner_home="${HOME:-/home/runner}"
-  local run_path="/usr/local/bin:/usr/bin:/bin:${runner_home}/.local/bin:${runner_home}/.cargo/bin"
+  # PATH : uniquement bins non writable par le runner (+ VERIFY_RAW_TESTS_BIN).
+  # Pas de ${HOME}/.local/bin : l'agent peut y planter un faux lanceur.
+  local run_path
+  run_path=$(build_safe_run_path)
   local rc_all=0 cmd rc
   for cmd in "${cmds[@]}"; do
     [ -n "$cmd" ] || continue
@@ -141,6 +195,13 @@ cmd_run() {
       printf '### rc=1\n' | tee -a "$out"
       rc_all=1
       continue
+    fi
+    # Re-vérifier le scellement juste avant chaque exec (TOCTOU).
+    if ! cmds_file_is_sealed "$cmds_file"; then
+      printf 'BLOCK cmds-file devenu modifiable avant exec\n' | tee -a "$out"
+      printf '### rc=1\n' | tee -a "$out"
+      rc_all=1
+      break
     fi
     set +e
     ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \

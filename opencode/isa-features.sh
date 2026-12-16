@@ -294,7 +294,8 @@ resolve_test_path() {
   if [ -n "$repo" ] && [ -d "$repo" ]; then
     found=$(git -C "$repo" ls-files -- "$p" "*/$p" 2>/dev/null | head -n 1 || true)
     if [ -z "$found" ]; then
-      found=$(find "$repo" -type f -name "$p" 2>/dev/null | head -n 1 | sed "s|^$repo/||" || true)
+      found=$(git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null \
+        | grep -E "(^|/)${p}$" | head -n 1 || true)
     fi
     if [ -n "$found" ]; then
       printf '%s\n' "$found"
@@ -306,7 +307,7 @@ resolve_test_path() {
       */*)
         dir=$(dirname "$s")
         cand="$dir/$p"
-        if [ -n "$repo" ] && [ -f "$repo/$cand" ]; then
+        if [ -n "$repo" ] && git -C "$repo" cat-file -e "HEAD:$cand" 2>/dev/null; then
           printf '%s\n' "$cand"
           return 0
         fi
@@ -332,7 +333,8 @@ normalize_pytest_path_in_repo() {
     printf '%s\n' "$p"
     return 0
   fi
-  if [ -f "$repo/$p" ]; then
+  # Objet git HEAD d'abord (pas le working tree agent).
+  if git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
     printf '%s\n' "$p"
     return 0
   fi
@@ -341,7 +343,7 @@ normalize_pytest_path_in_repo() {
     case "$p" in
       tests/*|test/*)
         cand="$hint/$p"
-        if [ -f "$repo/$cand" ]; then
+        if git -C "$repo" cat-file -e "HEAD:$cand" 2>/dev/null; then
           printf '%s\n' "$cand"
           return 0
         fi
@@ -352,7 +354,8 @@ normalize_pytest_path_in_repo() {
     tests/*|test/*)
       found=$(git -C "$repo" ls-files -- "*/$p" 2>/dev/null | head -n 1 || true)
       if [ -z "$found" ]; then
-        found=$(find "$repo" -type f -path "*/$p" 2>/dev/null | head -n 1 | sed "s|^$repo/||" || true)
+        found=$(git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null \
+          | grep -E "/${p}$|^${p}$" | head -n 1 || true)
       fi
       if [ -n "$found" ]; then
         printf '%s\n' "$found"
@@ -376,15 +379,17 @@ emit_safe_test_cmd() {
 }
 
 # Répertoire uv/pyproject pour un chemin sous --repo (remonte les parents).
-# Ex. tools/inventory/tests/foo.py → tools/inventory (pas le 1er segment seul),
-# sinon « Failed to spawn: pytest ».
+# Ex. tools/sub/tests/foo.py → tools/sub (pas le 1er segment seul),
+# sinon « Failed to spawn: pytest ». Préfère l'arbre git HEAD (pas working tree).
 uv_project_dir_for_path() {
   local p=$1 repo=$2
   local d
   [ -n "$repo" ] && [ -d "$repo" ] || return 1
   d=$(dirname "$p")
   while [ -n "$d" ] && [ "$d" != "." ] && [ "$d" != "/" ]; do
-    if [ -f "$repo/$d/pyproject.toml" ] || [ -f "$repo/$d/uv.lock" ]; then
+    if git -C "$repo" cat-file -e "HEAD:$d/pyproject.toml" 2>/dev/null \
+       || git -C "$repo" cat-file -e "HEAD:$d/uv.lock" 2>/dev/null \
+       || [ -f "$repo/$d/pyproject.toml" ] || [ -f "$repo/$d/uv.lock" ]; then
       printf '%s\n' "$d"
       return 0
     fi
@@ -550,7 +555,8 @@ feature_test_cmds() {
 
   # Fusionner chemins de tests cités (preuves / Verification / --also).
   # Inclut aussi les noms `test_foo` sans .py s'ils existent sous --repo
-  # (ex. Verification « test_worker_v2_unit test_stall_… » — seul le fichier compte).
+  # (ex. Verification « test_unit_a test_unit_b » — seul le fichier compte).
+  # Résolution via git HEAD en priorité (évite working tree empoisonné).
   local repo="${FEATURE_TEST_CMDS_REPO:-}"
   local resolved bare
   {
@@ -561,10 +567,10 @@ feature_test_cmds() {
         case "$bare" in
           *.py) printf '%s\n' "$bare" ;;
           *)
-            # Ne garder que si un vrai fichier test_*.py existe dans le dépôt
             if git -C "$repo" ls-files -- "$bare.py" "*/$bare.py" 2>/dev/null | grep -q .; then
               printf '%s\n' "$bare.py"
-            elif find "$repo" -type f -name "$bare.py" 2>/dev/null | grep -q .; then
+            elif git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null \
+                 | grep -Eq "(^|/)${bare}\\.py$"; then
               printf '%s\n' "$bare.py"
             fi
             ;;
@@ -608,7 +614,7 @@ feature_test_cmds() {
   fi
 
   if [ "${#pytest_paths[@]}" -gt 0 ]; then
-    # Dédup + normalisation repo (tests/… ↔ api/tests/… ; drop fantômes)
+    # Dédup + normalisation repo (tests/… ↔ pkg/tests/… ; drop fantômes)
     local -a uniq_py=()
     local seen p2 norm
     local -a hint_uniq=()
@@ -642,7 +648,7 @@ feature_test_cmds() {
     fi
     # Pas de -q : la porte raw-tests exige « test session starts » + « = N passed ».
     # Avec --repo : après normalisation, grouper par projet (évite mélange
-    # tests/… + api/tests/… → « Failed to spawn: pytest »).
+    # tests/… + pkg/tests/… → « Failed to spawn: pytest »).
     # Sans --repo : une seule commande (fixtures 13e : préfixe non commun).
     local proj="" rest strip_ok=1 built
     if [ -n "$repo" ] && [ "${#uniq_py[@]}" -gt 0 ]; then
