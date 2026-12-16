@@ -1757,10 +1757,40 @@ jobs:
             sudo rm -rf "$sealed_work"
             sudo mkdir -p "$sealed_work"
             sudo cp -a "$sync_tmp/." "$sealed_work/"
+            # R6b : uv écrit des shebang/symlinks ABSOLUS vers sync_tmp. Après
+            # rm sync_tmp → « Failed to spawn: pytest » (ENOENT). Reloger vers
+            # sealed_work AVANT de détruire la copie jetable (fichiers encore
+            # owned runner — cp -a depuis sync_tmp).
+            python3 "$TOOLS_DIR/opencode/relocate-venv-prefix.py" \
+              "$sync_tmp" "$sealed_work" "$sealed_work"
             sudo chown -R root:root "$sealed_work"
             # Bins venv : a+rx explicite avant a-w (évite shebang non exécutable).
             sudo find "$sealed_work" -path '*/.venv/bin/*' -type f -exec chmod a+rx {} + 2>/dev/null || true
-            rm -rf "$sync_tmp"
+            # Preuve post-relocate (même env-i que verify-raw-tests) avant rm sync_tmp.
+            prove_home=$(mktemp -d "$RUNNER_TEMP/uv-prove.XXXXXX")
+            prove_ok=1
+            while IFS= read -r lock; do
+              [ -n "$lock" ] || continue
+              rel=${lock#"$sealed_work"/}
+              proj_rel=$(dirname -- "$rel")
+              case "$proj_rel" in
+                .|*[!A-Za-z0-9_./+-]*|'') continue ;;
+              esac
+              if ! env -i \
+                PATH="${sealed_bin}:/usr/bin:/bin" \
+                HOME="$prove_home" TMPDIR="$prove_home" \
+                UV_CACHE_DIR="$prove_home" XDG_CACHE_HOME="$prove_home" \
+                UV_NO_SYNC=1 PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 \
+                bash -c 'cd -- "$1" && uv run --directory "$2" --no-sync pytest --version' \
+                  _ "$sealed_work" "$proj_rel"
+              then
+                echo "::error::pytest inutilisable après relocate ($proj_rel)"
+                prove_ok=0
+                break
+              fi
+            done < <(sudo find "$sealed_work" -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
+            rm -rf "$prove_home" "$sync_tmp"
+            [ "$prove_ok" -eq 1 ] || exit 1
           fi
           sudo chmod -R a-w "$sealed_work" || true
           sudo chmod 0555 "$sealed_work" || true

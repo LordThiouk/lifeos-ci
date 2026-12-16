@@ -37,7 +37,8 @@ run = steps[i_run].get("run", "")
 for needle in (
     "env -i",
     'HOME="$agent_home"',
-    'TMPDIR="$agent_tmp"',
+    # R5 : TMPDIR sous /tmp/lifeos-ocagent (agent_tmpdir), pas RUNNER_TEMP 0700.
+    'TMPDIR="$agent_tmpdir"',
     "STATE_DIR/oc-result",
     "sudo install -o root -g root -m 0644",
 ):
