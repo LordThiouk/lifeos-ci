@@ -1738,14 +1738,16 @@ jobs:
               mkdir -p "$uv_cache"
               # N4 : guillemets simples — $1 argv. Ne jamais retomber sur un sync
               # sans groupe dev : sinon .venv vide de pytest → « Failed to spawn ».
+              # --no-editable : sinon .pth absolu vers sync_tmp → ModuleNotFound
+              # après rm (antenly_api invisible malgré pytest spawn OK).
               # shellcheck disable=SC2016
               if ! env PATH="${sealed_bin}:/usr/bin:/bin" \
                 HOME="$sync_tmp" UV_CACHE_DIR="$uv_cache" XDG_CACHE_HOME="$uv_cache" \
                 bash -c 'cd -- "$1" && {
-                  uv sync --frozen --group dev \
-                    || uv sync --group dev \
-                    || uv sync --frozen --all-groups \
-                    || uv sync --all-groups
+                  uv sync --frozen --group dev --no-editable \
+                    || uv sync --group dev --no-editable \
+                    || uv sync --frozen --all-groups --no-editable \
+                    || uv sync --all-groups --no-editable
                 } && uv run --no-sync pytest --version' _ "$proj"
               then
                 echo "::error::uv sync/pytest KO pour $proj (porte raw-tests inutilisable)"

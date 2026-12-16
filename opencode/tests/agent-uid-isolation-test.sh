@@ -41,6 +41,7 @@ assert "--out -" in raw and "sudo tee" in raw, "log root via tee manquant"
 assert "UV_CACHE_DIR" in raw, "R6: UV_CACHE_DIR pour uv sync"
 assert "uv run --no-sync pytest --version" in raw, "R6: preuve pytest après sync"
 assert "uv sync/pytest KO" in raw, "R6: échec dur si sync sans pytest"
+assert "--no-editable" in raw, "R6b: uv sync --no-editable (évite .pth → sync_tmp)"
 assert "pytest inutilisable après relocate" in raw, \
     "R6b: preuve post-relocate (shebang sync_tmp→sealed) manquante"
 assert "relocate-venv-prefix.py" in raw, \
@@ -154,18 +155,21 @@ out=$(bash "$S" run --cmds-file "$T/cdash/c.txt" --dir "$T/wdir" \
 printf '%s' "$out" | grep -q 'verify-test-cmd: pytest' \
   && ok "6b --out - sur stdout" || ko "6b [$out]"
 
-# --- R6b : relocate shebang sync_tmp → sealed (ENOENT sinon) ---
+# --- R6b : relocate shebang + .pth sync_tmp → sealed ---
 REL="$HERE/../relocate-venv-prefix.py"
 OLD="$T/old-prefix"
 NEW="$T/new-prefix"
-mkdir -p "$OLD/.venv/bin" "$NEW"
+mkdir -p "$OLD/.venv/bin" "$OLD/.venv/lib/python3.12/site-packages" "$NEW"
 printf '#!%s/.venv/bin/python\nprint(1)\n' "$OLD" > "$OLD/.venv/bin/pytest"
 ln -s /usr/bin/python3 "$OLD/.venv/bin/python"
+printf '%s/src\n' "$OLD" > "$OLD/.venv/lib/python3.12/site-packages/_editable_impl_pkg.pth"
 cp -a "$OLD/." "$NEW/"
 python3 "$REL" "$OLD" "$NEW" "$NEW"
 head -n1 "$NEW/.venv/bin/pytest" | grep -qx "#!$NEW/.venv/bin/python" \
   && ok "7 shebang relogé vers new-prefix" || ko "7 shebang=$(head -n1 "$NEW/.venv/bin/pytest")"
 [ "$(readlink "$NEW/.venv/bin/python")" = "/usr/bin/python3" ] \
   && ok "7b symlink système intact" || ko "7b symlink cassé"
+grep -qx "$NEW/src" "$NEW/.venv/lib/python3.12/site-packages/_editable_impl_pkg.pth" \
+  && ok "7c .pth éditable relogé" || ko "7c pth=$(cat "$NEW/.venv/lib/python3.12/site-packages/_editable_impl_pkg.pth")"
 
 echo "PASS agent-uid-isolation-test"
