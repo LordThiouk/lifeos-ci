@@ -362,10 +362,38 @@ feature_test_cmds() {
       done
       [ "$seen" -eq 0 ] && uniq_py+=("$path")
     done
-    printf 'uv run pytest'
-    for path in "${uniq_py[@]}"; do
-      printf ' %s' "$path"
-    done
+    # Si tous les chemins partagent un préfixe projet (`api/tests/...`),
+    # lancer via `uv run --directory <proj>` (pyproject/uv.lock y vivent ;
+    # depuis la racine → « Failed to spawn: pytest », vu F6 Antenly).
+    local proj="" rest strip_ok=1
+    local first=${uniq_py[0]}
+    case "$first" in
+      */tests/*|*/test/*)
+        proj=${first%%/*}
+        [ -n "$proj" ] && [ "$proj" != "$first" ] || strip_ok=0
+        ;;
+      *) strip_ok=0 ;;
+    esac
+    if [ "$strip_ok" -eq 1 ]; then
+      for path in "${uniq_py[@]}"; do
+        case "$path" in
+          "$proj"/tests/*|"$proj"/test/*) ;;
+          *) strip_ok=0; break ;;
+        esac
+      done
+    fi
+    if [ "$strip_ok" -eq 1 ]; then
+      printf 'uv run --directory %s pytest' "$proj"
+      for path in "${uniq_py[@]}"; do
+        rest=${path#"$proj"/}
+        printf ' %s' "$rest"
+      done
+    else
+      printf 'uv run pytest'
+      for path in "${uniq_py[@]}"; do
+        printf ' %s' "$path"
+      done
+    fi
     printf ' -q\n'
   fi
   if [ "${#other_cmds[@]}" -gt 0 ]; then

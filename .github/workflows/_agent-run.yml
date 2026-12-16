@@ -1491,14 +1491,29 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
-          if command -v uv >/dev/null 2>&1; then
-            echo "uv déjà présent : $(command -v uv)"
-            exit 0
+          export PATH="${HOME}/.local/bin:${PATH}"
+          if ! command -v uv >/dev/null 2>&1; then
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/bin:$PATH"
           fi
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:$PATH"
           uv --version
+          # Sync projets uv sous target (ex. antenly api/) : sans sync,
+          # `uv run pytest` → « Failed to spawn: pytest » (F6 49711722487).
+          if [ -d target ]; then
+            while IFS= read -r lock; do
+              [ -n "$lock" ] || continue
+              proj=$(dirname "$lock")
+              echo "uv sync : $proj"
+              (
+                cd "$proj"
+                uv sync --frozen --group dev \
+                  || uv sync --group dev \
+                  || uv sync --frozen \
+                  || uv sync
+              ) || echo "::warning::uv sync échoué pour $proj (raw-tests pourra BLOCK)"
+            done < <(find target -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
+          fi
 
       - name: Tests bruts (verify, mécanique)
         if: >-
