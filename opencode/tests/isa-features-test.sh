@@ -230,12 +230,12 @@ printf '%s\n' "$cmds" | grep -qx 'flutter test' \
 cat > "$T/ph-isa.md" <<'EOF'
 ## Features
 ### F7 · ph
-- [x] ISC-71: x · tool: scripts/x.py --probes <probes.jsonl> · anchors_to: literal
+- [x] ISC-71: x · tool: scripts/x.py --input <data.jsonl> · anchors_to: literal
 - [x] ISC-72: y · tool: uv run pytest pkg/tests/unit/y.py · anchors_to: literal
 - [x] ISC-73: z · tool: uv run pytest pkg/tests/unit/z.py · anchors_to: literal
 EOF
 cmds=$(bash "$S" test-cmds "$T/ph-isa.md" --feature F7)
-printf '%s\n' "$cmds" | grep -q 'probes' && ko "13c placeholder fuité" || ok "13c placeholder ignoré"
+printf '%s\n' "$cmds" | grep -q 'data\.jsonl\|input' && ko "13c placeholder fuité" || ok "13c placeholder ignoré"
 printf '%s\n' "$cmds" | grep -q '^uv run --directory pkg pytest tests/unit/y.py tests/unit/z.py$' \
   && ok "13d pytest restants agrégés (--directory, sans -q)" || ko "13d [$cmds]"
 # Chemins hors projet commun : pas de --directory
@@ -271,19 +271,19 @@ cat > "$T/proof-isa.md" <<'EOF'
 ## Verification
 
 - ISC-1: PYTHONPATH=pkg/src pytest pkg/tests/unit/a.py -q -> 3 passed ; aussi pkg/tests/unit/extra_from_verif.py
-- ISC-2: stall URL — voir pkg/tests/unit/worker_unit.py L10
+- ISC-2: cas limite — voir pkg/tests/unit/edge_case.py L10
 EOF
 cat > "$T/proof-prompt.md" <<'EOF'
 ## Faire
 Dans `pkg/tests/unit/prompt_only.py` et/ou `test_bare_sibling.py` :
-1. stall URL1
+1. cas limite A
 Preuve : sortie brute pytest.
 EOF
 mkdir -p "$T/proof-repo/pkg/tests/unit"
 printf 'x\n' > "$T/proof-repo/pkg/tests/unit/a.py"
 printf 'x\n' > "$T/proof-repo/pkg/tests/unit/b.py"
 printf 'x\n' > "$T/proof-repo/pkg/tests/unit/extra_from_verif.py"
-printf 'x\n' > "$T/proof-repo/pkg/tests/unit/worker_unit.py"
+printf 'x\n' > "$T/proof-repo/pkg/tests/unit/edge_case.py"
 printf 'x\n' > "$T/proof-repo/pkg/tests/unit/prompt_only.py"
 printf 'x\n' > "$T/proof-repo/pkg/tests/unit/test_bare_sibling.py"
 git -C "$T/proof-repo" init -q
@@ -297,8 +297,8 @@ printf '%s\n' "$cmds" | grep -q 'tests/unit/a.py' && ok "14a tool a.py présent"
 printf '%s\n' "$cmds" | grep -q 'tests/unit/b.py' && ok "14b tool b.py présent" || ko "14b [$cmds]"
 printf '%s\n' "$cmds" | grep -q 'tests/unit/extra_from_verif.py' \
   && ok "14c Verification → extra_from_verif.py" || ko "14c [$cmds]"
-printf '%s\n' "$cmds" | grep -q 'tests/unit/worker_unit.py' \
-  && ok "14d Verification → worker_unit.py" || ko "14d [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/edge_case.py' \
+  && ok "14d Verification → edge_case.py" || ko "14d [$cmds]"
 printf '%s\n' "$cmds" | grep -q 'tests/unit/prompt_only.py' \
   && ok "14e --also prompt → prompt_only.py" || ko "14e [$cmds]"
 printf '%s\n' "$cmds" | grep -q 'tests/unit/test_bare_sibling.py' \

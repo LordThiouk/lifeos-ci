@@ -57,13 +57,15 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
         assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
 for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
-               "--dir target", "--out", "git -C target show", "HEAD:",
-               "/opt/lifeos-raw-tests/cmds", "chmod 0555", "VERIFY_RAW_TESTS_BIN"):
+               "--dir \"$sealed_work\"", "--out", "git -C target archive",
+               "/opt/lifeos-raw-tests/cmds", "/opt/lifeos-raw-tests/work",
+               "chmod 0555", "VERIFY_RAW_TESTS_BIN", "--require-sealed-dir",
+               "--check-repo", "--expect-head", "STATE_DIR/bases"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
 assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
-# Régénération post-agent depuis git ; pas de cmds-file pré-agent exécuté.
-assert "git -C target show" in raw and "HEAD:$IN_ISA" in raw, \
-    "cmds-file doit être régénéré depuis objet git après agent"
+# Régénération post-agent depuis objet git au SHA pré-agent (pas working tree).
+assert "expect_head:$IN_ISA" in raw or "${expect_head}:$IN_ISA" in raw, \
+    "cmds-file doit être régénéré depuis SHA pré-agent"
 # Jamais de validation via le log opencode (prompt / texte modèle).
 for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
@@ -100,12 +102,23 @@ assert "chmod a-w" in inject_run and "prompt.md" in inject_run, \
 i_uv = idx("Installer uv (raw-tests verify)")
 assert i_oc < i_uv < i_raw, "uv doit être installé après opencode et avant les tests bruts"
 uv_run = steps[i_uv].get("run", "")
-assert "astral.sh/uv" in uv_run, "install uv incomplet"
+assert "install-sealed-uv.sh" in uv_run, "uv doit passer par install-sealed-uv.sh"
+assert "UV_SHA256" in uv_run and "UV_VERSION" in uv_run, "uv doit être épinglé version+sha"
+assert "command -v uv" not in uv_run and "$(command -v uv)" not in uv_run \
+    and "uv_src=" not in uv_run, "jamais résoudre uv via PATH (faux uv blanchi)"
+assert "astral.sh/uv/install.sh" not in uv_run, "pas d'install.sh non vérifié"
 assert "/opt/lifeos-raw-tests/bin" in uv_run and "VERIFY_RAW_TESTS_BIN" in uv_run, \
     "uv doit être scellé hors ~/.local/bin"
 assert '>> "$GITHUB_ENV"' not in uv_run, \
     "ne pas propager VERIFY_RAW_TESTS_BIN via GITHUB_ENV (isolation critique)"
 assert "sealed_bin" in uv_run, "install uv doit utiliser un bin scellé"
+raw_run = steps[i_raw].get("run", "")
+assert "git -C target archive" in raw_run and "setpriv" in raw_run, \
+    "checkout scellé + setpriv requis pour tests bruts"
+assert "--dir target" not in raw_run, "ne plus exécuter sur target agent-modifiable"
+oc_run = steps[i_oc].get("run", "")
+assert "setpriv" in oc_run and "no-new-privs" in oc_run, \
+    "opencode doit tourner sous setpriv --no-new-privs"
 
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):

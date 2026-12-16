@@ -102,6 +102,32 @@ out=$(bash "$S" validate-cmd 'npm test --prefix /tmp'); rc=$?
 eq "$rc" "1" "0t npm --prefix -> refus"
 out=$(bash "$S" validate-cmd 'uv run --directory /etc pytest tests/a.py'); rc=$?
 eq "$rc" "1" "0u --directory absolu -> refus"
+out=$(bash "$S" validate-cmd 'go test ./...'); rc=$?
+eq "$rc" "0" "0v go test ./... -> PASS"
+out=$(bash "$S" validate-cmd 'pytest -pevil'); rc=$?
+eq "$rc" "1" "0w pytest -p collé -> refus"
+out=$(bash "$S" validate-cmd 'pytest --config-file evil.ini'); rc=$?
+eq "$rc" "1" "0x --config-file -> refus"
+out=$(bash "$S" validate-cmd 'pytest -o x=y'); rc=$?
+eq "$rc" "1" "0y pytest -o -> refus"
+out=$(bash "$S" validate-cmd 'pytest --confcutdir evil'); rc=$?
+eq "$rc" "1" "0z --confcutdir -> refus"
+out=$(bash "$S" validate-cmd 'go test -toolexec evil'); rc=$?
+eq "$rc" "1" "0aa go -toolexec -> refus"
+out=$(bash "$S" validate-cmd 'bun test -r evil.js'); rc=$?
+eq "$rc" "1" "0ab bun -r -> refus"
+out=$(bash "$S" validate-cmd 'bun test --require evil.js'); rc=$?
+eq "$rc" "1" "0ac bun --require -> refus"
+out=$(bash "$S" validate-cmd 'npm test --script-shell /bin/sh'); rc=$?
+eq "$rc" "1" "0ad npm --script-shell -> refus"
+out=$(bash "$S" validate-cmd 'npm test --userconfig /tmp/npmrc'); rc=$?
+eq "$rc" "1" "0ae npm --userconfig -> refus"
+out=$(bash "$S" validate-cmd 'yarn test --cwd /tmp'); rc=$?
+eq "$rc" "1" "0af yarn --cwd -> refus"
+out=$(bash "$S" validate-cmd 'pnpm test --dir /tmp'); rc=$?
+eq "$rc" "1" "0ag pnpm --dir -> refus"
+out=$(bash "$S" validate-cmd 'pnpm test -C /tmp'); rc=$?
+eq "$rc" "1" "0ah pnpm -C -> refus"
 
 # --- 1. extract-cmds : diagnostic legacy (run n'utilise plus le prompt) ---
 printf '# prompt\nrien à faire\ntexte verify-test-cmd: ignoré\n' > "$T/p0"
@@ -203,6 +229,46 @@ out=$(bash "$S" run --cmds-file "$T/attack-cmds/cmds.txt" --dir "$T/repo" --out 
 eq "$rc" "1" "2t cmds-file writable -> code 1"
 grep -q 'BLOCK cmds-file modifiable' "$T/attack.log" && ok "2u BLOCK cmds-file modifiable" || ko "2u [$out]"
 ! grep -q 'FAKE_WIN\|5 passed' "$T/attack.log" && ok "2v pas d'exec sur cmds writable" || ko "2v"
+
+# 2w : working tree agent modifié + --check-repo => BLOCK (N3)
+mkdir -p "$T/agent-repo/pkg/tests/unit" "$T/sealed-work/pkg/tests/unit"
+printf 'ok\n' > "$T/agent-repo/pkg/tests/unit/a.py"
+printf 'ok\n' > "$T/sealed-work/pkg/tests/unit/a.py"
+git -C "$T/agent-repo" init -q
+git -C "$T/agent-repo" config user.email t@t.t
+git -C "$T/agent-repo" config user.name t
+git -C "$T/agent-repo" add -A && git -C "$T/agent-repo" commit -qm base
+base_sha=$(git -C "$T/agent-repo" rev-parse HEAD)
+# Attaque : vider le test dans la copie agent
+printf '' > "$T/agent-repo/pkg/tests/unit/a.py"
+chmod 0555 "$T/sealed-work" 2>/dev/null || chmod a-w "$T/sealed-work"
+seal_cmds $'pytest\n' "$T/sealed-cmds/n3.txt"
+out=$(bash "$S" run --cmds-file "$T/sealed-cmds/n3.txt" \
+  --dir "$T/sealed-work" --check-repo "$T/agent-repo" --expect-head "$base_sha" \
+  --require-sealed-dir --out "$T/n3-dirty.log" 2>&1); rc=$?
+eq "$rc" "1" "2w working tree dirty -> code 1"
+grep -q 'BLOCK working tree' "$T/n3-dirty.log" && ok "2x BLOCK working tree" || ko "2x [$out]"
+! grep -q '5 passed' "$T/n3-dirty.log" && ok "2y pas d'exec si dirty" || ko "2y"
+
+# 2z : HEAD a bougé => BLOCK
+git -C "$T/agent-repo" checkout -q -- pkg/tests/unit/a.py
+printf 'other\n' > "$T/agent-repo/pkg/tests/unit/b.py"
+git -C "$T/agent-repo" add -A && git -C "$T/agent-repo" commit -qm moved
+out=$(bash "$S" run --cmds-file "$T/sealed-cmds/n3.txt" \
+  --dir "$T/sealed-work" --check-repo "$T/agent-repo" --expect-head "$base_sha" \
+  --require-sealed-dir --out "$T/n3-head.log" 2>&1); rc=$?
+eq "$rc" "1" "2z HEAD bougé -> code 1"
+grep -q 'BLOCK HEAD a bougé' "$T/n3-head.log" && ok "2aa BLOCK HEAD" || ko "2aa [$out]"
+
+# 2ab : arbre --dir writable + --require-sealed-dir => BLOCK
+git -C "$T/agent-repo" reset -q --hard "$base_sha"
+mkdir -p "$T/writable-work"
+chmod 0755 "$T/writable-work"
+out=$(bash "$S" run --cmds-file "$T/sealed-cmds/n3.txt" \
+  --dir "$T/writable-work" --check-repo "$T/agent-repo" --expect-head "$base_sha" \
+  --require-sealed-dir --out "$T/n3-wdir.log" 2>&1); rc=$?
+eq "$rc" "1" "2ab dir writable -> code 1"
+grep -q 'BLOCK arbre de tests writable' "$T/n3-wdir.log" && ok "2ac BLOCK dir writable" || ko "2ac [$out]"
 
 # --- 3. gate : signatures de succès / échec ---
 cat > "$T/pytest-ok.log" <<'EOF'

@@ -134,6 +134,9 @@ env:
   GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
   AGE_VERSION: "1.2.1"
   AGE_SHA256: "7df45a6cc87d4da11cc03a539a7470c15b1041ab2b396af088fe9990f7c79d50"
+  # uv scellé pour raw-tests : téléchargement GitHub + empreinte (jamais command -v).
+  UV_VERSION: "0.13.16"
+  UV_SHA256: "26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806"
   # Copies root-owned, hors de l'espace de travail de l'agent (C1).
   TOOLS_DIR: /opt/lifeos-ci-tools
   # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
@@ -1236,7 +1239,13 @@ jobs:
             autostop_pid=$!
             # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
             # évite bash -c '…$1…' (SC2016 actionlint).
-            (cd target && env -i \
+            # setpriv --no-new-privs : l'agent (NOPASSWD) ne peut plus s'élever via sudo.
+            uid=$(id -u); gid=$(id -g)
+            oc_wrap=(env -i)
+            if [ -x /usr/bin/setpriv ]; then
+              oc_wrap=(/usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups --no-new-privs -- env -i)
+            fi
+            (cd target && "${oc_wrap[@]}" \
               PATH="/usr/local/bin:/usr/bin:/bin" \
               HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
               CHAIN_PHASE="$CHAIN_PHASE" \
@@ -1502,39 +1511,20 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
-          # Bin scellé root : le PATH des tests bruts ignore ~/.local/bin
-          # (writable par l'agent → faux lanceur).
+          # Bin scellé root : téléchargement + SHA-256 (pas de résolution via PATH).
+          # Un faux uv dans ~/.local/bin ne doit jamais devenir le binaire de confiance.
           sealed_bin=/opt/lifeos-raw-tests/bin
           sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests "$sealed_bin"
-          if ! command -v uv >/dev/null 2>&1; then
-            curl -LsSf https://astral.sh/uv/install.sh | sh
-            export PATH="${HOME}/.local/bin:${PATH}"
-          fi
-          uv_src=$(command -v uv || true)
-          [ -n "$uv_src" ] || uv_src="${HOME}/.local/bin/uv"
-          [ -x "$uv_src" ] || { echo "::error::uv introuvable après install"; exit 1; }
-          sudo install -o root -g root -m 0755 "$uv_src" "$sealed_bin/uv"
+          tmp_uv=$(mktemp -d)
+          bash "$TOOLS_DIR/opencode/install-sealed-uv.sh" \
+            --dest "$tmp_uv" --version "$UV_VERSION" --sha256 "$UV_SHA256"
+          sudo install -o root -g root -m 0755 "$tmp_uv/uv" "$sealed_bin/uv"
+          rm -rf "$tmp_uv"
           sudo chmod 0555 "$sealed_bin"
           # Chemin fixe scellé — pas de GITHUB_ENV (isolation critique).
           export VERIFY_RAW_TESTS_BIN="$sealed_bin"
-          export PATH="${sealed_bin}:${PATH}"
-          uv --version
-          # Sync projets uv sous target (objets suivis : uv.lock via find borné).
-          # Sans sync, `uv run pytest` → « Failed to spawn: pytest ».
-          if [ -d target ]; then
-            while IFS= read -r lock; do
-              [ -n "$lock" ] || continue
-              proj=$(dirname "$lock")
-              echo "uv sync : $proj"
-              (
-                cd "$proj"
-                uv sync --frozen --group dev \
-                  || uv sync --group dev \
-                  || uv sync --frozen \
-                  || uv sync
-              ) || echo "::warning::uv sync échoué pour $proj (raw-tests pourra BLOCK)"
-            done < <(find target -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
-          fi
+          export PATH="${sealed_bin}:/usr/bin:/bin"
+          "$sealed_bin/uv" --version
 
       - name: Tests bruts (verify, mécanique)
         if: >-
@@ -1547,26 +1537,58 @@ jobs:
           set -euo pipefail
           raw="$RUNNER_TEMP/oc/raw-tests.log"
           mkdir -p "$RUNNER_TEMP/oc"
-          # Régénération APRÈS agent depuis objet git (pas working tree / prompt).
-          # Scellage root : fichier + parent non writable par le runner.
+          : > "$raw"
+          # Empreinte pré-agent (root) — pas HEAD post-agent (commit possible).
+          [ -f "$STATE_DIR/bases" ] || {
+            echo "BLOCK bases pré-agent absent" | tee "$raw"
+            exit 0
+          }
+          expect_head=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+          [ -n "$expect_head" ] || {
+            echo "BLOCK SHA pré-agent absent pour $TARGET_REPO" | tee "$raw"
+            exit 0
+          }
+          # Régénération APRÈS agent depuis objet git au SHA figé (pas working tree).
           sealed_dir=/opt/lifeos-raw-tests/cmds
+          sealed_work=/opt/lifeos-raw-tests/work
           cmds_file="$sealed_dir/verify-test-cmds.txt"
           sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests "$sealed_dir"
           isa_blob=$(mktemp)
           also_blob=""
-          git -C target show "HEAD:$IN_ISA" > "$isa_blob" \
-            || { echo "::error::ISA git introuvable : HEAD:$IN_ISA"; exit 1; }
+          git -C target show "${expect_head}:$IN_ISA" > "$isa_blob" \
+            || { echo "::error::ISA git introuvable : ${expect_head}:$IN_ISA"; exit 1; }
           also_args=()
           case "$IN_PROMPT" in
             target:*)
               pref="${IN_PROMPT#target:}"
-              if git -C target cat-file -e "HEAD:$pref" 2>/dev/null; then
+              if git -C target cat-file -e "${expect_head}:$pref" 2>/dev/null; then
                 also_blob=$(mktemp)
-                git -C target show "HEAD:$pref" > "$also_blob"
+                git -C target show "${expect_head}:$pref" > "$also_blob"
                 also_args=(--also "$also_blob")
               fi
               ;;
           esac
+          # Checkout neuf root du SHA pré-agent (pas la copie agent-modifiable).
+          sudo rm -rf "$sealed_work"
+          sudo install -d -o root -g root -m 0755 "$sealed_work"
+          git -C target archive --format=tar "$expect_head" \
+            | sudo tar -xf - -C "$sealed_work"
+          # Sync uv sur l'arbre scellé (root), puis figer a-w (y compris .venv).
+          sealed_bin="${VERIFY_RAW_TESTS_BIN:-/opt/lifeos-raw-tests/bin}"
+          if [ -x "$sealed_bin/uv" ]; then
+            while IFS= read -r lock; do
+              [ -n "$lock" ] || continue
+              proj=$(dirname "$lock")
+              echo "uv sync : $proj"
+              sudo env PATH="${sealed_bin}:/usr/bin:/bin" HOME=/nonexistent \
+                bash -c "cd \"$proj\" && uv sync --frozen --group dev \
+                  || uv sync --group dev || uv sync --frozen || uv sync" \
+                || echo "::warning::uv sync échoué pour $proj (raw-tests pourra BLOCK)"
+            done < <(find "$sealed_work" -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
+          fi
+          sudo chmod -R a-w "$sealed_work" || true
+          sudo chmod 0555 "$sealed_work" || true
+          # --repo = target (objet git) ; exécution = sealed_work (archive SHA).
           test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
             "$isa_blob" --feature "$IN_FEATURE" \
             --repo "$GITHUB_WORKSPACE/target" \
@@ -1580,9 +1602,20 @@ jobs:
           sudo chmod 0555 "$sealed_dir"
           rm -f "$isa_blob" "$tmp_cmds"
           [ -n "$also_blob" ] && rm -f "$also_blob"
-          export VERIFY_RAW_TESTS_BIN="${VERIFY_RAW_TESTS_BIN:-/opt/lifeos-raw-tests/bin}"
-          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
-            --cmds-file "$cmds_file" --dir target --out "$raw" || true
+          export VERIFY_RAW_TESTS_BIN="$sealed_bin"
+          # setpriv --no-new-privs : pas d'élévation sudo depuis les tests.
+          uid=$(id -u); gid=$(id -g)
+          run_wrap=(env)
+          if [ -x /usr/bin/setpriv ]; then
+            run_wrap=(/usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups --no-new-privs --)
+          fi
+          "${run_wrap[@]}" bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+            --cmds-file "$cmds_file" \
+            --dir "$sealed_work" \
+            --check-repo target \
+            --expect-head "$expect_head" \
+            --require-sealed-dir \
+            --out "$raw" || true
           echo "::group::Sortie brute des tests"
           cat "$raw" || true
           echo "::endgroup::"

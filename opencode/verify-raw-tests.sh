@@ -3,7 +3,9 @@
 #
 #   opencode/verify-raw-tests.sh validate-cmd <commande>
 #   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>   # legacy / diagnostic
-#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh run --cmds-file <f> --dir <arbre-scellé> --out <log>
+#       [--timeout-min N] [--check-repo <dépôt-agent> --expect-head <sha>]
+#       [--require-sealed-dir]
 #   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
 #   opencode/verify-raw-tests.sh empty-hash <hash>
 #
@@ -26,10 +28,13 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # Liste blanche juste avant bash -c / à l'émission test-cmds.
 # Refuse : ; & | $ ` < > ( ) newlines ; guillemets non équilibrés ;
-#          chemins absolus ; « .. » ; options dangereuses (-p/-c/--override-ini/
-#          --basetemp, go -exec, cargo --config, bun --preload, npm --prefix).
+#          chemins absolus ; segments « .. » ; options dangereuses
+#          (pytest -p/-c/-o/--override-ini/--basetemp/--config-file/--confcutdir,
+#           go -exec/-toolexec, cargo --config, bun --preload/-r/--require,
+#           npm --prefix/--script-shell/--userconfig, yarn --cwd, pnpm --dir/-C).
 # Lanceurs : pytest | python -m pytest (+ uv run [--directory X]) ;
-#            flutter|bun|npm|pnpm|yarn|cargo|go test ; args relatifs sûrs.
+#            flutter|bun|npm|pnpm|yarn|cargo|go test ; args relatifs sûrs
+#            (y compris go test ./...).
 validate_test_cmd() {
   local cmd=$1
   local dq sq bare
@@ -49,14 +54,30 @@ validate_test_cmd() {
   case "$bare" in
     *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
   esac
-  # Pas de traversal ni chemin absolu (token commençant par /).
-  [[ "$bare" == *..* ]] && return 1
+  # Traversal : segment « .. » (pas le sous-chaîne de ./...).
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]/=])\.\.([[:space:]/=]|$)'; then
+    return 1
+  fi
+  # Chemin absolu (token commençant par /).
   if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
     return 1
   fi
   # Options qui chargent code / config / préfixe hors dépôt.
+  # -p/-c/-o : aussi collés (-pevil). --config (cargo) ≠ --config-file (pytest).
   if printf '%s' "$bare" | grep -Eq \
-    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+    '(^|[[:space:]])(-p|-c|-o|--override-ini|--basetemp|--config-file|--confcutdir|-exec|-toolexec|--config|--preload|--require|--prefix|--script-shell|--userconfig|--cwd)([=[:space:]]|$)'; then
+    return 1
+  fi
+  # -p/-c/-o collés (ex. -pevil) ; -r seulement pour bun ; -C/--dir pour pnpm.
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])-[pco][A-Za-z0-9_]'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq '^bun([[:space:]]|$)' \
+     && printf '%s' "$bare" | grep -Eq '(^|[[:space:]])-r([=[:space:]]|$)'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq '^pnpm([[:space:]]|$)' \
+     && printf '%s' "$bare" | grep -Eq '(^|[[:space:]])(--dir|-C)([=[:space:]]|$)'; then
     return 1
   fi
   # --directory autorise des segments relatifs (tools/sub) ; les absolus
@@ -139,8 +160,34 @@ cmd_extract_cmds() {
   ' "$prompt"
 }
 
+# Vérifie que le dépôt agent n'a pas bougé (HEAD + working tree propre).
+# Écrit BLOCK dans $1 (fichier log) et retourne 1 si refus.
+assert_repo_frozen() {
+  local out=$1 check_repo=$2 expect_head=$3
+  local head status
+  [ -d "$check_repo/.git" ] || [ -f "$check_repo/.git" ] || {
+    printf 'BLOCK dépôt de contrôle sans .git\n' | tee -a "$out"
+    return 1
+  }
+  head=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    -C "$check_repo" rev-parse HEAD 2>/dev/null || true)
+  if [ -z "$head" ] || [ "$head" != "$expect_head" ]; then
+    printf 'BLOCK HEAD a bougé (attendu %s, obtenu %s)\n' \
+      "${expect_head:0:12}" "${head:0:12}" | tee -a "$out"
+    return 1
+  fi
+  status=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    -C "$check_repo" status --porcelain 2>/dev/null || echo DIRTY)
+  if [ -n "$status" ]; then
+    printf 'BLOCK working tree modifiable (git status non vide)\n' | tee -a "$out"
+    return 1
+  fi
+  return 0
+}
+
 cmd_run() {
   local cmds_file="" dir="" out="" timeout_min=15
+  local check_repo="" expect_head="" require_sealed_dir=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cmds-file) [ "$#" -ge 2 ] || die "--cmds-file sans valeur"; cmds_file=$2; shift 2 ;;
@@ -151,6 +198,9 @@ cmd_run() {
       --dir) [ "$#" -ge 2 ] || die "--dir sans valeur"; dir=$2; shift 2 ;;
       --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
       --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
+      --check-repo) [ "$#" -ge 2 ] || die "--check-repo sans valeur"; check_repo=$2; shift 2 ;;
+      --expect-head) [ "$#" -ge 2 ] || die "--expect-head sans valeur"; expect_head=$2; shift 2 ;;
+      --require-sealed-dir) require_sealed_dir=1; shift ;;
       -h|--help) usage ;;
       *) die "run : option inconnue : $1" ;;
     esac
@@ -159,12 +209,29 @@ cmd_run() {
   [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
   [ -n "$out" ] || die "run : --out requis"
   [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
+  if [ -n "$check_repo" ] || [ -n "$expect_head" ]; then
+    [ -n "$check_repo" ] && [ -n "$expect_head" ] \
+      || die "run : --check-repo et --expect-head requis ensemble"
+    [[ "$expect_head" =~ ^[a-fA-F0-9]{40,64}$ ]] || die "run : --expect-head invalide"
+  fi
   mkdir -p "$(dirname "$out")"
   : > "$out"
 
   # Juste avant lecture : cmds-file + parent non writable (bloque rm+recreate).
   if ! cmds_file_is_sealed "$cmds_file"; then
     printf 'BLOCK cmds-file modifiable (fichier ou dossier parent writable)\n' | tee -a "$out"
+    return 1
+  fi
+
+  # Dépôt agent figé : HEAD = empreinte pré-agent, working tree propre.
+  if [ -n "$check_repo" ]; then
+    assert_repo_frozen "$out" "$check_repo" "$expect_head" || return 1
+  fi
+
+  # Pipeline : --dir = checkout root non writable (pas la copie agent).
+  if [ "$require_sealed_dir" -eq 1 ] && [ -w "$dir" ]; then
+    printf 'BLOCK arbre de tests writable (exiger checkout root non modifiable)\n' \
+      | tee -a "$out"
     return 1
   fi
 
@@ -203,12 +270,27 @@ cmd_run() {
       rc_all=1
       break
     fi
+    if [ -n "$check_repo" ]; then
+      assert_repo_frozen "$out" "$check_repo" "$expect_head" || {
+        printf '### rc=1\n' | tee -a "$out"
+        rc_all=1
+        break
+      }
+    fi
+    if [ "$require_sealed_dir" -eq 1 ] && [ -w "$dir" ]; then
+      printf 'BLOCK arbre de tests devenu writable avant exec\n' | tee -a "$out"
+      printf '### rc=1\n' | tee -a "$out"
+      rc_all=1
+      break
+    fi
     set +e
     ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
         env -i \
           PATH="$run_path" \
           HOME="$sandbox" \
           TMPDIR="$sandbox" \
+          PYTHONDONTWRITEBYTECODE=1 \
+          UV_NO_SYNC=1 \
           LANG=C.UTF-8 \
           bash -c "$cmd" ) 2>&1 | tee -a "$out"
     rc=${PIPESTATUS[0]}
