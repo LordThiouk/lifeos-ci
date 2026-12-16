@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# Porte « sortie brute des tests » et « empreinte vide » pour verify.
+#
+#   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
+#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+#   opencode/verify-raw-tests.sh empty-hash <hash>
+#
+# extract-cmds : commandes déclarées par des lignes `verify-test-cmd: <commande>`.
+# run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
+#                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+# gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
+# empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+cmd_extract_cmds() {
+  local prompt=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "extract-cmds : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$prompt" ] && [ -f "$prompt" ] || die "extract-cmds : prompt introuvable"
+  awk '
+    { sub(/\r$/, "") }
+    /^[[:space:]]*verify-test-cmd:[[:space:]]*[^[:space:]]/ {
+      sub(/^[[:space:]]*verify-test-cmd:[[:space:]]*/, "")
+      sub(/[[:space:]]+$/, "")
+      print
+    }
+  ' "$prompt"
+}
+
+cmd_run() {
+  local prompt="" dir="" out="" timeout_min=15
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --dir) [ "$#" -ge 2 ] || die "--dir sans valeur"; dir=$2; shift 2 ;;
+      --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
+      --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "run : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$prompt" ] && [ -f "$prompt" ] || die "run : prompt introuvable"
+  [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
+  [ -n "$out" ] || die "run : --out requis"
+  [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
+  mkdir -p "$(dirname "$out")"
+  : > "$out"
+
+  local -a cmds=()
+  mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
+  if [ "${#cmds[@]}" -eq 0 ]; then
+    printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
+    return 0
+  fi
+
+  local sandbox
+  sandbox=$(mktemp -d)
+  local rc_all=0 cmd rc
+  for cmd in "${cmds[@]}"; do
+    [ -n "$cmd" ] || continue
+    printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
+    set +e
+    ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
+        env -i \
+          PATH="/usr/local/bin:/usr/bin:/bin" \
+          HOME="$sandbox" \
+          TMPDIR="$sandbox" \
+          LANG=C.UTF-8 \
+          bash -c "$cmd" ) 2>&1 | tee -a "$out"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf '### rc=%s\n' "$rc" | tee -a "$out"
+    if [ "$rc" -ne 0 ]; then
+      rc_all=1
+    fi
+  done
+  rm -rf "$sandbox"
+  return "$rc_all"
+}
+
+gate_block() {
+  printf 'BLOCK %s\n' "$1"
+  exit 1
+}
+
+# Retourne 0 si $re correspond dans $log ; si $re a un groupe capturant (),
+# le premier groupe doit être un entier > 0 (nombre de tests passés).
+gate_match_ok() {
+  local re=$1 log=$2 line
+  if [[ "$re" != *"("* ]]; then
+    grep -Eq -- "$re" "$log" 2>/dev/null
+    return
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    if [[ "$line" =~ $re ]]; then
+      local count=${BASH_REMATCH[1]-}
+      if [[ "$count" =~ ^[0-9]+$ ]] && [ "$count" -gt 0 ]; then
+        return 0
+      fi
+    fi
+  done < "$log"
+  return 1
+}
+
+cmd_gate() {
+  local log="" patterns="$script_dir/raw-test-patterns.txt"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --log) [ "$#" -ge 2 ] || die "--log sans valeur"; log=$2; shift 2 ;;
+      --patterns) [ "$#" -ge 2 ] || die "--patterns sans valeur"; patterns=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "gate : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$log" ] || die "gate : --log requis"
+  [ -f "$log" ] || gate_block "fichier log absent"
+  [ -s "$log" ] || gate_block "fichier log vide"
+  [ -f "$patterns" ] || gate_block "fichier de motifs absent"
+
+  # Sans commande déclarée (verify-test-cmd), jamais PASS — même si le log
+  # opencode (prompt / texte modèle) contient un faux « N passed ».
+  if grep -Eq '^### aucune commande déclarée$' "$log" 2>/dev/null; then
+    gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
+  fi
+
+  local line rcval
+  local saw_cmd=0
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    case "$line" in
+      '### verify-test-cmd:'*)
+        saw_cmd=1
+        ;;
+      '### rc='*)
+        rcval=${line#'### rc='}
+        rcval=${rcval%%[[:space:]]*}
+        case "$rcval" in
+          ''|*[!0-9]*) gate_block "ligne rc non numérique : ${line:0:80}" ;;
+        esac
+        [ "$rcval" -eq 0 ] || gate_block "commande en échec (rc=$rcval)"
+        ;;
+    esac
+  done < "$log"
+  # La porte ne lit que la sortie brute de la commande lancée dans ce job.
+  [ "$saw_cmd" -eq 1 ] || gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
+
+  local -a ok_tool=() ok_re=() fail_re=()
+  local kind f2 f3 rest
+  while IFS=$'\t' read -r kind f2 f3 rest; do
+    kind=${kind%$'\r'}
+    case "$kind" in
+      ''|\#*) continue ;;
+      ok)
+        f2=${f2%$'\r'}
+        f3=${f3%$'\r'}
+        if [ -n "$f3" ]; then
+          ok_tool+=("$f2")
+          ok_re+=("$f3")
+        else
+          ok_tool+=("default")
+          ok_re+=("$f2")
+        fi
+        ;;
+      fail)
+        f2=${f2%$'\r'}
+        [ -n "$f2" ] && fail_re+=("$f2")
+        ;;
+      *) ;;
+    esac
+  done < "$patterns"
+
+  local re
+  for re in "${fail_re[@]:-}"; do
+    [ -n "$re" ] || continue
+    if grep -Eq -- "$re" "$log" 2>/dev/null; then
+      gate_block "signature d'échec détectée ($re)"
+    fi
+  done
+
+  local -a tools=()
+  local i t u seen found_tool
+  for ((i = 0; i < ${#ok_tool[@]}; i++)); do
+    t=${ok_tool[$i]}
+    seen=0
+    for u in "${tools[@]:-}"; do
+      [ "$u" = "$t" ] && { seen=1; break; }
+    done
+    [ "$seen" -eq 1 ] || tools+=("$t")
+  done
+
+  local all_ok=0 tool_ok
+  for t in "${tools[@]:-}"; do
+    [ -n "$t" ] || continue
+    tool_ok=1
+    found_tool=0
+    for ((i = 0; i < ${#ok_tool[@]}; i++)); do
+      [ "${ok_tool[$i]}" = "$t" ] || continue
+      found_tool=1
+      re=${ok_re[$i]}
+      if ! gate_match_ok "$re" "$log"; then
+        tool_ok=0
+        break
+      fi
+    done
+    if [ "$found_tool" -eq 1 ] && [ "$tool_ok" -eq 1 ]; then
+      all_ok=1
+      break
+    fi
+  done
+  if [ "$all_ok" -ne 1 ]; then
+    gate_block "aucune signature de succès trouvée"
+  fi
+  printf 'PASS\n'
+}
+
+cmd_empty_hash() {
+  local hash=${1-}
+  local empty_hash
+  empty_hash=$(printf '' | sha256sum | awk '{print $1}')
+  if [ "$hash" = "$empty_hash" ]; then
+    printf 'BLOCK empreinte de feature vide (aucun fichier ni critère trouvé)\n'
+    exit 1
+  fi
+  printf 'PASS\n'
+}
+
+main() {
+  local cmd=${1-}
+  [ -n "$cmd" ] || usage
+  shift || true
+  case "$cmd" in
+    extract-cmds) cmd_extract_cmds "$@" ;;
+    run) cmd_run "$@" ;;
+    gate) cmd_gate "$@" ;;
+    empty-hash) cmd_empty_hash "$@" ;;
+    -h|--help|help) usage ;;
+    *) die "commande inconnue : $cmd" ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

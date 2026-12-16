@@ -480,7 +480,11 @@ jobs:
             verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
               --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
               --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
-            if [ "$verdict" = PASS ]; then
+            empty_ok=0
+            if bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" >/dev/null 2>&1; then
+              empty_ok=1
+            fi
+            if [ "$verdict" = PASS ] && [ "$empty_ok" -eq 1 ]; then
               printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
               sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
               printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
@@ -489,6 +493,9 @@ jobs:
               echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
             else
               printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+              if [ "$verdict" = PASS ]; then
+                echo "Cache ignoré : empreinte de feature vide pour $IN_FEATURE"
+              fi
             fi
           else
             printf 'cached=false\n' >> "$GITHUB_OUTPUT"
@@ -1456,6 +1463,54 @@ jobs:
           bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
             --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
 
+      # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
+      # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
+      # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
+      # de verify-raw-tests.sh run compte ; sans verify-test-cmd → BLOCK.
+      - name: Tests bruts (verify, mécanique)
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          mkdir -p "$RUNNER_TEMP/oc"
+          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+            --prompt "$RUNNER_TEMP/oc/prompt.md" --dir target --out "$raw" || true
+          echo "::group::Sortie brute des tests"
+          cat "$raw" || true
+          echo "::endgroup::"
+
+      - name: Porte sortie brute des tests (verify)
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          gatef="$RUNNER_TEMP/oc/raw-gate.txt"
+          mkdir -p "$RUNNER_TEMP/oc"
+          set +e
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+          grc=$?
+          set -e
+          printf '%s\n' "$out" > "$gatef"
+          echo "$out"
+          {
+            echo "### Porte sortie brute des tests (verify)"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$grc" -ne 0 ] || [ "$out" != "PASS" ]; then
+            echo "::error::$out"
+            exit 1
+          fi
+
       # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
       # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
       # filtre, include ou alias du dépôt de l'agent n'est exécuté avec CI_TOKEN.
@@ -1477,6 +1532,37 @@ jobs:
           fi
           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+          gate_reason=""
+          # empty-hash + raw-gate : réservés aux rôles verify (code-review / Forge / Silas),
+          # pas à Max (fr-max-parallel / fr-close-max, chain_phase=verify).
+          raw_tests_role=0
+          case "${IN_AGENT:-}" in code-review) raw_tests_role=1 ;; esac
+          case "${TARGET_AGENT:-}" in Forge|Silas) raw_tests_role=1 ;; esac
+          if [ "${CHAIN_PHASE:-}" = "verify" ] && [ "$raw_tests_role" -eq 1 ]; then
+            if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
+              gate_reason=$empty_res
+            fi
+            raw_gate="$RUNNER_TEMP/oc/raw-gate.txt"
+            if [ ! -f "$raw_gate" ]; then
+              [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests absente"
+            else
+              raw_gate_line=$(head -n1 "$raw_gate" | tr -d '\r')
+              case "$raw_gate_line" in
+                PASS) ;;
+                BLOCK*)
+                  [ -n "$gate_reason" ] || gate_reason=$raw_gate_line
+                  ;;
+                *)
+                  [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests non conforme : ${raw_gate_line:0:80}"
+                  ;;
+              esac
+            fi
+          fi
+          if [ -n "$gate_reason" ]; then
+            verdict=BLOCK
+            reason=$gate_reason
+            echo "::error::$gate_reason"
+          fi
           oc_model=""
           if [ -s "$STATE_DIR/oc-result" ]; then
             oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
