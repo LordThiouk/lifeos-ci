@@ -204,8 +204,8 @@ jobs:
             || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
           # Utilisateur dédié pour l'agent (pas sudo, pas docker).
           # Retirer un groupe d'une session déjà ouverte est sans effet sur le
-          # processus : le wrap agent utilise setpriv --clear-groups (étape
-          # opencode) et vérifie id -G du processus.
+          # processus : setpriv --clear-groups + id -G ici (avant préflight)
+          # et à nouveau au wrap opencode.
           AGENT_USER=ocagent
           if ! id -u "$AGENT_USER" >/dev/null 2>&1; then
             sudo useradd --system --user-group --create-home \
@@ -220,6 +220,23 @@ jobs:
             echo "::error::utilisateur agent dans le groupe sudo"
             exit 1
           fi
+          # B1 : preuve processus sans groupes supplémentaires (dont docker),
+          # avant toute porte métier (préflight peut sauter Exécuter opencode).
+          AGENT_UID=$(id -u "$AGENT_USER")
+          AGENT_GID=$(id -g "$AGENT_USER")
+          agent_gids=$(sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+            --clear-groups --no-new-privs -- \
+            env -i PATH="/usr/bin:/bin" id -G)
+          docker_gid=$(getent group docker 2>/dev/null | cut -d: -f3 || true)
+          if [ -n "$docker_gid" ]; then
+            case " $agent_gids " in
+              *" $docker_gid "*)
+                echo "::error::groupe docker encore présent dans le processus agent (gids=$agent_gids)"
+                exit 1
+                ;;
+            esac
+          fi
+          echo "agent uid=$AGENT_UID gids=$agent_gids (clear-groups, docker absent)"
           sudo rm -rf "$T" "$STATE_DIR"
           sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
           printf '%s\n' "$AGENT_USER" | sudo tee "$STATE_DIR/agent-user" >/dev/null

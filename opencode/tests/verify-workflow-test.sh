@@ -140,6 +140,9 @@ tools = steps[idx("Outils de confiance figés (root, avant opencode)")].get("run
 assert "useradd" in tools and "ocagent" in tools, "créer utilisateur agent dédié"
 assert "gpasswd -d" not in tools and "deluser" not in tools, \
     "ne plus retirer le runner du groupe docker en session"
+assert "--clear-groups" in tools and "id -G" in tools and "docker_gid" in tools, \
+    "B1: preuve clear-groups/id -G dans Outils (avant préflight)"
+assert "--init-groups" not in tools, "B1: init-groups interdit dans Outils"
 oc_run = steps[i_oc].get("run", "")
 assert "setpriv" in oc_run and "no-new-privs" in oc_run, \
     "opencode doit tourner sous setpriv --no-new-privs"

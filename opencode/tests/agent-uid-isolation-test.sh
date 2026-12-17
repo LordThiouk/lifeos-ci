@@ -23,6 +23,9 @@ tools = steps["Outils de confiance figés (root, avant opencode)"]["run"]
 assert "useradd" in tools and "ocagent" in tools, "useradd ocagent manquant"
 assert "gpasswd -d" not in tools and "deluser" not in tools, \
     "ne plus retirer le runner du groupe docker en session"
+assert "--clear-groups" in tools and "id -G" in tools and "docker_gid" in tools, \
+    "B1: preuve clear-groups/id -G dans Outils (avant préflight)"
+assert "--init-groups" not in tools, "init-groups interdit dans Outils"
 oc = steps["Exécuter opencode (quota/erreur, bascule bornée)"]["run"]
 assert "pkill -KILL -u" in oc, "pkill -u manquant"
 assert "--reuid=" in oc and "--clear-groups" in oc, "reuid/clear-groups manquant"
