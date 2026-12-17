@@ -202,8 +202,10 @@ jobs:
           sudo chmod go-w /opt
           [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
             || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
-          # Utilisateur dédié pour l'agent (pas sudo, pas docker). Retirer le
-          # runner d'un groupe en session déjà ouverte est sans effet.
+          # Utilisateur dédié pour l'agent (pas sudo, pas docker).
+          # Retirer un groupe d'une session déjà ouverte est sans effet sur le
+          # processus : le wrap agent utilise setpriv --clear-groups (étape
+          # opencode) et vérifie id -G du processus.
           AGENT_USER=ocagent
           if ! id -u "$AGENT_USER" >/dev/null 2>&1; then
             sudo useradd --system --user-group --create-home \
@@ -1172,9 +1174,24 @@ jobs:
             sudo rm -f /home/box
           fi
           sudo ln -s "$agent_home" /home/box
+          # B1 : processus agent sans groupes supplémentaires (dont docker).
+          # setpriv --clear-groups ; gpasswd session est sans effet.
+          agent_gids=$(sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+            --clear-groups --no-new-privs -- \
+            env -i PATH="/usr/bin:/bin" id -G)
+          docker_gid=$(getent group docker 2>/dev/null | cut -d: -f3 || true)
+          if [ -n "$docker_gid" ]; then
+            case " $agent_gids " in
+              *" $docker_gid "*)
+                echo "::error::groupe docker encore présent dans le processus agent (gids=$agent_gids)"
+                exit 1
+                ;;
+            esac
+          fi
+          echo "agent uid=$AGENT_UID gids=$agent_gids (clear-groups, docker absent)"
           # Sonde sandbox /tmp.
           sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
-            --init-groups --no-new-privs -- \
+            --clear-groups --no-new-privs -- \
             env -i PATH="/usr/bin:/bin" HOME="$agent_home" TMPDIR="$agent_tmpdir" \
             bash -c 'echo ok > "$TMPDIR/probe.pid" && test -r "$HOME/../opencode.json"' \
             || { echo "::error::sandbox ocagent non writable/lisible sous $agent_root"; exit 1; }
@@ -1197,7 +1214,7 @@ jobs:
           trap restore_target_owner EXIT
           # Sonde : lstat/cwd target en tant qu'uid agent (repro EACCES opencode).
           sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
-            --init-groups --no-new-privs -- \
+            --clear-groups --no-new-privs -- \
             env -i PATH="/usr/bin:/bin" HOME="$agent_home" \
             bash -c 'cd -- "$1" && test -r . && ls -ld . >/dev/null' _ \
             "$GITHUB_WORKSPACE/target" \
@@ -1336,10 +1353,12 @@ jobs:
             autostop_pid=$!
             # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
             # évite bash -c '…$1…' (SC2016 actionlint).
-            # sudo setpriv : reuid/regid/init-groups OK (CAP_SETUID via root).
+            # sudo setpriv : reuid/regid/clear-groups OK (CAP_SETUID via root).
+            # --clear-groups : pas de docker/sudo en groupes supplémentaires du processus
+            # (gpasswd sur session runner déjà ouverte est sans effet).
             oc_wrap=(sudo -n /usr/bin/setpriv
               --reuid="$AGENT_UID" --regid="$AGENT_GID"
-              --init-groups --no-new-privs -- env -i)
+              --clear-groups --no-new-privs -- env -i)
             (cd target && "${oc_wrap[@]}" \
               PATH="/usr/local/bin:/usr/bin:/bin" \
               HOME="$agent_home" TMPDIR="$agent_tmpdir" LANG=C.UTF-8 \
@@ -1363,7 +1382,7 @@ jobs:
               if [ ! -s "$log" ]; then
                 echo "wrap vide — diagnostique setpriv :" | tee -a "$live_log"
                 sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
-                  --init-groups --no-new-privs -- \
+                  --clear-groups --no-new-privs -- \
                   env -i PATH="/usr/local/bin:/usr/bin:/bin" HOME="$agent_home" \
                   bash -c 'id; ls -ld "$HOME" "$HOME/.." 2>&1; command -v opencode; opencode --version' \
                   2>&1 | tee -a "$live_log" || true

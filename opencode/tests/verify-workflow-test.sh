@@ -143,8 +143,11 @@ assert "gpasswd -d" not in tools and "deluser" not in tools, \
 oc_run = steps[i_oc].get("run", "")
 assert "setpriv" in oc_run and "no-new-privs" in oc_run, \
     "opencode doit tourner sous setpriv --no-new-privs"
-assert "--reuid=" in oc_run and "--regid=" in oc_run and "--init-groups" in oc_run, \
-    "R5: sudo setpriv reuid/regid/init-groups pour uid agent"
+assert "--reuid=" in oc_run and "--regid=" in oc_run and "--clear-groups" in oc_run, \
+    "B1: sudo setpriv reuid/regid/clear-groups pour uid agent"
+assert "--init-groups" not in oc_run, "B1: init-groups interdit (clear-groups)"
+assert "id -G" in oc_run and "docker_gid" in oc_run, \
+    "B1: preuve id -G processus sans docker"
 assert "sudo -n /usr/bin/setpriv" in oc_run, "R5: setpriv via sudo (CAP_SETUID)"
 assert "/tmp/lifeos-ocagent" in oc_run, "R5: sandbox agent sous /tmp/lifeos-ocagent"
 assert "ensure_traverse" in oc_run, "R5: o+x parents jusqu'à target"

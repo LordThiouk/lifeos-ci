@@ -25,7 +25,10 @@ assert "gpasswd -d" not in tools and "deluser" not in tools, \
     "ne plus retirer le runner du groupe docker en session"
 oc = steps["Exécuter opencode (quota/erreur, bascule bornée)"]["run"]
 assert "pkill -KILL -u" in oc, "pkill -u manquant"
-assert "--reuid=" in oc and "--init-groups" in oc, "reuid/init-groups manquant"
+assert "--reuid=" in oc and "--clear-groups" in oc, "reuid/clear-groups manquant"
+assert "--init-groups" not in oc, "init-groups interdit (B1: clear-groups)"
+assert "id -G" in oc and "docker_gid" in oc, \
+    "preuve id -G processus agent sans docker manquante"
 assert "sudo -n /usr/bin/setpriv" in oc, "sudo setpriv manquant"
 assert "/tmp/lifeos-ocagent" in oc, "sandbox agent sous /tmp (hors RUNNER_TEMP 0700)"
 assert "sandbox ocagent non writable" in oc, "sonde sandbox avant wrap"
@@ -175,5 +178,27 @@ head -n1 "$NEW/.venv/bin/pytest" | grep -qx "#!$NEW/.venv/bin/python" \
   && ok "7b symlink système intact" || ko "7b symlink cassé"
 grep -qx "$NEW/src" "$NEW/.venv/lib/python3.12/site-packages/_editable_impl_pkg.pth" \
   && ok "7c .pth éditable relogé" || ko "7c pth=$(cat "$NEW/.venv/lib/python3.12/site-packages/_editable_impl_pkg.pth")"
+
+# --- B1 : setpriv --clear-groups → id -G = gid primaire (pas de docker) ---
+if ! command -v setpriv >/dev/null 2>&1 || ! sudo -n true 2>/dev/null; then
+  ok "8 skip setpriv/sudo indisponible"
+else
+  primary=$(id -g)
+  got=$(sudo -n /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" \
+    --clear-groups --no-new-privs -- \
+    env -i PATH="/usr/bin:/bin" id -G)
+  [ "$got" = "$primary" ] \
+    && ok "8 clear-groups → seul gid primaire ($got)" \
+    || ko "8 gids=[$got] attendu [$primary]"
+  dg=$(getent group docker 2>/dev/null | cut -d: -f3 || true)
+  if [ -n "$dg" ]; then
+    case " $got " in
+      *" $dg "*) ko "8b docker gid $dg encore dans id -G" ;;
+      *) ok "8b docker gid absent du processus" ;;
+    esac
+  else
+    ok "8b pas de groupe docker sur l'hôte"
+  fi
+fi
 
 echo "PASS agent-uid-isolation-test"
