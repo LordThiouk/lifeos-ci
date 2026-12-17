@@ -134,6 +134,9 @@ env:
   GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
   AGE_VERSION: "1.2.1"
   AGE_SHA256: "7df45a6cc87d4da11cc03a539a7470c15b1041ab2b396af088fe9990f7c79d50"
+  # uv scellé pour raw-tests : téléchargement GitHub + empreinte (jamais command -v).
+  UV_VERSION: "0.13.16"
+  UV_SHA256: "26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806"
   # Copies root-owned, hors de l'espace de travail de l'agent (C1).
   TOOLS_DIR: /opt/lifeos-ci-tools
   # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
@@ -199,8 +202,45 @@ jobs:
           sudo chmod go-w /opt
           [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
             || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          # Utilisateur dédié pour l'agent (pas sudo, pas docker).
+          # Retirer un groupe d'une session déjà ouverte est sans effet sur le
+          # processus : setpriv --clear-groups + id -G ici (avant préflight)
+          # et à nouveau au wrap opencode.
+          AGENT_USER=ocagent
+          if ! id -u "$AGENT_USER" >/dev/null 2>&1; then
+            sudo useradd --system --user-group --create-home \
+              --home-dir "/var/lib/${AGENT_USER}" --shell /usr/sbin/nologin \
+              "$AGENT_USER"
+          fi
+          if id -nG "$AGENT_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+            echo "::error::utilisateur agent dans le groupe docker"
+            exit 1
+          fi
+          if id -nG "$AGENT_USER" 2>/dev/null | tr ' ' '\n' | grep -qx sudo; then
+            echo "::error::utilisateur agent dans le groupe sudo"
+            exit 1
+          fi
+          # B1 : preuve processus sans groupes supplémentaires (dont docker),
+          # avant toute porte métier (préflight peut sauter Exécuter opencode).
+          AGENT_UID=$(id -u "$AGENT_USER")
+          AGENT_GID=$(id -g "$AGENT_USER")
+          agent_gids=$(sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+            --clear-groups --no-new-privs -- \
+            env -i PATH="/usr/bin:/bin" id -G)
+          docker_gid=$(getent group docker 2>/dev/null | cut -d: -f3 || true)
+          if [ -n "$docker_gid" ]; then
+            case " $agent_gids " in
+              *" $docker_gid "*)
+                echo "::error::groupe docker encore présent dans le processus agent (gids=$agent_gids)"
+                exit 1
+                ;;
+            esac
+          fi
+          echo "agent uid=$AGENT_UID gids=$agent_gids (clear-groups, docker absent)"
           sudo rm -rf "$T" "$STATE_DIR"
           sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          printf '%s\n' "$AGENT_USER" | sudo tee "$STATE_DIR/agent-user" >/dev/null
+          sudo chmod 0644 "$STATE_DIR/agent-user"
           sudo cp -a ci/opencode "$T/opencode"
           sudo cp -a ci/targets "$T/targets"
           sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
@@ -215,6 +255,7 @@ jobs:
             ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
             ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
             ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/proc-signal.sh \
             ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
             ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
             ci/opencode/bench-capped \
@@ -422,6 +463,21 @@ jobs:
           fi
           sudo chmod 0644 "$STATE_DIR/bases"
           echo "État de départ figé (root) dans $STATE_DIR"
+          # N3b : objets git figés AVANT l'agent (bundle neutre, sans replace/config cible).
+          # Les étapes raw-tests lisent ce bare, jamais target/.git après poison agent.
+          sealed_git=/opt/lifeos-raw-tests/git
+          sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests
+          sudo rm -rf "$sealed_git"
+          tmp_git=$(mktemp -d "$RUNNER_TEMP/freeze-git.XXXXXX")
+          bash "$TOOLS_DIR/opencode/freeze-git.sh" create \
+            --src "$GITHUB_WORKSPACE/target" --dest "$tmp_git/bare" --ref HEAD >/dev/null
+          sudo rm -rf "$sealed_git"
+          sudo mv "$tmp_git/bare" "$sealed_git"
+          sudo chown -R root:root "$sealed_git"
+          sudo chmod -R a-w "$sealed_git" || true
+          sudo chmod 0555 /opt/lifeos-raw-tests "$sealed_git" || true
+          rm -rf "$tmp_git"
+          echo "Objets git cibles figés dans $sealed_git (root, --no-replace-objects)"
 
       # Cache des verdicts : verify/<isa>/<feature>/<role> ou max/<isa>/<feature> (lot D), jamais la branche cible.
       - name: Charger le cache des verdicts (verify)
@@ -605,6 +661,28 @@ jobs:
             printf -- '- Vérifie uniquement les ISC, fichiers et preuves ci-dessus.\n' >> "$pfile"
             printf -- '- Lecture seule sur la cible : ne modifie pas le dépôt, ne committe pas.\n' >> "$pfile"
             printf -- '- Écris /tmp/task_done.md avec une 1re ligne {"status":"pass"} ou {"status":"fail"}.\n' >> "$pfile"
+            # Porte raw-tests : aperçu info agent seulement. Le cmds-file
+            # exécutable est régénéré APRÈS opencode (objet git), scellé root.
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              also_args=()
+              case "$IN_PROMPT" in
+                target:*)
+                  pref="${IN_PROMPT#target:}"
+                  if [ -f "$GITHUB_WORKSPACE/target/$pref" ]; then
+                    also_args=(--also "$GITHUB_WORKSPACE/target/$pref")
+                  fi
+                  ;;
+              esac
+              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+                "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+                --repo "$GITHUB_WORKSPACE/target" \
+                "${also_args[@]}" 2>/dev/null || true)
+              if [ -n "$test_cmds" ]; then
+                # Info agent seulement — préfixe verify-test-cmd: volontairement absent.
+                printf '\n### Commandes de test (mécaniques, hors prompt)\n\n' >> "$pfile"
+                printf '%s\n' "$test_cmds" | sed 's/^/- /' >> "$pfile"
+              fi
+            fi
           elif [ -n "$IN_ISA" ]; then
             printf '\n\n## ISA\n\n' >> "$pfile"
             git -C target show "HEAD:$IN_ISA" >> "$pfile" \
@@ -944,6 +1022,8 @@ jobs:
             cat "$RUNNER_TEMP/oc/mech.json"
             printf '\n```\n'
           } >> "$RUNNER_TEMP/oc/prompt.md"
+          # Agent lit prompt.md : interdire toute écriture (injection verify-test-cmd).
+          chmod a-w "$RUNNER_TEMP/oc/prompt.md"
 
       - name: Installer ffmpeg
         run: |
@@ -1077,14 +1157,90 @@ jobs:
           LIVE_BRANCH: ${{ steps.live.outputs.branch }}
         run: |
           set -euo pipefail
+          AGENT_USER=$(sudo cat "$STATE_DIR/agent-user" 2>/dev/null || echo ocagent)
+          AGENT_UID=$(id -u "$AGENT_USER")
+          AGENT_GID=$(id -g "$AGENT_USER")
+          # I/O runner (journaux/flags) sous RUNNER_TEMP ; sandbox uid agent sous /tmp
+          # (traversable) — $RUNNER_TEMP/_temp reste souvent 0700 et bloque ocagent
+          # même après chmod o+x (parents work/ ou race umask).
           agent_tmp="$RUNNER_TEMP/oc-agent"
-          agent_home="$agent_tmp/home"
-          mkdir -p "$agent_tmp" "$agent_home"
+          watch_dir="$RUNNER_TEMP/oc/watch"
+          mkdir -p "$agent_tmp" "$watch_dir" "$RUNNER_TEMP/oc"
+          chmod -R u+rwX "$RUNNER_TEMP/oc" 2>/dev/null || true
+          agent_root="/tmp/lifeos-ocagent"
+          sudo rm -rf "$agent_root"
+          sudo mkdir -p "$agent_root"
+          if [ -d "$agent_tmp/home" ]; then
+            sudo cp -a "$agent_tmp/home" "$agent_root/home"
+          else
+            sudo mkdir -p "$agent_root/home"
+          fi
+          agent_home="$agent_root/home"
+          agent_tmpdir="$agent_root/tmp"
+          sudo mkdir -p "$agent_tmpdir" \
+            "$agent_home/.local/share/opencode" "$agent_home/.cache" \
+            "$agent_home/.config"
+          # Configs : copie dans le sandbox (pas de dépendance à la traversée _temp).
+          sudo cp -a "$RUNNER_TEMP/oc/opencode.json" "$agent_root/opencode.json"
+          sudo cp -a "$RUNNER_TEMP/oc/prompt.md" "$agent_root/prompt.md"
+          sudo chmod a+r "$agent_root/opencode.json" "$agent_root/prompt.md"
+          sudo chown -R "$AGENT_UID:$AGENT_GID" "$agent_root"
+          sudo chmod 0755 "$agent_root" "$agent_tmpdir"
+          # /home/box : certains prompts LifeOS s'y attendent.
+          if [ -L /home/box ] || [ -e /home/box ]; then
+            sudo rm -f /home/box
+          fi
+          sudo ln -s "$agent_home" /home/box
+          # B1 : processus agent sans groupes supplémentaires (dont docker).
+          # setpriv --clear-groups ; gpasswd session est sans effet.
+          agent_gids=$(sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+            --clear-groups --no-new-privs -- \
+            env -i PATH="/usr/bin:/bin" id -G)
+          docker_gid=$(getent group docker 2>/dev/null | cut -d: -f3 || true)
+          if [ -n "$docker_gid" ]; then
+            case " $agent_gids " in
+              *" $docker_gid "*)
+                echo "::error::groupe docker encore présent dans le processus agent (gids=$agent_gids)"
+                exit 1
+                ;;
+            esac
+          fi
+          echo "agent uid=$AGENT_UID gids=$agent_gids (clear-groups, docker absent)"
+          # Sonde sandbox /tmp.
+          sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+            --clear-groups --no-new-privs -- \
+            env -i PATH="/usr/bin:/bin" HOME="$agent_home" TMPDIR="$agent_tmpdir" \
+            bash -c 'echo ok > "$TMPDIR/probe.pid" && test -r "$HOME/../opencode.json"' \
+            || { echo "::error::sandbox ocagent non writable/lisible sous $agent_root"; exit 1; }
+          # R5 : workspaces GHA souvent 0700 — ocagent doit traverser jusqu'à target
+          # (sinon opencode : EACCES lstat .../target). o+x sans o+r = traverse sans list.
+          ensure_traverse() {
+            local p="$1"
+            while [ -n "$p" ] && [ "$p" != "/" ]; do
+              sudo chmod o+x "$p" 2>/dev/null || chmod o+x "$p" 2>/dev/null || true
+              p=$(dirname -- "$p")
+            done
+          }
+          ensure_traverse "$GITHUB_WORKSPACE/target"
+          # Cible writable uniquement par l'uid agent pendant l'exécution.
+          sudo chown -R "$AGENT_UID:$AGENT_GID" target
+          # Toujours rendre la cible au runner (même si set -e coupe plus bas).
+          restore_target_owner() {
+            sudo chown -R "$(id -u):$(id -g)" target 2>/dev/null || true
+          }
+          trap restore_target_owner EXIT
+          # Sonde : lstat/cwd target en tant qu'uid agent (repro EACCES opencode).
+          sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+            --clear-groups --no-new-privs -- \
+            env -i PATH="/usr/bin:/bin" HOME="$agent_home" \
+            bash -c 'cd -- "$1" && test -r . && ls -ld . >/dev/null' _ \
+            "$GITHUB_WORKSPACE/target" \
+            || { echo "::error::target inaccessible pour ocagent (traversée parents ?)"; exit 1; }
           # Porte dure : jamais de repli silencieux sur l'agent par défaut.
           # check-agent.sh affiche agent, fiche et mode, et échoue en ::error::.
           if [ -n "$TARGET_AGENT" ]; then
             bash "$TOOLS_DIR/opencode/check-agent.sh" \
-              "$RUNNER_TEMP/oc/opencode.json" \
+              "$agent_root/opencode.json" \
               "$agent_home/.claude/agents" \
               "$TARGET_AGENT"
           fi
@@ -1179,13 +1335,15 @@ jobs:
               break
             fi
             log="$agent_tmp/run-${m##*/}.log"
-            marker="$agent_tmp/attempt.start"
-            pid_file="$agent_tmp/oc.pid"
-            silence_flag="$agent_tmp/silence.flag"
-            autostop_flag="$agent_tmp/autostop.flag"
+            marker="$watch_dir/attempt.start"
+            # pid dans sandbox agent (oc-wrap écrit en tant qu'uid agent).
+            pid_file="$agent_tmpdir/oc.pid"
+            silence_flag="$watch_dir/silence.flag"
+            autostop_flag="$watch_dir/autostop.flag"
             : > "$agent_tmp/oc-tail"
             : > "$log"
-            rm -f "$pid_file" "$silence_flag" "$autostop_flag"
+            sudo rm -f "$pid_file"
+            rm -f "$silence_flag" "$autostop_flag"
             touch "$marker"
             set +e
             # Watchdog silence en parallèle : kill + flag si le journal stagne.
@@ -1212,20 +1370,41 @@ jobs:
             autostop_pid=$!
             # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
             # évite bash -c '…$1…' (SC2016 actionlint).
-            (cd target && env -i \
+            # sudo setpriv : reuid/regid/clear-groups OK (CAP_SETUID via root).
+            # --clear-groups : pas de docker/sudo en groupes supplémentaires du processus
+            # (gpasswd sur session runner déjà ouverte est sans effet).
+            oc_wrap=(sudo -n /usr/bin/setpriv
+              --reuid="$AGENT_UID" --regid="$AGENT_GID"
+              --clear-groups --no-new-privs -- env -i)
+            (cd target && "${oc_wrap[@]}" \
               PATH="/usr/local/bin:/usr/bin:/bin" \
-              HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
+              HOME="$agent_home" TMPDIR="$agent_tmpdir" LANG=C.UTF-8 \
+              USER="$AGENT_USER" LOGNAME="$AGENT_USER" \
+              XDG_CACHE_HOME="$agent_home/.cache" \
+              XDG_DATA_HOME="$agent_home/.local/share" \
               CHAIN_PHASE="$CHAIN_PHASE" \
               "${agent_env[@]}" \
               "${hf_env[@]}" \
               "${proxy_env[@]}" \
-              OPENCODE_CONFIG="$RUNNER_TEMP/oc/opencode.json" \
+              OPENCODE_CONFIG="$agent_root/opencode.json" \
               bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
               opencode run --model "$m" \
               "${agent_args[@]}" \
-              "Lis $RUNNER_TEMP/oc/prompt.md et exécute-le complètement.") 2>&1 | \
+              "Lis $agent_root/prompt.md et exécute-le complètement.") 2>&1 | \
               tee -a "$live_log" > "$log"
             rc=${PIPESTATUS[0]}
+            if [ "$rc" -ne 0 ]; then
+              echo "wrap rc=$rc uid=$AGENT_UID — queue journal :" | tee -a "$live_log"
+              tail -n 40 "$log" 2>/dev/null | tee -a "$live_log" || true
+              if [ ! -s "$log" ]; then
+                echo "wrap vide — diagnostique setpriv :" | tee -a "$live_log"
+                sudo -n /usr/bin/setpriv --reuid="$AGENT_UID" --regid="$AGENT_GID" \
+                  --clear-groups --no-new-privs -- \
+                  env -i PATH="/usr/local/bin:/usr/bin:/bin" HOME="$agent_home" \
+                  bash -c 'id; ls -ld "$HOME" "$HOME/.." 2>&1; command -v opencode; opencode --version' \
+                  2>&1 | tee -a "$live_log" || true
+              fi
+            fi
             kill "$watch_pid" 2>/dev/null || true
             wait "$watch_pid" 2>/dev/null || true
             kill "$autostop_pid" 2>/dev/null || true
@@ -1321,8 +1500,26 @@ jobs:
             fi
             break
           done
-          # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
-          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          # R5 : tuer TOUT l'uid agent (démon setsid/renommé inclus), pas seulement
+          # pkill -f (rate les processus renommés).
+          sudo pkill -KILL -u "$AGENT_UID" 2>/dev/null || true
+          left=1
+          for _ in 1 2 3 4 5 6 7 8; do
+            # ps -u sans process → rc=1 ; pipefail+set -e ne doit pas tuer le step.
+            left=$( { ps -u "$AGENT_UID" -o pid= 2>/dev/null || true; } | wc -l | tr -d ' ')
+            [[ "$left" =~ ^[0-9]+$ ]] || left=0
+            [ "$left" -eq 0 ] && break
+            sleep 1
+            sudo pkill -KILL -u "$AGENT_UID" 2>/dev/null || true
+          done
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left processus agent encore vivant(s) (uid=$AGENT_UID)"
+            ps -u "$AGENT_UID" -o pid,ppid,cmd || true
+            restore_target_owner
+            exit 1
+          fi
+          restore_target_owner
+          trap - EXIT
           case "$status" in
             ok) stop_prog=ok ;;
             timeout) stop_prog=plafond ;;
@@ -1340,7 +1537,7 @@ jobs:
           printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
           sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
           rm -f "$res"
-          echo "opencode : status=$status model=$used rc=${rc:-}"
+          echo "opencode : status=$status model=$used rc=${rc:-} agent_uid=$AGENT_UID"
 
       - name: Statut opencode (publié hors de portée de l'agent)
         id: oc
@@ -1426,7 +1623,10 @@ jobs:
         run: |
           set -euo pipefail
           oc="$RUNNER_TEMP/oc/oc-result.gate"
-          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+          mkdir -p "$RUNNER_TEMP/oc"
+          rm -f "$oc"
+          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | tee "$oc" >/dev/null || : > "$oc"
+          chmod u+rw "$oc" 2>/dev/null || true
           out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
             --enabled "${REJECT_CACHE_HIT:-false}" \
             --model "${OC_MODEL:-}" \
@@ -1459,14 +1659,43 @@ jobs:
         run: |
           set -euo pipefail
           td="$RUNNER_TEMP/oc/task-done.gate"
-          sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
+          mkdir -p "$RUNNER_TEMP/oc"
+          rm -f "$td"
+          sudo cat "$STATE_DIR/task-done" 2>/dev/null | tee "$td" >/dev/null || : > "$td"
+          chmod u+rw "$td" 2>/dev/null || true
           bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
             --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
 
       # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
       # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
       # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
-      # de verify-raw-tests.sh run compte ; sans verify-test-cmd → BLOCK.
+      # de verify-raw-tests.sh run compte ; sans cmds-file → BLOCK.
+      # uv : les tools ISA déclarent souvent `uv run pytest` ; sans uv dans
+      # le PATH du sandbox raw-tests → rc=127.
+      - name: Installer uv (raw-tests verify)
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
+        run: |
+          set -euo pipefail
+          # Bin scellé root : téléchargement + SHA-256 (pas de résolution via PATH).
+          # Un faux uv dans ~/.local/bin ne doit jamais devenir le binaire de confiance.
+          sealed_bin=/opt/lifeos-raw-tests/bin
+          sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests "$sealed_bin"
+          tmp_uv=$(mktemp -d)
+          bash "$TOOLS_DIR/opencode/install-sealed-uv.sh" \
+            --dest "$tmp_uv" --version "$UV_VERSION" --sha256 "$UV_SHA256"
+          sudo install -o root -g root -m 0755 "$tmp_uv/uv" "$sealed_bin/uv"
+          rm -rf "$tmp_uv"
+          sudo chmod 0555 "$sealed_bin"
+          # Chemin fixe scellé — pas de GITHUB_ENV (isolation critique).
+          export VERIFY_RAW_TESTS_BIN="$sealed_bin"
+          export PATH="${sealed_bin}:/usr/bin:/bin"
+          "$sealed_bin/uv" --version
+
       - name: Tests bruts (verify, mécanique)
         if: >-
           always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
@@ -1476,13 +1705,207 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
-          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          # R5 : log écrit directement en root via sudo tee (pas mktemp sous $RUNNER_TEMP).
+          sealed_raw=/opt/lifeos-raw-tests/raw-tests.log
           mkdir -p "$RUNNER_TEMP/oc"
-          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
-            --prompt "$RUNNER_TEMP/oc/prompt.md" --dir target --out "$raw" || true
+          seal_log() { printf '%s\n' "$1" | sudo tee "$sealed_raw" >/dev/null; sudo chmod 0444 "$sealed_raw"; }
+          # Empreinte pré-agent (root) — pas HEAD post-agent (commit possible).
+          [ -f "$STATE_DIR/bases" ] || {
+            seal_log "BLOCK bases pré-agent absent"
+            exit 0
+          }
+          expect_head=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+          [ -n "$expect_head" ] || {
+            seal_log "BLOCK SHA pré-agent absent pour $TARGET_REPO"
+            exit 0
+          }
+          sealed_git=/opt/lifeos-raw-tests/git
+          [ -d "$sealed_git" ] || {
+            seal_log "BLOCK objets git figés absents"
+            exit 0
+          }
+          FG="$TOOLS_DIR/opencode/freeze-git.sh"
+          # Régénération depuis bare figé pré-agent (pas target/.git post-agent).
+          sealed_dir=/opt/lifeos-raw-tests/cmds
+          sealed_work=/opt/lifeos-raw-tests/work
+          cmds_file="$sealed_dir/verify-test-cmds.txt"
+          sudo install -d -o root -g root -m 0755 /opt/lifeos-raw-tests "$sealed_dir"
+          isa_blob=$(mktemp)
+          also_blob=""
+          bash "$FG" show --git-dir "$sealed_git" \
+            --object "${expect_head}:$IN_ISA" > "$isa_blob" \
+            || { echo "::error::ISA git introuvable : ${expect_head}:$IN_ISA"; exit 1; }
+          also_args=()
+          case "$IN_PROMPT" in
+            target:*)
+              pref="${IN_PROMPT#target:}"
+              if bash "$FG" cat-file-e --git-dir "$sealed_git" \
+                   --object "${expect_head}:$pref" 2>/dev/null; then
+                also_blob=$(mktemp)
+                bash "$FG" show --git-dir "$sealed_git" \
+                  --object "${expect_head}:$pref" > "$also_blob"
+                also_args=(--also "$also_blob")
+              fi
+              ;;
+          esac
+          # Checkout neuf depuis bare figé (pas archive de target agent-modifiable).
+          sudo rm -rf "$sealed_work"
+          sudo install -d -o root -g root -m 0755 "$sealed_work"
+          bash "$FG" archive --git-dir "$sealed_git" --treeish "$expect_head" \
+            | sudo tar -xf - -C "$sealed_work"
+          # R6 : uv sync dans copie jetable — JAMAIS chown de l'arbre scellé.
+          sealed_bin="${VERIFY_RAW_TESTS_BIN:-/opt/lifeos-raw-tests/bin}"
+          if [ -x "$sealed_bin/uv" ]; then
+            sync_tmp=$(mktemp -d "$RUNNER_TEMP/uv-sync.XXXXXX")
+            sudo cp -a "$sealed_work/." "$sync_tmp/"
+            sudo chown -R "$(id -u):$(id -g)" "$sync_tmp"
+            while IFS= read -r lock; do
+              [ -n "$lock" ] || continue
+              proj=$(dirname -- "$lock")
+              case "$proj" in
+                *[!A-Za-z0-9_./+-]*)
+                  echo "::error::chemin uv sync refusé"
+                  rm -rf "$sync_tmp"
+                  exit 1
+                  ;;
+              esac
+              echo "uv sync : $proj"
+              uv_cache="$sync_tmp/.uv-cache"
+              mkdir -p "$uv_cache"
+              # N4 : guillemets simples — $1 argv. Ne jamais retomber sur un sync
+              # sans groupe dev : sinon .venv vide de pytest → « Failed to spawn ».
+              # Éditable volontaire : --no-editable casse les data files résolus
+              # via Path(__file__) (ex. channels.csv → .venv/lib/data/…). Les
+              # .pth absolus sync_tmp sont relogés par relocate-venv-prefix.py.
+              # shellcheck disable=SC2016
+              if ! env PATH="${sealed_bin}:/usr/bin:/bin" \
+                HOME="$sync_tmp" UV_CACHE_DIR="$uv_cache" XDG_CACHE_HOME="$uv_cache" \
+                bash -c 'cd -- "$1" && {
+                  uv sync --frozen --group dev \
+                    || uv sync --group dev \
+                    || uv sync --frozen --all-groups \
+                    || uv sync --all-groups
+                } && uv run --no-sync pytest --version' _ "$proj"
+              then
+                echo "::error::uv sync/pytest KO pour $proj (porte raw-tests inutilisable)"
+                rm -rf "$sync_tmp"
+                exit 1
+              fi
+            done < <(find "$sync_tmp" -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
+            # Remplacer l'arbre scellé par le résultat (root) — sealed_work jamais chown runner.
+            sudo rm -rf "$sealed_work"
+            sudo mkdir -p "$sealed_work"
+            sudo cp -a "$sync_tmp/." "$sealed_work/"
+            # R6b : uv écrit des shebang/symlinks ABSOLUS vers sync_tmp. Après
+            # rm sync_tmp → « Failed to spawn: pytest » (ENOENT). Reloger vers
+            # sealed_work AVANT de détruire la copie jetable (fichiers encore
+            # owned runner — cp -a depuis sync_tmp).
+            python3 "$TOOLS_DIR/opencode/relocate-venv-prefix.py" \
+              "$sync_tmp" "$sealed_work" "$sealed_work"
+            # Preuve .pth/.json : aucun absolu sync_tmp restant sous .venv.
+            if sudo grep -rF --include='*.pth' --include='*.json' --include='*.egg-link' \
+              -l -- "$sync_tmp" "$sealed_work" 2>/dev/null | head -n 1 | grep -q .
+            then
+              echo "::error::relocate incomplet — pth encore sync_tmp"
+              sudo grep -rF --include='*.pth' --include='*.json' -- "$sync_tmp" "$sealed_work" 2>/dev/null | head -n 20 || true
+              rm -rf "$sync_tmp"
+              exit 1
+            fi
+            sudo chown -R root:root "$sealed_work"
+            # Bins venv : a+rx explicite avant a-w (évite shebang non exécutable).
+            sudo find "$sealed_work" -path '*/.venv/bin/*' -type f -exec chmod a+rx {} + 2>/dev/null || true
+            # Preuve post-relocate (même env-i que verify-raw-tests) avant rm sync_tmp.
+            # collect-only : attrape ModuleNotFound (pytest --version seul ne suffit pas).
+            prove_home=$(mktemp -d "$RUNNER_TEMP/uv-prove.XXXXXX")
+            prove_ok=1
+            while IFS= read -r lock; do
+              [ -n "$lock" ] || continue
+              rel=${lock#"$sealed_work"/}
+              proj_rel=$(dirname -- "$rel")
+              case "$proj_rel" in
+                .|*[!A-Za-z0-9_./+-]*|'') continue ;;
+              esac
+              # shellcheck disable=SC2016  # $1/$2/$3 = argv de bash -c (N4)
+              # cache_dir hors sealed (root:root) — sinon PermissionError collect-only.
+              if ! env -i \
+                PATH="${sealed_bin}:/usr/bin:/bin" \
+                HOME="$prove_home" TMPDIR="$prove_home" \
+                UV_CACHE_DIR="$prove_home" XDG_CACHE_HOME="$prove_home" \
+                UV_NO_SYNC=1 PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 \
+                bash -c 'cd -- "$1" && uv run --directory "$2" --no-sync pytest --version \
+                  && uv run --directory "$2" --no-sync pytest --collect-only -q \
+                    -o cache_dir="$3"' \
+                  _ "$sealed_work" "$proj_rel" "$prove_home/.pytest_cache"
+              then
+                echo "::error::pytest inutilisable après relocate ($proj_rel)"
+                prove_ok=0
+                break
+              fi
+            done < <(sudo find "$sealed_work" -maxdepth 3 -name uv.lock -type f 2>/dev/null | sort)
+            rm -rf "$prove_home" "$sync_tmp"
+            [ "$prove_ok" -eq 1 ] || exit 1
+          fi
+          sudo chmod -R a-w "$sealed_work" || true
+          sudo chmod 0555 "$sealed_work" || true
+          # Re-poser +x sur les entrypoints après a-w (a-w retire w, pas x — ceinture).
+          sudo find "$sealed_work" -path '*/.venv/bin/*' -type f -exec chmod a+rx {} + 2>/dev/null || true
+          # --repo = target (contrôle HEAD) ; exécution = sealed_work (archive SHA).
+          test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+            "$isa_blob" --feature "$IN_FEATURE" \
+            --repo "$GITHUB_WORKSPACE/target" \
+            "${also_args[@]}" 2>/dev/null || true)
+          tmp_cmds=$(mktemp)
+          : > "$tmp_cmds"
+          if [ -n "$test_cmds" ]; then
+            printf '%s\n' "$test_cmds" > "$tmp_cmds"
+          fi
+          sudo install -o root -g root -m 0444 "$tmp_cmds" "$cmds_file"
+          sudo chmod 0555 "$sealed_dir"
+          rm -f "$isa_blob" "$tmp_cmds"
+          [ -n "$also_blob" ] && rm -f "$also_blob"
+          export VERIFY_RAW_TESTS_BIN="$sealed_bin"
+          # setpriv --no-new-privs (tests) ; log root via sudo tee (pas de fenêtre mktemp).
+          run_wrap=(env)
+          if [ -x /usr/bin/setpriv ]; then
+            run_wrap=(/usr/bin/setpriv --no-new-privs --)
+          fi
+          sudo install -o root -g root -m 0644 /dev/null "$sealed_raw"
+          set +e
+          "${run_wrap[@]}" bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+            --cmds-file "$cmds_file" \
+            --dir "$sealed_work" \
+            --check-repo target \
+            --expect-head "$expect_head" \
+            --require-sealed-dir \
+            --out - 2>&1 | sudo tee "$sealed_raw" >/dev/null
+          set -e
+          sudo chmod 0444 "$sealed_raw"
           echo "::group::Sortie brute des tests"
-          cat "$raw" || true
+          sudo cat "$sealed_raw" || true
           echo "::endgroup::"
+          # Porte dans la même étape : lit uniquement le log root.
+          set +e
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$sealed_raw" 2>&1)
+          grc=$?
+          set -e
+          gatef_tmp=$(mktemp)
+          printf '%s\n' "$out" > "$gatef_tmp"
+          sudo install -o root -g root -m 0444 "$gatef_tmp" /opt/lifeos-raw-tests/raw-gate.txt
+          rm -f "$gatef_tmp"
+          # Copie runner-writable (0644) : un cp d'un 0444 root bloque le re-printf suivant.
+          mkdir -p "$RUNNER_TEMP/oc"
+          rm -f "$RUNNER_TEMP/oc/raw-gate.txt"
+          sudo cat /opt/lifeos-raw-tests/raw-gate.txt | tee "$RUNNER_TEMP/oc/raw-gate.txt" >/dev/null
+          chmod u+rw "$RUNNER_TEMP/oc/raw-gate.txt" 2>/dev/null || true
+          echo "$out"
+          {
+            echo "### Porte sortie brute des tests (verify)"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$grc" -ne 0 ] || [ "$out" != "PASS" ]; then
+            echo "::error::$out"
+            exit 1
+          fi
 
       - name: Porte sortie brute des tests (verify)
         if: >-
@@ -1493,14 +1916,22 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
-          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          # Relecture du log scellé root (défense si l'étape précédente a été sautée).
+          sealed_raw=/opt/lifeos-raw-tests/raw-tests.log
           gatef="$RUNNER_TEMP/oc/raw-gate.txt"
           mkdir -p "$RUNNER_TEMP/oc"
+          [ -f "$sealed_raw" ] || { echo "::error::BLOCK fichier log scellé absent"; exit 1; }
+          if [ -w "$sealed_raw" ]; then
+            echo "::error::BLOCK fichier log scellé encore writable"
+            exit 1
+          fi
           set +e
-          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$sealed_raw" 2>&1)
           grc=$?
           set -e
+          rm -f "$gatef"
           printf '%s\n' "$out" > "$gatef"
+          chmod u+rw "$gatef" 2>/dev/null || true
           echo "$out"
           {
             echo "### Porte sortie brute des tests (verify)"
@@ -1588,7 +2019,13 @@ jobs:
           GIT_CONFIG_NOSYSTEM: "1"
         run: |
           set -euo pipefail
-          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          # Filet : uid agent + motifs historiques.
+          if AGENT_USER=$(sudo cat "$STATE_DIR/agent-user" 2>/dev/null); then
+            sudo pkill -KILL -u "$(id -u "$AGENT_USER")" 2>/dev/null || true
+          fi
+          pkill -KILL -f '(^|[ /])opencode( |$)' 2>/dev/null || true
+          pkill -KILL -f "$RUNNER_TEMP/oc-agent" 2>/dev/null || true
+          pkill -KILL -f /tmp/lifeos-ocagent 2>/dev/null || true
           head_sha=""
           [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)

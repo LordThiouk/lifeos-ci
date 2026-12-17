@@ -56,8 +56,28 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
     for role in role_needles:
         assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
-for needle in ("verify-raw-tests.sh", "run", "--prompt", "--dir target", "--out"):
+for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
+               "--dir \"$sealed_work\"", "--out -", "freeze-git.sh",
+               "/opt/lifeos-raw-tests/cmds", "/opt/lifeos-raw-tests/work",
+               "/opt/lifeos-raw-tests/git", "/opt/lifeos-raw-tests/raw-tests.log",
+               "chmod 0555", "VERIFY_RAW_TESTS_BIN", "--require-sealed-dir",
+               "--check-repo", "--expect-head", "STATE_DIR/bases",
+               'bash -c \'cd -- "$1"', "uv-sync", "sudo tee"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
+assert "git -C target archive" not in raw, "ne plus archiver depuis target post-agent"
+assert 'bash -c "cd \\"$proj\\"' not in raw and "cd \\\"$proj\\\"" not in raw, \
+    "N4: pas d'interpolation $proj dans bash -c"
+# R6 : sync sur copie jetable — jamais chown de sealed_work au runner.
+assert 'chown -R "$(id -u):$(id -g)" "$sealed_work"' not in raw, \
+    "R6: ne jamais chown l'arbre scellé au runner"
+assert "sync_tmp" in raw and 'chown -R "$(id -u):$(id -g)" "$sync_tmp"' in raw, \
+    "R6: uv sync doit tourner dans une copie jetable"
+assert "mktemp \"$RUNNER_TEMP/raw-tests" not in raw and "raw_tmp=$(mktemp" not in raw, \
+    "R5: pas de log mktemp sous RUNNER_TEMP"
+assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
+# Régénération post-agent depuis bare figé (pas working tree / config cible).
+assert "expect_head:$IN_ISA" in raw or "${expect_head}:$IN_ISA" in raw, \
+    "cmds-file doit être régénéré depuis SHA pré-agent"
 # Jamais de validation via le log opencode (prompt / texte modèle).
 for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
@@ -81,6 +101,69 @@ prompt = steps[i_prompt].get("run", "")
 assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
 assert "Preuves citées" in prompt and "Consigne verify" in prompt
 assert "ne modifie pas la cible" in prompt
+assert "test-cmds" in prompt, "prompt verify doit lister les cmds (info agent)"
+assert "printf 'verify-test-cmd:" not in prompt \
+    and 'printf "verify-test-cmd:' not in prompt \
+    and "verify-test-cmd: %s" not in prompt, \
+    "ne plus écrire le préfixe magique verify-test-cmd: dans le prompt"
+# cmds exécutables ne sont plus écrits au prompt-time dans RUNNER_TEMP
+assert "verify-test-cmds.txt" not in prompt or "hors prompt" in prompt
+inject_run = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
+assert "chmod a-w" in inject_run and "prompt.md" in inject_run, \
+    "chmod a-w prompt.md après injection mécanique"
+i_uv = idx("Installer uv (raw-tests verify)")
+assert i_oc < i_uv < i_raw, "uv doit être installé après opencode et avant les tests bruts"
+uv_run = steps[i_uv].get("run", "")
+assert "install-sealed-uv.sh" in uv_run, "uv doit passer par install-sealed-uv.sh"
+assert "UV_SHA256" in uv_run and "UV_VERSION" in uv_run, "uv doit être épinglé version+sha"
+assert "command -v uv" not in uv_run and "$(command -v uv)" not in uv_run \
+    and "uv_src=" not in uv_run, "jamais résoudre uv via PATH (faux uv blanchi)"
+assert "astral.sh/uv/install.sh" not in uv_run, "pas d'install.sh non vérifié"
+assert "/opt/lifeos-raw-tests/bin" in uv_run and "VERIFY_RAW_TESTS_BIN" in uv_run, \
+    "uv doit être scellé hors ~/.local/bin"
+assert '>> "$GITHUB_ENV"' not in uv_run, \
+    "ne pas propager VERIFY_RAW_TESTS_BIN via GITHUB_ENV (isolation critique)"
+assert "sealed_bin" in uv_run, "install uv doit utiliser un bin scellé"
+raw_run = steps[i_raw].get("run", "")
+assert "freeze-git.sh" in raw_run and "archive" in raw_run and "setpriv" in raw_run, \
+    "checkout scellé via freeze-git + setpriv requis"
+assert "no-new-privs" in raw_run, "raw-tests sous setpriv --no-new-privs"
+assert "--dir target" not in raw_run, "ne plus exécuter sur target agent-modifiable"
+assert "/opt/lifeos-raw-tests/raw-tests.log" in raw_run and "sudo tee" in raw_run, \
+    "R5: log brut écrit directement en root (sudo tee)"
+# Freeze pré-agent
+bases = steps[idx("Enregistrer l'état de départ (root, hors portée de l'agent)")].get("run", "")
+assert "freeze-git.sh" in bases and "/opt/lifeos-raw-tests/git" in bases, \
+    "N3b: objets git figés avant agent"
+# Utilisateur agent dédié (gpasswd session inutile)
+tools = steps[idx("Outils de confiance figés (root, avant opencode)")].get("run", "")
+assert "useradd" in tools and "ocagent" in tools, "créer utilisateur agent dédié"
+assert "gpasswd -d" not in tools and "deluser" not in tools, \
+    "ne plus retirer le runner du groupe docker en session"
+assert "--clear-groups" in tools and "id -G" in tools and "docker_gid" in tools, \
+    "B1: preuve clear-groups/id -G dans Outils (avant préflight)"
+assert "--init-groups" not in tools, "B1: init-groups interdit dans Outils"
+oc_run = steps[i_oc].get("run", "")
+assert "setpriv" in oc_run and "no-new-privs" in oc_run, \
+    "opencode doit tourner sous setpriv --no-new-privs"
+assert "--reuid=" in oc_run and "--regid=" in oc_run and "--clear-groups" in oc_run, \
+    "B1: sudo setpriv reuid/regid/clear-groups pour uid agent"
+assert "--init-groups" not in oc_run, "B1: init-groups interdit (clear-groups)"
+assert "id -G" in oc_run and "docker_gid" in oc_run, \
+    "B1: preuve id -G processus sans docker"
+assert "sudo -n /usr/bin/setpriv" in oc_run, "R5: setpriv via sudo (CAP_SETUID)"
+assert "/tmp/lifeos-ocagent" in oc_run, "R5: sandbox agent sous /tmp/lifeos-ocagent"
+assert "ensure_traverse" in oc_run, "R5: o+x parents jusqu'à target"
+assert "UV_CACHE_DIR" in raw_run, "R6: UV_CACHE_DIR (pas HOME=/nonexistent pour uv)"
+assert "pytest --version" in raw_run, "R6: preuve pytest après uv sync"
+assert "uv sync --frozen --group dev --no-editable" not in raw_run \
+    and "uv sync --group dev --no-editable" not in raw_run, \
+    "R6b: sync --no-editable interdit (data files via Path(__file__))"
+assert "pytest inutilisable après relocate" in raw_run, \
+    "R6b: relocate shebang/.pth + preuve env-i après copie sealed"
+assert "relocate-venv-prefix.py" in raw_run, "R6b: relocate-venv-prefix.py manquant"
+assert "pkill -KILL -u" in oc_run, "R5: tuer tout l'uid agent après exécution"
+assert "processus agent encore vivant" in oc_run, "R5: échec si process survivant"
 
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):

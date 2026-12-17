@@ -177,5 +177,228 @@ bash "$S" changed "$DRIVER" --feature F2 --repo "$repo2" --base main >/dev/null 
 after=$(git -C "$repo2" status --porcelain)
 eq "$after" "$before" "11 aucune écriture dans le dépôt cible"
 
+# --- 12. hash : **ISC** gras + layout workspace `target/` (Actions) ---
+cat > "$T/bold-isa.md" <<'EOF'
+## Features
+### F9 · gras
+- [ ] **ISC-91** — claim a · tool: uv run pytest pkg/tests/unit/a.py · anchors_to: literal
+- [x] **ISC-92** — claim b · tool: uv run pytest pkg/tests/unit/b.py · anchors_to: literal
+- [x] **ISC-93** — claim c · tool: flutter test · anchors_to: literal
+EOF
+empty_repo="$T/empty-repo"; mkdir -p "$empty_repo"
+git -C "$empty_repo" init -q
+git -C "$empty_repo" config user.email t@t.t
+git -C "$empty_repo" config user.name t
+printf 'x\n' > "$empty_repo/README"
+git -C "$empty_repo" add -A && git -C "$empty_repo" commit -qm init
+h_bold=$(bash "$S" hash "$T/bold-isa.md" --feature F9 --repo "$empty_repo")
+empty_sha=$(printf '' | sha256sum | awk '{print $1}')
+[ "$h_bold" != "$empty_sha" ] && ok "12a hash non vide avec **ISC** et sans fichier mappé" \
+  || ko "12a hash vide malgré **ISC** ($h_bold)"
+sed -i 's/- \[x\] \*\*ISC-92\*\*/- [ ] **ISC-92**/' "$T/bold-isa.md"
+h_bold2=$(bash "$S" hash "$T/bold-isa.md" --feature F9 --repo "$empty_repo")
+[ "$h_bold" != "$h_bold2" ] && ok "12b toggle **ISC-92** change le hash" \
+  || ko "12b hash inchangé après toggle gras"
+
+ws="$T/ws"; mkdir -p "$ws/target/pkg/tests/unit"
+git -C "$ws/target" init -q
+git -C "$ws/target" config user.email t@t.t
+git -C "$ws/target" config user.name t
+printf 'body\n' > "$ws/target/pkg/tests/unit/a.py"
+printf 'body\n' > "$ws/target/pkg/tests/unit/b.py"
+git -C "$ws/target" add -A && git -C "$ws/target" commit -qm init
+cat > "$T/paths-isa.md" <<'EOF'
+## Features
+### F8 · paths
+- [x] ISC-81: a [preuve: pkg/tests/unit/a.py]
+- [x] ISC-82: b [preuve: pkg/tests/unit/b.py]
+- [x] ISC-83: c [preuve: pkg/tests/unit/a.py]
+EOF
+(
+  cd "$ws"
+  h_ws=$(bash "$S" hash "$T/paths-isa.md" --feature F8 --repo target)
+  [ "$h_ws" != "$empty_sha" ] && ok "12c hash-object sous target/ (pas de double préfixe)" \
+    || ko "12c hash vide sous layout target/ ($h_ws)"
+)
+
+# --- 13. test-cmds : agrège pytest, ignore placeholders ---
+cmds=$(bash "$S" test-cmds "$T/bold-isa.md" --feature F9)
+printf '%s\n' "$cmds" | grep -q '^uv run --directory pkg pytest tests/unit/a.py tests/unit/b.py$' \
+  && ok "13a test-cmds agrège pytest (--directory pkg, sans -q)" || ko "13a test-cmds pytest : [$cmds]"
+printf '%s\n' "$cmds" | grep -qx 'flutter test' \
+  && ok "13b test-cmds garde flutter test" || ko "13b flutter absent : [$cmds]"
+cat > "$T/ph-isa.md" <<'EOF'
+## Features
+### F7 · ph
+- [x] ISC-71: x · tool: scripts/x.py --input <data.jsonl> · anchors_to: literal
+- [x] ISC-72: y · tool: uv run pytest pkg/tests/unit/y.py · anchors_to: literal
+- [x] ISC-73: z · tool: uv run pytest pkg/tests/unit/z.py · anchors_to: literal
+EOF
+cmds=$(bash "$S" test-cmds "$T/ph-isa.md" --feature F7)
+printf '%s\n' "$cmds" | grep -q 'data\.jsonl\|input' && ko "13c placeholder fuité" || ok "13c placeholder ignoré"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory pkg pytest tests/unit/y.py tests/unit/z.py$' \
+  && ok "13d pytest restants agrégés (--directory, sans -q)" || ko "13d [$cmds]"
+# Chemins hors projet commun : pas de --directory
+cat > "$T/mixed-isa.md" <<'EOF'
+## Features
+### F8 · mix
+- [x] ISC-81: a · tool: uv run pytest tests/root.py · anchors_to: literal
+- [x] ISC-82: b · tool: uv run pytest other/tests/x.py · anchors_to: literal
+- [x] ISC-83: c · tool: uv run pytest tests/root2.py · anchors_to: literal
+EOF
+cmds=$(bash "$S" test-cmds "$T/mixed-isa.md" --feature F8)
+printf '%s\n' "$cmds" | grep -q '^uv run pytest tests/root.py other/tests/x.py tests/root2.py$' \
+  && ok "13e sans préfixe commun : pas de --directory" || ko "13e [$cmds]"
+printf '%s\n' "$cmds" | grep -q ' -q' && ko "13f -q interdit (porte exige session starts)" \
+  || ok "13f agrégat sans -q"
+
+# --- 14. test-cmds : preuves / Verification / --also (pas seulement tool:) ---
+cat > "$T/proof-isa.md" <<'EOF'
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | test | pytest | 0 fail | uv run pytest pkg/tests/unit/a.py | literal |
+| ISC-2 | test | pytest | 0 fail | uv run pytest pkg/tests/unit/b.py | literal |
+
+## Features
+
+### F1 · preuve hors tool
+
+- [x] **ISC-1** — claim a · tool: uv run pytest pkg/tests/unit/a.py · anchors_to: literal
+- [x] **ISC-2** — claim b · tool: uv run pytest pkg/tests/unit/b.py · anchors_to: literal
+
+## Verification
+
+- ISC-1: PYTHONPATH=pkg/src pytest pkg/tests/unit/a.py -q -> 3 passed ; aussi pkg/tests/unit/extra_from_verif.py
+- ISC-2: cas limite — voir pkg/tests/unit/edge_case.py L10
+EOF
+cat > "$T/proof-prompt.md" <<'EOF'
+## Faire
+Dans `pkg/tests/unit/prompt_only.py` et/ou `test_bare_sibling.py` :
+1. cas limite A
+Preuve : sortie brute pytest.
+EOF
+mkdir -p "$T/proof-repo/pkg/tests/unit"
+printf 'x\n' > "$T/proof-repo/pkg/tests/unit/a.py"
+printf 'x\n' > "$T/proof-repo/pkg/tests/unit/b.py"
+printf 'x\n' > "$T/proof-repo/pkg/tests/unit/extra_from_verif.py"
+printf 'x\n' > "$T/proof-repo/pkg/tests/unit/edge_case.py"
+printf 'x\n' > "$T/proof-repo/pkg/tests/unit/prompt_only.py"
+printf 'x\n' > "$T/proof-repo/pkg/tests/unit/test_bare_sibling.py"
+git -C "$T/proof-repo" init -q
+git -C "$T/proof-repo" config user.email t@t.t
+git -C "$T/proof-repo" config user.name t
+git -C "$T/proof-repo" add -A && git -C "$T/proof-repo" commit -qm init
+
+cmds=$(bash "$S" test-cmds "$T/proof-isa.md" --feature F1 \
+  --repo "$T/proof-repo" --also "$T/proof-prompt.md")
+printf '%s\n' "$cmds" | grep -q 'tests/unit/a.py' && ok "14a tool a.py présent" || ko "14a [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/b.py' && ok "14b tool b.py présent" || ko "14b [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/extra_from_verif.py' \
+  && ok "14c Verification → extra_from_verif.py" || ko "14c [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/edge_case.py' \
+  && ok "14d Verification → edge_case.py" || ko "14d [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/prompt_only.py' \
+  && ok "14e --also prompt → prompt_only.py" || ko "14e [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/test_bare_sibling.py' \
+  && ok "14f bare test_*.py résolu sous pkg/tests/unit/" || ko "14f [$cmds]"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory pkg pytest' \
+  && ok "14g agrégat --directory pkg" || ko "14g [$cmds]"
+
+# --- 15. mélange tests/ + pkg/tests/ + prose pytest (régression spawn) ---
+cat > "$T/mix-proof-isa.md" <<'EOF'
+## Features
+
+### F1 · mix paths
+
+- [x] **ISC-1** — tool: uv run --directory pkg pytest tests/unit/a.py · anchors_to: literal
+- [x] **ISC-2** — tool: uv run --directory pkg pytest tests/unit/b.py · anchors_to: literal
+
+## Verification
+
+- ISC-1: voir pkg/tests/unit/a.py et pkg/tests/unit/extra.py
+EOF
+cat > "$T/mix-proof-prompt.md" <<'EOF'
+Preuves : `pkg/tests/unit/mod_x.py` et `pkg/tests/unit/mod_y.py`.
+Lancer pytest dans les logs / preuves du job.
+EOF
+mkdir -p "$T/mix-repo/pkg/tests/unit"
+printf 'x\n' > "$T/mix-repo/pkg/tests/unit/a.py"
+printf 'x\n' > "$T/mix-repo/pkg/tests/unit/b.py"
+printf 'x\n' > "$T/mix-repo/pkg/tests/unit/extra.py"
+printf 'x\n' > "$T/mix-repo/pkg/tests/unit/mod_x.py"
+printf 'x\n' > "$T/mix-repo/pkg/tests/unit/mod_y.py"
+printf 'x\n' > "$T/mix-repo/pkg/pyproject.toml"
+git -C "$T/mix-repo" init -q
+git -C "$T/mix-repo" config user.email t@t.t
+git -C "$T/mix-repo" config user.name t
+git -C "$T/mix-repo" add -A && git -C "$T/mix-repo" commit -qm init
+
+cmds=$(bash "$S" test-cmds "$T/mix-proof-isa.md" --feature F1 \
+  --repo "$T/mix-repo" --also "$T/mix-proof-prompt.md")
+printf '%s\n' "$cmds" | grep -q '^uv run --directory pkg pytest' \
+  && ok "15a mix tests/+pkg/tests/ → --directory pkg" || ko "15a [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/mod_x.py' \
+  && ok "15b preuve mod_x dans cmd" || ko "15b [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/mod_y.py' \
+  && ok "15c preuve mod_y dans cmd" || ko "15c [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'tests/unit/extra.py' \
+  && ok "15d Verification extra.py" || ko "15d [$cmds]"
+printf '%s\n' "$cmds" | grep -qi 'dans les logs' \
+  && ko "15e prose pytest fuitée : [$cmds]" || ok "15e prose pytest rejetée"
+n=$(printf '%s\n' "$cmds" | grep -c 'pytest' || true)
+[ "$n" -eq 1 ] && ok "15f une seule cmd pytest" || ko "15f $n cmds : [$cmds]"
+
+# --- 16. --directory = projet uv imbriqué (pas le 1er segment) ---
+cat > "$T/nested-isa.md" <<'EOF'
+## Features
+
+### F1 · nested uv
+
+- [x] **ISC-1** — tool: uv run --directory pkg pytest tests/unit/a.py · anchors_to: literal
+- [x] **ISC-2** — preuve `tools/sub/tests/unit/b.py`
+EOF
+mkdir -p "$T/nested-repo/pkg/tests/unit" "$T/nested-repo/tools/sub/tests/unit"
+printf 'x\n' > "$T/nested-repo/pkg/tests/unit/a.py"
+printf 'x\n' > "$T/nested-repo/pkg/pyproject.toml"
+printf 'x\n' > "$T/nested-repo/tools/sub/tests/unit/b.py"
+printf 'x\n' > "$T/nested-repo/tools/sub/pyproject.toml"
+git -C "$T/nested-repo" init -q
+git -C "$T/nested-repo" config user.email t@t.t
+git -C "$T/nested-repo" config user.name t
+git -C "$T/nested-repo" add -A && git -C "$T/nested-repo" commit -qm init
+
+cmds=$(bash "$S" test-cmds "$T/nested-isa.md" --feature F1 --repo "$T/nested-repo")
+printf '%s\n' "$cmds" | grep -q '^uv run --directory pkg pytest tests/unit/a.py$' \
+  && ok "16a pkg reste --directory pkg" || ko "16a [$cmds]"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory tools/sub pytest tests/unit/b.py$' \
+  && ok "16b tools/sub imbriqué (pas tools/)" || ko "16b [$cmds]"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory tools pytest' \
+  && ko "16c mauvais --directory tools : [$cmds]" || ok "16c pas de --directory tools seul"
+
+# --- 17. injection tool: refusée (liste blanche) ---
+cat > "$T/inj-isa.md" <<'EOF'
+## Features
+
+### F1 · inj
+
+- [x] **ISC-1** — tool: pytest tests/unit/a.py; echo pwned · anchors_to: literal
+- [x] **ISC-2** — tool: uv run --directory pkg pytest tests/unit/a.py · anchors_to: literal
+EOF
+mkdir -p "$T/inj-repo/pkg/tests/unit"
+printf 'x\n' > "$T/inj-repo/pkg/tests/unit/a.py"
+printf 'x\n' > "$T/inj-repo/pkg/pyproject.toml"
+git -C "$T/inj-repo" init -q
+git -C "$T/inj-repo" config user.email t@t.t
+git -C "$T/inj-repo" config user.name t
+git -C "$T/inj-repo" add -A && git -C "$T/inj-repo" commit -qm init
+
+cmds=$(bash "$S" test-cmds "$T/inj-isa.md" --feature F1 --repo "$T/inj-repo")
+printf '%s\n' "$cmds" | grep -q 'pwned\|;' \
+  && ko "17a injection tool: fuitée : [$cmds]" || ok "17a injection tool: filtrée"
+printf '%s\n' "$cmds" | grep -q '^uv run --directory pkg pytest tests/unit/a.py$' \
+  && ok "17b cmd légitime conservée" || ko "17b [$cmds]"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

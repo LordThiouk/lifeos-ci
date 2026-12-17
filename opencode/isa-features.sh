@@ -5,6 +5,7 @@
 #   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
 #   opencode/isa-features.sh files <isa> --feature <id>
 #   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>] [--also <md>]…
 #   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
 #   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
 #   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
@@ -146,9 +147,11 @@ extract_iscs() {
 # Chemins candidats : backticks et chemins nus avec une extension connue.
 extract_paths() {
   local file=$1
-  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+  # jsonl avant json : sinon `<data.jsonl>` est tronqué en `data.json`.
+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
     | tr -d '`' \
-    | sed -E 's/[),;:]+$//' \
+    | sed -E 's/[),;:<>]+$//' \
+    | sed -E 's/^[<]+//' \
     | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
     | grep -vE '^(github|gitlab|bitbucket)\.' \
     | uniq_lines || true
@@ -226,13 +229,16 @@ feature_isc_states() {
       found=1
       body="$tmp/feat/$id.body"
       [ -f "$body" ] || continue
+      # Comme extract_iscs / max-global-preflight-gate : ** optionnels autour de l'id
+      # (`- [x] **ISC-3** — …`). Sinon aucune ligne progress → hash vide e3b0c442…
+      # quand les chemins ne hashent pas non plus.
       awk '
         {
           line = $0
+          gsub(/\*\*/, "", line)
           if (line !~ /^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*(ISC|Bridge)-/) next
           state = (line ~ /^[[:space:]]*-[[:space:]]*\[[xX]\]/) ? "x" : " "
           sub(/^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*/, "", line)
-          gsub(/\*\*/, "", line)
           if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
             printf "%s\t%s\n", substr(line, RSTART, RLENGTH), state
           }
@@ -257,6 +263,498 @@ feature_evidence() {
       grep -iE 'preuve|evidence' "$tmp/feat/$id.body" || true
     done < <(feature_set "$wanted")
   done < "$tmp/feat/index.tsv" | extract_paths /dev/stdin | uniq_lines
+}
+
+# Vrai si le chemin ressemble à un fichier de test (générique, pas métier).
+is_test_path() {
+  local p=$1 base
+  base=$(basename "$p")
+  case "$p" in
+    */tests/*|*/test/*) return 0 ;;
+  esac
+  case "$base" in
+    test_*.py|*_test.py|*_test.dart|test_*.dart) return 0 ;;
+  esac
+  return 1
+}
+
+# Résout un chemin de test relatif / bare contre le dépôt et les siblings connus.
+# Args : <path> <repo> [sibling paths...]
+resolve_test_path() {
+  local p=$1 repo=$2
+  shift 2 || true
+  local found cand dir s
+  case "$p" in
+    */*)
+      printf '%s\n' "$p"
+      return 0
+      ;;
+  esac
+  # Nom nu (ex. test_foo.py) : chercher sous repo, sinon coller au dir des siblings.
+  if [ -n "$repo" ] && [ -d "$repo" ]; then
+    found=$(git -C "$repo" ls-files -- "$p" "*/$p" 2>/dev/null | head -n 1 || true)
+    if [ -z "$found" ]; then
+      found=$(git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null \
+        | grep -E "(^|/)${p}$" | head -n 1 || true)
+    fi
+    if [ -n "$found" ]; then
+      printf '%s\n' "$found"
+      return 0
+    fi
+  fi
+  for s in "$@"; do
+    case "$s" in
+      */*)
+        dir=$(dirname "$s")
+        cand="$dir/$p"
+        if [ -n "$repo" ] && git -C "$repo" cat-file -e "HEAD:$cand" 2>/dev/null; then
+          printf '%s\n' "$cand"
+          return 0
+        fi
+        # sans repo : premier sibling dir (fixtures)
+        printf '%s\n' "$cand"
+        return 0
+        ;;
+    esac
+  done
+  printf '%s\n' "$p"
+}
+
+# Normalise un chemin pytest contre le dépôt (et indices --directory).
+# - existe tel quel → inchangé
+# - `tests/…` + hint/proj → `proj/tests/…` si le fichier y est
+# - sinon cherche `*/tests/…` dans le dépôt
+# Retourne 1 si --repo est posé et aucun fichier réel (chemin fantôme / prose).
+normalize_pytest_path_in_repo() {
+  local p=$1 repo=$2
+  shift 2 || true
+  local hint found cand
+  if [ -z "$repo" ] || [ ! -d "$repo" ]; then
+    printf '%s\n' "$p"
+    return 0
+  fi
+  # Objet git HEAD d'abord (pas le working tree agent).
+  if git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
+    printf '%s\n' "$p"
+    return 0
+  fi
+  for hint in "$@"; do
+    [ -n "$hint" ] || continue
+    case "$p" in
+      tests/*|test/*)
+        cand="$hint/$p"
+        if git -C "$repo" cat-file -e "HEAD:$cand" 2>/dev/null; then
+          printf '%s\n' "$cand"
+          return 0
+        fi
+        ;;
+    esac
+  done
+  case "$p" in
+    tests/*|test/*)
+      found=$(git -C "$repo" ls-files -- "*/$p" 2>/dev/null | head -n 1 || true)
+      if [ -z "$found" ]; then
+        found=$(git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null \
+          | grep -E "/${p}$|^${p}$" | head -n 1 || true)
+      fi
+      if [ -n "$found" ]; then
+        printf '%s\n' "$found"
+        return 0
+      fi
+      return 1
+      ;;
+  esac
+  # Chemin déjà préfixé mais absent → fantôme
+  return 1
+}
+
+# Émet une cmd seulement si la liste blanche verify-raw-tests l'accepte.
+emit_safe_test_cmd() {
+  local c=$1
+  local vrt
+  vrt="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/verify-raw-tests.sh"
+  [ -f "$vrt" ] || return 0
+  bash "$vrt" validate-cmd "$c" >/dev/null 2>&1 || return 0
+  printf '%s\n' "$c"
+}
+
+# Répertoire uv/pyproject pour un chemin sous --repo (remonte les parents).
+# Ex. tools/sub/tests/foo.py → tools/sub (pas le 1er segment seul),
+# sinon « Failed to spawn: pytest ». Préfère l'arbre git HEAD (pas working tree).
+uv_project_dir_for_path() {
+  local p=$1 repo=$2
+  local d
+  [ -n "$repo" ] && [ -d "$repo" ] || return 1
+  d=$(dirname "$p")
+  while [ -n "$d" ] && [ "$d" != "." ] && [ "$d" != "/" ]; do
+    if git -C "$repo" cat-file -e "HEAD:$d/pyproject.toml" 2>/dev/null \
+       || git -C "$repo" cat-file -e "HEAD:$d/uv.lock" 2>/dev/null \
+       || [ -f "$repo/$d/pyproject.toml" ] || [ -f "$repo/$d/uv.lock" ]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+    case "$d" in
+      */*) d=${d%/*} ;;
+      *) break ;;
+    esac
+  done
+  return 1
+}
+
+# Commandes de test mécaniques pour verify-raw-tests (lignes verify-test-cmd).
+# Sources :
+#   1) champ `tool:` du corps de feature + colonne tool du Test Strategy (ISC)
+#   2) chemins de tests cités dans le corps / preuves de la feature
+#   3) section ## Verification de l'ISA pour les ISC de la feature
+#   4) fichiers --also (ex. prompt verify) : chemins de tests cités
+# Ne garde que les runners reconnus (pytest, flutter test, bun/npm/… test…).
+# Options via variables : FEATURE_TEST_CMDS_ALSO (paths séparés par :) ;
+# FEATURE_TEST_CMDS_REPO (dépôt cible pour résoudre les noms nus).
+feature_test_cmds() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local raw proof_paths
+  raw=$(new_tmpfile)
+  proof_paths=$(new_tmpfile)
+  local id body isc
+  local -a ids=() feature_iscs=()
+  while IFS=$'\t' read -r id _; do
+    ids+=("$id")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      # Chemins de tests cités dans le corps (preuves, backticks, etc.)
+      extract_paths "$body" >> "$proof_paths" || true
+      # `· tool: <cmd> ·` ou `tool: <cmd>` en fin de ligne de claim
+      awk '
+        {
+          line = $0
+          if (match(line, /tool:[[:space:]]+/)) {
+            cmd = substr(line, RSTART + RLENGTH)
+            sub(/[[:space:]]*[·•].*$/, "", cmd)
+            sub(/[[:space:]]*\|.*$/, "", cmd)
+            sub(/[[:space:]]+$/, "", cmd)
+            if (cmd != "") print cmd
+          }
+        }
+      ' "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        feature_iscs+=("$isc")
+        # Colonne tool du Test Strategy (5e cellule)
+        awk -F'|' -v id="$isc" '
+          {
+            for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+            if (NF < 6) next
+            if ($2 != id) next
+            cmd = $6
+            if (cmd != "" && cmd != "tool") print cmd
+          }
+        ' "$isa" >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done
+  [ "$found" -eq 1 ] || { rm -f "$raw" "$proof_paths"; return 1; }
+
+  # ## Verification : lignes ancrées aux ISC de la feature (preuves rejouées).
+  if [ "${#feature_iscs[@]}" -gt 0 ]; then
+    awk -v ids="$(printf '%s\n' "${feature_iscs[@]}")" '
+      BEGIN {
+        n = split(ids, a, "\n")
+        for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1
+        in_v = 0
+      }
+      /^##[ \t]+Verification[ \t]*$/ { in_v = 1; next }
+      in_v && /^##[ \t]+/ { in_v = 0 }
+      in_v {
+        for (id in want) if (index($0, id) > 0) { print; next }
+      }
+    ' "$isa" >> "$proof_paths" || true
+  fi
+
+  # Fichiers additionnels (prompt verify, etc.)
+  local also_file
+  if [ -n "${FEATURE_TEST_CMDS_ALSO:-}" ]; then
+    IFS=':'
+    # shellcheck disable=SC2086
+    for also_file in $FEATURE_TEST_CMDS_ALSO; do
+      IFS=$' \t\n'
+      [ -n "$also_file" ] && [ -f "$also_file" ] || continue
+      extract_paths "$also_file" >> "$proof_paths" || true
+      # Commandes pytest / flutter explicites dans le prompt
+      awk '
+        {
+          line = $0
+          if (match(line, /(uv[[:space:]]+run[[:space:]]+)?pytest[[:space:]][^`]+/)) {
+            print substr(line, RSTART, RLENGTH)
+          }
+          if (match(line, /flutter[[:space:]]+test[[:space:]][^`]+/)) {
+            print substr(line, RSTART, RLENGTH)
+          }
+        }
+      ' "$also_file" >> "$raw" || true
+    done
+    IFS=$' \t\n'
+  fi
+
+  # Filtre runners + dédup ; agrège les chemins pytest en une commande.
+  local -a pytest_paths=() other_cmds=() dart_paths=() dir_hints=()
+  local cmd path hint leftover
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    # shellcheck disable=SC2016  # filtre littéral $ ` — pas d'expansion voulue
+    # Métacaractères / injections : refusés avant agrégation (liste blanche finale aussi).
+    if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+       || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+       || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+      continue
+    fi
+    if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(uv[[:space:]]+run[[:space:]]+)?pytest([[:space:]]|$)'; then
+      # Conserver --directory des tool: (sinon tests/… perd le préfixe projet).
+      if printf '%s' "$cmd" | grep -Eq -- '--directory[[:space:]]+[^[:space:]]+'; then
+        hint=$(printf '%s' "$cmd" | sed -nE 's/.*--directory[[:space:]]+([^[:space:]]+).*/\1/p' | head -n1)
+        [ -n "$hint" ] && dir_hints+=("$hint")
+      fi
+      # Extraire les chemins .py de la commande
+      while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        pytest_paths+=("$path")
+      done < <(printf '%s\n' "$cmd" | grep -oE '[A-Za-z0-9_./-]+\.py' || true)
+      # Sans .py : n'accepter que runner + flags (rejeter prose « pytest dans les logs… »)
+      if ! printf '%s\n' "$cmd" | grep -qE '[A-Za-z0-9_./-]+\.py'; then
+        leftover=$cmd
+        leftover=$(printf '%s' "$leftover" | sed -E 's/\buv[[:space:]]+run[[:space:]]+//g; s/\bpytest\b//g')
+        leftover=$(printf '%s' "$leftover" | sed -E 's/[[:space:]]-+[A-Za-z0-9_.=-]+//g')
+        leftover=$(printf '%s' "$leftover" | tr -d '[:space:]')
+        [ -z "$leftover" ] && other_cmds+=("$cmd")
+      fi
+    elif printf '%s' "$cmd" | grep -Eq '^(flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test)\b'; then
+      if bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/verify-raw-tests.sh" \
+           validate-cmd "$cmd" >/dev/null 2>&1; then
+        other_cmds+=("$cmd")
+      fi
+    fi
+  done < <(uniq_lines < "$raw")
+  rm -f "$raw"
+
+  # Fusionner chemins de tests cités (preuves / Verification / --also).
+  # Inclut aussi les noms `test_foo` sans .py s'ils existent sous --repo
+  # (ex. Verification « test_unit_a test_unit_b » — seul le fichier compte).
+  # Résolution via git HEAD en priorité (évite working tree empoisonné).
+  local repo="${FEATURE_TEST_CMDS_REPO:-}"
+  local resolved bare
+  {
+    extract_paths "$proof_paths" || true
+    if [ -n "$repo" ] && [ -d "$repo" ]; then
+      grep -oE '\btest_[A-Za-z0-9_]+\b' "$proof_paths" 2>/dev/null | while IFS= read -r bare; do
+        [ -n "$bare" ] || continue
+        case "$bare" in
+          *.py) printf '%s\n' "$bare" ;;
+          *)
+            if git -C "$repo" ls-files -- "$bare.py" "*/$bare.py" 2>/dev/null | grep -q .; then
+              printf '%s\n' "$bare.py"
+            elif git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null \
+                 | grep -Eq "(^|/)${bare}\\.py$"; then
+              printf '%s\n' "$bare.py"
+            fi
+            ;;
+        esac
+      done
+    fi
+  } > "$tmp/proof-paths.list" || true
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    is_test_path "$path" || continue
+    case "$path" in
+      *.py)
+        resolved=$(resolve_test_path "$path" "$repo" "${pytest_paths[@]:-}")
+        [ -n "$resolved" ] && pytest_paths+=("$resolved")
+        ;;
+      *.dart)
+        resolved=$(resolve_test_path "$path" "$repo" "${dart_paths[@]:-}")
+        [ -n "$resolved" ] && dart_paths+=("$resolved")
+        ;;
+    esac
+  done < <(uniq_lines < "$tmp/proof-paths.list")
+  rm -f "$proof_paths"
+
+  if [ "${#dart_paths[@]}" -gt 0 ]; then
+    local -a uniq_dart=()
+    local seen d2
+    for path in "${dart_paths[@]}"; do
+      seen=0
+      for d2 in "${uniq_dart[@]:-}"; do
+        [ "$d2" = "$path" ] && { seen=1; break; }
+      done
+      [ "$seen" -eq 0 ] && uniq_dart+=("$path")
+    done
+    if [ "${#uniq_dart[@]}" -gt 0 ]; then
+      printf 'flutter test'
+      for path in "${uniq_dart[@]}"; do
+        printf ' %s' "$path"
+      done
+      printf '\n'
+    fi
+  fi
+
+  if [ "${#pytest_paths[@]}" -gt 0 ]; then
+    # Dédup + normalisation repo (tests/… ↔ pkg/tests/… ; drop fantômes)
+    local -a uniq_py=()
+    local seen p2 norm
+    local -a hint_uniq=()
+    for hint in "${dir_hints[@]:-}"; do
+      seen=0
+      for p2 in "${hint_uniq[@]:-}"; do
+        [ "$p2" = "$hint" ] && { seen=1; break; }
+      done
+      [ "$seen" -eq 0 ] && hint_uniq+=("$hint")
+    done
+    for path in "${pytest_paths[@]}"; do
+      if ! norm=$(normalize_pytest_path_in_repo "$path" "$repo" "${hint_uniq[@]:-}"); then
+        continue
+      fi
+      [ -n "$norm" ] || continue
+      seen=0
+      for p2 in "${uniq_py[@]:-}"; do
+        [ "$p2" = "$norm" ] && { seen=1; break; }
+      done
+      [ "$seen" -eq 0 ] && uniq_py+=("$norm")
+    done
+    # Sans repo : dédup simple (comportement historique des fixtures 13*).
+    if [ "${#uniq_py[@]}" -eq 0 ] && [ -z "$repo" ]; then
+      for path in "${pytest_paths[@]}"; do
+        seen=0
+        for p2 in "${uniq_py[@]:-}"; do
+          [ "$p2" = "$path" ] && { seen=1; break; }
+        done
+        [ "$seen" -eq 0 ] && uniq_py+=("$path")
+      done
+    fi
+    # Pas de -q : la porte raw-tests exige « test session starts » + « = N passed ».
+    # Avec --repo : après normalisation, grouper par projet (évite mélange
+    # tests/… + pkg/tests/… → « Failed to spawn: pytest »).
+    # Sans --repo : une seule commande (fixtures 13e : préfixe non commun).
+    local proj="" rest strip_ok=1 built
+    if [ -n "$repo" ] && [ "${#uniq_py[@]}" -gt 0 ]; then
+      local -a groups=() group_paths=()
+      local gkey i
+      for path in "${uniq_py[@]}"; do
+        gkey=_root_
+        if gkey=$(uv_project_dir_for_path "$path" "$repo"); then
+          :
+        else
+          # Repli : 1er segment si */tests/* (fixtures / dépôt sans lock)
+          gkey=_root_
+          case "$path" in
+            */tests/*|*/test/*)
+              gkey=${path%%/*}
+              [ -n "$gkey" ] && [ "$gkey" != "$path" ] || gkey=_root_
+              ;;
+          esac
+        fi
+        seen=0
+        for i in "${!groups[@]}"; do
+          if [ "${groups[$i]}" = "$gkey" ]; then
+            group_paths[i]="${group_paths[$i]} $path"
+            seen=1
+            break
+          fi
+        done
+        if [ "$seen" -eq 0 ]; then
+          groups+=("$gkey")
+          group_paths+=("$path")
+        fi
+      done
+      for i in "${!groups[@]}"; do
+        gkey=${groups[$i]}
+        # shellcheck disable=SC2206
+        local -a paths=( ${group_paths[$i]} )
+        if [ "$gkey" != _root_ ]; then
+          built=$(printf 'uv run --directory %s pytest' "$gkey")
+          for path in "${paths[@]}"; do
+            rest=${path#"$gkey"/}
+            built=$(printf '%s %s' "$built" "$rest")
+          done
+        else
+          built=$(printf 'uv run pytest')
+          for path in "${paths[@]}"; do
+            built=$(printf '%s %s' "$built" "$path")
+          done
+        fi
+        emit_safe_test_cmd "$built"
+      done
+    elif [ "${#uniq_py[@]}" -gt 0 ]; then
+      local first=${uniq_py[0]}
+      case "$first" in
+        */tests/*|*/test/*)
+          proj=${first%%/*}
+          [ -n "$proj" ] && [ "$proj" != "$first" ] || strip_ok=0
+          ;;
+        *) strip_ok=0 ;;
+      esac
+      if [ "$strip_ok" -eq 1 ]; then
+        for path in "${uniq_py[@]}"; do
+          case "$path" in
+            "$proj"/tests/*|"$proj"/test/*) ;;
+            *) strip_ok=0; break ;;
+          esac
+        done
+      fi
+      if [ "$strip_ok" -eq 0 ] && [ "${#hint_uniq[@]}" -eq 1 ]; then
+        local all_tests=1
+        for path in "${uniq_py[@]}"; do
+          case "$path" in
+            tests/*|test/*) ;;
+            *) all_tests=0; break ;;
+          esac
+        done
+        if [ "$all_tests" -eq 1 ]; then
+          built=$(printf 'uv run --directory %s pytest' "${hint_uniq[0]}")
+          for path in "${uniq_py[@]}"; do
+            built=$(printf '%s %s' "$built" "$path")
+          done
+          emit_safe_test_cmd "$built"
+          strip_ok=2
+        fi
+      fi
+      if [ "$strip_ok" -eq 1 ]; then
+        built=$(printf 'uv run --directory %s pytest' "$proj")
+        for path in "${uniq_py[@]}"; do
+          rest=${path#"$proj"/}
+          built=$(printf '%s %s' "$built" "$rest")
+        done
+        emit_safe_test_cmd "$built"
+      elif [ "$strip_ok" -eq 0 ]; then
+        built=$(printf 'uv run pytest')
+        for path in "${uniq_py[@]}"; do
+          built=$(printf '%s %s' "$built" "$path")
+        done
+        emit_safe_test_cmd "$built"
+      fi
+    fi
+  fi
+  if [ "${#other_cmds[@]}" -gt 0 ]; then
+    while IFS= read -r built; do
+      [ -n "$built" ] || continue
+      emit_safe_test_cmd "$built"
+    done < <(printf '%s\n' "${other_cmds[@]}" | uniq_lines)
+  fi
 }
 
 # Construit les groupes (fusion des features < 3 ISC) et expose :
@@ -484,6 +982,27 @@ cmd_evidence() {
   feature_evidence "$isa" "$feature"
 }
 
+cmd_test_cmds() {
+  local isa="" feature="" repo="" also=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+      --also)
+        [ "$#" -ge 2 ] || die "--also sans valeur"
+        if [ -n "$also" ]; then also="$also:$2"; else also=$2; fi
+        shift 2
+        ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  FEATURE_TEST_CMDS_REPO=$repo FEATURE_TEST_CMDS_ALSO=$also \
+    feature_test_cmds "$isa" "$feature"
+}
+
 cmd_hash() {
   local isa="" feature="" repo=""
   while [ "$#" -gt 0 ]; do
@@ -504,10 +1023,13 @@ cmd_hash() {
   local p blob
   while IFS= read -r p; do
     [ -n "$p" ] || continue
+    # `git -C "$repo"` se place dans le dépôt : le chemin passé à hash-object
+    # doit être relatif à ce dépôt (`$p`), jamais `$repo/$p` (sinon double
+    # préfixe `target/target/...` depuis le workspace Actions → blob vide).
     if [ -f "$repo/$p" ]; then
-      blob=$(git -C "$repo" hash-object "$repo/$p" 2>/dev/null || true)
+      blob=$(git -C "$repo" hash-object "$p" 2>/dev/null || true)
       [ -n "$blob" ] && printf '%s\t%s\n' "$p" "$blob" >> "$out"
-    elif blob=$(git -C "$repo" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+    elif blob=$(git -C "$repo" rev-parse --verify "HEAD:$p" 2>/dev/null); then
       printf '%s\t%s\n' "$p" "$blob" >> "$out"
     fi
   done < <(feature_files "$isa" "$feature")
@@ -646,6 +1168,7 @@ main() {
     extract) cmd_extract "$@" ;;
     files) cmd_files "$@" ;;
     evidence) cmd_evidence "$@" ;;
+    test-cmds) cmd_test_cmds "$@" ;;
     hash) cmd_hash "$@" ;;
     changed) cmd_changed "$@" ;;
     filter) cmd_filter "$@" ;;
