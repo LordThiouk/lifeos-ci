@@ -59,6 +59,21 @@ on:
         type: string
         required: false
         default: "28"
+      verify_raw_timeout_minutes:
+        description: "Timeout max par commande de test brute verify (défaut 15)"
+        type: string
+        required: false
+        default: "15"
+      silence_seconds:
+        description: "Seuil de silence watchdog opencode par cellule (défaut 180)"
+        type: string
+        required: false
+        default: "180"
+      timeout_margin_minutes:
+        description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
+        type: string
+        required: false
+        default: "5"
       retry_blocked:
         description: "Si true, dispatch fr-fullrun start_phase=build pour chaque feature BLOCK"
         type: boolean
@@ -111,6 +126,21 @@ on:
         type: string
         required: false
         default: "28"
+      verify_raw_timeout_minutes:
+        description: "Timeout max par commande de test brute verify (défaut 15)"
+        type: string
+        required: false
+        default: "15"
+      silence_seconds:
+        description: "Seuil de silence watchdog opencode par cellule (défaut 180)"
+        type: string
+        required: false
+        default: "180"
+      timeout_margin_minutes:
+        description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
+        type: string
+        required: false
+        default: "5"
       retry_blocked:
         description: "Si true, dispatch fr-fullrun start_phase=build pour chaque feature BLOCK"
         type: boolean
@@ -230,6 +260,9 @@ jobs:
       job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
+      verify_raw_timeout_minutes: ${{ inputs.verify_raw_timeout_minutes }}
+      silence_seconds: ${{ inputs.silence_seconds }}
+      timeout_margin_minutes: ${{ inputs.timeout_margin_minutes }}
       no_cache: true
       reject_cache_hit: true
     secrets: inherit
@@ -313,7 +346,7 @@ jobs:
               fields="$RUNNER_TEMP/cell-$feat-$role.env"
               bash "$T/verify-parallel-plan.sh" cell-fields \
                 --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" \
-                --role "$role" --repo target > "$fields"
+                --role "$role" --repo "$GITHUB_WORKSPACE/target" > "$fields"
               cell_verdict=$(sed -n 's/^verdict=//p' "$fields" | head -1)
               cell_reason=$(sed -n 's/^reason=//p' "$fields" | head -1)
               cell_sha=$(sed -n 's/^sha=//p' "$fields" | head -1)
@@ -333,20 +366,20 @@ jobs:
           done
 
           bash "$T/verify-parallel-plan.sh" recap-table \
-            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
             --features "$IN_FEATURES" --sha "$HEAD_SHA" > "$RUNNER_TEMP/recap.md"
           bash "$T/pr-review-comment.sh" post-recap \
             --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
             --sha "$HEAD_SHA" --table-file "$RUNNER_TEMP/recap.md"
 
           mapfile -t blocked_arr < <(bash "$T/verify-parallel-plan.sh" blocked-features \
-            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
             --features "$IN_FEATURES")
           pass_arr=()
           for feat in "${feats[@]}"; do
             [ -n "$feat" ] || continue
             fv=$(bash "$T/verify-parallel-plan.sh" feature-verdict \
-              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" --repo target)
+              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" --repo "$GITHUB_WORKSPACE/target")
             if [ "$fv" = PASS ]; then
               pass_arr+=("$feat")
             fi

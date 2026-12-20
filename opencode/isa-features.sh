@@ -5,6 +5,7 @@
 #   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
 #   opencode/isa-features.sh files <isa> --feature <id>
 #   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
 #   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
 #   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
 #   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
@@ -35,7 +36,7 @@ trap cleanup_tmp EXIT
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -146,9 +147,9 @@ extract_iscs() {
 # Chemins candidats : backticks et chemins nus avec une extension connue.
 extract_paths() {
   local file=$1
-  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
     | tr -d '`' \
-    | sed -E 's/[),;:]+$//' \
+    | sed -E 's/^[<]+//; s/[),;:<>]+$//' \
     | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
     | grep -vE '^(github|gitlab|bitbucket)\.' \
     | uniq_lines || true
@@ -229,10 +230,10 @@ feature_isc_states() {
       awk '
         {
           line = $0
+          gsub(/\*\*/, "", line)
           if (line !~ /^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*(ISC|Bridge)-/) next
           state = (line ~ /^[[:space:]]*-[[:space:]]*\[[xX]\]/) ? "x" : " "
           sub(/^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*/, "", line)
-          gsub(/\*\*/, "", line)
           if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
             printf "%s\t%s\n", substr(line, RSTART, RLENGTH), state
           }
@@ -484,6 +485,132 @@ cmd_evidence() {
   feature_evidence "$isa" "$feature"
 }
 
+# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+# et colonne outil de la table Test Strategy pour ses ISC. Filtre liste blanche
+# de lanceurs connus et refuse toute construction shell non sûre.
+is_safe_test_cmd() {
+  local cmd=${1-} bare dq sq
+  case "$cmd" in
+    ''|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  # shellcheck disable=SC2016
+  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+    return 1
+  fi
+  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+  case "$bare" in
+    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+  esac
+  [[ "$bare" == *..* ]] && return 1
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq \
+    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+    return 1
+  fi
+  printf '%s' "$bare" | grep -Eq \
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
+}
+
+feature_test_cmds() {
+  local isa_file=$1 target_feature=$2
+  local -a source_ids=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && source_ids+=("$s"); done < <(feature_set "$target_feature")
+  [ "${#source_ids[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa_file" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa_file" "$tmp/feat"
+
+  local raw
+  raw=$(new_tmpfile)
+  local id body isc
+  local -a ids=()
+  while IFS=$'\t' read -r id _; do
+    ids+=("$id")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${source_ids[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      awk '
+        {
+          line = $0
+          if (match(line, /tool:[[:space:]]+/)) {
+            cmd = substr(line, RSTART + RLENGTH)
+            sub(/[[:space:]]*[·•|].*$/, "", cmd)
+            sub(/[[:space:]]*[),;]+$/, "", cmd)
+            sub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
+            if (cmd != "") print cmd
+          }
+        }
+      ' "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        awk -F'|' -v id="$isc" '
+          BEGIN { isc_col = 2; tool_col = 6 }
+          {
+            for (i = 1; i <= NF; i++) {
+              gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+              gsub(/\*\*/, "", $i)
+            }
+            # En-tête : repère isc/id et tool (ordre libre, tuyau initial optionnel).
+            hdr_isc = 0; hdr_tool = 0
+            for (i = 1; i <= NF; i++) {
+              low = tolower($i)
+              if (low == "isc" || low == "id") hdr_isc = i
+              if (low == "tool") hdr_tool = i
+            }
+            if (hdr_isc && hdr_tool) { isc_col = hdr_isc; tool_col = hdr_tool }
+            if (NF < isc_col || NF < tool_col) next
+            if ($isc_col != id) next
+            cmd = $tool_col
+            if (cmd != "" && cmd != "tool") print cmd
+          }
+        ' "$isa_file" >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done
+  [ "$found" -eq 1 ] || { rm -f "$raw"; return 1; }
+
+  local cmd
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    is_safe_test_cmd "$cmd" || continue
+    printf '%s\n' "$cmd"
+  done < <(uniq_lines < "$raw")
+  rm -f "$raw"
+}
+
+cmd_test_cmds() {
+  local isa="" feature="" repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  if [ -n "$repo" ] && [ ! -d "$repo" ]; then die "--repo introuvable"; fi
+  feature_test_cmds "$isa" "$feature"
+}
+
 cmd_hash() {
   local isa="" feature="" repo=""
   while [ "$#" -gt 0 ]; do
@@ -498,16 +625,23 @@ cmd_hash() {
   [ -n "$feature" ] || die "--feature requis"
   [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
 
-  local out
+  local repo_abs out
+  repo_abs=$(cd "$repo" && pwd -P)
   out=$(new_tmpfile)
-  
+
   local p blob
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    if [ -f "$repo/$p" ]; then
-      blob=$(git -C "$repo" hash-object "$repo/$p" 2>/dev/null || true)
-      [ -n "$blob" ] && printf '%s\t%s\n' "$p" "$blob" >> "$out"
-    elif blob=$(git -C "$repo" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+    # hash-object avec un chemin relatif au dépôt (jamais $repo/$p avec -C,
+    # qui produirait un double préfixe quand --repo est relatif).
+    if [ -f "$repo_abs/$p" ]; then
+      blob=$(git -C "$repo_abs" hash-object -- "$p" 2>/dev/null || true)
+      if [ -n "$blob" ]; then
+        printf '%s\t%s\n' "$p" "$blob" >> "$out"
+        continue
+      fi
+    fi
+    if blob=$(git -C "$repo_abs" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
       printf '%s\t%s\n' "$p" "$blob" >> "$out"
     fi
   done < <(feature_files "$isa" "$feature")
@@ -646,6 +780,7 @@ main() {
     extract) cmd_extract "$@" ;;
     files) cmd_files "$@" ;;
     evidence) cmd_evidence "$@" ;;
+    test-cmds) cmd_test_cmds "$@" ;;
     hash) cmd_hash "$@" ;;
     changed) cmd_changed "$@" ;;
     filter) cmd_filter "$@" ;;

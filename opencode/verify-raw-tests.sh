@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Porte « sortie brute des tests » et « empreinte vide » pour verify.
 #
+#   opencode/verify-raw-tests.sh validate-cmd <commande>
 #   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
+#   opencode/verify-raw-tests.sh extract-cmds --cmds-file <fichier>
+#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N]
 #   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
 #   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
 #   opencode/verify-raw-tests.sh empty-hash <hash>
 #
-# extract-cmds : commandes déclarées par des lignes `verify-test-cmd: <commande>`.
+# validate-cmd : liste blanche (lanceurs de tests connus + args sûrs), code 0/1.
+# extract-cmds : lignes `verify-test-cmd:` du prompt, ou une commande par ligne
+#                dans --cmds-file (# et lignes vides ignorés).
 # run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
 #                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+#                --cmds-file applique validate-cmd avant toute exécution (fail-closed).
+#                --prompt est conservé pour rétrocompatibilité (diagnostic / tests).
 # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
 # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
 set -euo pipefail
@@ -16,22 +23,81 @@ set -euo pipefail
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
+# Liste blanche appliquée avant bash -c pour --cmds-file.
+# Refuse : ; & | $ ` < > ( ) sauts de ligne, guillemets non équilibrés,
+# chemins absolus, traversées « .. » et options dangereuses qui chargent
+# du code ou une configuration hors dépôt.
+validate_test_cmd() {
+  local cmd=${1-} dq sq bare
+  case "$cmd" in
+    ''|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  # shellcheck disable=SC2016
+  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+    return 1
+  fi
+  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+  case "$bare" in
+    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+  esac
+  [[ "$bare" == *..* ]] && return 1
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq \
+    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq \
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
+    return 0
+  fi
+  return 1
+}
+
+cmd_validate_cmd() {
+  [ "$#" -ge 1 ] || die "validate-cmd : commande manquante"
+  if validate_test_cmd "$1"; then
+    printf 'PASS\n'
+    return 0
+  fi
+  printf 'BLOCK commande de test refusée (liste blanche)\n'
+  return 1
+}
+
 cmd_extract_cmds() {
-  local prompt=""
+  local prompt="" cmds_file=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --cmds-file) [ "$#" -ge 2 ] || die "--cmds-file sans valeur"; cmds_file=$2; shift 2 ;;
       -h|--help) usage ;;
       *) die "extract-cmds : option inconnue : $1" ;;
     esac
   done
-  [ -n "$prompt" ] && [ -f "$prompt" ] || die "extract-cmds : prompt introuvable"
+  [ -n "$prompt" ] || [ -n "$cmds_file" ] || die "extract-cmds : --prompt ou --cmds-file requis"
+  [ -z "$prompt" ] || [ -z "$cmds_file" ] || die "extract-cmds : --prompt et --cmds-file exclusifs"
+  if [ -n "$cmds_file" ]; then
+    [ -f "$cmds_file" ] || die "extract-cmds : cmds-file introuvable"
+    awk '
+      { sub(/\r$/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+      $0 == "" || /^#/ { next }
+      { print }
+    ' "$cmds_file"
+    return 0
+  fi
+  [ -f "$prompt" ] || die "extract-cmds : prompt introuvable"
   awk '
     { sub(/\r$/, "") }
     /^[[:space:]]*verify-test-cmd:[[:space:]]*[^[:space:]]/ {
@@ -43,10 +109,11 @@ cmd_extract_cmds() {
 }
 
 cmd_run() {
-  local prompt="" dir="" out="" timeout_min=15
+  local prompt="" cmds_file="" dir="" out="" timeout_min=15
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --cmds-file) [ "$#" -ge 2 ] || die "--cmds-file sans valeur"; cmds_file=$2; shift 2 ;;
       --dir) [ "$#" -ge 2 ] || die "--dir sans valeur"; dir=$2; shift 2 ;;
       --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
       --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
@@ -54,7 +121,15 @@ cmd_run() {
       *) die "run : option inconnue : $1" ;;
     esac
   done
-  [ -n "$prompt" ] && [ -f "$prompt" ] || die "run : prompt introuvable"
+  [ -n "$prompt" ] || [ -n "$cmds_file" ] || die "run : --cmds-file ou --prompt requis"
+  [ -z "$prompt" ] || [ -z "$cmds_file" ] || die "run : --prompt et --cmds-file exclusifs"
+  local strict=0
+  if [ -n "$cmds_file" ]; then
+    strict=1
+    [ -f "$cmds_file" ] || die "run : cmds-file introuvable"
+  else
+    [ -f "$prompt" ] || die "run : prompt introuvable"
+  fi
   [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
   [ -n "$out" ] || die "run : --out requis"
   [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
@@ -62,7 +137,11 @@ cmd_run() {
   : > "$out"
 
   local -a cmds=()
-  mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
+  if [ "$strict" -eq 1 ]; then
+    mapfile -t cmds < <(cmd_extract_cmds --cmds-file "$cmds_file")
+  else
+    mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
+  fi
   if [ "${#cmds[@]}" -eq 0 ]; then
     printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
     return 0
@@ -70,14 +149,24 @@ cmd_run() {
 
   local sandbox
   sandbox=$(mktemp -d)
+  local run_path="/usr/local/bin:/usr/bin:/bin"
+  if [ -n "${VERIFY_RAW_TESTS_BIN:-}" ] && [ -d "$VERIFY_RAW_TESTS_BIN" ]; then
+    run_path="$VERIFY_RAW_TESTS_BIN:$run_path"
+  fi
   local rc_all=0 cmd rc
   for cmd in "${cmds[@]}"; do
     [ -n "$cmd" ] || continue
     printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
+    if [ "$strict" -eq 1 ] && ! validate_test_cmd "$cmd"; then
+      printf '%s\n' 'BLOCK commande de test refusée (liste blanche)' | tee -a "$out"
+      printf '%s\n' '### rc=1' | tee -a "$out"
+      rc_all=1
+      continue
+    fi
     set +e
     ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
         env -i \
-          PATH="/usr/local/bin:/usr/bin:/bin" \
+          PATH="$run_path" \
           HOME="$sandbox" \
           TMPDIR="$sandbox" \
           LANG=C.UTF-8 \
@@ -245,6 +334,7 @@ main() {
   [ -n "$cmd" ] || usage
   shift || true
   case "$cmd" in
+    validate-cmd) cmd_validate_cmd "$@" ;;
     extract-cmds) cmd_extract_cmds "$@" ;;
     run) cmd_run "$@" ;;
     gate) cmd_gate "$@" ;;

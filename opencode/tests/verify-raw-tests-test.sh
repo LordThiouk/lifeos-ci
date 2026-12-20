@@ -190,5 +190,85 @@ out=$(bash "$S" empty-hash "$other_hash"); rc=$?
 eq "$rc" "0" "4c autre hash -> code 0"
 eq "$out" "PASS" "4d autre hash -> PASS"
 
+# --- 5. validate-cmd : liste blanche et refus des injections ---
+out=$(bash "$S" validate-cmd 'uv run --directory pkg pytest tests/unit/a.py'); rc=$?
+eq "$rc" "0" "5a validate-cmd uv pytest -> PASS"
+out=$(bash "$S" validate-cmd 'flutter test'); rc=$?
+eq "$rc" "0" "5b validate-cmd flutter test -> PASS"
+out=$(bash "$S" validate-cmd 'php artisan test --filter ExampleTest'); rc=$?
+eq "$rc" "0" "5c validate-cmd php artisan test -> PASS"
+out=$(bash "$S" validate-cmd 'pytest tests/a.py; echo pwned'); rc=$?
+eq "$rc" "1" "5d validate-cmd ; injection -> refus"
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "5e message BLOCK" || ko "5e [$out]"
+out=$(bash "$S" validate-cmd 'pytest && true'); rc=$?
+eq "$rc" "1" "5f validate-cmd && injection -> refus"
+out=$(bash "$S" validate-cmd 'pytest | cat'); rc=$?
+eq "$rc" "1" "5g validate-cmd pipe -> refus"
+out=$(bash "$S" validate-cmd 'pytest $(id)'); rc=$?
+eq "$rc" "1" "5h validate-cmd substitution -> refus"
+out=$(bash "$S" validate-cmd 'pytest `id`'); rc=$?
+eq "$rc" "1" "5i validate-cmd backtick -> refus"
+out=$(bash "$S" validate-cmd 'pytest > /tmp/x'); rc=$?
+eq "$rc" "1" "5j validate-cmd redirection -> refus"
+out=$(bash "$S" validate-cmd 'echo bonjour'); rc=$?
+eq "$rc" "1" "5k validate-cmd hors liste blanche -> refus"
+out=$(bash "$S" validate-cmd 'pytest /tmp/x.py'); rc=$?
+eq "$rc" "1" "5l validate-cmd chemin absolu -> refus"
+out=$(bash "$S" validate-cmd 'pytest ../evil.py'); rc=$?
+eq "$rc" "1" "5m validate-cmd traversée .. -> refus"
+out=$(bash "$S" validate-cmd 'pytest -p evilplugin'); rc=$?
+eq "$rc" "1" "5n validate-cmd option dangereuse -p -> refus"
+
+# --- 6. run --cmds-file : valide, refus injection, vide fail-closed ---
+mkdir -p "$T/stub-bin"
+cat > "$T/stub-bin/pytest" <<'EOF'
+#!/bin/sh
+echo "============================= test session starts =============================="
+echo "============================== 3 passed in 0.01s ==============================="
+exit 0
+EOF
+chmod +x "$T/stub-bin/pytest"
+printf '# commentaire\n\npytest\n' > "$T/cmds-valid.txt"
+out=$(VERIFY_RAW_TESTS_BIN="$T/stub-bin" bash "$S" run --cmds-file "$T/cmds-valid.txt" \
+  --dir "$T/repo" --out "$T/cmds-valid.log"); rc=$?
+eq "$rc" "0" "6a --cmds-file valide -> code 0"
+grep -q '^### verify-test-cmd: pytest$' "$T/cmds-valid.log" && ok "6b marqueur commande" || ko "6b marqueur absent"
+grep -q '^### rc=0$' "$T/cmds-valid.log" && ok "6c marqueur rc=0" || ko "6c rc=0 absent"
+grep -q '3 passed' "$T/cmds-valid.log" && ok "6d sortie du test dans le log" || ko "6d sortie absente"
+out=$(bash "$S" gate --log "$T/cmds-valid.log"); rc=$?
+eq "$rc" "0" "6e gate PASS sur log --cmds-file"
+out=$(bash "$S" extract-cmds --cmds-file "$T/cmds-valid.txt"); rc=$?
+eq "$out" "pytest" "6f extract-cmds --cmds-file ignore # et vides"
+
+printf 'pytest; echo pwned\n' > "$T/cmds-danger.txt"
+out=$(VERIFY_RAW_TESTS_BIN="$T/stub-bin" bash "$S" run --cmds-file "$T/cmds-danger.txt" \
+  --dir "$T/repo" --out "$T/cmds-danger.log" 2>&1); rc=$?
+eq "$rc" "1" "6g --cmds-file commande dangereuse -> code 1"
+grep -q 'BLOCK commande de test refusée' "$T/cmds-danger.log" && ok "6h refus dans le log" || ko "6h refus absent"
+grep -q '^### rc=1$' "$T/cmds-danger.log" && ok "6i rc=1 dans le log" || ko "6i rc=1 absent"
+if grep -v '^### verify-test-cmd:' "$T/cmds-danger.log" | grep -q 'pwned'; then
+  ko "6j exécution fuite"
+else
+  ok "6j commande dangereuse non exécutée"
+fi
+
+printf 'pytest && echo pwned\n' > "$T/cmds-danger2.txt"
+VERIFY_RAW_TESTS_BIN="$T/stub-bin" bash "$S" run --cmds-file "$T/cmds-danger2.txt" \
+  --dir "$T/repo" --out "$T/cmds-danger2.log" >/dev/null 2>&1; rc=$?
+eq "$rc" "1" "6k chaînage && refusé"
+
+: > "$T/cmds-empty.txt"
+printf '# seulement un commentaire\n\n' > "$T/cmds-comment.txt"
+out=$(VERIFY_RAW_TESTS_BIN="$T/stub-bin" bash "$S" run --cmds-file "$T/cmds-empty.txt" \
+  --dir "$T/repo" --out "$T/cmds-empty.log"); rc=$?
+eq "$rc" "0" "6l fichier vide -> marqueur (rc 0)"
+grep -q '^### aucune commande déclarée$' "$T/cmds-empty.log" && ok "6m marqueur aucune commande" || ko "6m marqueur absent"
+out=$(bash "$S" gate --log "$T/cmds-empty.log"); rc=$?
+eq "$rc" "1" "6n fichier vide -> gate code 1 (fail-closed)"
+printf '%s' "$out" | grep -q 'aucune commande de test déclarée' && ok "6o gate BLOCK aucune commande" || ko "6o [$out]"
+VERIFY_RAW_TESTS_BIN="$T/stub-bin" bash "$S" run --cmds-file "$T/cmds-comment.txt" \
+  --dir "$T/repo" --out "$T/cmds-comment.log" >/dev/null
+grep -q '^### aucune commande déclarée$' "$T/cmds-comment.log" && ok "6p commentaires seuls = aucune commande" || ko "6p"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

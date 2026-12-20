@@ -56,8 +56,10 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
     for role in role_needles:
         assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
-for needle in ("verify-raw-tests.sh", "run", "--prompt", "--dir target", "--out"):
+for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
+               "--dir target", "--out", "--timeout-min", "IN_VERIFY_RAW_TIMEOUT_MIN"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
+assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
 # Jamais de validation via le log opencode (prompt / texte modèle).
 for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
@@ -81,7 +83,22 @@ prompt = steps[i_prompt].get("run", "")
 assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
 assert "Preuves citées" in prompt and "Consigne verify" in prompt
 assert "ne modifie pas la cible" in prompt
+assert "test-cmds" in prompt and "verify-test-cmds.txt" in prompt, \
+    "prompt verify doit générer le fichier de commandes scellé"
+assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt, \
+    "commandes générées depuis l'ISA à la base figée"
+assert "0444" in prompt, "fichier de commandes scellé en 0444 root"
 
+# Entrées configurables (défauts rétrocompatibles)
+for key, default in (("verify_raw_timeout_minutes", "15"),
+                     ("silence_seconds", "180"),
+                     ("timeout_margin_minutes", "5")):
+    assert str(inputs[key]["default"]) == default, "défaut %s != %s" % (key, default)
+assert "IN_VERIFY_RAW_TIMEOUT_MIN" in raw
+oc_env = steps[i_oc].get("env", {}) or {}
+assert "OC_SILENCE_SEC" in oc_env, "silence watchdog non configurable"
+oc_run = steps[i_oc].get("run", "")
+assert "IN_TIMEOUT_MARGIN_MIN" in oc_run, "budget interne non configurable"
 mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
     assert needle in mech, "mécanique incomplet : %r" % needle
@@ -101,6 +118,9 @@ for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash",
                "verify-raw-tests.sh", "empty-hash", "raw-gate.txt", "verdict=BLOCK", "::error::",
                "raw_tests_role", "code-review", "Forge", "Silas"):
     assert needle in persist, "persistance incomplète : %r" % needle
+for label, src in (("cache", cache), ("persist", persist)):
+    assert '--repo "$GITHUB_WORKSPACE/target"' in src, "%s: --repo doit être absolu" % label
+    assert "--repo target" not in src, "%s: --repo relatif encore présent" % label
 
 push = steps[i_push].get("run", "")
 assert "READ_ONLY_TARGET" in push, "push ne respecte pas read_only_target"
@@ -135,6 +155,19 @@ for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code
     with_next = w["jobs"]["next"]["with"]
     assert with_next["feature"] == "${{ inputs.feature }}"
     assert with_next["read_only_target"] is True
+
+# fr-verify-parallel : timeouts configurables transmis à _agent-run
+vp = yaml.safe_load(open(wf + "/fr-verify-parallel.yml"))
+von = vp[True]
+for section in ("workflow_dispatch", "workflow_call"):
+    ins = von[section]["inputs"]
+    assert str(ins["verify_raw_timeout_minutes"]["default"]) == "15"
+    assert str(ins["silence_seconds"]["default"]) == "180"
+    assert str(ins["timeout_margin_minutes"]["default"]) == "5"
+vwith = vp["jobs"]["verify"]["with"]
+assert vwith["verify_raw_timeout_minutes"] == "${{ inputs.verify_raw_timeout_minutes }}"
+assert vwith["silence_seconds"] == "${{ inputs.silence_seconds }}"
+assert vwith["timeout_margin_minutes"] == "${{ inputs.timeout_margin_minutes }}"
 
 # Max / close-max : chain_phase=verify mais agent=max — hors filtre raw-tests.
 # Prouve que les étapes max/close-max ne matchent pas le filtre de rôles.
