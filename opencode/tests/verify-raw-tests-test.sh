@@ -260,6 +260,38 @@ eq "$rc" "0" "5q2 validate-cmd uv run pytest -> PASS"
 out=$(bash "$S" validate-cmd 'php artisan test --filter=ExampleTest'); rc=$?
 eq "$rc" "0" "5q3 validate-cmd php artisan --filter= -> PASS"
 
+# --- 5r. guillemets déquotés, valeurs d'option, uv --directory, généricité ---
+for c in 'pytest "-p" evil' 'pytest "-pfoo"' 'pytest "-o" addopts=-pfoo' \
+         'pytest "--rootdir=/tmp"' 'pytest "/etc/passwd"' 'pytest '\''/etc/passwd'\''' \
+         'pytest -p"foo"' 'pytest --rootdir="/tmp"' \
+         'go test "-toolexec=x" ./pkg' \
+         'uv run --directory /tmp pytest' 'uv run --directory=/tmp pytest' \
+         'uv run --directory "/tmp" pytest' 'uv run --directory ../other pytest' \
+         'pytest --maxfail=1 --rootdir=/tmp' 'go test -v ../pkg' \
+         'pytest --maxfail=/tmp' 'phpunit --filter=/tmp' \
+         'cargo test --package=../x'; do
+  out=$(bash "$S" validate-cmd "$c"); rc=$?
+  eq "$rc" "1" "5r BLOCKED [$c]"
+done
+for c in 'pytest -v' 'pytest -q' 'pytest --maxfail=1' 'pytest -k foo' \
+         'pytest --tb=short' 'pytest --no-header' \
+         'cargo test --all' 'cargo test --release' 'cargo test -p mypkg' \
+         'bun test --coverage' 'bun test -t name' 'vitest --run' \
+         'flutter test --coverage' 'flutter test --reporter expanded' \
+         'go test -v ./pkg' 'go test ./...' 'go test ./pkg/...' \
+         'go test -race -run TestFoo ./...' \
+         './vendor/bin/phpunit' 'php vendor/bin/phpunit' \
+         'phpunit --filter Foo' 'phpunit --testsuite Unit' \
+         'uv run --directory sub pytest' 'uv run --directory=sub pytest'; do
+  out=$(bash "$S" validate-cmd "$c"); rc=$?
+  eq "$rc" "0" "5r ALLOWED [$c]"
+done
+# Cas discriminant : ./... est autorisé, donc le refus vient de -toolexec.
+out=$(bash "$S" validate-cmd 'go test -toolexec=evil ./...'); rc=$?
+eq "$rc" "1" "5s discriminant go -toolexec=evil ./... -> refus"
+out=$(bash "$S" validate-cmd 'go test ./...'); rc=$?
+eq "$rc" "0" "5s discriminant go ./... -> PASS"
+
 # --- 6. run --cmds-file : valide, refus injection, vide fail-closed ---
 mkdir -p "$T/stub-bin"
 cat > "$T/stub-bin/pytest" <<'EOF'

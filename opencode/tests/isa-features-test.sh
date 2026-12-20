@@ -273,6 +273,44 @@ EOF
 cmds=$(bash "$S" test-cmds "$T/cmds-reject-isa.md" --feature F1)
 [ -z "$cmds" ] && ok "10n4 commandes rejetées par le validateur unifié -> liste vide" || ko "10n4 [$cmds] (doivent être filtrées)"
 
+# --- 10o. test-cmds : guillemets, uv --directory et généricité ---
+cat > "$T/cmds-hard-isa.md" <<'EOF'
+## Features
+
+### F1 · durcissement
+
+- [x] **ISC-1** — claim · tool: pytest "-p" evil · anchors_to: literal
+- [x] **ISC-2** — claim · tool: pytest "-pfoo" · anchors_to: literal
+- [x] **ISC-3** — claim · tool: pytest "--rootdir=/tmp" · anchors_to: literal
+- [x] **ISC-4** — claim · tool: pytest "/etc/passwd" · anchors_to: literal
+- [x] **ISC-5** — claim · tool: go test "-toolexec=x" ./pkg · anchors_to: literal
+- [x] **ISC-6** — claim · tool: uv run --directory /tmp pytest · anchors_to: literal
+- [x] **ISC-7** — claim · tool: uv run --directory=../other pytest · anchors_to: literal
+- [x] **ISC-8** — claim · tool: uv run --directory sub pytest · anchors_to: literal
+- [x] **ISC-9** — claim · tool: go test ./... · anchors_to: literal
+- [x] **ISC-10** — claim · tool: ./vendor/bin/phpunit · anchors_to: literal
+- [x] **ISC-11** — claim · tool: php vendor/bin/phpunit · anchors_to: literal
+- [x] **ISC-12** — claim · tool: pytest -v · anchors_to: literal
+- [x] **ISC-13** — claim · tool: cargo test --all · anchors_to: literal
+- [x] **ISC-14** — claim · tool: bun test --coverage · anchors_to: literal
+EOF
+cmds=$(bash "$S" test-cmds "$T/cmds-hard-isa.md" --feature F1)
+for c in 'uv run --directory sub pytest' 'go test ./...' \
+         './vendor/bin/phpunit' 'php vendor/bin/phpunit' 'pytest -v' \
+         'cargo test --all' 'bun test --coverage'; do
+  printf '%s\n' "$cmds" | grep -qxF -- "$c" \
+    && ok "10o test-cmds ALLOWED [$c]" || ko "10o test-cmds ALLOWED [$c]"
+done
+for c in 'pytest "-p" evil' 'pytest "-pfoo"' 'pytest "--rootdir=/tmp"' \
+         'pytest "/etc/passwd"' 'go test "-toolexec=x" ./pkg' \
+         'uv run --directory /tmp pytest' 'uv run --directory=../other pytest'; do
+  if printf '%s\n' "$cmds" | grep -qxF -- "$c"; then
+    ko "10p test-cmds BLOCKED [$c]"
+  else
+    ok "10p test-cmds BLOCKED [$c]"
+  fi
+done
+
 # --- 11. aucune écriture dans le dépôt cible ---
 before=$(git -C "$repo2" status --porcelain)
 bash "$S" list "$DRIVER" >/dev/null
