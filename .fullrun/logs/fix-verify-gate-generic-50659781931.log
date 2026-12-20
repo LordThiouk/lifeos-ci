@@ -7057,3 +7057,859 @@ exit 0
 EOF
 chmod +x "$T/writable-bin/pytest" "$T/fakehome/.local/bin/pytest"
 
+$ command -v shellcheck || true; command -v actionlint || true; command -v jq || true; command -v rg || true; ls opencode/tests/*-test.sh | wc -l
+/usr/bin/shellcheck
+/usr/bin/jq
+52
+
+$ sed -n '1,30p' opencode/isa-features.sh | cat -n; sed -n '1,25p' opencode/verify-raw-tests.sh | cat -n
+1	#!/usr/bin/env bash
+     2	# Découpe un ISA en features vérifiables, sans modèle.
+     3	#
+     4	#   opencode/isa-features.sh list <isa> [--json]
+     5	#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+     6	#   opencode/isa-features.sh files <isa> --feature <id>
+     7	#   opencode/isa-features.sh evidence <isa> --feature <id>
+     8	#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+     9	#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+    10	#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+    11	#                                  [--cache-dir <dir>] [--role <role>] [--json]
+    12	#
+    13	# Le format lu est celui de LifeOS : section `## Features`, blocs
+    14	# `### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+    15	# `- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+    16	# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+    17	# déterministe : la voisine précédente, sinon la suivante.
+    18	#
+    19	# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+    20	# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+    21	set -euo pipefail
+    22	
+    23	TMP_DIRS=()
+    24	TMP_FILES=()
+    25	new_tmpdir() { local d; d=$(mktemp -d); TMP_DIRS+=("$d"); printf '%s\n' "$d"; }
+    26	new_tmpfile() { local f; f=$(mktemp); TMP_FILES+=("$f"); printf '%s\n' "$f"; }
+    27	cleanup_tmp() {
+    28	  local x
+    29	  for x in "${TMP_DIRS[@]:-}"; do [ -n "$x" ] && rm -rf "$x"; done
+    30	  for x in "${TMP_FILES[@]:-}"; do [ -n "$x" ] && rm -f "$x"; done
+     1	#!/usr/bin/env bash
+     2	# Porte « sortie brute des tests » et « empreinte vide » pour verify.
+     3	#
+     4	#   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
+     5	#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+     6	#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+     7	#   opencode/verify-raw-tests.sh empty-hash <hash>
+     8	#
+     9	# extract-cmds : commandes déclarées par des lignes `verify-test-cmd: <commande>`.
+    10	# run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
+    11	#                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+    12	# gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
+    13	# empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
+    14	set -euo pipefail
+    15	
+    16	PROG=${0##*/}
+    17	die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+    18	usage() {
+    19	  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+    20	  exit 2
+    21	}
+    22	
+    23	script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    24	
+    25	cmd_extract_cmds() {
+
+$ python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/isa-features.sh')
+s=p.read_text()
+s=s.replace(
+'''#   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>''',
+'''#   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>''')
+s=s.replace("  sed -n '2,21p' \"$0\" | sed 's/^# \\{0,1\\}//' >&2",
+            "  sed -n '2,22p' \"$0\" | sed 's/^# \\{0,1\\}//' >&2")
+s=s.replace(
+'''  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \\
+    | tr -d '`' \\
+    | sed -E 's/[),;:]+$//' \\''',
+'''  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \\
+    | tr -d '`' \\
+    | sed -E 's/^[<]+//; s/[),;:<>]+$//' \\''')
+s=s.replace(
+'''        {
+          line = $0
+          if (line !~ /^[[:space:]]*-[[:space:]]*\\[[ xX]\\][[:space:]]*(ISC|Bridge)-/) next
+          state = (line ~ /^[[:space:]]*-[[:space:]]*\\[[xX]\\]/) ? "x" : " "
+          sub(/^[[:space:]]*-[[:space:]]*\\[[ xX]\\][[:space:]]*/, "", line)
+          gsub(/\\*\\*/, "", line)
+          if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {''',
+'''        {
+          line = $0
+          gsub(/\\*\\*/, "", line)
+          if (line !~ /^[[:space:]]*-[[:space:]]*\\[[ xX]\\][[:space:]]*(ISC|Bridge)-/) next
+          state = (line ~ /^[[:space:]]*-[[:space:]]*\\[[xX]\\]/) ? "x" : " "
+          sub(/^[[:space:]]*-[[:space:]]*\\[[ xX]\\][[:space:]]*/, "", line)
+          if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {''')
+s=s.replace(
+'''cmd_hash() {
+  local isa="" feature="" repo=""''',
+'''# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+# et colonne outil de la table Test Strategy pour ses ISC. Filtre liste blanche
+# de lanceurs connus et refuse toute construction shell non sûre.
+is_safe_test_cmd() {
+  local cmd=${1-} bare dq sq
+  case "$cmd" in
+    ''|*$'\\n'*|*$'\\r'*) return 1 ;;
+  esac
+  # shellcheck disable=SC2016
+  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \\
+     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \\
+     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+    return 1
+  fi
+  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+  bare=$(printf '%s' "$cmd" | tr -d "\\"'")
+  case "$bare" in
+    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+  esac
+  [[ "$bare" == *..* ]] && return 1
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq \\
+    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+    return 1
+  fi
+  printf '%s' "$bare" | grep -Eq \\
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
+}
+
+feature_test_cmds() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local raw
+  raw=$(new_tmpfile)
+  local id body isc
+  local -a ids=()
+  while IFS=$'\\t' read -r id _; do
+    ids+=("$id")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      awk '
+        {
+          line = $0
+          if (match(line, /tool:[[:space:]]+/)) {
+            cmd = substr(line, RSTART + RLENGTH)
+            sub(/[[:space:]]*[·•|].*$/, "", cmd)
+            sub(/[[:space:]]*[),;]+$/, "", cmd)
+            sub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
+            if (cmd != "") print cmd
+          }
+        }
+      ' "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        awk -F'|' -v id="$isc" '
+          {
+            for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+            if (NF < 6) next
+            if ($2 != id) next
+            cmd = $6
+            if (cmd != "" && cmd != "tool") print cmd
+          }
+        ' "$isa" >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done
+  [ "$found" -eq 1 ] || { rm -f "$raw"; return 1; }
+
+  local cmd
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    is_safe_test_cmd "$cmd" || continue
+    printf '%s\\n' "$cmd"
+  done < <(uniq_lines < "$raw")
+  rm -f "$raw"
+}
+
+cmd_test_cmds() {
+  local isa="" feature="" repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  if [ -n "$repo" ] && [ ! -d "$repo" ]; then die "--repo requis"; fi
+  feature_test_cmds "$isa" "$feature"
+}
+
+cmd_hash() {
+  local isa="" feature="" repo=""''')
+s=s.replace(
+'''  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+
+  local out
+  out=$(new_tmpfile)
+  
+  local p blob
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ -f "$repo/$p" ]; then
+      blob=$(git -C "$repo" hash-object "$repo/$p" 2>/dev/null || true)
+      [ -n "$blob" ] && printf '%s\\t%s\\n' "$p" "$blob" >> "$out"
+    elif blob=$(git -C "$repo" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+      printf '%s\\t%s\\n' "$p" "$blob" >> "$out"
+    fi
+  done < <(feature_files "$isa" "$feature")''',
+'''  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+
+  local repo_abs out
+  repo_abs=$(cd "$repo" && pwd -P)
+  out=$(new_tmpfile)
+
+  local p blob
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    # hash-object avec un chemin relatif au dépôt (jamais $repo/$p avec -C,
+    # qui produirait un double préfixe quand --repo est relatif).
+    if [ -f "$repo_abs/$p" ]; then
+      blob=$(git -C "$repo_abs" hash-object -- "$p" 2>/dev/null || true)
+      if [ -n "$blob" ]; then
+        printf '%s\\t%s\\n' "$p" "$blob" >> "$out"
+        continue
+      fi
+    fi
+    if blob=$(git -C "$repo_abs" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+      printf '%s\\t%s\\n' "$p" "$blob" >> "$out"
+    fi
+  done < <(feature_files "$isa" "$feature")''')
+s=s.replace(
+'''    evidence) cmd_evidence "$@" ;;
+    hash) cmd_hash "$@" ;;''',
+'''    evidence) cmd_evidence "$@" ;;
+    test-cmds) cmd_test_cmds "$@" ;;
+    hash) cmd_hash "$@" ;;''')
+p.write_text(s)
+PY
+bash -n opencode/isa-features.sh && echo OK
+OK
+
+$ grep -n "jsonl\|gsub(/\\\\\*\*\|repo_abs\|test-cmds\|is_safe_test_cmd" opencode/isa-features.sh | head -40; sed -n '236,260p' opencode/isa-features.sh; sed -n '625,665p' opencode/isa-features.sh
+8:#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+150:  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+491:is_safe_test_cmd() {
+580:    is_safe_test_cmd "$cmd" || continue
+616:  local repo_abs out
+617:  repo_abs=$(cd "$repo" && pwd -P)
+625:    if [ -f "$repo_abs/$p" ]; then
+626:      blob=$(git -C "$repo_abs" hash-object -- "$p" 2>/dev/null || true)
+632:    if blob=$(git -C "$repo_abs" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+771:    test-cmds) cmd_test_cmds "$@" ;;
+          sub(/^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*/, "", line)
+          if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+            printf "%s\t%s\n", substr(line, RSTART, RLENGTH), state
+          }
+        }
+      ' "$body"
+    done
+  done
+  [ "$found" -eq 1 ] || return 1
+}
+
+feature_evidence() {
+  local isa=$1 wanted=$2
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+  local id name s
+  while IFS=$'\t' read -r id name; do
+    while IFS= read -r s; do
+      [ "$id" = "$s" ] || continue
+      [ -f "$tmp/feat/$id.body" ] || continue
+      grep -iE 'preuve|evidence' "$tmp/feat/$id.body" || true
+    done < <(feature_set "$wanted")
+  done < "$tmp/feat/index.tsv" | extract_paths /dev/stdin | uniq_lines
+    if [ -f "$repo_abs/$p" ]; then
+      blob=$(git -C "$repo_abs" hash-object -- "$p" 2>/dev/null || true)
+      if [ -n "$blob" ]; then
+        printf '%s\t%s\n' "$p" "$blob" >> "$out"
+        continue
+      fi
+    fi
+    if blob=$(git -C "$repo_abs" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null); then
+      printf '%s\t%s\n' "$p" "$blob" >> "$out"
+    fi
+  done < <(feature_files "$isa" "$feature")
+
+  # Empreinte des cases ISC de la feature : jamais de PASS en cache réutilisé
+  # si une case a bougé, même sans changement de fichier de code.
+  local isc state
+  while IFS=$'\t' read -r isc state; do
+    [ -n "$isc" ] || continue
+    printf 'progress:%s\t%s\n' "$isc" "$state" >> "$out"
+  done < <(feature_isc_states "$isa" "$feature" 2>/dev/null || true)
+
+  if [ -s "$out" ]; then
+    sort -u "$out" | sha256sum | awk '{print $1}'
+  else
+    printf '' | sha256sum | awk '{print $1}'
+  fi
+}
+
+changed_files() {
+  local repo=$1 base=$2
+  git -C "$repo" diff --name-only "$base...HEAD" 2>/dev/null || git -C "$repo" diff --name-only "$base" 2>/dev/null || true
+}
+
+cmd_changed() {
+  local isa="" feature="" repo="" base=main
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+      --base) [ "$#" -ge 2 ] || die "--base sans valeur"; base=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+
+$ sed -n '220,246p' opencode/isa-features.sh; sed -n '145,160p' opencode/isa-features.sh
+done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      awk '
+        {
+          line = $0
+          gsub(/\*\*/, "", line)
+          if (line !~ /^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*(ISC|Bridge)-/) next
+          state = (line ~ /^[[:space:]]*-[[:space:]]*\[[xX]\]/) ? "x" : " "
+          sub(/^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*/, "", line)
+          if (match(line, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+            printf "%s\t%s\n", substr(line, RSTART, RLENGTH), state
+          }
+        }
+      ' "$body"
+    done
+  done
+  [ "$found" -eq 1 ] || return 1
+}
+
+}
+
+# Chemins candidats : backticks et chemins nus avec une extension connue.
+extract_paths() {
+  local file=$1
+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+    | tr -d '`' \
+    | sed -E 's/^[<]+//; s/[),;:<>]+$//' \
+    | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
+    | grep -vE '^(github|gitlab|bitbucket)\.' \
+    | uniq_lines || true
+}
+
+feature_files() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+
+$ python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/verify-raw-tests.sh')
+s=p.read_text()
+s=s.replace(
+'''#   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
+#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+#   opencode/verify-raw-tests.sh empty-hash <hash>
+#
+# extract-cmds : commandes déclarées par des lignes `verify-test-cmd: <commande>`.
+# run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
+#                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+# gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
+# empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.''',
+'''#   opencode/verify-raw-tests.sh validate-cmd <commande>
+#   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
+#   opencode/verify-raw-tests.sh extract-cmds --cmds-file <fichier>
+#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+#   opencode/verify-raw-tests.sh empty-hash <hash>
+#
+# validate-cmd : liste blanche (lanceurs de tests connus + args sûrs), code 0/1.
+# extract-cmds : lignes `verify-test-cmd:` du prompt, ou une commande par ligne
+#                dans --cmds-file (# et lignes vides ignorés).
+# run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
+#                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+#                --cmds-file applique validate-cmd avant toute exécution (fail-closed).
+#                --prompt est conservé pour rétrocompatibilité (diagnostic / tests).
+# gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
+# empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.''')
+s=s.replace("  sed -n '2,16p' \"$0\" | sed 's/^# \\{0,1\\}//' >&2",
+            "  sed -n '2,22p' \"$0\" | sed 's/^# \\{0,1\\}//' >&2")
+s=s.replace(
+'''script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+cmd_extract_cmds() {
+  local prompt=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "extract-cmds : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$prompt" ] && [ -f "$prompt" ] || die "extract-cmds : prompt introuvable"
+  awk '
+    { sub(/\\r$/, "") }
+    /^[[:space:]]*verify-test-cmd:[[:space:]]*[^[:space:]]/ {
+      sub(/^[[:space:]]*verify-test-cmd:[[:space:]]*/, "")
+      sub(/[[:space:]]+$/, "")
+      print
+    }
+  ' "$prompt"
+}''',
+'''script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste blanche appliquée avant bash -c pour --cmds-file.
+# Refuse : ; & | $ ` < > ( ) sauts de ligne, guillemets non équilibrés,
+# chemins absolus, traversées « .. » et options dangereuses qui chargent
+# du code ou une configuration hors dépôt.
+validate_test_cmd() {
+  local cmd=${1-} dq sq bare
+  case "$cmd" in
+    ''|*$'\\n'*|*$'\\r'*) return 1 ;;
+  esac
+  # shellcheck disable=SC2016
+  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \\
+     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \\
+     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+    return 1
+  fi
+  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+  bare=$(printf '%s' "$cmd" | tr -d "\\"'")
+  case "$bare" in
+    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+  esac
+  [[ "$bare" == *..* ]] && return 1
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq \\
+    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq \\
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
+    return 0
+  fi
+  return 1
+}
+
+cmd_validate_cmd() {
+  [ "$#" -ge 1 ] || die "validate-cmd : commande manquante"
+  if validate_test_cmd "$1"; then
+    printf 'PASS\\n'
+    return 0
+  fi
+  printf 'BLOCK commande de test refusée (liste blanche)\\n'
+  return 1
+}
+
+cmd_extract_cmds() {
+  local prompt="" cmds_file=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --cmds-file) [ "$#" -ge 2 ] || die "--cmds-file sans valeur"; cmds_file=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "extract-cmds : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$prompt" ] || [ -n "$cmds_file" ] || die "extract-cmds : --prompt ou --cmds-file requis"
+  [ -z "$prompt" ] || [ -z "$cmds_file" ] || die "extract-cmds : --prompt et --cmds-file exclusifs"
+  if [ -n "$cmds_file" ]; then
+    [ -f "$cmds_file" ] || die "extract-cmds : cmds-file introuvable"
+    awk '
+      { sub(/\\r$/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+      $0 == "" || /^#/ { next }
+      { print }
+    ' "$cmds_file"
+    return 0
+  fi
+  [ -f "$prompt" ] || die "extract-cmds : prompt introuvable"
+  awk '
+    { sub(/\\r$/, "") }
+    /^[[:space:]]*verify-test-cmd:[[:space:]]*[^[:space:]]/ {
+      sub(/^[[:space:]]*verify-test-cmd:[[:space:]]*/, "")
+      sub(/[[:space:]]+$/, "")
+      print
+    }
+  ' "$prompt"
+}''')
+s=s.replace(
+'''cmd_run() {
+  local prompt="" dir="" out="" timeout_min=15
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --dir) [ "$#" -ge 2 ] || die "--dir sans valeur"; dir=$2; shift 2 ;;
+      --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
+      --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "run : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$prompt" ] && [ -f "$prompt" ] || die "run : prompt introuvable"
+  [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
+  [ -n "$out" ] || die "run : --out requis"
+  [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
+  mkdir -p "$(dirname "$out")"
+  : > "$out"
+
+  local -a cmds=()
+  mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
+  if [ "${#cmds[@]}" -eq 0 ]; then
+    printf '%s\\n' '### aucune commande déclarée' | tee -a "$out"
+    return 0
+  fi
+
+  local sandbox
+  sandbox=$(mktemp -d)
+  local rc_all=0 cmd rc
+  for cmd in "${cmds[@]}"; do
+    [ -n "$cmd" ] || continue
+    printf '### verify-test-cmd: %s\\n' "$cmd" | tee -a "$out"
+    set +e
+    ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \\
+        env -i \\
+          PATH="/usr/local/bin:/usr/bin:/bin" \\
+          HOME="$sandbox" \\
+          TMPDIR="$sandbox" \\
+          LANG=C.UTF-8 \\
+          bash -c "$cmd" ) 2>&1 | tee -a "$out"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf '### rc=%s\\n' "$rc" | tee -a "$out"
+    if [ "$rc" -ne 0 ]; then
+      rc_all=1
+    fi
+  done
+  rm -rf "$sandbox"
+  return "$rc_all"
+}''',
+'''cmd_run() {
+  local prompt="" cmds_file="" dir="" out="" timeout_min=15
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --cmds-file) [ "$#" -ge 2 ] || die "--cmds-file sans valeur"; cmds_file=$2; shift 2 ;;
+      --dir) [ "$#" -ge 2 ] || die "--dir sans valeur"; dir=$2; shift 2 ;;
+      --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
+      --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "run : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$prompt" ] || [ -n "$cmds_file" ] || die "run : --cmds-file ou --prompt requis"
+  [ -z "$prompt" ] || [ -z "$cmds_file" ] || die "run : --prompt et --cmds-file exclusifs"
+  local strict=0
+  if [ -n "$cmds_file" ]; then
+    strict=1
+    [ -f "$cmds_file" ] || die "run : cmds-file introuvable"
+  else
+    [ -f "$prompt" ] || die "run : prompt introuvable"
+  fi
+  [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
+  [ -n "$out" ] || die "run : --out requis"
+  [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
+  mkdir -p "$(dirname "$out")"
+  : > "$out"
+
+  local -a cmds=()
+  if [ "$strict" -eq 1 ]; then
+    mapfile -t cmds < <(cmd_extract_cmds --cmds-file "$cmds_file")
+  else
+    mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
+  fi
+  if [ "${#cmds[@]}" -eq 0 ]; then
+    printf '%s\\n' '### aucune commande déclarée' | tee -a "$out"
+    return 0
+  fi
+
+  local sandbox
+  sandbox=$(mktemp -d)
+  local run_path="/usr/local/bin:/usr/bin:/bin"
+  if [ -n "${VERIFY_RAW_TESTS_BIN:-}" ] && [ -d "$VERIFY_RAW_TESTS_BIN" ]; then
+    run_path="$VERIFY_RAW_TESTS_BIN:$run_path"
+  fi
+  local rc_all=0 cmd rc
+  for cmd in "${cmds[@]}"; do
+    [ -n "$cmd" ] || continue
+    printf '### verify-test-cmd: %s\\n' "$cmd" | tee -a "$out"
+    if [ "$strict" -eq 1 ] && ! validate_test_cmd "$cmd"; then
+      printf '%s\\n' 'BLOCK commande de test refusée (liste blanche)' | tee -a "$out"
+      printf '%s\\n' '### rc=1' | tee -a "$out"
+      rc_all=1
+      continue
+    fi
+    set +e
+    ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \\
+        env -i \\
+          PATH="$run_path" \\
+          HOME="$sandbox" \\
+          TMPDIR="$sandbox" \\
+          LANG=C.UTF-8 \\
+          bash -c "$cmd" ) 2>&1 | tee -a "$out"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf '### rc=%s\\n' "$rc" | tee -a "$out"
+    if [ "$rc" -ne 0 ]; then
+      rc_all=1
+    fi
+  done
+  rm -rf "$sandbox"
+  return "$rc_all"
+}''')
+s=s.replace(
+'''  case "$cmd" in
+    extract-cmds) cmd_extract_cmds "$@" ;;''',
+'''  case "$cmd" in
+    validate-cmd) cmd_validate_cmd "$@" ;;
+    extract-cmds) cmd_extract_cmds "$@" ;;''')
+p.write_text(s)
+PY
+bash -n opencode/verify-raw-tests.sh && echo OK
+shellcheck -x opencode/isa-features.sh opencode/verify-raw-tests.sh || true
+OK
+
+In opencode/isa-features.sh line 522:
+  local isa=$1 wanted=$2
+               ^----^ SC2178 (warning): Variable was used as an array but is now assigned a string.
+
+
+In opencode/isa-features.sh line 525:
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+                                                                                 ^-----^ SC2128 (warning): Expanding an array without an index only gives the first element.
+
+For more information:
+  https://www.shellcheck.net/wiki/SC2128 -- Expanding an array without an ind...
+  https://www.shellcheck.net/wiki/SC2178 -- Variable was used as an array but...
+
+$ sed -n '485,530p' opencode/isa-features.sh; grep -n "local -a.*isa\|isa+=" opencode/isa-features.sh
+feature_evidence "$isa" "$feature"
+}
+
+# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+# et colonne outil de la table Test Strategy pour ses ISC. Filtre liste blanche
+# de lanceurs connus et refuse toute construction shell non sûre.
+is_safe_test_cmd() {
+  local cmd=${1-} bare dq sq
+  case "$cmd" in
+    ''|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  # shellcheck disable=SC2016
+  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+    return 1
+  fi
+  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+  case "$bare" in
+    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+  esac
+  [[ "$bare" == *..* ]] && return 1
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq \
+    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+    return 1
+  fi
+  printf '%s' "$bare" | grep -Eq \
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
+}
+
+feature_test_cmds() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+
+$ grep -n "wanted" opencode/isa-features.sh
+159:  local isa=$1 wanted=$2
+162:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+205:  local isa=$1 wanted=$2
+208:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+248:  local isa=$1 wanted=$2
+259:    done < <(feature_set "$wanted")
+418:  local -a wanted=()
+420:  while IFS= read -r s; do [ -n "$s" ] && wanted+=("$s"); done < <(feature_set "$feature")
+424:    for s in "${wanted[@]}"; do
+522:  local isa=$1 wanted=$2
+525:  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+
+$ python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/isa-features.sh')
+s=p.read_text()
+old='''feature_test_cmds() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local raw
+  raw=$(new_tmpfile)
+  local id body isc
+  local -a ids=()
+  while IFS=$'\\t' read -r id _; do
+    ids+=("$id")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      awk '
+        {
+          line = $0
+          if (match(line, /tool:[[:space:]]+/)) {
+            cmd = substr(line, RSTART + RLENGTH)
+            sub(/[[:space:]]*[·•|].*$/, "", cmd)
+            sub(/[[:space:]]*[),;]+$/, "", cmd)
+            sub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
+            if (cmd != "") print cmd
+          }
+        }
+      ' "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        awk -F'|' -v id="$isc" '
+          {
+            for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+            if (NF < 6) next
+            if ($2 != id) next
+            cmd = $6
+            if (cmd != "" && cmd != "tool") print cmd
+          }
+        ' "$isa" >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done'''
+new='''feature_test_cmds() {
+  local isa_file=$1 target_feature=$2
+  local -a source_ids=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && source_ids+=("$s"); done < <(feature_set "$target_feature")
+  [ "${#source_ids[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa_file" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa_file" "$tmp/feat"
+
+  local raw
+  raw=$(new_tmpfile)
+  local id body isc
+  local -a ids=()
+  while IFS=$'\\t' read -r id _; do
+    ids+=("$id")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${source_ids[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      awk '
+        {
+          line = $0
+          if (match(line, /tool:[[:space:]]+/)) {
+            cmd = substr(line, RSTART + RLENGTH)
+            sub(/[[:space:]]*[·•|].*$/, "", cmd)
+            sub(/[[:space:]]*[),;]+$/, "", cmd)
+            sub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
+            if (cmd != "") print cmd
+          }
+        }
+      ' "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        awk -F'|' -v id="$isc" '
+          {
+            for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+            if (NF < 6) next
+            if ($2 != id) next
+            cmd = $6
+            if (cmd != "" && cmd != "tool") print cmd
+          }
+        ' "$isa_file" >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done'''
+assert old in s
+s=s.replace(old,new)
+p.write_text(s)
+PY
+shellcheck -x opencode/isa-features.sh opencode/verify-raw-tests.sh && echo SHELLCHECK_OK
+SHELLCHECK_OK
+
