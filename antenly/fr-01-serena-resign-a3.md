@@ -1,10 +1,10 @@
 # Serena — re-signature après recadrage de A3 — antenly fr-01 (PR #53), décision de Papa du 2026-12-20
 
-Dépôt antenly, branche `isa/fr-01-vera-2026-11-26` (PR #53), tête attendue `9d40a4ee03ad3f072c5d20be212178394f707c43`. ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
+Dépôt antenly, branche `isa/fr-01-vera-2026-11-26` (PR #53), tête attendue `2ad281def369d01fbfd668e17fb4a751ff6e540e`. ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
 Source de vérité : `docs/audit-coverage-2026-11-10.md` > `docs/PRD.md` > ISA.
 
 ## Contexte
-Le 2026-12-20, sur décision de Papa (12:13 Dakar), le texte de l'anti-critère A3 (hors blocs `### F`, donc global) a été recadré sur l'ingestion live. Ce changement a modifié l'empreinte du scope de l'ISA : les verdicts signés des étapes 2 (vera) et 3 (serena) portent l'ancienne empreinte et la porte revient à vera. Le build (étape 4) a déjà été re-signé sur la nouvelle empreinte. Ta mission est seulement de rejouer ton étape sur l'ISA actuelle et de re-signer.
+Le 2026-12-20, sur décision de Papa (12:13 Dakar), le texte de l'anti-critère A3 (hors blocs `### F`, donc global) a été recadré sur l'ingestion live. Vera (étape 2) vient d'être re-signée au commit `2ad281de` avec le `scope_fp` `a98745b8…` (ce qui a invalidé les étapes aval 4 et 5, normal). Ta mission est seulement de rejouer ton étape 3 (serena) sur l'ISA actuelle et de re-signer.
 
 ## Ton rôle : Serena seule
 - Relis le plan de build (tâches T1–T14, dépendances, responsables) au regard des critères actuels, y compris A3 recadré. Ne le réécris pas sans nécessité. Vera est déjà re-signée à l'étape 2 (si le carry ne la montre pas `pass`, arrête-toi en fail).
@@ -12,7 +12,7 @@ Le 2026-12-20, sur décision de Papa (12:13 Dakar), le texte de l'anti-critère 
 - AUCUN code applicatif, aucun test modifié. Ne lance ni verify, ni max, ni human-tick. Ne merge pas. Pas de push sur main, pas de force-push.
 
 ## 1. Garde-fous de départ
-Si la tête n'est pas `9d40a4ee`, ou si `phase` n'est pas `verify`, ou si A1–A6 ne sont pas tous `[x]` : ne rien modifier, écrire `{"status":"fail"}` avec la raison.
+Si la tête n'est pas `2ad281de`, ou si `phase` n'est pas `verify`, ou si A1–A6 ne sont pas tous `[x]` : ne rien modifier, écrire `{"status":"fail"}` avec la raison.
 
 ## 2. À conserver strictement
 - `phase: verify`. JAMAIS `phase: complete`.
@@ -25,8 +25,8 @@ Si `blocks: true` ou si le plan est réellement incohérent avec l'ISA : ne sign
 
 ## 4. Vérifications finales (sorties brutes dans le compte rendu)
 - `rg -n '^phase:' <ISA>` → `phase: verify`.
-- `git diff --stat 9d40a4ee` : uniquement `fullrun-carry.json` (et éventuellement l'ISA si l'outil l'a estampillée) ; 0 fichier de code.
-- Dans `fullrun-carry.json` : le step 3 porte un `scope_fp` égal à celui du step 4 ; les autres étapes ne sont pas dégradées (liste leurs statuts).
+- `git diff --stat 2ad281de` : uniquement `fullrun-carry.json` (et éventuellement l'ISA si l'outil l'a estampillée) ; 0 fichier de code.
+- Dans `fullrun-carry.json` : le step 3 porte un `scope_fp` égal à celui du step 2 (`a98745b8…`) ; liste les statuts des étapes du carry.
 
 ## Règles
 Aucun secret, jeton, adresse IP ou e-mail dans le code, les logs, l'ISA ou le rapport.
