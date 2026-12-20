@@ -1668,3 +1668,221 @@ index dc89135e..b7e05b8f 100755
  # --- 6. run --cmds-file : valide, refus injection, vide fail-closed ---
  mkdir -p "$T/stub-bin"
 
+→ Read opencode/verify-raw-tests.sh
+
+$ git diff 699ade2c..HEAD -- .github/workflows/fr-sign-verify.yml; git log --oneline origin/main..HEAD
+2020ebde wip(fix-pr114-validate-cmd): partial work (agent stopped)
+699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+
+$ S=opencode/verify-raw-tests.sh
+for c in 'pytest "-p" evil' 'pytest "-pfoo"' 'pytest "-o" addopts=-pfoo' 'pytest "-c" evil.ini' 'uv run --directory /tmp pytest' 'uv run --directory=/tmp pytest' 'uv run --directory ../x pytest' 'go test ./...' 'pytest -q' 'pytest --rootdir /tmp' 'pytest "--rootdir" /tmp' 'cargo test --release' 'flutter test --coverage' 'go test -v ./pkg'; do
+  printf '%-40s -> ' "$c"
+  bash "$S" validate-cmd "$c" 2>&1 | tr '\n' ' '; echo
+done
+pytest "-p" evil                         -> PASS 
+pytest "-pfoo"                           -> PASS 
+pytest "-o" addopts=-pfoo                -> PASS 
+pytest "-c" evil.ini                     -> PASS 
+uv run --directory /tmp pytest           -> PASS 
+uv run --directory=/tmp pytest           -> PASS 
+uv run --directory ../x pytest           -> BLOCK commande de test refusée (liste blanche) 
+go test ./...                            -> BLOCK commande de test refusée (liste blanche) 
+pytest -q                                -> BLOCK commande de test refusée (liste blanche) 
+pytest --rootdir /tmp                    -> BLOCK commande de test refusée (liste blanche) 
+pytest "--rootdir" /tmp                  -> BLOCK commande de test refusée (liste blanche) 
+cargo test --release                     -> BLOCK commande de test refusée (liste blanche) 
+flutter test --coverage                  -> BLOCK commande de test refusée (liste blanche) 
+go test -v ./pkg                         -> BLOCK commande de test refusée (liste blanche)
+
+$ grep -n 'timeout-minutes\|verify_raw_timeout\|--timeout-min' .github/workflows/_agent-run.yml | head -40
+93:      verify_raw_timeout_minutes:
+161:    timeout-minutes: 110
+190:      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+298:            || fail "verify_raw_timeout_minutes doit être entre 1 et 110 (timeout du job)"
+1114:        # Le plafond interne (timeout_minutes - 5) expire AVANT ce timeout-minutes :
+1117:        timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
+1173:          # Marge configurable (défaut 5 min) sous le timeout-minutes du step : le
+1535:            --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
+2082:        timeout-minutes: 3
+
+$ command -v shellcheck && shellcheck opencode/test-cmd-validate.sh opencode/verify-raw-tests.sh opencode/isa-features.sh 2>&1 | head -40 || echo 'shellcheck absent'
+/usr/bin/shellcheck
+
+$ bash opencode/tests/verify-workflow-test.sh 2>&1 | tail -25
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota, rôles et _next
+PASS verify-workflow-test : workflows verify par feature
+
+$ bash opencode/tests/verify-raw-tests-test.sh 2>&1 | tail -25
+ok 5q refuse contournement [pytest -r evil.ts]
+ok 5q refuse contournement [pytest --require evil.ts]
+ok 5q refuse contournement [pytest --setupFiles=evil.js]
+ok 5q refuse contournement [pytest --preload=evil.js]
+ok 5q refuse contournement [pytest -c evil.ini]
+ok 5q refuse contournement [pytest --config evil.ini]
+ok 5q2 validate-cmd uv run pytest -> PASS
+ok 5q3 validate-cmd php artisan --filter= -> PASS
+ok 6a --cmds-file valide -> code 0
+ok 6b marqueur commande
+ok 6c marqueur rc=0
+ok 6d sortie du test dans le log
+ok 6e gate PASS sur log --cmds-file
+ok 6f extract-cmds --cmds-file ignore # et vides
+ok 6g --cmds-file commande dangereuse -> code 1
+ok 6h refus dans le log
+ok 6i rc=1 dans le log
+ok 6j commande dangereuse non exécutée
+ok 6k chaînage && refusé
+ok 6l fichier vide -> marqueur (rc 0)
+ok 6m marqueur aucune commande
+ok 6n fichier vide -> gate code 1 (fail-closed)
+ok 6o gate BLOCK aucune commande
+ok 6p commentaires seuls = aucune commande
+résumé : 101 ok, 0 ko
+
+$ bash opencode/tests/isa-features-test.sh 2>&1 | tail -25
+ok 8e case ISC-60 (F2) décochée -> hash change, fichiers inchangés
+ok 8f case ISC-22 (F0, pas F2) sans effet sur le hash de F2
+ok 8g ISC en gras -> hash non vide
+ok 8h case ISC en gras modifiée -> hash change
+ok 9a F2 changée -> 0
+ok 9b F1 non changée -> 1
+ok 10a F2 sélectionnée
+ok 10b F1 non sélectionnée
+ok 10c F2 PASS mise en cache
+ok 10d F2 exclue grâce au cache
+ok 10e hash changé -> F2 resélectionnée
+ok 10f .jsonl entre <> extrait
+ok 10g .jsonl avec chemin extrait
+ok 10h pas de troncature .json
+ok 10i test-cmds colonne Test Strategy
+ok 10j test-cmds champ tool:
+ok 10k test-cmds lanceur php artisan
+ok 10l injection tool: filtrée
+ok 10m test-cmds colonne tool par en-tête
+ok 10n test-cmds --feature sans valeur -> code 2
+ok 10n2 test-cmds feature absente -> code 1
+ok 10n3 test-cmds ISA introuvable -> code 2
+ok 10n4 commandes rejetées par le validateur unifié -> liste vide
+ok 11 aucune écriture dans le dépôt cible
+résumé : 56 ok, 0 ko
+
+$ git diff origin/main..HEAD | grep -nE '^\+.*(lifeos|LifeOS|ISA_STAMP_KEY|stamp.key|target/[a-z]{3,})' | head -30
+(no output)
+
+$ git diff origin/main..HEAD -- opencode/isa-features.sh | grep -nE '^\+' | head -60
+4:+++ b/opencode/isa-features.sh
+9:+#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+17:+# Source unique du validateur de commandes de test (partagé avec
+18:+# opencode/verify-raw-tests.sh).
+19:+# shellcheck source=test-cmd-validate.sh
+20:+# shellcheck disable=SC1091
+21:+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
+25:+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+34:+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+37:+    | sed -E 's/^[<]+//; s/[),;:<>]+$//' \
+45:+          gsub(/\*\*/, "", line)
+57:+# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+58:+# et colonne outil de la table Test Strategy pour ses ISC. Filtre la liste
+59:+# blanche stricte (validate_test_cmd, source unique partagée avec
+60:+# opencode/verify-raw-tests.sh) et refuse toute construction shell non sûre.
+61:+
+62:+feature_test_cmds() {
+63:+  local isa_file=$1 target_feature=$2
+64:+  local -a source_ids=()
+65:+  local s
+66:+  while IFS= read -r s; do [ -n "$s" ] && source_ids+=("$s"); done < <(feature_set "$target_feature")
+67:+  [ "${#source_ids[@]}" -gt 0 ] || return 1
+68:+
+69:+  local tmp
+70:+  tmp=$(new_tmpdir)
+71:+  parse_features "$isa_file" "$tmp/feat"
+72:+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa_file" "$tmp/feat"
+73:+
+74:+  local raw
+75:+  raw=$(new_tmpfile)
+76:+  local id body isc
+77:+  local -a ids=()
+78:+  while IFS=$'\t' read -r id _; do
+79:+    ids+=("$id")
+80:+  done < "$tmp/feat/index.tsv"
+81:+
+82:+  local i found=0
+83:+  for i in "${!ids[@]}"; do
+84:+    id=${ids[$i]}
+85:+    for s in "${source_ids[@]}"; do
+86:+      [ "$id" = "$s" ] || continue
+87:+      found=1
+88:+      body="$tmp/feat/$id.body"
+89:+      [ -f "$body" ] || continue
+90:+      awk '
+91:+        {
+92:+          line = $0
+93:+          if (match(line, /tool:[[:space:]]+/)) {
+94:+            cmd = substr(line, RSTART + RLENGTH)
+95:+            sub(/[[:space:]]*[·•|].*$/, "", cmd)
+96:+            sub(/[[:space:]]*[),;]+$/, "", cmd)
+97:+            sub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
+98:+            if (cmd != "") print cmd
+99:+          }
+100:+        }
+101:+      ' "$body" >> "$raw"
+102:+      while IFS= read -r isc; do
+103:+        [ -n "$isc" ] || continue
+104:+        awk -F'|' -v id="$isc" '
+105:+          BEGIN { isc_col = 2; tool_col = 6 }
+
+$ sed -n '1,30p' opencode/isa-features.sh
+#!/usr/bin/env bash
+# Découpe un ISA en features vérifiables, sans modèle.
+#
+#   opencode/isa-features.sh list <isa> [--json]
+#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+#   opencode/isa-features.sh files <isa> --feature <id>
+#   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+#                                  [--cache-dir <dir>] [--role <role>] [--json]
+#
+# Le format lu est celui de LifeOS : section `## Features`, blocs
+# `### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+# `- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+# déterministe : la voisine précédente, sinon la suivante.
+#
+# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+set -euo pipefail
+
+TMP_DIRS=()
+TMP_FILES=()
+new_tmpdir() { local d; d=$(mktemp -d); TMP_DIRS+=("$d"); printf '%s\n' "$d"; }
+new_tmpfile() { local f; f=$(mktemp); TMP_FILES+=("$f"); printf '%s\n' "$f"; }
+cleanup_tmp() {
+  local x
+  for x in "${TMP_DIRS[@]:-}"; do [ -n "$x" ] && rm -rf "$x"; done
+
+$ bash opencode/isa-features.sh --help 2>&1 | head -40
+Découpe un ISA en features vérifiables, sans modèle.
+
+  opencode/isa-features.sh list <isa> [--json]
+  opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+  opencode/isa-features.sh files <isa> --feature <id>
+  opencode/isa-features.sh evidence <isa> --feature <id>
+  opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+  opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+  opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+  opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+                                 [--cache-dir <dir>] [--role <role>] [--json]
+
+Le format lu est celui de LifeOS : section `## Features`, blocs
+`### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+`- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+déterministe : la voisine précédente, sinon la suivante.
+
+Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+set -euo pipefail
+
