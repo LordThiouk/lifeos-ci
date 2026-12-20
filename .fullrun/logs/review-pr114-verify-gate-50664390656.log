@@ -5778,3 +5778,536 @@ jobs:
       chain: ${{ inputs.chain }}
     secrets: inherit
 
+$ for c in 'pytest "tests/a.py"' "pytest 'tests/a.py'" 'go test -toolexec=evil ./pkg' 'pytest -o addopts=-pfoo' 'pytest --rootdir=/tmp/x' 'phpunit --bootstrap=evil.php tests' 'pytest -pfoo' 'cargo test --test foo' 'npx vitest run --config=evil.js'; do printf '%-45s -> ' "$c"; bash opencode/verify-raw-tests.sh validate-cmd "$c"; done
+pytest "tests/a.py"                           -> PASS
+pytest 'tests/a.py'                           -> PASS
+go test -toolexec=evil ./pkg                  -> PASS
+pytest -o addopts=-pfoo                       -> PASS
+pytest --rootdir=/tmp/x                       -> PASS
+phpunit --bootstrap=evil.php tests            -> PASS
+pytest -pfoo                                  -> PASS
+cargo test --test foo                         -> PASS
+npx vitest run --config=evil.js               -> BLOCK commande de test refusée (liste blanche)
+
+$ grep -rn 'verify_raw_timeout_minutes\|silence_seconds\|timeout_margin_minutes' .github/workflows/ | sort
+.github/workflows/_agent-run.yml:103:      timeout_margin_minutes:
+.github/workflows/_agent-run.yml:1125:          OC_SILENCE_SEC: ${{ inputs.silence_seconds }}
+.github/workflows/_agent-run.yml:190:      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+.github/workflows/_agent-run.yml:191:      IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
+.github/workflows/_agent-run.yml:192:      IN_TIMEOUT_MARGIN_MIN: ${{ inputs.timeout_margin_minutes }}
+.github/workflows/_agent-run.yml:298:            || fail "verify_raw_timeout_minutes doit être entre 1 et 180"
+.github/workflows/_agent-run.yml:300:            || fail "silence_seconds doit être entre 30 et 3600"
+.github/workflows/_agent-run.yml:303:            || fail "timeout_margin_minutes doit être entre 0 et timeout_minutes-1"
+.github/workflows/_agent-run.yml:93:      verify_raw_timeout_minutes:
+.github/workflows/_agent-run.yml:98:      silence_seconds:
+.github/workflows/fr-verify-parallel.yml:129:      verify_raw_timeout_minutes:
+.github/workflows/fr-verify-parallel.yml:134:      silence_seconds:
+.github/workflows/fr-verify-parallel.yml:139:      timeout_margin_minutes:
+.github/workflows/fr-verify-parallel.yml:263:      verify_raw_timeout_minutes: ${{ inputs.verify_raw_timeout_minutes }}
+.github/workflows/fr-verify-parallel.yml:264:      silence_seconds: ${{ inputs.silence_seconds }}
+.github/workflows/fr-verify-parallel.yml:265:      timeout_margin_minutes: ${{ inputs.timeout_margin_minutes }}
+.github/workflows/fr-verify-parallel.yml:62:      verify_raw_timeout_minutes:
+.github/workflows/fr-verify-parallel.yml:67:      silence_seconds:
+.github/workflows/fr-verify-parallel.yml:72:      timeout_margin_minutes:
+
+$ git diff origin/main...HEAD -- opencode/tests/verify-workflow-test.sh | sed -n '1,200p'
+diff --git a/opencode/tests/verify-workflow-test.sh b/opencode/tests/verify-workflow-test.sh
+index 7327c5b9..2d98f29a 100755
+--- a/opencode/tests/verify-workflow-test.sh
++++ b/opencode/tests/verify-workflow-test.sh
+@@ -56,8 +56,10 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
+     for role in role_needles:
+         assert role in cond, "%s sans filtre rôle %r" % (label, role)
+ raw = steps[i_raw].get("run", "")
+-for needle in ("verify-raw-tests.sh", "run", "--prompt", "--dir target", "--out"):
++for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
++               "--dir target", "--out", "--timeout-min", "IN_VERIFY_RAW_TIMEOUT_MIN"):
+     assert needle in raw, "tests bruts incomplets : %r" % needle
++assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
+ # Jamais de validation via le log opencode (prompt / texte modèle).
+ for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
+     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
+@@ -81,7 +83,22 @@ prompt = steps[i_prompt].get("run", "")
+ assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
+ assert "Preuves citées" in prompt and "Consigne verify" in prompt
+ assert "ne modifie pas la cible" in prompt
+-
++assert "test-cmds" in prompt and "verify-test-cmds.txt" in prompt, \
++    "prompt verify doit générer le fichier de commandes scellé"
++assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt, \
++    "commandes générées depuis l'ISA à la base figée"
++assert "0444" in prompt, "fichier de commandes scellé en 0444 root"
++
++# Entrées configurables (défauts rétrocompatibles)
++for key, default in (("verify_raw_timeout_minutes", "15"),
++                     ("silence_seconds", "180"),
++                     ("timeout_margin_minutes", "5")):
++    assert str(inputs[key]["default"]) == default, "défaut %s != %s" % (key, default)
++assert "IN_VERIFY_RAW_TIMEOUT_MIN" in raw
++oc_env = steps[i_oc].get("env", {}) or {}
++assert "OC_SILENCE_SEC" in oc_env, "silence watchdog non configurable"
++oc_run = steps[i_oc].get("run", "")
++assert "IN_TIMEOUT_MARGIN_MIN" in oc_run, "budget interne non configurable"
+ mech = steps[i_mech].get("run", "")
+ for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
+     assert needle in mech, "mécanique incomplet : %r" % needle
+@@ -101,6 +118,9 @@ for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash",
+                "verify-raw-tests.sh", "empty-hash", "raw-gate.txt", "verdict=BLOCK", "::error::",
+                "raw_tests_role", "code-review", "Forge", "Silas"):
+     assert needle in persist, "persistance incomplète : %r" % needle
++for label, src in (("cache", cache), ("persist", persist)):
++    assert '--repo "$GITHUB_WORKSPACE/target"' in src, "%s: --repo doit être absolu" % label
++    assert "--repo target" not in src, "%s: --repo relatif encore présent" % label
+ 
+ push = steps[i_push].get("run", "")
+ assert "READ_ONLY_TARGET" in push, "push ne respecte pas read_only_target"
+@@ -136,6 +156,19 @@ for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code
+     assert with_next["feature"] == "${{ inputs.feature }}"
+     assert with_next["read_only_target"] is True
+ 
++# fr-verify-parallel : timeouts configurables transmis à _agent-run
++vp = yaml.safe_load(open(wf + "/fr-verify-parallel.yml"))
++von = vp[True]
++for section in ("workflow_dispatch", "workflow_call"):
++    ins = von[section]["inputs"]
++    assert str(ins["verify_raw_timeout_minutes"]["default"]) == "15"
++    assert str(ins["silence_seconds"]["default"]) == "180"
++    assert str(ins["timeout_margin_minutes"]["default"]) == "5"
++vwith = vp["jobs"]["verify"]["with"]
++assert vwith["verify_raw_timeout_minutes"] == "${{ inputs.verify_raw_timeout_minutes }}"
++assert vwith["silence_seconds"] == "${{ inputs.silence_seconds }}"
++assert vwith["timeout_margin_minutes"] == "${{ inputs.timeout_margin_minutes }}"
++
+ # Max / close-max : chain_phase=verify mais agent=max — hors filtre raw-tests.
+ # Prouve que les étapes max/close-max ne matchent pas le filtre de rôles.
+ raw_cond = str(steps[i_raw].get("if", ""))
+
+$ grep -rln 'ISA.md\|## Features\|Test Strategy' /home/runner/work/lifeos-ci/lifeos-ci/lifeos 2>/dev/null | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/ISA.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/settings.template.json
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/WorkCompletionLearning.hook.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/README.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/SessionCleanup.hook.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/ISAStaleWriteGuard.hook.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/LoadContext.hook.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/BOTS.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/algo-phase-gates.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-utils.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/system-surfaces.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/lib/isa-template.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/ISASync.hook.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/ISAGate.hook.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/DESCRIPTION_SNIPPETS.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/CATALOG.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/CheckpointPerISC.hook.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/hooks/docs/HookSystem.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/.git/index
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/tests/isa-guard.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/tests/measure-context.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/tests/fullrun-gate-arm.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/tests/lifeos-hooks.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/tests/fullrun-arm.test.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/agent/Max.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/agent/Algorithm.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/agent/Vera.md
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/plugins/lifeos-hooks.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/plugins/lib/isa-guard.ts
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/opencode/plugins/lib/fullrun-arm.ts
+
+$ grep -rln '## Features' /home/runner/work/lifeos-ci/lifeos-ci/target 2>/dev/null | head -30; find /home/runner/work/lifeos-ci/lifeos-ci -maxdepth 3 -name '*.md' | head -40
+/home/runner/work/lifeos-ci/lifeos-ci/target/prompts/fix-max-global-dash-review-r1.md
+/home/runner/work/lifeos-ci/lifeos-ci/target/README.md
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-pipeline-dashboard.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-parallel-plan.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-pipeline-dashboard-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-pipeline-router-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/human-tick-pr-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-parallel-plan-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/build-parallel-plan-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/max-global-preflight-gate-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/build-parallel-e2e-harness-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-features-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-pipeline-stop-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-mech-checks-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/isa-pipeline-close-prep-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-parallel-plan-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-backend-lot.md
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/isa-driver-lot.md
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/fixtures/human-tick-isatool/ISATool.ts
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/max-global-preflight-gate.sh
+/home/runner/work/lifeos-ci/lifeos-ci/ci/REVIEW-PR1.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/agent-run-inputs.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/extra-fetch.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-verify-silas.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/review-assemble.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/fix-push.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-build-anvil.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/startup.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/allow-acr.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/fr303.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/fix-max-global-dash-review-r1.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/pipeline.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-close-max.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-verify-code-review.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/fix-max-global-dash-review-r2.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/pr20-review.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-build-aditi-ui.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/find-bugs-isa.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/vera-audit-fix.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/review20.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/extra-fetch2.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/no-auto-next.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-build-forge-code.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/fix-ci.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-fullrun.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/timeout-fix.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/chain-inputs.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-build-engineer.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/hf-ffmpeg.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-plan-serena.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-build-retry.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/pushfix.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/assemble.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/brick-verify-forge-audit.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/prompts/serena-fix.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/REVIEW-AGENTS-LOAD.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/README.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/FIX-CI.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/REPORT.md
+/home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/ci-preamble.md
+
+$ grep -n 'Test Strategy\|tool:\|^### F\|^- \[[ xX]\]' opencode/tests/fixtures/isa-backend-lot.md | head -60
+17:## Test Strategy
+37:### F0 · Auth / OTP / sécurité
+41:- [x] ISC-1: Le backend refuse un OTP expiré et renvoie un message clair. [preuve: php artisan test --filter AuthTest]
+42:- [x] ISC-2: Le numéro E.164 est normalisé avant stockage. [preuve: php artisan test --filter AuthTest]
+43:- [x] ISC-3: Le rate limit OTP est appliqué par numéro et par IP. [preuve: php artisan test --filter AuthTest]
+45:### F1 · Upload photo / documents
+49:- [x] ISC-4: Un fichier sous la limite est accepté (200) et stocké. [preuve: php artisan test --filter UploadTest]
+50:- [x] ISC-5: Un fichier au-dessus de la limite est refusé (422) avec un message clair. [preuve: php artisan test --filter UploadTest]
+51:- [x] ISC-6: La photo est visible dans la fiche chauffeur admin (Bridge-2). [preuve: php artisan test --filter BridgeTest]
+53:### F2 · Offres / dispatch
+57:- [x] ISC-7: Un dispatch crée exactement une offre active. [preuve: php artisan test --filter DispatchTest]
+58:- [x] ISC-8: Le compte à rebours suit `offer_timeout` du serveur. [preuve: php artisan test --filter DispatchTest]
+59:- [x] ISC-9: Une offre expirée ne peut plus être acceptée. [preuve: php artisan test --filter DispatchTest]
+61:### F2.1 · Statut en ligne (sous-feature)
+65:- [x] ISC-10: Le statut hors ligne est réconcilié au premier chargement après redémarrage. [preuve: php artisan test --filter LocationTest]
+67:### F3 · Paiement / wallet
+71:- [x] ISC-11: Un paiement est idempotent sur la clé d'idempotence. [preuve: php artisan test --filter PaymentTest]
+72:- [x] ISC-12: Le wallet refuse un débit supérieur au solde. [preuve: php artisan test --filter WalletTest]
+73:- [x] ISC-13: Le remboursement remet le solde à l'état attendu. [preuve: php artisan test --filter WalletTest]
+75:### F4 · Notifications push
+79:- [x] ISC-14: Un push est envoyé au device actif du chauffeur. [preuve: php artisan test --filter NotifyTest]
+80:- [x] ISC-15: Un token FCM invalide est purgé sans casser le dispatch. [preuve: php artisan test --filter NotifyTest]
+81:- [x] ISC-16: Le payload push contient `offer_timeout`. [preuve: php artisan test --filter NotifyTest]
+83:### F5 · Admin / validation chauffeur
+87:- [x] ISC-17: La fiche chauffeur affiche la photo et les documents. [preuve: php artisan test --filter AdminTest]
+88:- [x] ISC-18: La validation admin passe le statut à validé. [preuve: php artisan test --filter AdminTest]
+89:- [x] ISC-19: Un refus admin exige un motif. [preuve: php artisan test --filter AdminTest]
+91:### F6 · Localisation live
+95:- [x] ISC-20: La position live est isolée par chauffeur. [preuve: php artisan test --filter LocationTest]
+96:- [x] ISC-21: Une position trop ancienne est ignorée. [preuve: php artisan test --filter LocationTest]
+97:- [x] ISC-22: Le statut en ligne est exposé à l'admin. [preuve: php artisan test --filter LocationTest]
+99:### F7 · Qualité / bugs docs
+103:- [x] ISC-23: `docs/BUGS.md` ne contient plus de bug OUVERT sans preuve. [preuve: git grep -n OUVERT docs/BUGS.md]
+104:- [x] ISC-24: `php -l` passe sur `app/Services` et `app/Http/Controllers`. [preuve: php -l app/Services/OfferService.php]
+105:- [x] ISC-25: Le carry build est signé et ancré au SHA courant. [preuve: php artisan test --filter BridgeTest]
+
+$ grep -n 'Test Strategy\|tool:\|^### F\|^- \[[ xX]\]' opencode/tests/fixtures/isa-driver-lot.md | head -60
+16:## Test Strategy
+49:### F0 · OTP / captures partagées
+53:- [x] ISC-22: Reproduction avant correction : l'écran d'inscription qui ne se rafraîchit pas est identifié (app, écran) sur Driver, capture « avant » et log à l'appui. [app: Driver · classe: correctif dû · preuve: captures émulateur + log, verdict en Decisions]
+54:- [x] ISC-22.1: Après correction, l'écran d'inscription identifié se met à jour sans relancer l'app (test rouge avant, vert après). [app: Driver (selon ISC-22) · classe: correctif dû · preuve: flutter test rouge puis vert + capture après] (after: ISC-22)
+55:- [ ] ISC-50: Avant tout code : captures « avant » des écrans login/OTP du Rider et du Driver identifient l'écran exact ; si l'écran diffère de l'hypothèse de Decisions, Papa est consulté. [app: Rider+Driver · classe: nouvelle fonctionnalité · preuve: lecture code + test] [scope:human — captures avant absentes, écran identifié sur capture actuelle]
+56:- [x] ISC-52: Driver : même numéro masqué et même lien « Modifier » sur l'écran du code OTP. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test widget + capture] (after: ISC-50)
+57:- [x] ISC-53: Anti: la normalisation E.164 (`PhoneAuthHelper`, indicatif 221) reste identique et le numéro n'est pas écrit en clair dans les logs release. [app: Rider+Driver · classe: correctif dû · preuve: flutter test existants verts + grep des logs]
+59:### F1 · Inscription photo / caméra / always-location
+63:- [x] ISC-20.1: L'écran d'inscription du Driver n'avance pas sans photo et affiche un message FR. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test widget] (after: ISC-20)
+64:- [x] ISC-21: La photo de profil se prend avec la caméra intégrée à l'app (capture directe, pas seulement la galerie). [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test (source image factice) + test automatique vert au SHA d'intégration ou run Artemis 46399940585]
+65:- [x] ISC-21.1: Les documents du véhicule se capturent avec la caméra intégrée. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test + test automatique vert au SHA d'intégration ou run Artemis 46399940585] (after: ISC-21)
+66:- [x] ISC-21.2: Le permis de conduire se capture avec la caméra intégrée. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test + test automatique vert au SHA d'intégration ou run Artemis 46399940585] (after: ISC-21)
+67:- [x] ISC-21.3: Anti: permission caméra refusée → message FR et retour à l'écran sans crash. [app: Driver · classe: nouvelle fonctionnalité · preuve: flutter test + test automatique vert au SHA d'intégration ou run Artemis 46399940585] (after: ISC-21)
+68:- [x] ISC-21.4: Les images capturées respectent le format et la taille acceptés par l'API d'envoi (pas de rejet 422 sur une photo caméra). [app: Driver+backend · classe: nouvelle fonctionnalité · preuve: flutter test taille ≤ limite backend + test automatique vert au SHA d'intégration ou run Artemis 46399940585] (after: ISC-21)
+69:- [x] ISC-23: Le Driver demande la localisation « toujours » (arrière-plan Android, Always iOS) avec un écran d'explication FR, à l'inscription ou au premier passage en ligne. [app: Driver · classe: correctif dû · preuve: flutter test + capture appareil]
+70:- [x] ISC-23.1: Anti: permission « toujours » refusée → le chauffeur ne passe pas en ligne et la bannière existante reste affichée (D-5 inchangé). [app: Driver · classe: correctif dû · preuve: flutter test] (after: ISC-23)
+77:### F2 · CFG + bugs UI D-3…D-15
+81:- [x] ISC-60: CFG-1 (P1) : le Driver `main` importe `Profile/` alors que le dossier réel est `profile/` dans `route.dart:7` (correctif c9c65ff de la branche multistop). [app: Driver · classe: correctif dû · preuve: git grep + flutter analyze]
+82:- [x] ISC-61: CFG-4 (P2) : `-Xmx` du Driver tient dans la mémoire du runner CI ; build CI vert (run lancé par Papa). [app: Driver · classe: correctif dû · preuve: gradle.properties + conclusion du run CI]
+83:- [x] ISC-66: D-3 (P2) : les erreurs Firebase de connexion Driver sont affichées en FR par code d'erreur (plus de `e.message` brut anglais). [app: Driver · classe: correctif dû · preuve: flutter test : codes FirebaseAuthException]
+84:- [x] ISC-67: D-6 (P2) : le bouton de la bannière de permission n'a plus de taille fixe 145×36 et ne déborde pas à 320 dp avec texte agrandi. [app: Driver · classe: correctif dû · preuve: flutter test widget : 320 dp, textScale 1.5]
+85:- [x] ISC-68: D-12 (P2, tableau) : les heures s'affichent en 24 h dans `DateConverter`. [app: Driver · classe: correctif dû · preuve: flutter test unitaire]
+86:- [x] ISC-69: D-13 (P2, tableau) : « Changer le mot de passe » n'est plus proposé dans les paramètres Driver (connexion par OTP seule). [app: Driver · classe: correctif dû · preuve: flutter test menu + git grep de la route]
+87:- [x] ISC-70: D-15 (P2) : les descriptions `NSLocation*UsageDescription` et le canal de notification du service de premier plan sont en français. [app: Driver · classe: correctif dû · preuve: git grep Info.plist + test du canal]
+89:### F3 · Dispatch / boot (D-1, D-9, D-12 run7)
+93:- [x] ISC-80: D-1 : après redémarrage de l'appareil ou mise à jour de l'app, un chauffeur hors ligne reste hors ligne ; test automatique vert ; déjà vert = OBSOLÈTE ; sinon rouge puis vert. [app: Driver+backend · classe: correctif dû · preuve: test automatique vert au SHA d'intégration ou run Artemis 46399940585]
+94:- [x] ISC-80.1: D-1 : si REPRODUIT, correctif avec test rouge puis vert ; sinon ligne BUGS.md → OBSOLÈTE avec le log de non-reproduction. [app: Driver · classe: correctif dû · preuve: flutter test ou ligne BUGS.md] (after: ISC-80)
+95:- [x] ISC-81: D-9 (run7) : le compte à rebours de l'offre démarre à la durée serveur (45 s / offer_timeout) à l'affichage ; test automatique vert ; déjà vert = OBSOLÈTE ; sinon rouge puis vert. [app: Driver+backend · classe: correctif dû · preuve: test automatique vert au SHA d'intégration ou run Artemis 46399940585]
+96:- [x] ISC-81.1: D-9 (run7) : si REPRODUIT, correctif avec test rouge puis vert ; sinon BUGS.md → OBSOLÈTE avec preuve. [app: Driver · classe: correctif dû · preuve: flutter test ou ligne BUGS.md] (after: ISC-81)
+97:- [x] ISC-82: D-12 (run7) : un dispatch ne présente qu'une seule surface d'acceptation, jamais deux (CallKit et modal), test automatique vert ; déjà vert = OBSOLÈTE ; sinon rouge puis vert. [app: Driver+backend · classe: correctif dû · preuve: test automatique vert au SHA d'intégration ou run Artemis 46399940585]
+98:- [x] ISC-82.1: D-12 (run7) : si REPRODUIT, correctif avec test rouge puis vert ; sinon BUGS.md → OBSOLÈTE. [app: Driver · classe: correctif dû · preuve: flutter test ou ligne BUGS.md] (after: ISC-82)
+
+$ grep -n 'Test Strategy\|tool:\|^### F' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/ISA.md | head -80
+16:## Test Strategy
+
+$ sed -n '1,45p' opencode/tests/fixtures/isa-backend-lot.md
+---
+task: "Galass Backend — lot-client (fixture)"
+slug: 2026-11-22-galass-lot-client
+project: Galass_backend
+isa_kind: task
+phase: build
+progress: 12/24
+isa_spec: 2.19.0
+---
+
+## Problem
+
+Fixture représentative de l'ISA backend lot (F0–F7 + F2.1) utilisée pour
+tester la découpe. Les chemins et ISC sont réalistes mais cette fixture n'est
+pas l'ISA de production (elle n'était pas disponible dans l'espace de travail).
+
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | phpunit | php artisan test --filter OfferTest | timeout serveur respecté | php artisan test --filter OfferTest | literal |
+| ISC-2 | phpunit | php artisan test --filter AuthTest | OTP valide | php artisan test --filter AuthTest | literal |
+| ISC-3 | phpunit | php artisan test --filter UploadTest | 200 sous la limite | php artisan test --filter UploadTest | literal |
+| ISC-4 | bash | docs/BUGS.md à jour | 0 bug ouvert sans preuve | git grep -n OUVERT docs/BUGS.md | literal |
+| ISC-5 | phpunit | php artisan test --filter DispatchTest | une seule offre | php artisan test --filter DispatchTest | literal |
+| ISC-6 | phpunit | php artisan test --filter PaymentTest | paiement idempotent | php artisan test --filter PaymentTest | literal |
+| ISC-7 | phpunit | php artisan test --filter AdminTest | fiche chauffeur visible | php artisan test --filter AdminTest | literal |
+| ISC-8 | bash | php -l app/Services | 0 erreur de syntaxe | php -l app/Services/OfferService.php | literal |
+| ISC-9 | phpunit | php artisan test --filter BridgeTest | bridge-2 photo visible | php artisan test --filter BridgeTest | literal |
+| ISC-10 | phpunit | php artisan test --filter LocationTest | position live | php artisan test --filter LocationTest | literal |
+| ISC-11 | phpunit | php artisan test --filter NotifyTest | push reçu | php artisan test --filter NotifyTest | literal |
+| ISC-12 | phpunit | php artisan test --filter WalletTest | solde cohérent | php artisan test --filter WalletTest | literal |
+| ISC-13 | bash | php -l app/Http/Controllers | 0 erreur | php -l app/Http/Controllers/OfferController.php | literal |
+
+## Features
+
+### F0 · Auth / OTP / sécurité
+
+Why: l'identité du chauffeur est la porte de tout le reste.
+
+- [x] ISC-1: Le backend refuse un OTP expiré et renvoie un message clair. [preuve: php artisan test --filter AuthTest]
+- [x] ISC-2: Le numéro E.164 est normalisé avant stockage. [preuve: php artisan test --filter AuthTest]
+- [x] ISC-3: Le rate limit OTP est appliqué par numéro et par IP. [preuve: php artisan test --filter AuthTest]
+
+### F1 · Upload photo / documents
+
+$ sed -n '10,48p' opencode/tests/fixtures/isa-driver-lot.md
+## Problem
+
+Fixture de test extraite du snapshot Driver lot (g13, 2026-12-01). Sert à
+valider la découpe par feature ; ce n'est pas l'ISA de production.
+
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-20.1 | flutter-test | flutter test widget | étape bloquée ; message FR | flutter test test/presentation/auth/registration_photo_test.dart | literal |
+| ISC-21 | flutter-test | flutter test (source image factice) + capture appareil | capture directe appelée ; image transmise | flutter test test/core/camera/profile_camera_test.dart | literal |
+| ISC-21.1 | flutter-test | flutter test + capture appareil | capture directe appelée | flutter test test/core/camera/vehicle_docs_camera_test.dart | literal |
+| ISC-21.2 | flutter-test | flutter test + capture appareil | capture directe appelée | flutter test test/core/camera/license_camera_test.dart | literal |
+| ISC-21.3 | flutter-test | flutter test + logcat sans FATAL | message FR ; 0 exception | flutter test test/core/camera/camera_denied_test.dart | literal |
+| ISC-21.4 | flutter-test | flutter test taille ≤ limite backend + PHPUnit upload | taille ≤ limite ; upload 200 | flutter test test/core/camera/capture_size_test.dart | literal |
+| ISC-22 | device | captures émulateur + log, verdict en Decisions | écran identifié ; capture avant archivée par référence | emulateur Rider et Driver, scénario d'inscription | literal |
+| ISC-22.1 | flutter-test | flutter test rouge puis vert + capture après | rouge sans correctif ; vert avec | flutter test test/presentation/auth/registration_refresh_test.dart | literal |
+| ISC-23 | flutter-test | flutter test + capture appareil | demande « toujours » déclenchée après l'écran d'explication | flutter test test/presentation/permissions/always_location_flow_test.dart | literal |
+| ISC-23.1 | flutter-test | flutter test | passage en ligne refusé ; bannière visible | flutter test test/presentation/permissions/always_location_denied_test.dart | literal |
+| ISC-50 | device | captures émulateur + ligne Decisions | écran identifié pour les 2 apps | émulateur Rider et Driver, parcours login | literal |
+| ISC-52 | flutter-test | flutter test widget + capture | numéro masqué ; lien → saisie prérempli | flutter test test/presentation/auth/otp_phone_display_test.dart | literal |
+| ISC-53 | flutter-test | flutter test existants verts + grep des logs | 100 % pass ; 0 log du numéro brut | flutter test test/core/helper/phone_auth_helper_test.dart | literal |
+| ISC-60 | bash | git grep + flutter analyze | 0 occurrence de `screens/Profile/` ; analyze sans erreur de résolution | git grep -n 'screens/Profile/' -- lib ; flutter analyze | literal |
+| ISC-61 | ci | gradle.properties + conclusion du run CI | valeur ≤ 4g ; run success | gh run view <id> --json conclusion | literal |
+| ISC-66 | flutter-test | flutter test : codes FirebaseAuthException | message FR pour chaque code courant | flutter test test/data/controller/firebase_phone_auth_errors_test.dart | literal |
+| ISC-67 | flutter-test | flutter test widget : 320 dp, textScale 1.5 | 0 overflow | flutter test test/presentation/permissions/permission_banner_test.dart | literal |
+| ISC-68 | flutter-test | flutter test unitaire | 14:05 et non 02:05 PM | flutter test test/core/helper/date_converter_test.dart | literal |
+| ISC-69 | flutter-test | flutter test menu + git grep de la route | entrée absente ; route non référencée | flutter test test/presentation/profile/settings_menu_test.dart | literal |
+| ISC-70 | bash | git grep Info.plist + test du canal | 0 description anglaise | rg -n 'NSLocation' ios/Runner/Info.plist | literal |
+| ISC-80 | device | émulateur : `adb reboot` puis `adb install -r`, état en ligne via API | état hors ligne conservé 2 fois sur 2 | adb reboot ; adb install -r ; requête API statut chauffeur | literal |
+| ISC-80.1 | flutter-test | flutter test ou ligne BUGS.md | test vert ou statut OBSOLÈTE | flutter test test/data/services/foreground_location_boot_test.dart | literal |
+| ISC-81 | device | capture + logcat : temps restant à t0 vs `offer_timeout` | temps restant à t0 ≥ durée serveur − 3 s | e2e émulateur, offre de test, logcat horodaté | literal |
+| ISC-81.1 | flutter-test | flutter test ou ligne BUGS.md | test vert ou statut OBSOLÈTE | flutter test test/presentation/dispatch/offer_countdown_test.dart | literal |
+| ISC-82 | device | e2e : un dispatch → 1 surface, logcat | 1 surface d'acceptation | e2e émulateur, 1 dispatch, logcat | literal |
+| ISC-82.1 | flutter-test | flutter test ou ligne BUGS.md | test vert ou statut OBSOLÈTE | flutter test test/presentation/dispatch/single_offer_surface_test.dart | literal |
+
+## Features
+
+$ sed -n '10,45p' /home/runner/work/lifeos-ci/lifeos-ci/lifeos/ISA.md
+## Claims (with falsifiers)
+1. Repo LordThiouk/lifeos exists and is private. Falsifier: `gh api repos/LordThiouk/lifeos -q .private` != true.
+2. No secret in the tree. Falsifier: gitleaks reports a real (non-example) finding; rg for sk-/ghp_/gho_/AIza/xox/PRIVATE KEY hits a live value.
+3. Excluded paths are absent. Falsifier: git tree on main contains MEMORY/, HEALTH/, CONDUIT/, SECURITY/, .env, settings.json, CONTACTS.md.
+4. Doctrine is complete: CLAUDE.md, LIFEOS/ALGORITHM, LIFEOS_SYSTEM_PROMPT.md, skills/, skills-shared/, agents/, hooks/ present. Falsifier: any missing in the remote tree.
+
+## Test Strategy
+gitleaks dir + rg before commit; gh api visibility check before push; git tree listing on remote after push.
+
+## Claims — secrets (sops/age)
+5. Secrets committed only encrypted. Falsifier: `git grep` finds a plaintext secret value or `secrets/lifeos.env`/`keys.txt` tracked.
+6. Round-trip works. Falsifier: `sops -d secrets/lifeos.enc.env` fails on the box or the value differs from source.
+7. Private age key never leaves the box. Falsifier: `git ls-files | grep keys.txt` non-empty or `AGE-SECRET-KEY` in tree.
+
+$ grep -rn 'tool:' opencode/ docs/ prompts/ *.md 2>/dev/null | head -40
+opencode/isa-features.sh:488:# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+opencode/isa-features.sh:552:          if (match(line, /tool:[[:space:]]+/)) {
+opencode/tests/isa-features-test.sh:226:- [x] **ISC-1** — claim · tool: uv run pytest tests/b.py · anchors_to: literal
+opencode/tests/isa-features-test.sh:227:- [x] **ISC-2** — claim · tool: pytest tests/c.py; echo pwned · anchors_to: literal
+opencode/tests/isa-features-test.sh:228:- [x] **ISC-3** — claim · tool: php artisan test --filter ExampleTest
+opencode/tests/isa-features-test.sh:232:printf '%s\n' "$cmds" | grep -qx 'uv run pytest tests/b.py' && ok "10j test-cmds champ tool:" || ko "10j [$cmds]"
+opencode/tests/isa-features-test.sh:234:printf '%s\n' "$cmds" | grep -q 'pwned\|tests/c.py' && ko "10l injection tool: filtrée" || ok "10l injection tool: filtrée"
+opencode/tests/upstream-fullrun/done-check-test.sh:732:   && [ "${n_isatool:-0}" -eq 1 ] && grep -qF "$ISA16" "$BUN_LOG16"; then
+
+$ bash opencode/isa-features.sh test-cmds opencode/tests/fixtures/isa-backend-lot.md --feature F0 --repo .; echo "rc=$?"; echo ---; bash opencode/isa-features.sh test-cmds opencode/tests/fixtures/isa-driver-lot.md --feature F0 --repo .; echo "rc=$?"
+php artisan test --filter OfferTest
+php artisan test --filter AuthTest
+php artisan test --filter UploadTest
+rc=0
+---
+flutter test test/presentation/auth/registration_refresh_test.dart
+flutter test test/presentation/auth/otp_phone_display_test.dart
+flutter test test/core/helper/phone_auth_helper_test.dart
+rc=0
+
+$ sed -n '145,200p' .github/workflows/_agent-run.yml
+env:
+  OPENCODE_VERSION: "1.19.6"
+  BUN_VERSION: "1.4.4"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "[REDACTED:hex64]"
+  AGE_VERSION: "1.2.1"
+  AGE_SHA256: "[REDACTED:hex64]"
+  # Copies root-owned, hors de l'espace de travail de l'agent (C1).
+  TOOLS_DIR: /opt/lifeos-ci-tools
+  # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
+  STATE_DIR: /opt/lifeos-ci-state
+
+jobs:
+  run:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+    env:
+      IN_AGENT: ${{ inputs.agent }}
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_EXTRA: ${{ inputs.extra_repos }}
+      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      NO_CACHE: ${{ inputs.no_cache }}
+      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+      SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
+      SKIP_PR: ${{ inputs.skip_pr }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+      IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
+      IN_TIMEOUT_MARGIN_MIN: ${{ inputs.timeout_margin_minutes }}
+      IN_MODEL: ${{ inputs.model }}
+      STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
+      TARGET_AGENT: ${{ inputs.target_agent }}
+      CHAIN_PHASE: ${{ inputs.chain_phase }}
+      START_STEP: ${{ inputs.start_step }}
+    steps:
+      - name: Checkout lifeos-ci (outils)
+        uses: actions/checkout@v4
+
+$ bash opencode/verify-raw-tests.sh validate-cmd 'phpunit --bootstrap=/tmp/x tests'; echo rc=$?; bash opencode/verify-raw-tests.sh validate-cmd 'pytest --junitxml=/tmp/x tests'; echo rc=$?; bash opencode/verify-raw-tests.sh validate-cmd 'bun test -r evil.ts'; echo rc=$?; bash opencode/verify-raw-tests.sh validate-cmd 'jest --setupFilesAfterEnv=evil.js'; echo rc=$?
+PASS
+rc=0
+PASS
+rc=0
+PASS
+rc=0
+PASS
+rc=0
+
+$ grep -n 'cached' .github/workflows/_agent-run.yml
+483:            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+514:              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+515:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+516:              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+517:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+518:              printf 'cached=true\n' >> "$GITHUB_OUTPUT"
+521:              printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+527:            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+1113:        if: steps.verdictcache.outputs.cached != 'true'
+1674:            if ! wipgit -C "$dir" diff --cached --quiet; then
+2000:                if ! gclean -C "$state_repo" diff --cached --quiet; then
+
+$ sed -n '1110,1165p' .github/workflows/_agent-run.yml
+# GITHUB_PATH, ni de $RUNNER_TEMP. Son résultat est déposé en root dans
+      # STATE_DIR ; le statut est publié par l'étape suivante, hors de sa portée.
+      - name: Exécuter opencode (quota/erreur, bascule bornée)
+        if: steps.verdictcache.outputs.cached != 'true'
+        # Le plafond interne (timeout_minutes - 5) expire AVANT ce timeout-minutes :
+        # opencode est arrêté proprement (rc=124) au lieu de faire annuler le job, donc
+        # le commit du travail partiel et le push s'exécutent encore.
+        timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
+        env:
+          HF_TOKEN: ${{ (inputs.target_repo == 'antenly' || inputs.target_repo == 'antenly-ci') && secrets.HF_TOKEN || '' }}
+          # Proxy optionnel (http(s):// ou socks5://) pour joindre opencode.ai si l'IP
+          # du runner / du poste est géo-bloquée. Ne multiplie pas le quota free.
+          OPENCODE_HTTPS_PROXY: ${{ secrets.OPENCODE_HTTPS_PROXY }}
+          MODEL_NORM: ${{ steps.validate.outputs.model_norm }}
+          LIVE_BRANCH: ${{ steps.live.outputs.branch }}
+          OC_SILENCE_SEC: ${{ inputs.silence_seconds }}
+        run: |
+          set -euo pipefail
+          agent_tmp="$RUNNER_TEMP/oc-agent"
+          agent_home="$agent_tmp/home"
+          mkdir -p "$agent_tmp" "$agent_home"
+          # Porte dure : jamais de repli silencieux sur l'agent par défaut.
+          # check-agent.sh affiche agent, fiche et mode, et échoue en ::error::.
+          if [ -n "$TARGET_AGENT" ]; then
+            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+              "$RUNNER_TEMP/oc/opencode.json" \
+              "$agent_home/.claude/agents" \
+              "$TARGET_AGENT"
+          fi
+          hf_env=()
+          if [ -n "${HF_TOKEN:-}" ]; then
+            hf_env+=(HF_TOKEN="$HF_TOKEN" HUGGING_FACE_HUB_TOKEN="$HF_TOKEN")
+          fi
+          proxy_env=()
+          if [ -n "${OPENCODE_HTTPS_PROXY:-}" ]; then
+            case "$OPENCODE_HTTPS_PROXY" in
+              http://*|https://*|socks5://*|socks5h://*) ;;
+              *)
+                echo "::error::OPENCODE_HTTPS_PROXY invalide (http(s):// ou socks5(h):// attendu)"
+                exit 1
+                ;;
+            esac
+            proxy_env+=(
+              HTTPS_PROXY="$OPENCODE_HTTPS_PROXY"
+              HTTP_PROXY="$OPENCODE_HTTPS_PROXY"
+              ALL_PROXY="$OPENCODE_HTTPS_PROXY"
+              https_proxy="$OPENCODE_HTTPS_PROXY"
+              http_proxy="$OPENCODE_HTTPS_PROXY"
+              all_proxy="$OPENCODE_HTTPS_PROXY"
+            )
+            echo "Proxy opencode activé (schéma $(printf '%s' "$OPENCODE_HTTPS_PROXY" | cut -d: -f1))"
+          fi
+          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+          [ "${#models[@]}" -gt 0 ] || { echo "::error::models.txt vide"; exit 1; }
+          # Modèle imposé : il passe en tête, les autres restent en repli.
+          model_input="${MODEL_NORM:-$IN_MODEL}"
+
