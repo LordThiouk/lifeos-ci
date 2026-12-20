@@ -6899,3 +6899,361 @@ type allowed_repo >/dev/null 2>&1 || { echo "allowed-repos.sh incomplet" >&2; ex
 valid_branch() {
 
 → Read opencode/verify-raw-tests.sh [limit=80]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+import io
+p='opencode/verify-raw-tests.sh'
+s=open(p).read()
+start=s.index('# Liste blanche appliquée avant bash -c pour --cmds-file.')
+end=s.index('cmd_validate_cmd() {')
+old=s[start:end]
+new='''# Source unique du validateur de commandes de test (partagé avec isa-features.sh).
+# shellcheck source=test-cmd-validate.sh
+# shellcheck disable=SC1091
+. "$script_dir/test-cmd-validate.sh"
+
+'''
+s=s[:start]+new+s[end:]
+open(p,'w').write(s)
+print(old[-80:])
+PY
+sed -n '28,50p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+st))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
+    return 0
+  fi
+  return 1
+}
+
+
+}
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Source unique du validateur de commandes de test (partagé avec isa-features.sh).
+# shellcheck source=test-cmd-validate.sh
+# shellcheck disable=SC1091
+. "$script_dir/test-cmd-validate.sh"
+
+cmd_validate_cmd() {
+  [ "$#" -ge 1 ] || die "validate-cmd : commande manquante"
+  if validate_test_cmd "$1"; then
+    printf 'PASS\n'
+    return 0
+  fi
+  printf 'BLOCK commande de test refusée (liste blanche)\n'
+  return 1
+}
+
+cmd_extract_cmds() {
+  local prompt="" cmds_file=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+
+Je remplace la définition locale de `validate_test_cmd` par le source du validateur partagé :
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+p='opencode/verify-raw-tests.sh'
+s=open(p).read()
+s=s.replace('''# validate-cmd : liste blanche (lanceurs de tests connus + args sûrs), code 0/1.
+# extract-cmds : lignes `verify-test-cmd:` du prompt, ou une commande par ligne
+#                dans --cmds-file (# et lignes vides ignorés).
+# run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
+#                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+#                --cmds-file applique validate-cmd avant toute exécution (fail-closed).
+#                --prompt est conservé pour rétrocompatibilité (diagnostic / tests).''',
+'''# validate-cmd : liste blanche stricte (lanceurs connus, options autorisées
+#                par lanceur, args sûrs), code 0/1.
+# extract-cmds : lignes `verify-test-cmd:` du prompt, ou une commande par ligne
+#                dans --cmds-file (# et lignes vides ignorés).
+# run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
+#                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+#                validate-cmd s'applique à chaque commande, quel que soit le mode
+#                (--cmds-file ou --prompt) : fail-closed sur les deux.''')
+s=s.replace('''    if [ "$strict" -eq 1 ] && ! validate_test_cmd "$cmd"; then''','''    if ! validate_test_cmd "$cmd"; then''')
+open(p,'w').write(s)
+PY
+grep -n "validate-cmd : liste\|validate_cmd \"\$cmd\"\|fail-closed sur les deux" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+12:# validate-cmd : liste blanche stricte (lanceurs connus, options autorisées
+19:#                (--cmds-file ou --prompt) : fail-closed sur les deux.
+
+$ grep -n "validate_test_cmd \"\$cmd\"" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh; sed -n '128,150p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+129:    if ! validate_test_cmd "$cmd"; then
+    printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
+    if ! validate_test_cmd "$cmd"; then
+      printf '%s\n' 'BLOCK commande de test refusée (liste blanche)' | tee -a "$out"
+      printf '%s\n' '### rc=1' | tee -a "$out"
+      rc_all=1
+      continue
+    fi
+    set +e
+    ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
+        env -i \
+          PATH="$run_path" \
+          HOME="$sandbox" \
+          TMPDIR="$sandbox" \
+          LANG=C.UTF-8 \
+          bash -c "$cmd" ) 2>&1 | tee -a "$out"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf '### rc=%s\n' "$rc" | tee -a "$out"
+    if [ "$rc" -ne 0 ]; then
+      rc_all=1
+    fi
+  done
+  rm -rf "$sandbox"
+
+$ sed -n '486,495p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh; echo ....; sed -n '515,525p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+}
+
+# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+# et colonne outil de la table Test Strategy pour ses ISC. Filtre liste blanche
+# de lanceurs connus et refuse toute construction shell non sûre.
+is_safe_test_cmd() {
+  local cmd=${1-} bare dq sq
+  case "$cmd" in
+    ''|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+....
+    return 1
+  fi
+  printf '%s' "$bare" | grep -Eq \
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
+}
+
+feature_test_cmds() {
+  local isa_file=$1 target_feature=$2
+  local -a source_ids=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && source_ids+=("$s"); done < <(feature_set "$target_feature")
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+p='opencode/isa-features.sh'
+s=open(p).read()
+start=s.index('# Commandes de test déclarées par la feature dans l\'ISA')
+end=s.index('feature_test_cmds() {')
+old=s[start:end]
+new='''# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+# et colonne outil de la table Test Strategy pour ses ISC. Filtre la liste
+# blanche stricte (validate_test_cmd, source unique partagée avec
+# opencode/verify-raw-tests.sh) et refuse toute construction shell non sûre.
+
+'''
+s=s[:start]+new+s[end:]
+s=s.replace('    is_safe_test_cmd "$cmd" || continue','    validate_test_cmd "$cmd" || continue')
+open(p,'w').write(s)
+PY
+sed -n '484,500p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+[ -n "$feature" ] || die "--feature requis"
+  feature_evidence "$isa" "$feature"
+}
+
+# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+# et colonne outil de la table Test Strategy pour ses ISC. Filtre la liste
+# blanche stricte (validate_test_cmd, source unique partagée avec
+# opencode/verify-raw-tests.sh) et refuse toute construction shell non sûre.
+
+feature_test_cmds() {
+  local isa_file=$1 target_feature=$2
+  local -a source_ids=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && source_ids+=("$s"); done < <(feature_set "$target_feature")
+  [ "${#source_ids[@]}" -gt 0 ] || return 1
+
+  local tmp
+
+$ sed -n '18,45p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+# déterministe : la voisine précédente, sinon la suivante.
+#
+# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+set -euo pipefail
+
+TMP_DIRS=()
+TMP_FILES=()
+new_tmpdir() { local d; d=$(mktemp -d); TMP_DIRS+=("$d"); printf '%s\n' "$d"; }
+new_tmpfile() { local f; f=$(mktemp); TMP_FILES+=("$f"); printf '%s\n' "$f"; }
+cleanup_tmp() {
+  local x
+  for x in "${TMP_DIRS[@]:-}"; do [ -n "$x" ] && rm -rf "$x"; done
+  for x in "${TMP_FILES[@]:-}"; do [ -n "$x" ] && rm -f "$x"; done
+  return 0
+}
+trap cleanup_tmp EXIT
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+p='opencode/isa-features.sh'
+s=open(p).read()
+old='''PROG=${0##*/}
+die() { printf '%s: %s\\n' "$PROG" "$*" >&2; exit 2; }'''
+new='''PROG=${0##*/}
+# Source unique du validateur de commandes de test (partagé avec
+# opencode/verify-raw-tests.sh).
+# shellcheck source=test-cmd-validate.sh
+# shellcheck disable=SC1091
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
+die() { printf '%s: %s\\n' "$PROG" "$*" >&2; exit 2; }'''
+assert old in s
+s=s.replace(old,new,1)
+open(p,'w').write(s)
+PY
+sed -n '36,50p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh; bash -n /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh && echo SYNTAX-OK
+PROG=${0##*/}
+# Source unique du validateur de commandes de test (partagé avec
+# opencode/verify-raw-tests.sh).
+# shellcheck source=test-cmd-validate.sh
+# shellcheck disable=SC1091
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+SYNTAX-OK
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && S=opencode/verify-raw-tests.sh
+for c in 'uv run --directory pkg pytest tests/unit/a.py' 'uv run pytest tests/a.py' 'flutter test' 'php artisan test --filter ExampleTest' 'pytest' 'pytest tests/a.py' 'python -m pytest tests/a.py' 'phpunit' 'bun test' 'go test' 'vendor/bin/phpunit' 'uv run --directory pkg pytest'; do
+  out=$(bash $S validate-cmd "$c" 2>&1); rc=$?
+  echo "rc=$rc [$c] -> $out"
+done
+rc=0 [uv run --directory pkg pytest tests/unit/a.py] -> PASS
+rc=0 [uv run pytest tests/a.py] -> PASS
+rc=0 [flutter test] -> PASS
+rc=0 [php artisan test --filter ExampleTest] -> PASS
+rc=0 [pytest] -> PASS
+rc=0 [pytest tests/a.py] -> PASS
+rc=0 [python -m pytest tests/a.py] -> PASS
+rc=0 [phpunit] -> PASS
+rc=0 [bun test] -> PASS
+rc=0 [go test] -> PASS
+rc=0 [vendor/bin/phpunit] -> PASS
+rc=0 [uv run --directory pkg pytest] -> PASS
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && S=opencode/verify-raw-tests.sh
+for c in 'phpunit --bootstrap=/tmp/x tests' 'phpunit --bootstrap=evil.php tests' 'pytest -pfoo' 'pytest -o addopts=-pfoo' 'pytest --rootdir=/tmp/x' 'pytest --junitxml=/tmp/x tests' 'bun test -r evil.ts' 'go test -toolexec=evil ./pkg' 'go test -toolexec=evil ./...' 'pytest -r evil' 'pytest --require x' 'pytest --setupFiles=x' 'pytest --preload=x' 'pytest -c x' 'pytest --config x' 'echo bonjour' 'pytest /tmp/x.py' 'pytest ../evil.py' 'pytest -p evilplugin' 'php artisan test --foo x' 'php artisan test --filter /tmp/x' 'uv run pytest --directory x'; do
+  out=$(bash $S validate-cmd "$c" 2>&1); rc=$?
+  echo "rc=$rc [$c] -> $out"
+done
+rc=1 [phpunit --bootstrap=/tmp/x tests] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [phpunit --bootstrap=evil.php tests] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest -pfoo] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest -o addopts=-pfoo] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest --rootdir=/tmp/x] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest --junitxml=/tmp/x tests] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [bun test -r evil.ts] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [go test -toolexec=evil ./pkg] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [go test -toolexec=evil ./...] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest -r evil] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest --require x] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest --setupFiles=x] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest --preload=x] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest -c x] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest --config x] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [echo bonjour] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest /tmp/x.py] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest ../evil.py] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest -p evilplugin] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [php artisan test --foo x] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [php artisan test --filter /tmp/x] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [uv run pytest --directory x] -> BLOCK commande de test refusée (liste blanche)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && for c in 'php artisan test --filter=ExampleTest' 'uv run --directory=pkg pytest' 'pytest --' 'pytest --filter x' 'php artisan test --filter ExampleTest tests/x.php'; do out=$(bash opencode/verify-raw-tests.sh validate-cmd "$c" 2>&1); echo "rc=$? [$c] -> $out"; done
+rc=0 [php artisan test --filter=ExampleTest] -> PASS
+rc=0 [uv run --directory=pkg pytest] -> PASS
+rc=1 [pytest --] -> BLOCK commande de test refusée (liste blanche)
+rc=1 [pytest --filter x] -> BLOCK commande de test refusée (liste blanche)
+rc=0 [php artisan test --filter ExampleTest tests/x.php] -> PASS
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && shellcheck -x opencode/test-cmd-validate.sh opencode/verify-raw-tests.sh opencode/isa-features.sh; echo "shellcheck rc=$?"
+shellcheck rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/verify-raw-tests-test.sh 2>&1 | tail -40
+ok 3v Tests: 0 passed -> BLOCK
+ok 3w no tests ran -> code 1
+ok 3x no tests ran -> BLOCK
+ok 3y vrai 5 passed issu de la cmd -> code 0
+ok 3z vrai 5 passed issu de la cmd -> PASS
+ok 4a hash vide -> code 1
+ok 4b hash vide -> message BLOCK
+ok 4c autre hash -> code 0
+ok 4d autre hash -> PASS
+ok 5a validate-cmd uv pytest -> PASS
+ok 5b validate-cmd flutter test -> PASS
+ok 5c validate-cmd php artisan test -> PASS
+ok 5d validate-cmd ; injection -> refus
+ok 5e message BLOCK
+ok 5f validate-cmd && injection -> refus
+ok 5g validate-cmd pipe -> refus
+ok 5h validate-cmd substitution -> refus
+ok 5i validate-cmd backtick -> refus
+ok 5j validate-cmd redirection -> refus
+ok 5k validate-cmd hors liste blanche -> refus
+ok 5l validate-cmd chemin absolu -> refus
+ok 5m validate-cmd traversée .. -> refus
+ok 5n validate-cmd option dangereuse -p -> refus
+ok 6a --cmds-file valide -> code 0
+ok 6b marqueur commande
+ok 6c marqueur rc=0
+ok 6d sortie du test dans le log
+ok 6e gate PASS sur log --cmds-file
+ok 6f extract-cmds --cmds-file ignore # et vides
+ok 6g --cmds-file commande dangereuse -> code 1
+ok 6h refus dans le log
+ok 6i rc=1 dans le log
+ok 6j commande dangereuse non exécutée
+ok 6k chaînage && refusé
+ok 6l fichier vide -> marqueur (rc 0)
+ok 6m marqueur aucune commande
+ok 6n fichier vide -> gate code 1 (fail-closed)
+ok 6o gate BLOCK aucune commande
+ok 6p commentaires seuls = aucune commande
+résumé : 78 ok, 3 ko
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/isa-features-test.sh 2>&1 | tail -15
+ok 10a F2 sélectionnée
+ok 10b F1 non sélectionnée
+ok 10c F2 PASS mise en cache
+ok 10d F2 exclue grâce au cache
+ok 10e hash changé -> F2 resélectionnée
+ok 10f .jsonl entre <> extrait
+ok 10g .jsonl avec chemin extrait
+ok 10h pas de troncature .json
+ok 10i test-cmds colonne Test Strategy
+ok 10j test-cmds champ tool:
+ok 10k test-cmds lanceur php artisan
+ok 10l injection tool: filtrée
+ok 10m test-cmds colonne tool par en-tête
+ok 11 aucune écriture dans le dépôt cible
+résumé : 52 ok, 0 ko
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/verify-raw-tests-test.sh 2>&1 | grep -n "ko " | head -20
+7:ko 2a commande verte -> code 0 (attendu [0], obtenu [1])
+9:ko 2c rc=0 absent
+13:ko 2g ### rc=7 absent
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+p='opencode/tests/verify-raw-tests-test.sh'
+s=open(p).read()
+start=s.index('# --- 2. run : commande verte / rouge / aucune commande ---')
+end=s.index('# --- 3. gate : signatures de succès / échec ---')
+old=s[start:end]
+print(repr(old[:200]))
+print('---LEN', len(old))
+PY
+'# --- 2. run : commande verte / rouge / aucune commande ---\nmkdir -p "$T/repo"\nprintf \'verify-test-cmd: echo bonjour\\n\' > "$T/run-green.md"\nout=$(bash "$S" run --prompt "$T/run-green.md" --dir "$T/rep'
+---LEN 1611
+
+Maintenant je mets à jour la section 2 du test `verify-raw-tests-test.sh` (run --prompt doit maintenant valider) :
