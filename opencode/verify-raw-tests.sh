@@ -238,6 +238,62 @@ uv_resolve_subproject() {
   return 1
 }
 
+# Résolution des options explicites de projet uv (--directory, -C, --project) :
+# - canonicalise chaque chemin cible et exige qu'il reste sous $dir_real ;
+# - refuse (code 2, fail-closed) un chemin absent, un lien symbolique sortant
+#   ou un pyproject.toml ciblé pointant hors de $dir_real ;
+# - code 0 et dossier projet réel en sortie si une option explicite valide existe ;
+# - code 1 si aucune option de projet explicite n'est présente.
+uv_resolve_explicit_project() {
+  local dir_arg=$1 cmd=$2
+  local dir_real tok val candidate real_proj real_py last="" explicit=0
+  dir_real=$(cd -P -- "$dir_arg" 2>/dev/null && pwd -P) || return 1
+  local -a t=()
+  local n i k
+  read -r -a t <<< "$cmd" || true
+  n=${#t[@]}
+  [ "${t[0]:-}" = "uv" ] && [ "${t[1]:-}" = "run" ] || return 1
+  for ((k = 0; k < n; k++)); do
+    t[k]=$(dequote "${t[k]}")
+  done
+  for ((i = 2; i < n; i++)); do
+    tok=${t[i]}
+    val=""
+    case "$tok" in
+      --directory|--project|-C)
+        if [ "$((i + 1))" -lt "$n" ]; then
+          val=${t[i+1]}
+          i=$((i + 1))
+        else
+          return 2
+        fi
+        ;;
+      --directory=*|--project=*|-C=*)
+        val=${tok#*=}
+        ;;
+      *) continue ;;
+    esac
+    [ -n "$val" ] || return 2
+    explicit=1
+    case "$val" in
+      /*) candidate=$val ;;
+      *) candidate="$dir_real/$val" ;;
+    esac
+    if ! real_proj=$(uv_real_dir_in_dir "$dir_real" "$candidate"); then
+      return 2
+    fi
+    if [ -e "$real_proj/pyproject.toml" ] || [ -L "$real_proj/pyproject.toml" ]; then
+      if ! real_py=$(uv_real_path_in_dir "$dir_real" "$real_proj/pyproject.toml"); then
+        return 2
+      fi
+      [ -f "$real_py" ] || return 2
+    fi
+    last=$real_proj
+  done
+  [ "$explicit" -eq 1 ] || return 1
+  printf '%s\n' "$last"
+}
+
 # Empreinte courte et déterministe d'un chemin projet (isolation des venv).
 uv_project_hash() {
   printf '%s' "$1" | sha256sum | awk '{print substr($1, 1, 12)}'
@@ -331,12 +387,25 @@ cmd_run() {
       TMPDIR="$sandbox"
       LANG=C.UTF-8
     )
+    local explicit_status=0 explicit_proj="" explicit_real=""
+    if [ "$cmd_uses_uv" -eq 1 ]; then
+      explicit_proj=$(uv_resolve_explicit_project "$dir_abs" "$cmd") || explicit_status=$?
+    fi
+    if [ "$explicit_status" -eq 2 ]; then
+      printf '%s\n' 'BLOCK uv: option de projet explicite hors du dépôt cible' | tee -a "$out"
+      printf '%s\n' '### rc=1' | tee -a "$out"
+      rc_all=1
+      continue
+    fi
     if [ "$uv_repo" -eq 1 ] || [ "$cmd_uses_uv" -eq 1 ]; then
       # Cache uv hors de la cible ; l'environnement du projet est créé dans le
       # bac à sable temporaire et non dans la cible.
       env_args+=("UV_CACHE_DIR=$sandbox/uv-cache")
-      local proj_dir="" proj_status=0 proj_real=""
-      if [ "$cmd_uses_uv" -eq 1 ] && [ "$root_pyproject" -eq 0 ]; then
+      local proj_dir="" proj_status=0 proj_real="" lock_real=""
+      if [ "$explicit_status" -eq 0 ] && [ -n "$explicit_proj" ]; then
+        proj_dir=$explicit_proj
+        explicit_real=$explicit_proj
+      elif [ "$cmd_uses_uv" -eq 1 ] && [ "$root_pyproject" -eq 0 ]; then
         proj_dir=$(uv_resolve_subproject "$dir_abs" "$cmd") || proj_status=$?
         if [ "$proj_status" -eq 2 ]; then
           printf '%s\n' '### uv: plusieurs sous-projets possibles, aucun projet imposé' | tee -a "$out"
@@ -350,7 +419,9 @@ cmd_run() {
         fi
       fi
       if [ -n "$proj_dir" ]; then
-        env_args+=("UV_PROJECT=$proj_dir")
+        if [ -z "$explicit_real" ]; then
+          env_args+=("UV_PROJECT=$proj_dir")
+        fi
         local venv_inside=0
         if [ -e "$proj_dir/.venv" ] || [ -L "$proj_dir/.venv" ]; then
           if uv_real_dir_in_dir "$dir_abs" "$proj_dir/.venv" >/dev/null 2>&1; then
@@ -361,8 +432,9 @@ cmd_run() {
           local rel_proj=${proj_dir#"$dir_abs"}
           rel_proj=${rel_proj#/}
           env_args+=("UV_PROJECT_ENVIRONMENT=$sandbox/uv-venv-$(uv_project_hash "$rel_proj")")
-          # Un uv.lock déjà présent est respecté sans être réécrit.
-          if [ -f "$proj_dir/uv.lock" ]; then
+          # Un uv.lock déjà présent (réel sous la cible) est respecté sans être réécrit.
+          if lock_real=$(uv_real_path_in_dir "$dir_abs" "$proj_dir/uv.lock") \
+            && [ -f "$lock_real" ]; then
             env_args+=("UV_FROZEN=1")
           fi
         fi

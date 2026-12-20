@@ -817,5 +817,80 @@ else
   ko "8ag contournement UV_PROJECT_ENVIRONMENT [$uv_venv]"
 fi
 
+# 8ah–8am. options explicites --directory / -C / --project : refus fail-closed
+# si la cible explicite est un symlink hors de $dir (jamais exécuter uv).
+for opt in "--directory escape" "-C escape" "--project escape"; do
+  label=${opt%% *}
+  printf 'verify-test-cmd: uv run %s pytest\n' "$opt" > "$T/run-uv-explicit-escape.md"
+  out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-explicit-escape.md" \
+    --dir "$sym_dir_repo" --out "$T/uv-explicit-escape.log" 2>&1); rc=$?
+  eq "$rc" "1" "8ah $label symlink hors cible -> code 1 (fail-closed)"
+  if grep -q '^BLOCK uv: option de projet explicite hors du dépôt cible$' "$T/uv-explicit-escape.log" \
+    && grep -q '^### rc=1$' "$T/uv-explicit-escape.log"; then
+    ok "8ai $label symlink hors cible -> BLOCK rc=1"
+  else
+    ko "8ai $label symlink hors cible -> log [$out]"
+  fi
+  if grep -q '^uv_args=' "$T/uv-explicit-escape.log"; then
+    ko "8aj $label symlink hors cible -> uv exécuté"
+  else
+    ok "8aj $label symlink hors cible -> uv non exécuté"
+  fi
+done
+for opt in "--directory=escape" "-C=escape" "--project=escape"; do
+  printf 'verify-test-cmd: uv run %s pytest\n' "$opt" > "$T/run-uv-explicit-escape-eq.md"
+  out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-explicit-escape-eq.md" \
+    --dir "$sym_dir_repo" --out "$T/uv-explicit-escape-eq.log" 2>&1); rc=$?
+  eq "$rc" "1" "8ak $opt symlink hors cible -> code 1"
+  if grep -q '^BLOCK uv: option de projet explicite hors du dépôt cible$' "$T/uv-explicit-escape-eq.log" \
+    && ! grep -q '^uv_args=' "$T/uv-explicit-escape-eq.log"; then
+    ok "8al $opt symlink hors cible -> BLOCK sans exécution"
+  else
+    ko "8al $opt symlink hors cible -> log [$out]"
+  fi
+done
+printf 'verify-test-cmd: uv run --project proj pytest\n' > "$T/run-uv-explicit-pysym.md"
+out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-explicit-pysym.md" \
+  --dir "$sym_file_repo" --out "$T/uv-explicit-pysym.log" 2>&1); rc=$?
+eq "$rc" "1" "8am pyproject.toml symlink hors cible -> code 1"
+if grep -q '^BLOCK uv: option de projet explicite hors du dépôt cible$' "$T/uv-explicit-pysym.log" \
+  && ! grep -q '^uv_args=' "$T/uv-explicit-pysym.log"; then
+  ok "8am pyproject.toml hors cible -> BLOCK sans exécution"
+else
+  ko "8am pyproject.toml hors cible -> log [$out]"
+fi
+
+# 8an–8at. options explicites valides sous $dir : exécution et isolation venv.
+for opt in "--directory service" "-C service" "--project service"; do
+  label=${opt%% *}
+  printf 'verify-test-cmd: uv run %s pytest\n' "$opt" > "$T/run-uv-explicit-valid.md"
+  out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-explicit-valid.md" \
+    --dir "$sub_repo" --out "$T/uv-explicit-valid.log" 2>&1); rc=$?
+  eq "$rc" "0" "8an $label sous-dossier valide -> code 0"
+  if grep -qx 'uv_project=' "$T/uv-explicit-valid.log" \
+    && grep -q '^uv_args=.*service' "$T/uv-explicit-valid.log"; then
+    ok "8ao $label option conservée sans UV_PROJECT imposé"
+  else
+    ko "8ao $label option/uv_project [$out]"
+  fi
+  uv_venv=$(sed -n 's/^uv_venv=//p' "$T/uv-explicit-valid.log" | head -n1)
+  if [ -n "$uv_venv" ] && [ "${uv_venv#"$sub_repo"}" = "$uv_venv" ]; then
+    ok "8ap $label UV_PROJECT_ENVIRONMENT isolé hors cible"
+  else
+    ko "8ap $label venv [$uv_venv]"
+  fi
+  if grep -qx 'uv_frozen=1' "$T/uv-explicit-valid.log"; then
+    ok "8aq $label UV_FROZEN=1 avec uv.lock réel"
+  else
+    ko "8aq $label UV_FROZEN absent"
+  fi
+  if [ ! -e "$sub_repo/service/.venv" ] \
+    && [ -z "$(git -C "$sub_repo" status --porcelain)" ]; then
+    ok "8ar $label aucun .venv et cible git propre"
+  else
+    ko "8ar $label cible salie"
+  fi
+done
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
