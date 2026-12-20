@@ -456,5 +456,135 @@ eq "$rc" "0" "7m dépôt sans uv -> code 0"
 grep -q '^plain_uv_venv=$' "$T/plain.log" && ok "7n aucun UV_PROJECT_ENVIRONMENT sans uv" \
   || ko "7n UV_PROJECT_ENVIRONMENT parasite [$out]"
 
+# --- 8. résolution générique des sous-projets uv ---
+probe_bin="$T/uv-probe-bin"
+mkdir -p "$probe_bin"
+cat > "$probe_bin/uv" <<'EOF'
+#!/bin/sh
+printf 'uv_project=%s\n' "${UV_PROJECT:-}"
+printf 'uv_venv=%s\n' "${UV_PROJECT_ENVIRONMENT:-}"
+printf 'uv_frozen=%s\n' "${UV_FROZEN:-}"
+printf 'uv_args=%s\n' "$*"
+echo "============================= test session starts =============================="
+echo "============================== 1 passed in 0.01s ==============================="
+exit 0
+EOF
+chmod +x "$probe_bin/uv"
+
+# 8a–8c. sous-projet sans pyproject à la racine, cible git propre
+sub_only="$T/sub-only"
+mkdir -p "$sub_only/projA/tests"
+git -C "$sub_only" init -q
+git -C "$sub_only" config user.email t@t.t
+git -C "$sub_only" config user.name t
+printf '[project]\nname = "a"\n' > "$sub_only/projA/pyproject.toml"
+git -C "$sub_only" add -A && git -C "$sub_only" commit -qm init
+sub_only_abs=$(cd "$sub_only" && pwd -P)
+printf 'verify-test-cmd: uv run pytest projA/tests/test_a.py\n' > "$T/run-uv-subpath.md"
+out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-subpath.md" \
+  --dir "$sub_only" --out "$T/uv-subpath.log" 2>&1); rc=$?
+eq "$rc" "0" "8a sous-projet uv sans pyproject racine -> code 0"
+grep -qx "uv_project=$sub_only_abs/projA" "$T/uv-subpath.log" \
+  && ok "8b UV_PROJECT pointe le sous-projet résolu" || ko "8b UV_PROJECT [$out]"
+uv_venv=$(sed -n 's/^uv_venv=//p' "$T/uv-subpath.log" | head -n1)
+[ -n "$uv_venv" ] && [ "${uv_venv#"$sub_only"}" = "$uv_venv" ] \
+  && ok "8c venv sous-projet hors cible" || ko "8c venv [$uv_venv]"
+grep -qx 'uv_frozen=' "$T/uv-subpath.log" && ok "8d sans uv.lock -> UV_FROZEN absent" \
+  || ko "8d UV_FROZEN présent sans uv.lock"
+[ ! -e "$sub_only/projA/.venv" ] && ok "8e aucun .venv dans le sous-projet" \
+  || ko "8e .venv créé dans le sous-projet"
+[ -z "$(git -C "$sub_only" status --porcelain)" ] && ok "8f cible git propre (sous-projet)" \
+  || ko "8f cible git salie : $(git -C "$sub_only" status --porcelain)"
+
+# 8g. fallback : un seul pyproject.toml dans le dépôt
+printf 'verify-test-cmd: uv run pytest tests/test_a.py\n' > "$T/run-uv-fallback.md"
+out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-fallback.md" \
+  --dir "$sub_only" --out "$T/uv-fallback.log" 2>&1); rc=$?
+eq "$rc" "0" "8g fallback pyproject unique -> code 0"
+grep -qx "uv_project=$sub_only_abs/projA" "$T/uv-fallback.log" \
+  && ok "8h fallback sélectionne l'unique pyproject" || ko "8h fallback [$out]"
+
+# 8i–8n. deux sous-projets : venv distincts, UV_FROZEN seulement avec uv.lock
+sub_two="$T/sub-two"
+mkdir -p "$sub_two/alpha/tests" "$sub_two/beta/tests"
+git -C "$sub_two" init -q
+git -C "$sub_two" config user.email t@t.t
+git -C "$sub_two" config user.name t
+printf '[project]\nname = "alpha"\n' > "$sub_two/alpha/pyproject.toml"
+printf 'version = 1\n' > "$sub_two/alpha/uv.lock"
+printf '[project]\nname = "beta"\n' > "$sub_two/beta/pyproject.toml"
+git -C "$sub_two" add -A && git -C "$sub_two" commit -qm init
+sub_two_abs=$(cd "$sub_two" && pwd -P)
+printf '%s\n' 'uv run pytest alpha/tests/test_a.py' 'uv run pytest beta/tests/test_b.py' \
+  > "$T/cmds-two-uv.txt"
+out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --cmds-file "$T/cmds-two-uv.txt" \
+  --dir "$sub_two" --out "$T/uv-two.log" 2>&1); rc=$?
+eq "$rc" "0" "8i deux sous-projets uv -> code 0"
+venv_a=$(sed -n 's/^uv_venv=//p' "$T/uv-two.log" | sed -n '1p')
+venv_b=$(sed -n 's/^uv_venv=//p' "$T/uv-two.log" | sed -n '2p')
+[ -n "$venv_a" ] && [ -n "$venv_b" ] && [ "$venv_a" != "$venv_b" ] \
+  && ok "8j UV_PROJECT_ENVIRONMENT distincts par sous-projet" || ko "8j venv [$venv_a] [$venv_b]"
+[ "${venv_a#"$sub_two"}" = "$venv_a" ] && [ "${venv_b#"$sub_two"}" = "$venv_b" ] \
+  && ok "8k venv des deux sous-projets hors cible" || ko "8k venv hors cible [$venv_a] [$venv_b]"
+frozen_a=$(sed -n 's/^uv_frozen=//p' "$T/uv-two.log" | sed -n '1p')
+frozen_b=$(sed -n 's/^uv_frozen=//p' "$T/uv-two.log" | sed -n '2p')
+eq "$frozen_a" "1" "8l UV_FROZEN=1 pour le sous-projet avec uv.lock"
+eq "$frozen_b" "" "8m UV_FROZEN absent pour le sous-projet sans uv.lock"
+grep -qx "uv_project=$sub_two_abs/alpha" "$T/uv-two.log" \
+  && grep -qx "uv_project=$sub_two_abs/beta" "$T/uv-two.log" \
+  && ok "8n UV_PROJECT résolu pour chaque sous-projet" || ko "8n UV_PROJECT [$out]"
+[ -z "$(git -C "$sub_two" status --porcelain)" ] && ok "8o cible git propre (deux sous-projets)" \
+  || ko "8o cible git salie : $(git -C "$sub_two" status --porcelain)"
+
+# 8p–8s. options --project / --no-project explicites non surchargées
+sub_explicit="$T/sub-explicit"
+mkdir -p "$sub_explicit/projX/tests"
+git -C "$sub_explicit" init -q
+git -C "$sub_explicit" config user.email t@t.t
+git -C "$sub_explicit" config user.name t
+printf '[project]\nname = "x"\n' > "$sub_explicit/projX/pyproject.toml"
+git -C "$sub_explicit" add -A && git -C "$sub_explicit" commit -qm init
+printf '%s\n' 'uv run --project projX pytest projX/tests/test_a.py' \
+  'uv run --no-project pytest' > "$T/cmds-uv-explicit.txt"
+out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --cmds-file "$T/cmds-uv-explicit.txt" \
+  --dir "$sub_explicit" --out "$T/uv-explicit.log" 2>&1); rc=$?
+eq "$rc" "0" "8p --project et --no-project explicites -> code 0"
+eq "$(grep -c '^uv_project=$' "$T/uv-explicit.log")" "2" \
+  "8q aucun UV_PROJECT injecté avec option explicite"
+grep -q '^uv_args=.*--project projX' "$T/uv-explicit.log" \
+  && ok "8r --project conservé tel quel" || ko "8r --project modifié [$out]"
+grep -q '^uv_args=.*--no-project' "$T/uv-explicit.log" \
+  && ok "8s --no-project conservé tel quel" || ko "8s --no-project modifié [$out]"
+
+# 8t–8v. ambiguïté : chemins dans deux sous-projets différents
+sub_amb="$T/sub-amb"
+mkdir -p "$sub_amb/gamma/tests" "$sub_amb/delta/tests"
+git -C "$sub_amb" init -q
+git -C "$sub_amb" config user.email t@t.t
+git -C "$sub_amb" config user.name t
+printf '[project]\nname = "gamma"\n' > "$sub_amb/gamma/pyproject.toml"
+printf '[project]\nname = "delta"\n' > "$sub_amb/delta/pyproject.toml"
+git -C "$sub_amb" add -A && git -C "$sub_amb" commit -qm init
+printf 'verify-test-cmd: uv run pytest gamma/tests/test_g.py delta/tests/test_d.py\n' \
+  > "$T/run-uv-amb.md"
+out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-amb.md" \
+  --dir "$sub_amb" --out "$T/uv-amb.log" 2>&1); rc=$?
+eq "$rc" "0" "8t cas ambigu -> code 0 (commande laissée telle quelle)"
+grep -q 'plusieurs sous-projets possibles' "$T/uv-amb.log" \
+  && ok "8u ambiguïté signalée explicitement" || ko "8u ambiguïté silencieuse"
+grep -qx 'uv_project=' "$T/uv-amb.log" \
+  && ok "8v aucun sous-projet deviné en cas d'ambiguïté" || ko "8v UV_PROJECT imposé [$out]"
+
+for c in 'uv run --project sub pytest' 'uv run --project=sub pytest' \
+         'uv run --no-project pytest'; do
+  out=$(bash "$S" validate-cmd "$c"); rc=$?
+  eq "$rc" "0" "8w ALLOWED [$c]"
+done
+for c in 'uv run --project /tmp pytest' 'uv run --project=/tmp pytest' \
+         'uv run --project ../x pytest' 'uv run --no-project=evil pytest'; do
+  out=$(bash "$S" validate-cmd "$c"); rc=$?
+  eq "$rc" "1" "8x BLOCKED [$c]"
+done
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

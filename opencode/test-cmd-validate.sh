@@ -14,7 +14,8 @@
 # - seules les options explicitement autorisées par lanceur sont acceptées,
 #   y compris sous forme déquotée (-pfoo, --opt="/tmp") ; les valeurs
 #   d'option doivent être sûres (ni absolues, ni segment « .. ») ;
-# - « uv run [--directory <d>] » : la valeur de --directory est validée.
+# - « uv run [--directory <d>] [--project <p>] [--no-project] » : les valeurs
+#   de --directory et --project sont validées.
 
 # tok_abs <token> : retourne 0 si le token contient un chemin absolu
 # (début de token, « =/ » ou option courte avec valeur collée).
@@ -153,26 +154,37 @@ validate_test_cmd() {
   done
   i=0
   policy=""
-  # Préfixe optionnel « uv run [--directory <d>] ».
+  # Préfixe optionnel « uv run [--directory <d>] [--project <p>] [--no-project] ».
   if [ "${t[0]}" = "uv" ] && [ "${t[1]:-}" = "run" ]; then
     i=2
-    if [ "$i" -lt "$n" ] && [ "${t[i]}" = "--directory" ]; then
-      if [ "$((i + 1))" -lt "$n" ]; then
-        val=${t[i+1]}
-        if ! check_value "$val"; then
-          return 1
-        fi
-        i=$((i + 2))
-      else
-        return 1
-      fi
-    elif [ "$i" -lt "$n" ] && [[ "${t[i]}" == --directory=* ]]; then
-      val=${t[i]#--directory=}
-      if ! check_value "$val"; then
-        return 1
-      fi
-      i=$((i + 1))
-    fi
+    while [ "$i" -lt "$n" ]; do
+      case "${t[i]}" in
+        --directory|--project)
+          if [ "$((i + 1))" -lt "$n" ]; then
+            val=${t[i+1]}
+            if ! check_value "$val"; then
+              return 1
+            fi
+            i=$((i + 2))
+          else
+            return 1
+          fi
+          ;;
+        --directory=*|--project=*)
+          val=${t[i]#*=}
+          if ! check_value "$val"; then
+            return 1
+          fi
+          i=$((i + 1))
+          ;;
+        --no-project)
+          i=$((i + 1))
+          ;;
+        *)
+          break
+          ;;
+      esac
+    done
   fi
   # Détection du lanceur (nombre de tokens du lanceur) et fin de la partie
   # lanceur ; policy détermine les options autorisées.

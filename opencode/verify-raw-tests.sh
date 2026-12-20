@@ -101,6 +101,92 @@ repo_has_venv() {
   [ -n "$hit" ]
 }
 
+# Résolution générique du sous-projet uv pour une commande `uv run ...` :
+# - uniquement sans pyproject.toml à la racine et sans option de projet explicite ;
+# - les arguments non-option qui désignent des chemins relatifs sous $dir sont
+#   remontés jusqu'au premier dossier contenant pyproject.toml ;
+# - un seul sous-projet trouvé -> code 0 et chemin en sortie ;
+# - plusieurs sous-projets distincts -> code 2 (ambigu, pas de choix silencieux) ;
+# - aucun sous-projet -> code 1.
+uv_resolve_subproject() {
+  local dir_abs=$1 cmd=$2
+  local -a t=() projs=() hits=()
+  local n i k tok rel probe p found proj pr seen
+  read -r -a t <<< "$cmd" || true
+  n=${#t[@]}
+  [ "${t[0]:-}" = "uv" ] && [ "${t[1]:-}" = "run" ] || return 1
+  for ((k = 0; k < n; k++)); do
+    t[k]=$(dequote "${t[k]}")
+  done
+  # Option de projet/dossier déjà explicite : ne rien surcharger.
+  for ((i = 2; i < n; i++)); do
+    tok=${t[i]}
+    case "$tok" in
+      --project|--directory|-C|--no-project|--project=*|--directory=*|--no-project=*) return 1 ;;
+      -C*) return 1 ;;
+    esac
+  done
+  for ((i = 2; i < n; i++)); do
+    tok=${t[i]}
+    case "$tok" in
+      -*|"") continue ;;
+    esac
+    rel=$tok
+    while [ "${rel#./}" != "$rel" ]; do rel=${rel#./}; done
+    [ -n "$rel" ] && [ "$rel" != "." ] || continue
+    case "$rel" in /*) continue ;; esac
+    if tok_dotdot "$rel"; then continue; fi
+    probe=$rel
+    found=0
+    while [ -n "$probe" ] && [ "$probe" != "." ]; do
+      if [ -e "$dir_abs/$probe" ]; then
+        found=1
+        break
+      fi
+      probe=$(dirname -- "$probe")
+    done
+    [ "$found" -eq 1 ] || continue
+    p=$probe
+    if [ -f "$dir_abs/$p" ]; then p=$(dirname -- "$p"); fi
+    while [ -n "$p" ] && [ "$p" != "." ]; do
+      if [ -f "$dir_abs/$p/pyproject.toml" ]; then
+        proj=$p
+        seen=0
+        for pr in "${projs[@]:-}"; do
+          if [ "$pr" = "$proj" ]; then seen=1; fi
+        done
+        if [ "$seen" -eq 0 ]; then projs+=("$proj"); fi
+        break
+      fi
+      p=$(dirname -- "$p")
+    done
+  done
+  if [ "${#projs[@]}" -eq 1 ]; then
+    printf '%s/%s\n' "$dir_abs" "${projs[0]}"
+    return 0
+  fi
+  if [ "${#projs[@]}" -gt 1 ]; then
+    return 2
+  fi
+  mapfile -t hits < <(find "$dir_abs" \
+    \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+    \( -type f -name pyproject.toml -print \) 2>/dev/null || true)
+  if [ "${#hits[@]}" -eq 1 ]; then
+    p=$(dirname -- "${hits[0]}")
+    printf '%s\n' "$p"
+    return 0
+  fi
+  if [ "${#hits[@]}" -gt 1 ]; then
+    return 2
+  fi
+  return 1
+}
+
+# Empreinte courte et déterministe d'un chemin projet (isolation des venv).
+uv_project_hash() {
+  printf '%s' "$1" | sha256sum | awk '{print substr($1, 1, 12)}'
+}
+
 cmd_run() {
   local prompt="" cmds_file="" dir="" out="" timeout_min=15
   while [ "$#" -gt 0 ]; do
@@ -142,6 +228,8 @@ cmd_run() {
 
   local sandbox
   sandbox=$(mktemp -d)
+  local dir_abs
+  dir_abs=$(cd "$dir" && pwd -P)
   # /usr/local/bin est conservé : uv y est installé (épinglé, root-owned) par le runner.
   local run_path="/usr/local/bin:/usr/bin:/bin"
   if [ -n "${VERIFY_RAW_TESTS_BIN:-}" ] && [ -d "$VERIFY_RAW_TESTS_BIN" ]; then
@@ -184,10 +272,29 @@ cmd_run() {
       LANG=C.UTF-8
     )
     if [ "$uv_repo" -eq 1 ] || [ "$cmd_uses_uv" -eq 1 ]; then
-      # Cache uv hors de la cible ; si aucun .venv n'existe déjà, l'environnement
-      # du projet est créé dans le bac à sable temporaire et non dans la cible.
+      # Cache uv hors de la cible ; l'environnement du projet est créé dans le
+      # bac à sable temporaire et non dans la cible.
       env_args+=("UV_CACHE_DIR=$sandbox/uv-cache")
-      if [ "$has_venv" -eq 0 ]; then
+      local proj_dir="" proj_status=0
+      if [ "$cmd_uses_uv" -eq 1 ] && [ ! -f "$dir_abs/pyproject.toml" ]; then
+        proj_dir=$(uv_resolve_subproject "$dir_abs" "$cmd") || proj_status=$?
+        if [ "$proj_status" -eq 2 ]; then
+          printf '%s\n' '### uv: plusieurs sous-projets possibles, aucun projet imposé' | tee -a "$out"
+          proj_dir=""
+        fi
+      fi
+      if [ -n "$proj_dir" ]; then
+        env_args+=("UV_PROJECT=$proj_dir")
+        if [ ! -d "$proj_dir/.venv" ]; then
+          local rel_proj=${proj_dir#"$dir_abs"}
+          rel_proj=${rel_proj#/}
+          env_args+=("UV_PROJECT_ENVIRONMENT=$sandbox/uv-venv-$(uv_project_hash "$rel_proj")")
+          # Un uv.lock déjà présent est respecté sans être réécrit.
+          if [ -f "$proj_dir/uv.lock" ]; then
+            env_args+=("UV_FROZEN=1")
+          fi
+        fi
+      elif [ "$has_venv" -eq 0 ] && [ "$proj_status" -ne 2 ]; then
         env_args+=("UV_PROJECT_ENVIRONMENT=$sandbox/uv-venv")
         # Un uv.lock déjà présent est respecté sans être réécrit.
         if [ -s "$uv_lock_snap" ]; then
