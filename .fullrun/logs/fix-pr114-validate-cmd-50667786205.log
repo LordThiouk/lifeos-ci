@@ -6103,3 +6103,444 @@ $ grep -rln "## Test Strategy" /home/runner/work/lifeos-ci/lifeos-ci/lifeos --in
 /home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills-shared/life-os/install/skills/ISA/Examples/e4-brand-identity.md
 /home/runner/work/lifeos-ci/lifeos-ci/lifeos/skills-shared/life-os/install/skills/ISA/Examples/e5-album.md
 
+$ curl -s -m 20 "https://api.github.com/repos/LordThiouk/lifeos-ci/pulls/114/commits?per_page=20" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+for c in d:
+    print(c['sha'][:10], c['commit']['message'].splitlines()[0])
+"
+699ade2ca6 wip(fix-verify-gate-generic): partial work (agent stopped)
+
+$ git -C /home/runner/work/lifeos-ci/lifeos-ci/target log --oneline origin/fix/verify-gate-generic -5
+699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+63ecceff fix(human-tick): écrire .isa-stamp-key avant le tick + garde-fou ISATool verify avant commit (#112)
+5ea7f740 Merge pull request #110 from LordThiouk/fix/verify-raw-tests-gate
+794cfdbd fix(verify): ne pas BLOQUER la progression flutter +0:
+a6f7393c fix(verify): flutter count>0 et message empty-hash générique
+
+$ grep -n "validate-cmd '" /tmp/review114.log | head -60
+897:+out=$(bash "$S" validate-cmd 'uv run --directory pkg pytest tests/unit/a.py'); rc=$?
+899:+out=$(bash "$S" validate-cmd 'flutter test'); rc=$?
+901:+out=$(bash "$S" validate-cmd 'php artisan test --filter ExampleTest'); rc=$?
+903:+out=$(bash "$S" validate-cmd 'pytest tests/a.py; echo pwned'); rc=$?
+906:+out=$(bash "$S" validate-cmd 'pytest && true'); rc=$?
+908:+out=$(bash "$S" validate-cmd 'pytest | cat'); rc=$?
+910:+out=$(bash "$S" validate-cmd 'pytest $(id)'); rc=$?
+912:+out=$(bash "$S" validate-cmd 'pytest `id`'); rc=$?
+914:+out=$(bash "$S" validate-cmd 'pytest > /tmp/x'); rc=$?
+916:+out=$(bash "$S" validate-cmd 'echo bonjour'); rc=$?
+918:+out=$(bash "$S" validate-cmd 'pytest /tmp/x.py'); rc=$?
+920:+out=$(bash "$S" validate-cmd 'pytest ../evil.py'); rc=$?
+922:+out=$(bash "$S" validate-cmd 'pytest -p evilplugin'); rc=$?
+4297:out=$(bash "$S" validate-cmd 'uv run --directory pkg pytest tests/unit/a.py'); rc=$?
+4299:out=$(bash "$S" validate-cmd 'flutter test'); rc=$?
+4301:out=$(bash "$S" validate-cmd 'php artisan test --filter ExampleTest'); rc=$?
+4303:out=$(bash "$S" validate-cmd 'pytest tests/a.py; echo pwned'); rc=$?
+4306:out=$(bash "$S" validate-cmd 'pytest && true'); rc=$?
+4308:out=$(bash "$S" validate-cmd 'pytest | cat'); rc=$?
+4310:out=$(bash "$S" validate-cmd 'pytest $(id)'); rc=$?
+4312:out=$(bash "$S" validate-cmd 'pytest `id`'); rc=$?
+4314:out=$(bash "$S" validate-cmd 'pytest > /tmp/x'); rc=$?
+4316:out=$(bash "$S" validate-cmd 'echo bonjour'); rc=$?
+4318:out=$(bash "$S" validate-cmd 'pytest /tmp/x.py'); rc=$?
+4320:out=$(bash "$S" validate-cmd 'pytest ../evil.py'); rc=$?
+4322:out=$(bash "$S" validate-cmd 'pytest -p evilplugin'); rc=$?
+4774:$ bash opencode/verify-raw-tests.sh validate-cmd 'pytest -pfoo'; echo "rc=$?"; bash opencode/verify-raw-tests.sh validate-cmd 'phpunit --bootstrap=evil.php tests'; echo "rc=$?"; bash opencode/verify-raw-tests.sh validate-cmd 'go test -toolexec=evil ./...'; echo "rc=$?"; bash opencode/verify-raw-tests.sh validate-cmd 'pytest -o addopts=-pfoo'; echo "rc=$?"
+6233:$ bash opencode/verify-raw-tests.sh validate-cmd 'phpunit --bootstrap=/tmp/x tests'; echo rc=$?; bash opencode/verify-raw-tests.sh validate-cmd 'pytest --junitxml=/tmp/x tests'; echo rc=$?; bash opencode/verify-raw-tests.sh validate-cmd 'bun test -r evil.ts'; echo rc=$?; bash opencode/verify-raw-tests.sh validate-cmd 'jest --setupFilesAfterEnv=evil.js'; echo rc=$?
+6568:   194	out=$(bash "$S" validate-cmd 'uv run --directory pkg pytest tests/unit/a.py'); rc=$?
+6570:   196	out=$(bash "$S" validate-cmd 'flutter test'); rc=$?
+6572:   198	out=$(bash "$S" validate-cmd 'php artisan test --filter ExampleTest'); rc=$?
+6574:   200	out=$(bash "$S" validate-cmd 'pytest tests/a.py; echo pwned'); rc=$?
+6577:   203	out=$(bash "$S" validate-cmd 'pytest && true'); rc=$?
+6579:   205	out=$(bash "$S" validate-cmd 'pytest | cat'); rc=$?
+6581:   207	out=$(bash "$S" validate-cmd 'pytest $(id)'); rc=$?
+6583:   209	out=$(bash "$S" validate-cmd 'pytest `id`'); rc=$?
+6585:   211	out=$(bash "$S" validate-cmd 'pytest > /tmp/x'); rc=$?
+6587:   213	out=$(bash "$S" validate-cmd 'echo bonjour'); rc=$?
+6589:   215	out=$(bash "$S" validate-cmd 'pytest /tmp/x.py'); rc=$?
+6591:   217	out=$(bash "$S" validate-cmd 'pytest ../evil.py'); rc=$?
+6593:   219	out=$(bash "$S" validate-cmd 'pytest -p evilplugin'); rc=$?
+6825:- La liste blanche de commandes est contournable par des options qui chargent/exécutent du code ou acceptent des chemins absolus. Vérifié : `validate-cmd 'phpunit --bootstrap=/tmp/x tests'`, `'pytest -pfoo'`, `'pytest -o addopts=-pfoo'`, `'go test -toolexec=evil ./pkg'` renvoient tous `PASS` (`opencode/verify-raw-tests.sh:58-63`, `opencode/isa-features.sh:513-518`). En cause : le contrôle des chemins absolus ne détecte que le `/` en début de token (`opencode/verify-raw-tests.sh:55`), les options courtes collées (`-pfoo`, `-cfoo`) échappent au motif, et `--bootstrap`, `-o`, `-toolexec`, `-r`/`--require`, `--setupFiles*` ne sont pas interdits. Correctif attendu : analyser les tokens après découpage, refuser tout `--opt=/...` et `--opt=../`, supprimer l'idée de liste noire au profit d'une liste blanche d'options par lanceur (ou rejeter toute option `-*` non explicitement autorisée), couvrir ces cas dans `opencode/tests/verify-raw-tests-test.sh`.
+7720:+out=$(bash "$S" validate-cmd 'uv run --directory pkg pytest tests/unit/a.py'); rc=$?
+7722:+out=$(bash "$S" validate-cmd 'flutter test'); rc=$?
+7724:+out=$(bash "$S" validate-cmd 'php artisan test --filter ExampleTest'); rc=$?
+7726:+out=$(bash "$S" validate-cmd 'pytest tests/a.py; echo pwned'); rc=$?
+7729:+out=$(bash "$S" validate-cmd 'pytest && true'); rc=$?
+7731:+out=$(bash "$S" validate-cmd 'pytest | cat'); rc=$?
+7733:+out=$(bash "$S" validate-cmd 'pytest $(id)'); rc=$?
+7735:+out=$(bash "$S" validate-cmd 'pytest `id`'); rc=$?
+7737:+out=$(bash "$S" validate-cmd 'pytest > /tmp/x'); rc=$?
+7739:+out=$(bash "$S" validate-cmd 'echo bonjour'); rc=$?
+7741:+out=$(bash "$S" validate-cmd 'pytest /tmp/x.py'); rc=$?
+7743:+out=$(bash "$S" validate-cmd 'pytest ../evil.py'); rc=$?
+7745:+out=$(bash "$S" validate-cmd 'pytest -p evilplugin'); rc=$?
+9277:+out=$(bash "$S" validate-cmd 'uv run --directory pkg pytest tests/unit/a.py'); rc=$?
+9279:+out=$(bash "$S" validate-cmd 'flutter test'); rc=$?
+9281:+out=$(bash "$S" validate-cmd 'php artisan test --filter ExampleTest'); rc=$?
+9283:+out=$(bash "$S" validate-cmd 'pytest tests/a.py; echo pwned'); rc=$?
+9286:+out=$(bash "$S" validate-cmd 'pytest && true'); rc=$?
+
+$ sed -n '120,150p' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-sign-verify.yml | cat -n
+1	          g clone --depth 1 --branch "$LIFEOS_REF" "https://github.com/LordThiouk/lifeos.git" lifeos >/dev/null
+     2	          echo "base_sha=$(git -C target rev-parse HEAD)" >> "$GITHUB_ENV"
+     3	          slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+     4	          fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+     5	          mkdir -p cache
+     6	          for role in code-review forge-audit silas; do
+     7	            b="verify/$slug/$fslug/$role"
+     8	            g -C target fetch --no-tags origin "$b" >/dev/null 2>&1 \
+     9	              || { echo "::error::branche $b absente : verdict $role manquant"; exit 1; }
+    10	            git -C target archive FETCH_HEAD | tar -x -C cache
+    11	          done
+    12	
+    13	      - name: Exiger 3 PASS réels au files_hash courant
+    14	        run: |
+    15	          set -euo pipefail
+    16	          T="$GITHUB_WORKSPACE/tools/opencode"
+    17	          hash=$(bash "$T/isa-features.sh" hash "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+    18	            --repo "$GITHUB_WORKSPACE/target")
+    19	          for role in code-review forge-audit silas; do
+    20	            v=$(bash "$T/verify-verdict.sh" get --cache-dir cache --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+    21	                  --feature "$IN_FEATURE" --role "$role" --files-hash "$hash" 2>/dev/null || true)
+    22	            [ "$v" = PASS ] || { echo "::error::$role : pas de PASS au hash $hash (BLOCK ou périmé), rien n'est signé"; exit 1; }
+    23	            echo "$role : PASS ($hash)"
+    24	          done
+    25	
+    26	      - name: Signer l'étape 5 (verify) de la feature et pousser en fast-forward
+    27	        run: |
+    28	          set -euo pipefail
+    29	          sb="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
+    30	          [ -f "$sb" ] || { echo "::error::FullRunSignBuild.ts absent"; exit 1; }
+    31	          if ! grep -q -- '--feature' "$sb" || ! grep -q -- '--agents' "$sb"; then
+
+$ cat /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-workflow-test.sh
+#!/usr/bin/env bash
+# Tests statiques du branchement « verify par feature » dans les workflows :
+# feature/read_only, contrôles mécaniques avant opencode, cache verify/*, quota
+# rouge et propagation _next. Aucun réseau.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+wf="$here/../.github/workflows"
+run="$wf/_agent-run.yml"
+next="$wf/_next.yml"
+for f in "$run" "$next" "$wf/fr-verify-forge-audit.yml" "$wf/fr-verify-silas.yml" "$wf/fr-verify-code-review.yml"; do
+  [ -f "$f" ] || { echo "FAIL fichier absent : $f" >&2; exit 1; }
+done
+
+python3 - "$run" "$next" "$wf" <<'PY'
+import sys, yaml
+
+run_path, next_path, wf = sys.argv[1:4]
+y = yaml.safe_load(open(run_path))
+inputs = y[True]["workflow_call"]["inputs"]
+assert "feature" in inputs, "_agent-run ne déclare pas feature"
+assert "read_only_target" in inputs, "_agent-run ne déclare pas read_only_target"
+assert inputs["read_only_target"]["type"] == "boolean"
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_pre = idx("Préflight du lien")
+i_mech = idx("Contrôles mécaniques")
+i_ffmpeg = idx("Installer ffmpeg")
+i_live = idx("Journal en direct")
+i_oc = idx("Exécuter opencode")
+i_cache = idx("Charger le cache des verdicts")
+i_prompt = idx("Préparer le prompt")
+i_gate = idx("Porte statut verify")
+i_raw = idx("Tests bruts (verify, mécanique)")
+i_rawgate = idx("Porte sortie brute des tests (verify)")
+i_persist = idx("Enregistrer le verdict")
+i_push = idx("Porte gitleaks")
+i_final = idx("Statut final")
+assert i_pre < i_mech < i_ffmpeg < i_live < i_oc, "mécanique doit être après préflight et avant ffmpeg/livelog/opencode"
+assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et opencode"
+assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
+assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
+assert i_oc < i_raw < i_rawgate < i_persist, "tests bruts et porte doivent suivre opencode et précéder le verdict"
+role_needles = ("code-review", "Forge", "Silas")
+for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_rawgate])):
+    cond = str(st.get("if", ""))
+    assert "always()" in cond and "read_only_target" in cond \
+        and "CHAIN_PHASE" in cond and "verify" in cond, \
+        "%s non conditionné au verify" % label
+    for role in role_needles:
+        assert role in cond, "%s sans filtre rôle %r" % (label, role)
+raw = steps[i_raw].get("run", "")
+for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
+               "--dir target", "--out", "--timeout-min", "IN_VERIFY_RAW_TIMEOUT_MIN"):
+    assert needle in raw, "tests bruts incomplets : %r" % needle
+assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
+# Jamais de validation via le log opencode (prompt / texte modèle).
+for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
+    assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
+rawgate = steps[i_rawgate].get("run", "")
+for needle in ("verify-raw-tests.sh", "gate", "--log", "GITHUB_STEP_SUMMARY",
+               "raw-gate.txt", "exit 1"):
+    assert needle in rawgate, "porte sortie brute incomplète : %r" % needle
+
+gate = steps[i_gate].get("run", "")
+for needle in ("verify-status-gate.sh", "--status", "require-verdict", "OC_STATUS", "task-done"):
+    assert needle in gate, "porte quota incomplète : %r" % needle
+final = steps[i_final].get("run", "")
+assert "READ_ONLY_TARGET" in final and "quota = rouge" in final, "quota doit être rouge pour un verify"
+assert i_persist < i_push, "verdict doit être enregistré avant le push"
+
+val = steps[idx("Validation des entrées")].get("run", "")
+assert "feature invalide" in val and "read_only_target exige isa_path" in val
+assert "read_only_target est incompatible avec lifeos_write=true" in val
+
+prompt = steps[i_prompt].get("run", "")
+assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
+assert "Preuves citées" in prompt and "Consigne verify" in prompt
+assert "ne modifie pas la cible" in prompt
+assert "test-cmds" in prompt and "verify-test-cmds.txt" in prompt, \
+    "prompt verify doit générer le fichier de commandes scellé"
+assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt, \
+    "commandes générées depuis l'ISA à la base figée"
+assert "0444" in prompt, "fichier de commandes scellé en 0444 root"
+
+# Entrées configurables (défauts rétrocompatibles)
+for key, default in (("verify_raw_timeout_minutes", "15"),
+                     ("silence_seconds", "180"),
+                     ("timeout_margin_minutes", "5")):
+    assert str(inputs[key]["default"]) == default, "défaut %s != %s" % (key, default)
+assert "IN_VERIFY_RAW_TIMEOUT_MIN" in raw
+oc_env = steps[i_oc].get("env", {}) or {}
+assert "OC_SILENCE_SEC" in oc_env, "silence watchdog non configurable"
+oc_run = steps[i_oc].get("run", "")
+assert "IN_TIMEOUT_MARGIN_MIN" in oc_run, "budget interne non configurable"
+mech = steps[i_mech].get("run", "")
+for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
+    assert needle in mech, "mécanique incomplet : %r" % needle
+inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
+assert "mech.md" in inject and "prompt.md" in inject
+
+oc = steps[i_oc]
+assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
+
+cache = steps[i_cache].get("run", "")
+for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md",
+               "verify-raw-tests.sh", "empty-hash"):
+    assert needle in cache, "cache incomplet : %r" % needle
+
+persist = steps[i_persist].get("run", "")
+for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash",
+               "verify-raw-tests.sh", "empty-hash", "raw-gate.txt", "verdict=BLOCK", "::error::",
+               "raw_tests_role", "code-review", "Forge", "Silas"):
+    assert needle in persist, "persistance incomplète : %r" % needle
+for label, src in (("cache", cache), ("persist", persist)):
+    assert '--repo "$GITHUB_WORKSPACE/target"' in src, "%s: --repo doit être absolu" % label
+    assert "--repo target" not in src, "%s: --repo relatif encore présent" % label
+
+push = steps[i_push].get("run", "")
+assert "READ_ONLY_TARGET" in push, "push ne respecte pas read_only_target"
+assert 'HEAD:refs/heads/$state_branch' in push, "état verify non poussé sur sa branche"
+assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+assert 'verify/$slug' in push or 'verify/' in push
+
+for name in ("Journal en direct", "Push périodique des wip"):
+    st = steps[idx(name)]
+    assert "read_only_target" in str(st.get("if", "")), "%s doit être désactivé en lecture seule" % name
+
+n = yaml.safe_load(open(next_path))
+ni = n[True]["workflow_call"]["inputs"]
+assert "feature" in ni and "read_only_target" in ni
+nrun = n["jobs"]["next"]["steps"][0]["run"]
+for needle in ("IN_FEATURE", "READ_ONLY_TARGET", "declares_feature", "declares_readonly",
+               '-f feature="$IN_FEATURE"', '-F read_only_target="$READ_ONLY_TARGET"'):
+    assert needle in nrun, "_next ne propage pas %r" % needle
+
+for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code-review.yml"):
+    p = wf + "/" + name
+    w = yaml.safe_load(open(p))
+    on = w[True]
+    for section in ("workflow_dispatch", "workflow_call"):
+        ins = on[section]["inputs"]
+        assert "feature" in ins, "%s/%s sans feature" % (name, section)
+        assert ins["timeout_minutes"]["default"] == "15", "%s/%s timeout != 15" % (name, section)
+        assert ins["model"]["default"] == "opencode/deepseek-v4.1-flash-free", "%s/%s modèle != deepseek" % (name, section)
+    with_run = w["jobs"]["run"]["with"]
+    assert with_run["read_only_target"] is True
+    assert with_run["feature"] == "${{ inputs.feature }}"
+    with_next = w["jobs"]["next"]["with"]
+    assert with_next["feature"] == "${{ inputs.feature }}"
+    assert with_next["read_only_target"] is True
+
+# fr-verify-parallel : timeouts configurables transmis à _agent-run
+vp = yaml.safe_load(open(wf + "/fr-verify-parallel.yml"))
+von = vp[True]
+for section in ("workflow_dispatch", "workflow_call"):
+    ins = von[section]["inputs"]
+    assert str(ins["verify_raw_timeout_minutes"]["default"]) == "15"
+    assert str(ins["silence_seconds"]["default"]) == "180"
+    assert str(ins["timeout_margin_minutes"]["default"]) == "5"
+vwith = vp["jobs"]["verify"]["with"]
+assert vwith["verify_raw_timeout_minutes"] == "${{ inputs.verify_raw_timeout_minutes }}"
+assert vwith["silence_seconds"] == "${{ inputs.silence_seconds }}"
+assert vwith["timeout_margin_minutes"] == "${{ inputs.timeout_margin_minutes }}"
+
+# Max / close-max : chain_phase=verify mais agent=max — hors filtre raw-tests.
+# Prouve que les étapes max/close-max ne matchent pas le filtre de rôles.
+raw_cond = str(steps[i_raw].get("if", ""))
+assert "IN_AGENT == 'code-review'" in raw_cond
+assert "TARGET_AGENT == 'Forge'" in raw_cond
+assert "TARGET_AGENT == 'Silas'" in raw_cond
+for name, agent_key, target_key in (
+    ("fr-max-parallel.yml", "agent", "target_agent"),
+    ("fr-close-max.yml", "agent", "target_agent"),
+):
+    p = wf + "/" + name
+    w = yaml.safe_load(open(p))
+    # Job qui appelle _agent-run avec chain_phase verify
+    jobs = w["jobs"]
+    found = False
+    for jname, job in jobs.items():
+        with_ = job.get("with") or {}
+        if with_.get("chain_phase") != "verify":
+            continue
+        found = True
+        agent = with_.get(agent_key, "")
+        target = with_.get(target_key, "")
+        # Expressions GitHub possibles (matrix) ou littéraux max / Max
+        agent_s = str(agent)
+        target_s = str(target)
+        is_verify_role = (
+            agent_s == "code-review"
+            or "code-review" in agent_s and "matrix" not in agent_s
+            or target_s in ("Forge", "Silas", "code-reviewer")
+        )
+        # max_feature utilise matrix.agent (=max) ; close-max utilise agent: max
+        if "matrix" in agent_s:
+            # fr-max-parallel : matrice max, pas un rôle verify raw-tests
+            assert "matrix.agent" in agent_s, "%s agent matrice inattendu : %s" % (name, agent_s)
+            # Le filtre workflow exige code-review|Forge|Silas — max ne match pas
+            assert agent_s != "code-review"
+        else:
+            assert agent_s == "max" or target_s == "Max", \
+                "%s devrait être max/Max, obtenu agent=%r target=%r" % (name, agent_s, target_s)
+            assert not is_verify_role, "%s ne doit pas être un rôle raw-tests" % name
+        # Simulation du filtre : max n'active pas la porte
+        sim_agent = "max" if "matrix" in agent_s or agent_s == "max" else agent_s
+        sim_target = "Max" if sim_agent == "max" else target_s
+        matches = (sim_agent == "code-review" or sim_target in ("Forge", "Silas"))
+        assert not matches, \
+            "%s serait bloqué à tort par raw-tests (agent=%s target=%s)" % (name, sim_agent, sim_target)
+    assert found, "%s sans job chain_phase=verify" % name
+
+print("OK   verify par feature branché : feature, mécanique, cache verify/*, quota, rôles et _next")
+PY
+
+echo "PASS verify-workflow-test : workflows verify par feature"
+
+$ sed -n '133,140p' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-sign-verify.yml | cat -n
+1	        run: |
+     2	          set -euo pipefail
+     3	          T="$GITHUB_WORKSPACE/tools/opencode"
+     4	          hash=$(bash "$T/isa-features.sh" hash "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+     5	            --repo "$GITHUB_WORKSPACE/target")
+     6	          for role in code-review forge-audit silas; do
+     7	            v=$(bash "$T/verify-verdict.sh" get --cache-dir cache --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+     8	                  --feature "$IN_FEATURE" --role "$role" --files-hash "$hash" 2>/dev/null || true)
+
+$ grep -n 'repo "\$GITHUB_WORKSPACE/target"' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-sign-verify.yml
+137:            --repo "$GITHUB_WORKSPACE/target")
+
+$ cat /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/raw-test-patterns.txt
+# Signatures de sortie brute des tests pour verify-raw-tests.sh gate.
+#
+# Format (une ligne par signature, séparateur = tabulation) :
+#   ok<TAB><outil><TAB><regex>
+#   fail<TAB><regex>
+# Une ligne commençant par # est un commentaire ; une ligne vide est ignorée.
+#
+# Pour un outil donné, TOUTES les regex `ok` de cet outil doivent être présentes
+# dans le journal pour que la signature de succès de cet outil soit valide.
+# Une seule boîte d'outil valide suffit, sauf si une regex `fail` correspond.
+# Les regex sont des expressions régulières étendues (grep -E / bash =~).
+#
+# Si une regex `ok` contient un groupe capturant (), la porte extrait le nombre
+# et exige qu'il soit > 0 (0 passed / 0 pass. / Tests: 0 passed → BLOCK).
+
+# pytest : session + résumé passed (nombre > 0) exigés tous les deux.
+ok	pytest	test session starts
+ok	pytest	=+ .*([0-9]+) passed
+fail	[1-9][0-9]* failed
+fail	[1-9][0-9]* error
+fail	(^|[^0-9])0 passed
+fail	no tests ran
+
+# flutter test : au moins un test (+N, N≥1) + résumé ; pas de fail sur « +0: »
+# intermédiaire (progression), l'ok capturant suffit pour count>0.
+ok	flutter	\+([1-9][0-9]*)
+ok	flutter	All tests passed!
+fail	Some tests failed
+
+# phpunit / artisan
+ok	phpunit	OK \(([0-9]+) tests?
+ok	artisan	Tests: +([0-9]+) passed
+fail	FAILURES!
+fail	Tests: +0 passed
+
+# bun test / jest / vitest
+ok	bun	([0-9]+) pass([^[:alpha:]_]|$)
+ok	jest	Tests: +([0-9]+) passed
+ok	vitest	Tests: +([0-9]+) passed
+fail	[1-9][0-9]* fail
+fail	(^|[^0-9])0 pass\.
+
+$ grep -rnE "(pytest|phpunit|flutter test|bun test|go test|cargo test|npm test|pnpm test|yarn test|vitest|jest)[^\"'\`]*(-[a-zA-Z]|--[a-zA-Z])" /home/runner/work/lifeos-ci/lifeos-ci/target --include="*.md" --include="*.yml" --include="*.sh" -h 2>/dev/null | grep -v "opencode/tests/" | grep -v "validate-cmd" | head -40
+518:    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
+54:cat > "$T/pytest-ok.log" <<'EOF'
+55:### verify-test-cmd: pytest -q
+63:out=$(bash "$S" gate --log "$T/pytest-ok.log"); rc=$?
+138:### verify-test-cmd: pytest -q
+179:out=$(bash "$S" gate --log "$T/pytest-ok.log"); rc=$?
+21:| ISC-1 | phpunit | php artisan test --filter OfferTest | timeout serveur respecté | php artisan test --filter OfferTest | literal |
+22:| ISC-2 | phpunit | php artisan test --filter AuthTest | OTP valide | php artisan test --filter AuthTest | literal |
+23:| ISC-3 | phpunit | php artisan test --filter UploadTest | 200 sous la limite | php artisan test --filter UploadTest | literal |
+25:| ISC-5 | phpunit | php artisan test --filter DispatchTest | une seule offre | php artisan test --filter DispatchTest | literal |
+26:| ISC-6 | phpunit | php artisan test --filter PaymentTest | paiement idempotent | php artisan test --filter PaymentTest | literal |
+27:| ISC-7 | phpunit | php artisan test --filter AdminTest | fiche chauffeur visible | php artisan test --filter AdminTest | literal |
+29:| ISC-9 | phpunit | php artisan test --filter BridgeTest | bridge-2 photo visible | php artisan test --filter BridgeTest | literal |
+30:| ISC-10 | phpunit | php artisan test --filter LocationTest | position live | php artisan test --filter LocationTest | literal |
+31:| ISC-11 | phpunit | php artisan test --filter NotifyTest | push reçu | php artisan test --filter NotifyTest | literal |
+32:| ISC-12 | phpunit | php artisan test --filter WalletTest | solde cohérent | php artisan test --filter WalletTest | literal |
+63:    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
+
+$ grep -rhoE "\| [^|]*\| [^|]*\| [^|]*\| [^|]*\| [^|]*\|" /home/runner/work/lifeos-ci/lifeos-ci/target --include="*.md" 2>/dev/null | grep -E "pytest|phpunit|test |vitest|jest|bun|go |npm|uv " | sort -u | head -50
+| ISC-1 | phpunit | php artisan test --filter OfferTest | timeout serveur respecté | php artisan test --filter OfferTest |
+| ISC-10 | phpunit | php artisan test --filter LocationTest | position live | php artisan test --filter LocationTest |
+| ISC-11 | phpunit | php artisan test --filter NotifyTest | push reçu | php artisan test --filter NotifyTest |
+| ISC-12 | phpunit | php artisan test --filter WalletTest | solde cohérent | php artisan test --filter WalletTest |
+| ISC-2 | phpunit | php artisan test --filter AuthTest | OTP valide | php artisan test --filter AuthTest |
+| ISC-20.1 | flutter-test | flutter test widget | étape bloquée ; message FR | flutter test test/presentation/auth/registration_photo_test.dart |
+| ISC-21 | flutter-test | flutter test (source image factice) + capture appareil | capture directe appelée ; image transmise | flutter test test/core/camera/profile_camera_test.dart |
+| ISC-21.1 | flutter-test | flutter test + capture appareil | capture directe appelée | flutter test test/core/camera/vehicle_docs_camera_test.dart |
+| ISC-21.2 | flutter-test | flutter test + capture appareil | capture directe appelée | flutter test test/core/camera/license_camera_test.dart |
+| ISC-21.3 | flutter-test | flutter test + logcat sans FATAL | message FR ; 0 exception | flutter test test/core/camera/camera_denied_test.dart |
+| ISC-21.4 | flutter-test | flutter test taille ≤ limite backend + PHPUnit upload | taille ≤ limite ; upload 200 | flutter test test/core/camera/capture_size_test.dart |
+| ISC-22.1 | flutter-test | flutter test rouge puis vert + capture après | rouge sans correctif ; vert avec | flutter test test/presentation/auth/registration_refresh_test.dart |
+| ISC-23 | flutter-test | flutter test + capture appareil | demande « toujours » déclenchée après l'écran d'explication | flutter test test/presentation/permissions/always_location_flow_test.dart |
+| ISC-23.1 | flutter-test | flutter test | passage en ligne refusé ; bannière visible | flutter test test/presentation/permissions/always_location_denied_test.dart |
+| ISC-3 | phpunit | php artisan test --filter UploadTest | 200 sous la limite | php artisan test --filter UploadTest |
+| ISC-5 | phpunit | php artisan test --filter DispatchTest | une seule offre | php artisan test --filter DispatchTest |
+| ISC-52 | flutter-test | flutter test widget + capture | numéro masqué ; lien → saisie prérempli | flutter test test/presentation/auth/otp_phone_display_test.dart |
+| ISC-53 | flutter-test | flutter test existants verts + grep des logs | 100 % pass ; 0 log du numéro brut | flutter test test/core/helper/phone_auth_helper_test.dart |
+| ISC-6 | phpunit | php artisan test --filter PaymentTest | paiement idempotent | php artisan test --filter PaymentTest |
+| ISC-66 | flutter-test | flutter test : codes FirebaseAuthException | message FR pour chaque code courant | flutter test test/data/controller/firebase_phone_auth_errors_test.dart |
+| ISC-67 | flutter-test | flutter test widget : 320 dp, textScale 1.5 | 0 overflow | flutter test test/presentation/permissions/permission_banner_test.dart |
+| ISC-68 | flutter-test | flutter test unitaire | 14:05 et non 02:05 PM | flutter test test/core/helper/date_converter_test.dart |
+| ISC-69 | flutter-test | flutter test menu + git grep de la route | entrée absente ; route non référencée | flutter test test/presentation/profile/settings_menu_test.dart |
+| ISC-7 | phpunit | php artisan test --filter AdminTest | fiche chauffeur visible | php artisan test --filter AdminTest |
+| ISC-70 | bash | git grep Info.plist + test du canal | 0 description anglaise | rg -n 'NSLocation' ios/Runner/Info.plist |
+| ISC-80.1 | flutter-test | flutter test ou ligne BUGS.md | test vert ou statut OBSOLÈTE | flutter test test/data/services/foreground_location_boot_test.dart |
+| ISC-81.1 | flutter-test | flutter test ou ligne BUGS.md | test vert ou statut OBSOLÈTE | flutter test test/presentation/dispatch/offer_countdown_test.dart |
+| ISC-82.1 | flutter-test | flutter test ou ligne BUGS.md | test vert ou statut OBSOLÈTE | flutter test test/presentation/dispatch/single_offer_surface_test.dart |
+| ISC-9 | phpunit | php artisan test --filter BridgeTest | bridge-2 photo visible | php artisan test --filter BridgeTest |
+
