@@ -12208,3 +12208,311 @@ $ sed -n '1500,1620p' .github/workflows/_agent-run.yml
           fi
           oc_model=""
 
+→ Read .github/workflows/_agent-run.yml [limit=260, offset=60]
+→ Read .github/workflows/_agent-run.yml [limit=130, offset=1095]
+
+$ grep -n 'OC_SILENCE_SEC\|SILENCE_SEC\|IN_TIMEOUT_MARGIN_MIN\|IN_SILENCE_SEC\|IN_VERIFY_RAW_TIMEOUT_MIN\|IN_SILENCE' .github/workflows/_agent-run.yml
+190:      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+191:      IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
+192:      IN_TIMEOUT_MARGIN_MIN: ${{ inputs.timeout_margin_minutes }}
+297:          [[ "$IN_VERIFY_RAW_TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] && [ "$IN_VERIFY_RAW_TIMEOUT_MIN" -le 180 ] \
+299:          [[ "$IN_SILENCE_SEC" =~ ^[0-9]+$ ]] && [ "$IN_SILENCE_SEC" -ge 30 ] && [ "$IN_SILENCE_SEC" -le 3600 ] \
+301:          [[ "$IN_TIMEOUT_MARGIN_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MARGIN_MIN" -ge 0 ] \
+302:            && [ "$IN_TIMEOUT_MARGIN_MIN" -lt "$IN_TIMEOUT_MIN" ] \
+1125:          OC_SILENCE_SEC: ${{ inputs.silence_seconds }}
+1176:          secs=$(( (IN_TIMEOUT_MIN - IN_TIMEOUT_MARGIN_MIN) * 60 ))
+1212:          SILENCE_SEC="${OC_SILENCE_SEC:-180}"
+1246:              --sec "$SILENCE_SEC" \
+1294:              echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+1535:            --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
+
+$ grep -n 'silence_seconds\|timeout_margin_minutes\|verify_raw_timeout_minutes\|IN_SILENCE_SEC\|IN_TIMEOUT_MARGIN_MIN\|OC_SILENCE_SEC' .github/workflows/fr-verify-parallel.yml
+62:      verify_raw_timeout_minutes:
+67:      silence_seconds:
+72:      timeout_margin_minutes:
+129:      verify_raw_timeout_minutes:
+134:      silence_seconds:
+139:      timeout_margin_minutes:
+263:      verify_raw_timeout_minutes: ${{ inputs.verify_raw_timeout_minutes }}
+264:      silence_seconds: ${{ inputs.silence_seconds }}
+265:      timeout_margin_minutes: ${{ inputs.timeout_margin_minutes }}
+
+→ Read .github/workflows/fr-verify-parallel.yml [limit=300]
+
+$ grep -rn 'silence_seconds' --include='*.yml' .github/workflows/ | grep -v 'fr-verify-parallel.yml:6\|fr-verify-parallel.yml:7' | head -40
+.github/workflows/_agent-run.yml:98:      silence_seconds:
+.github/workflows/_agent-run.yml:191:      IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
+.github/workflows/_agent-run.yml:300:            || fail "silence_seconds doit être entre 30 et 3600"
+.github/workflows/_agent-run.yml:1125:          OC_SILENCE_SEC: ${{ inputs.silence_seconds }}
+.github/workflows/fr-verify-parallel.yml:134:      silence_seconds:
+.github/workflows/fr-verify-parallel.yml:264:      silence_seconds: ${{ inputs.silence_seconds }}
+
+$ grep -rln 'OC_SILENCE_SEC' --include='*.yml' --include='*.sh' . | head; echo ---; grep -rn 'SILENCE_SEC=' .github/workflows/*.yml | head -30
+./.github/workflows/_agent-run.yml
+./opencode/tests/verify-workflow-test.sh
+./opencode/tests/agent-run-silence-test.sh
+---
+.github/workflows/_agent-run.yml:1212:          SILENCE_SEC="${OC_SILENCE_SEC:-180}"
+
+$ git show origin/main:.github/workflows/_agent-run.yml | grep -n 'OC_SILENCE_SEC\|SILENCE_SEC\|silence' | head -20
+218:            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+1163:          SILENCE_SEC="${OC_SILENCE_SEC:-180}"
+1184:            silence_flag="$agent_tmp/silence.flag"
+1188:            rm -f "$pid_file" "$silence_flag" "$autostop_flag"
+1191:            # Watchdog silence en parallèle : kill + flag si le journal stagne.
+1192:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+1195:              --flag "$silence_flag" \
+1197:              --sec "$SILENCE_SEC" \
+1243:            if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
+1245:              echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+
+$ git log --oneline -3 -- opencode/tests/agent-run-silence-test.sh
+8b0c1281 chore(models): rafraîchir models.txt (défaut deepseek inchangé) (#88)
+1a9540d6 fix(ci): oc-wrap.sh fichier (YAML cassé par heredoc)
+554ea533 fix(ci): éviter SC2016 actionlint sur le wrapper pid opencode
+
+$ grep -n 'repo' opencode/verify-mech-checks.sh | head -40
+4:#   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
+6:#       [--work-dir <dir>] [--allow-fail] [--no-copy] [--extra-repo <dir>]...
+14:# --extra-repo (répétable) : dépôt annexe (extra_repos du run) où chercher une
+27:repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1
+28:declare -a extra_repos=()
+31:    --repo) repo=${2-}; shift 2 ;;
+40:    --extra-repo) extra_repos+=("${2-}"); shift 2 ;;
+45:[ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+68:  cp -a "$repo/." "$work/" 2>/dev/null || true
+71:  work=$repo
+96:for e in "${extra_repos[@]}"; do
+137:  files=$(git -C "$repo" diff --name-only "$base...HEAD" 2>/dev/null || true)
+281:ev_all_files=$(git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null || true)
+288:      if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
+330:  if git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null \
+331:     && git -C "$repo" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+359:  if git -C "$repo" rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 \
+360:     && [ "$(git -C "$repo" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)" -gt 0 ]; then
+361:    if "$gitleaks_bin" detect --source "$repo" --log-opts="$base..HEAD" --no-banner --redact >"$tmp/gitleaks.log" 2>&1; then
+367:    if "$gitleaks_bin" detect --source "$repo" --no-git --no-banner --redact >"$tmp/gitleaks.log" 2>&1; then
+391:    --arg repo "$kind" --arg feature "$feature" \
+398:    '{project:$repo,feature:$feature,
+
+$ sed -n '1,80p' opencode/verify-mech-checks.sh
+#!/usr/bin/env bash
+# Contrôles mécaniques d'une feature, sans modèle, avant opencode.
+#
+#   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
+#       [--base main] --out <rapport.md> [--json <rapport.json>]
+#       [--work-dir <dir>] [--allow-fail] [--no-copy] [--extra-repo <dir>]...
+#
+# Lance, sur une copie du dépôt (jamais dans la cible) :
+#   - les tests (Flutter 3.44.8 ou PHPUnit/php -l selon le dépôt) ;
+#   - l'analyse statique ;
+#   - les goldens existants (relancés, jamais régénérés) ;
+#   - l'existence et l'ancrage des preuves au SHA ;
+#   - le scan de secrets (gitleaks).
+# --extra-repo (répétable) : dépôt annexe (extra_repos du run) où chercher une
+# preuve introuvable dans la cible (fichier absent, SHA absent ou non ancré).
+# Le rapport est injecté dans le prompt comme fait établi. Code 1 si un
+# contrôle critique échoue (sauf --allow-fail), pour ne pas dépenser de quota.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1
+declare -a extra_repos=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo) repo=${2-}; shift 2 ;;
+    --isa) isa=${2-}; shift 2 ;;
+    --feature) feature=${2-}; shift 2 ;;
+    --base) base=${2-}; shift 2 ;;
+    --out) out=${2-}; shift 2 ;;
+    --json) json_out=${2-}; shift 2 ;;
+    --work-dir) work=${2-}; shift 2 ;;
+    --allow-fail) allow_fail=1; shift ;;
+    --no-copy) copy=0; shift ;;
+    --extra-repo) extra_repos+=("${2-}"); shift 2 ;;
+    -h|--help) usage ;;
+    *) die "option inconnue : $1" ;;
+  esac
+done
+[ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+[ -n "$isa" ] && [ -f "$isa" ] || die "--isa requis"
+[ -n "$out" ] || die "--out requis"
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+# shellcheck disable=SC2329 # appelée par trap
+cleanup() {
+  rm -rf "$tmp"
+  if [ -n "${owned_work:-}" ] && [ -d "${owned_work:-}" ]; then rm -rf "$owned_work"; fi
+}
+trap cleanup EXIT
+
+critical=0
+declare -a lines=()
+add() { lines+=("$1"); }
+
+# ── Copie de travail (lecture seule sur la cible) ────────────────────────────
+if [ "$copy" -eq 1 ]; then
+  if [ -z "$work" ]; then
+    work=$(mktemp -d "$tmp/work.XXXXXX")
+    owned_work=$work
+  fi
+  cp -a "$repo/." "$work/" 2>/dev/null || true
+  rm -rf "$work/.git"
+else
+  work=$repo
+fi
+
+kind=unknown
+if [ -f "$work/pubspec.yaml" ]; then
+  kind=flutter
+elif [ -f "$work/composer.json" ] || [ -f "$work/artisan" ]; then
+  kind=php
+fi
+
+$ grep -n 'isa-features.sh\|--repo\|hash-object' opencode/verify-parallel-plan.sh | head -40
+10:#     --cache-dir D --isa I --feature F --repo R
+14:#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S]
+18:#     --cache-dir D --isa I --repo R [--features F1,F2]
+95:  ids=$("$HERE/isa-features.sh" list "$isa" --json | jq -r '.features[].id')
+168:      --repo) repo=$2; shift 2 ;;
+176:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+190:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+215:      --repo) repo=$2; shift 2 ;;
+254:      --repo) repo=$2; shift 2 ;;
+264:    fv=$(cmd_feature_verdict --cache-dir "$cache" --isa "$isa" --feature "$f" --repo "$repo")
+278:      --repo) repo=$2; shift 2 ;;
+
+$ grep -rn -- '--repo ' --include='*.yml' --include='*.sh' .github/workflows opencode --exclude-dir=tests | grep -v 'tests/' | grep -v '_test.sh'
+grep: --include=*.yml: No such file or directory
+grep: --include=*.sh: No such file or directory
+.github/workflows/_agent-run.yml:505:              --repo "$GITHUB_WORKSPACE/target")
+.github/workflows/_agent-run.yml:654:                --repo "$GITHUB_WORKSPACE/target" 2>/dev/null || true)
+.github/workflows/_agent-run.yml:666:            { echo; bash /opt/fullrun-tools/checkpoint.sh resume-text --job "$IN_JOB" --repo "$GITHUB_WORKSPACE/target" | head -c 6000; } >> "$pfile" || true
+.github/workflows/_agent-run.yml:970:          args=(--repo target --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --base "$base"
+.github/workflows/_agent-run.yml:1588:            --repo "$GITHUB_WORKSPACE/target")
+.github/workflows/_agent-run.yml:1758:            existing=$(gh pr list --repo "LordThiouk/$r" --head "$branch" \
+.github/workflows/_agent-run.yml:1762:              gh pr create --repo "LordThiouk/$r" --draft \
+.github/workflows/list-stale-build-branches.yml:59:            --repo "$repo" --days "$days" --json | tee stale-build-branches.json
+.github/workflows/fr-build-parallel.yml:199:            --repo "$product_repo" --head "$IN_BRANCH")
+.github/workflows/fr-build-parallel.yml:432:              --repo "$PRODUCT_REPO" --pr "$IN_PR" --feature "${feat:-?}" \
+.github/workflows/fr-max-parallel.yml:222:            --repo "$product_repo" --head "$IN_BRANCH")
+.github/workflows/fr-max-parallel.yml:348:              --repo target > "$fields"
+.github/workflows/fr-max-parallel.yml:360:              --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
+.github/workflows/fr-max-parallel.yml:368:            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+.github/workflows/fr-max-parallel.yml:388:            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+.github/workflows/fr-max-parallel.yml:392:            --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
+.github/workflows/fr-max-parallel.yml:397:            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+.github/workflows/fr-max-parallel.yml:403:              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" --repo target)
+.github/workflows/fr-max-parallel.yml:551:              --repo "$GITHUB_REPOSITORY" \
+.github/workflows/fr-sign-verify.yml:137:            --repo "$GITHUB_WORKSPACE/target")
+.github/workflows/opencode-fullrun.yml:535:          if ! gh run download "$PREV_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$D" >/tmp/dl.log 2>&1; then
+.github/workflows/opencode-fullrun.yml:645:            { echo; bash "$CI_DIR/opencode/checkpoint.sh" resume-text --job "$IN_JOB" --repo "$ANTENLY_DIR" | head -c 6000; } >> "$OC_WORK/prompt.md" || true
+.github/workflows/opencode-fullrun.yml:1741:          existing=$(GH_TOKEN="$PUSH_TOKEN" gh pr list --repo LordThiouk/antenly --head "$IN_BRANCH" \
+.github/workflows/opencode-fullrun.yml:1747:          url=$(GH_TOKEN="$PUSH_TOKEN" gh pr create --repo LordThiouk/antenly --draft \
+.github/workflows/opencode-fullrun.yml:2087:               --repo LordThiouk/antenly-ci --ref "${GITHUB_REF_NAME}" \
+.github/workflows/isa-pipeline.yml:384:            --repo "LordThiouk/${IN_TARGET}" \
+.github/workflows/isa-pipeline.yml:440:            --repo "LordThiouk/${IN_TARGET}" \
+.github/workflows/isa-pipeline.yml:676:            --repo "LordThiouk/${IN_TARGET}" \
+.github/workflows/isa-pipeline.yml:756:            --repo "$GITHUB_REPOSITORY"
+.github/workflows/fr-verify-parallel.yml:219:            --repo "$product_repo" --head "$IN_BRANCH")
+.github/workflows/fr-verify-parallel.yml:349:                --role "$role" --repo "$GITHUB_WORKSPACE/target" > "$fields"
+.github/workflows/fr-verify-parallel.yml:361:                --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
+.github/workflows/fr-verify-parallel.yml:369:            --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
+.github/workflows/fr-verify-parallel.yml:372:            --repo "$PRODUCT_REPO" --pr "$PR_NUMBER" \
+.github/workflows/fr-verify-parallel.yml:376:            --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
+.github/workflows/fr-verify-parallel.yml:382:              --cache-dir "$cache" --isa "target/$IN_ISA" --feagrep: --exclude-dir=tests: No such file or directory
+ture "$feat" --repo "$GITHUB_WORKSPACE/target")
+.github/workflows/fr-verify-parallel.yml:476:              --repo "$GITHUB_REPOSITORY" \
+.github/workflows/_next.yml:210:          gh workflow run "$next_wf" --repo "$GITHUB_REPOSITORY" --ref "$dispatch_ref" "${dispatch_args[@]}"
+.github/workflows/isa-human-tick.yml:283:            gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+.github/workflows/isa-human-tick.yml:299:            gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+.github/workflows/isa-human-tick.yml:311:            gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+.github/workflows/isa-human-tick.yml:337:                gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+.github/workflows/isa-human-tick.yml:344:                gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+.github/workflows/isa-human-tick.yml:351:                gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+.github/workflows/isa-human-tick.yml:358:                gh pr comment "$IN_PR" --repo "LordThiouk/${IN_TARGET_REPO}" --body "$body"
+.github/workflows/isa-human-tick.yml:434:            --repo "$GITHUB_REPOSITORY"
+.github/workflows/fr-fullrun.yml:542:              --repo "$GITHUB_REPOSITORY" \
+opencode/extra-repos.sh:389:      existing=$("$ghbin" pr list --repo "LordThiouk/$r" --head "$IN_BRANCH" \
+opencode/extra-repos.sh:392:      existing=$(GH_TOKEN="$TOKEN" "$ghbin" pr list --repo "LordThiouk/$r" --head "$IN_BRANCH" \
+opencode/extra-repos.sh:400:      url=$("$ghbin" pr create --repo "LordThiouk/$r" --draft \
+opencode/extra-repos.sh:405:      url=$(GH_TOKEN="$TOKEN" "$ghbin" pr create --repo "LordThiouk/$r" --draft \
+opencode/run-fullrun.sh:731:  [ -f "$bin" ] && bash "$bin" resume-text --job "${OC_JOB:-fullrun}" --repo "$TARGET_DIR" 2>/dev/null \
+opencode/isa-pipeline-dashboard.sh:5:#     --isa I --state S --repo OWNER/NAME --pr N \
+opencode/isa-pipeline-dashboard.sh:125:  [ -n "$ARG_REPO" ] || die "render : --repo requis"
+opencode/isa-pipeline-dashboard.sh:257:  [ -n "$ARG_REPO" ] || die "upsert : --repo requis"
+opencode/isa-pipeline-dashboard.sh:271:    --isa "$u_isa" --state "$u_state" --repo "$u_repo" --pr "$u_pr"
+opencode/isa-pipeline-dashboard.sh:283:    upsert-dashboard --repo "$u_repo" --pr "$u_pr"
+opencode/isa-pipeline-dash-refresh.sh:8:#     --isa I --state S --repo OWNER/NAME --pr N \
+opencode/verify-verdict.sh:147:  [ -d "$repo" ] || die "assemble : --repo introuvable"
+opencode/verify-verdict.sh:162:    hash=$("$script_dir/isa-features.sh" hash "$isa" --feature "$id" --repo "$repo")
+opencode/build-merge-back.sh:14:#   opencode/build-merge-back.sh find-pr --repo OWNER/NAME --head BRANCH
+opencode/build-merge-back.sh:18:#     --repo OWNER/NAME --pr N --feature F --build-branch BB \
+opencode/build-merge-back.sh:95:  [ -n "$repo" ] && [ -n "$head" ] || die "find-pr : --repo et --head requis"
+opencode/build-merge-back.sh:99:  n=$(gh pr list --repo "$repo" --head "$head" --state open \
+opencode/verify-parallel-plan.sh:10:#     --cache-dir D --isa I --feature F --repo R
+opencode/verify-parallel-plan.sh:14:#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S]
+opencode/verify-parallel-plan.sh:18:#     --cache-dir D --isa I --repo R [--features F1,F2]
+opencode/verify-parallel-plan.sh:176:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+opencode/verify-parallel-plan.sh:190:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+opencode/verify-parallel-plan.sh:264:    fv=$(cmd_feature_verdict --cache-dir "$cache" --isa "$isa" --feature "$f" --repo "$repo")
+opencode/isa-features.sh:8:#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+opencode/isa-features.sh:9:#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+opencode/isa-features.sh:10:#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+opencode/isa-features.sh:11:#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+opencode/isa-features.sh:603:      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+opencode/isa-features.sh:610:  if [ -n "$repo" ] && [ ! -d "$repo" ]; then die "--repo introuvable"; fi
+opencode/isa-features.sh:619:      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+opencode/isa-features.sh:626:  [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+opencode/isa-features.sh:636:    # qui produirait un double préfixe quand --repo est relatif).
+opencode/isa-features.sh:674:      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+opencode/isa-features.sh:682:  [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+opencode/isa-features.sh:708:      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+opencode/isa-features.sh:718:  [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+opencode/isa-features.sh:725:    hash=$(cmd_hash "$isa" --feature "${G_IDS[i]}" --repo "$repo")
+opencode/isa-features.sh:735:    if cmd_changed "$isa" --feature "${G_IDS[i]}" --repo "$repo" --base "$base"; then
+opencode/isa-pipeline-close-prep.sh:7:#     --isa I --state S --repo OWNER/NAME --pr N \
+opencode/isa-pipeline-close-prep.sh:189:  [ -n "$repo" ] || die "run : --repo requis"
+opencode/isa-pipeline-close-prep.sh:238:    --repo "$repo"
+opencode/max-parallel-plan.sh:10:#     --cache-dir D --isa I --feature F --repo R
+opencode/max-parallel-plan.sh:14:#     --cache-dir D --isa I --repo R [--features F1,F2] [--sha S] [--global PASS|BLOCK|SKIP|PENDING]
+opencode/max-parallel-plan.sh:18:#     --cache-dir D --isa I --repo R [--features F1,F2]
+opencode/max-parallel-plan.sh:22:#     --cache-dir D --isa I --repo R [--features F1,F2]
+opencode/max-parallel-plan.sh:26:#     --cache-dir D --isa I --feature F --repo R
+opencode/max-parallel-plan.sh:155:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+opencode/max-parallel-plan.sh:190:  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+opencode/max-parallel-plan.sh:276:    fv=$(cmd_feature_verdict --cache-dir "$cache" --isa "$isa" --feature "$f" --repo "$repo")
+opencode/max-parallel-plan.sh:297:  blocked=$(cmd_blocked_features --cache-dir "$cache" --isa "$isa" --repo "$repo" \
+opencode/list-stale-build-branches.sh:6:#     --repo OWNER/NAME [--days 7] [--json] [--now EPOCH]
+opencode/list-stale-build-branches.sh:140:  [ -n "$repo" ] || die "list : --repo requis"
+opencode/list-stale-build-branches.sh:161:    prn=$(gh pr list --repo "$repo" --state merged --head "$ref" \
+opencode/isa-pipeline-router.sh:76:    "$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo" 2>/dev/null || printf ''
+opencode/isa-pipeline-router.sh:118:      --cache-dir "$cache" --isa "$isa" --feature "$feature" --repo "$repo" 2>/dev/null || true)
+opencode/isa-pipeline-router.sh:147:      --cache-dir "$cache" --isa "$isa" --feature "$feature" --repo "$repo" 2>/dev/null || true)
+opencode/pr-review-comment.sh:5:#     --repo OWNER/NAME --pr N --feature F --role R --sha S \
+opencode/pr-review-comment.sh:10:#     --repo OWNER/NAME --pr N --sha S --table-file F \
+opencode/pr-review-comment.sh:13:#   opencode/pr-review-comment.sh find-pr --repo OWNER/NAME --head BRANCH
+opencode/pr-review-comment.sh:18:#     --repo OWNER/NAME --pr N --marker "<!-- … -->" --body-file F [--dry-run]
+opencode/pr-review-comment.sh:80:    die "find-pr : --repo et --head requis"
+opencode/pr-review-comment.sh:85:  n=$("$(gh_bin)" pr list --repo "$repo" --head "$head" --state open \
+opencode/pr-review-comment.sh:126:    die "upsert-dashboard : --repo --pr --marker --body-file requis"
+opencode/verify-mech-checks.sh:4:#   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
+opencode/verify-mech-checks.sh:45:[ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+opencode/isa-pipeline-wake.sh:6:#     --repo OWNER/NAME --ref REF \
+opencode/isa-pipeline-wake.sh:90:  [ -n "$repo" ] || die "dispatch : --repo requis"
+opencode/isa-pipeline-wake.sh:112:    --repo "$repo"
+opencode/isa-pipeline-advance.sh:10:#     --repo OWNER/NAME --ref REF \
+opencode/isa-pipeline-advance.sh:299:  [ -n "$repo" ] || die "dispatch : --repo requis"
+opencode/isa-pipeline-advance.sh:319:    --repo "$repo"
+opencode/checkpoint.sh:5:#   checkpoint.sh write   --job J --step N --label L --summary S [--status done|skipped] [--repo D]
+opencode/checkpoint.sh:6:#   checkpoint.sh verdict --job J --agent A [--repo D]
+opencode/checkpoint.sh:7:#   checkpoint.sh resume-text --job J [--repo D]
+opencode/checkpoint.sh:8:#   checkpoint.sh show    --job J [--repo D]
+
