@@ -14,8 +14,8 @@
 # - seules les options explicitement autorisées par lanceur sont acceptées,
 #   y compris sous forme déquotée (-pfoo, --opt="/tmp") ; les valeurs
 #   d'option doivent être sûres (ni absolues, ni segment « .. ») ;
-# - « uv run [--directory <d>] [--project <p>] [--no-project] » : les valeurs
-#   de --directory et --project sont validées.
+# - « uv run [--directory <d>| -C <d>] [--project <p>] [--no-project] » :
+#   les valeurs de --directory, -C et --project sont validées.
 
 # tok_abs <token> : retourne 0 si le token contient un chemin absolu
 # (début de token, « =/ » ou option courte avec valeur collée).
@@ -154,12 +154,12 @@ validate_test_cmd() {
   done
   i=0
   policy=""
-  # Préfixe optionnel « uv run [--directory <d>] [--project <p>] [--no-project] ».
+  # Préfixe optionnel « uv run [--directory <d>| -C <d>] [--project <p>] [--no-project] ».
   if [ "${t[0]}" = "uv" ] && [ "${t[1]:-}" = "run" ]; then
     i=2
     while [ "$i" -lt "$n" ]; do
       case "${t[i]}" in
-        --directory|--project)
+        --directory|--project|-C)
           if [ "$((i + 1))" -lt "$n" ]; then
             val=${t[i+1]}
             if ! check_value "$val"; then
@@ -170,7 +170,7 @@ validate_test_cmd() {
             return 1
           fi
           ;;
-        --directory=*|--project=*)
+        --directory=*|--project=*|-C=*)
           val=${t[i]#*=}
           if ! check_value "$val"; then
             return 1
