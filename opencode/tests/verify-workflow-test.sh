@@ -10,6 +10,14 @@ next="$wf/_next.yml"
 for f in "$run" "$next" "$wf/fr-verify-forge-audit.yml" "$wf/fr-verify-silas.yml" "$wf/fr-verify-code-review.yml"; do
   [ -f "$f" ] || { echo "FAIL fichier absent : $f" >&2; exit 1; }
 done
+# fr-sign-verify.yml : le --repo de la signature de verdict doit être absolu.
+fs="$wf/fr-sign-verify.yml"
+grep -q -- '--repo "$GITHUB_WORKSPACE/target"' "$fs" \
+  || { echo "FAIL fr-sign-verify.yml : --repo absolu absent" >&2; exit 1; }
+if grep -q -- '--repo target' "$fs"; then
+  echo "FAIL fr-sign-verify.yml : --repo relatif encore présent" >&2
+  exit 1
+fi
 
 python3 - "$run" "$next" "$wf" <<'PY'
 import sys, yaml

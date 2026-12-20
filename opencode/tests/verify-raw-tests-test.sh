@@ -26,25 +26,52 @@ out=$(bash "$S" extract-cmds --prompt "$T/p2"); rc=$?
 eq "$rc" "0" "1e 2 commandes -> code 0"
 eq "$out" "$(printf 'echo un\necho deux')" "1f 2 commandes extraites (espaces de tête tolérés)"
 
-# --- 2. run : commande verte / rouge / aucune commande ---
-mkdir -p "$T/repo"
-printf 'verify-test-cmd: echo bonjour\n' > "$T/run-green.md"
-out=$(bash "$S" run --prompt "$T/run-green.md" --dir "$T/repo" --out "$T/green.log"); rc=$?
-eq "$rc" "0" "2a commande verte -> code 0"
-grep -q '^### verify-test-cmd: echo bonjour$' "$T/green.log" && ok "2b en-tête dans --out" || ko "2b en-tête absent"
-grep -q '^### rc=0$' "$T/green.log" && ok "2c rc=0 dans --out" || ko "2c rc=0 absent"
-printf '%s' "$out" | grep -q 'bonjour' && ok "2d sortie sur stdout" || ko "2d sortie stdout absente [$out]"
-grep -q 'bonjour' "$T/green.log" && ok "2e sortie dans --out" || ko "2e sortie --out absente"
+# --- 2. run : commande verte / rouge / commande non autorisée / aucune commande ---
+mkdir -p "$T/repo" "$T/stub-ok" "$T/stub-bad" "$T/stub-env"
+cat > "$T/stub-ok/pytest" <<'EOF'
+#!/bin/sh
+echo "============================= test session starts =============================="
+echo "============================== 3 passed in 0.01s ==============================="
+exit 0
+EOF
+cat > "$T/stub-bad/pytest" <<'EOF'
+#!/bin/sh
+echo "boom" >&2
+exit 7
+EOF
+cat > "$T/stub-env/pytest" <<'EOF'
+#!/bin/sh
+printf 'CI_TOKEN=%s\n' "${CI_TOKEN:-absent}"
+EOF
+chmod +x "$T/stub-ok/pytest" "$T/stub-bad/pytest" "$T/stub-env/pytest"
 
-printf 'verify-test-cmd: echo oups >&2; exit 7\n' > "$T/run-red.md"
-out=$(bash "$S" run --prompt "$T/run-red.md" --dir "$T/repo" --out "$T/red.log" 2>&1); rc=$?
+printf 'verify-test-cmd: pytest\n' > "$T/run-green.md"
+out=$(VERIFY_RAW_TESTS_BIN="$T/stub-ok" bash "$S" run --prompt "$T/run-green.md" --dir "$T/repo" --out "$T/green.log"); rc=$?
+eq "$rc" "0" "2a commande verte -> code 0"
+grep -q '^### verify-test-cmd: pytest$' "$T/green.log" && ok "2b en-tête dans --out" || ko "2b en-tête absent"
+grep -q '^### rc=0$' "$T/green.log" && ok "2c rc=0 dans --out" || ko "2c rc=0 absent"
+grep -q '3 passed' "$T/green.log" && ok "2d sortie du test dans --out" || ko "2d sortie --out absente"
+printf '%s' "$out" | grep -q '3 passed' && ok "2d2 sortie sur stdout" || ko "2d2 stdout absent [$out]"
+
+printf 'verify-test-cmd: pytest\n' > "$T/run-red.md"
+out=$(VERIFY_RAW_TESTS_BIN="$T/stub-bad" bash "$S" run --prompt "$T/run-red.md" --dir "$T/repo" --out "$T/red.log" 2>&1); rc=$?
 eq "$rc" "1" "2f commande rouge -> code 1"
 grep -q '^### rc=7$' "$T/red.log" && ok "2g ### rc=7 dans --out" || ko "2g ### rc=7 absent"
-grep -q 'oups' "$T/red.log" && ok "2h stderr capturé dans --out" || ko "2h stderr absent"
+grep -q 'boom' "$T/red.log" && ok "2h stderr capturé dans --out" || ko "2h stderr absent"
 
-printf 'verify-test-cmd: printf "%s" "${CI_TOKEN:-absent}"\n' > "$T/run-env.md"
-CI_TOKEN=secret-test bash "$S" run --prompt "$T/run-env.md" --dir "$T/repo" --out "$T/env.log" >/dev/null
-grep -q 'absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
+printf 'verify-test-cmd: echo bonjour\n' > "$T/run-unauth.md"
+out=$(bash "$S" run --prompt "$T/run-unauth.md" --dir "$T/repo" --out "$T/unauth.log"); rc=$?
+eq "$rc" "1" "2f2 commande non autorisée -> code 1"
+grep -q 'BLOCK commande de test refusée' "$T/unauth.log" && ok "2f2 refus dans le log" || ko "2f2 refus absent"
+if grep -v '^### verify-test-cmd:' "$T/unauth.log" | grep -q 'bonjour'; then
+  ko "2f3 commande non autorisée non exécutée"
+else
+  ok "2f3 commande non autorisée non exécutée"
+fi
+
+printf 'verify-test-cmd: pytest\n' > "$T/run-env.md"
+CI_TOKEN=secret-test VERIFY_RAW_TESTS_BIN="$T/stub-env" bash "$S" run --prompt "$T/run-env.md" --dir "$T/repo" --out "$T/env.log" >/dev/null
+grep -q 'CI_TOKEN=absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
 
 out=$(bash "$S" run --prompt "$T/p0" --dir "$T/repo" --out "$T/none.log"); rc=$?
 eq "$rc" "0" "2j aucune commande -> code 0"
@@ -218,6 +245,20 @@ out=$(bash "$S" validate-cmd 'pytest ../evil.py'); rc=$?
 eq "$rc" "1" "5m validate-cmd traversée .. -> refus"
 out=$(bash "$S" validate-cmd 'pytest -p evilplugin'); rc=$?
 eq "$rc" "1" "5n validate-cmd option dangereuse -p -> refus"
+# --- 5q. liste blanche stricte : options non autorisées refusées ---
+for c in 'phpunit --bootstrap=/tmp/x tests' 'phpunit --bootstrap=evil.php tests' \
+         'pytest -pfoo' 'pytest -o addopts=-pfoo' 'pytest --rootdir=/tmp/x' \
+         'pytest --junitxml=/tmp/x tests' 'bun test -r evil.ts' \
+         'go test -toolexec=evil ./pkg' 'go test -toolexec=evil ./...' \
+         'pytest -r evil.ts' 'pytest --require evil.ts' 'pytest --setupFiles=evil.js' \
+         'pytest --preload=evil.js' 'pytest -c evil.ini' 'pytest --config evil.ini'; do
+  out=$(bash "$S" validate-cmd "$c"); rc=$?
+  eq "$rc" "1" "5q refuse contournement [$c]"
+done
+out=$(bash "$S" validate-cmd 'uv run pytest tests/a.py'); rc=$?
+eq "$rc" "0" "5q2 validate-cmd uv run pytest -> PASS"
+out=$(bash "$S" validate-cmd 'php artisan test --filter=ExampleTest'); rc=$?
+eq "$rc" "0" "5q3 validate-cmd php artisan --filter= -> PASS"
 
 # --- 6. run --cmds-file : valide, refus injection, vide fail-closed ---
 mkdir -p "$T/stub-bin"

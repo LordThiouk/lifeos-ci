@@ -34,6 +34,11 @@ cleanup_tmp() {
 trap cleanup_tmp EXIT
 
 PROG=${0##*/}
+# Source unique du validateur de commandes de test (partagé avec
+# opencode/verify-raw-tests.sh).
+# shellcheck source=test-cmd-validate.sh
+# shellcheck disable=SC1091
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
   sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -486,37 +491,9 @@ cmd_evidence() {
 }
 
 # Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
-# et colonne outil de la table Test Strategy pour ses ISC. Filtre liste blanche
-# de lanceurs connus et refuse toute construction shell non sûre.
-is_safe_test_cmd() {
-  local cmd=${1-} bare dq sq
-  case "$cmd" in
-    ''|*$'\n'*|*$'\r'*) return 1 ;;
-  esac
-  # shellcheck disable=SC2016
-  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
-     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
-     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
-    return 1
-  fi
-  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
-  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
-  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
-  bare=$(printf '%s' "$cmd" | tr -d "\"'")
-  case "$bare" in
-    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
-  esac
-  [[ "$bare" == *..* ]] && return 1
-  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
-    return 1
-  fi
-  if printf '%s' "$bare" | grep -Eq \
-    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
-    return 1
-  fi
-  printf '%s' "$bare" | grep -Eq \
-    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
-}
+# et colonne outil de la table Test Strategy pour ses ISC. Filtre la liste
+# blanche stricte (validate_test_cmd, source unique partagée avec
+# opencode/verify-raw-tests.sh) et refuse toute construction shell non sûre.
 
 feature_test_cmds() {
   local isa_file=$1 target_feature=$2
@@ -589,12 +566,14 @@ feature_test_cmds() {
   local cmd
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
-    is_safe_test_cmd "$cmd" || continue
+    validate_test_cmd "$cmd" || continue
     printf '%s\n' "$cmd"
   done < <(uniq_lines < "$raw")
   rm -f "$raw"
 }
 
+# --repo est accepté (rétrocompatibilité avec les appels existants) mais
+# non utilisé : test-cmds est en lecture seule et ne résout pas de dépôt.
 cmd_test_cmds() {
   local isa="" feature="" repo=""
   while [ "$#" -gt 0 ]; do

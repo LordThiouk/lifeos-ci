@@ -250,6 +250,29 @@ EOF
 cmds=$(bash "$S" test-cmds "$T/cmds-reord-isa.md" --feature F1)
 printf '%s\n' "$cmds" | grep -qx 'pytest tests/z.py' && ok "10m test-cmds colonne tool par en-tête" || ko "10m [$cmds]"
 
+# --- 10n. test-cmds : en erreur / feature absente / commande rejetée par le validateur unifié ---
+bash "$S" test-cmds "$T/cmds-isa.md" --feature >/dev/null 2>&1; rc=$?
+eq "$rc" "2" "10n test-cmds --feature sans valeur -> code 2"
+bash "$S" test-cmds "$T/cmds-isa.md" --feature F9 >/dev/null 2>&1; rc=$?
+eq "$rc" "1" "10n2 test-cmds feature absente -> code 1"
+bash "$S" test-cmds "$T/absent-isa.md" --feature F1 >/dev/null 2>&1; rc=$?
+eq "$rc" "2" "10n3 test-cmds ISA introuvable -> code 2"
+cat > "$T/cmds-reject-isa.md" <<'EOF'
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | phpunit | check | ok | phpunit --bootstrap=evil.php tests | literal |
+
+## Features
+
+### F1 · commandes
+
+- [x] **ISC-1** — claim · tool: pytest -pfoo tests/a.py · anchors_to: literal
+EOF
+cmds=$(bash "$S" test-cmds "$T/cmds-reject-isa.md" --feature F1)
+[ -z "$cmds" ] && ok "10n4 commandes rejetées par le validateur unifié -> liste vide" || ko "10n4 [$cmds] (doivent être filtrées)"
+
 # --- 11. aucune écriture dans le dépôt cible ---
 before=$(git -C "$repo2" status --porcelain)
 bash "$S" list "$DRIVER" >/dev/null

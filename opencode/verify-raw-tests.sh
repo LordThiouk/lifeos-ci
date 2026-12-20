@@ -9,13 +9,14 @@
 #   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
 #   opencode/verify-raw-tests.sh empty-hash <hash>
 #
-# validate-cmd : liste blanche (lanceurs de tests connus + args sûrs), code 0/1.
+# validate-cmd : liste blanche stricte (lanceurs connus, options autorisées
+#                par lanceur, args sûrs), code 0/1.
 # extract-cmds : lignes `verify-test-cmd:` du prompt, ou une commande par ligne
 #                dans --cmds-file (# et lignes vides ignorés).
 # run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
 #                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
-#                --cmds-file applique validate-cmd avant toute exécution (fail-closed).
-#                --prompt est conservé pour rétrocompatibilité (diagnostic / tests).
+#                validate-cmd s'applique à chaque commande, quel que soit le mode
+#                (--cmds-file ou --prompt) : fail-closed sur les deux.
 # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
 # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
 set -euo pipefail
@@ -29,42 +30,10 @@ usage() {
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-# Liste blanche appliquée avant bash -c pour --cmds-file.
-# Refuse : ; & | $ ` < > ( ) sauts de ligne, guillemets non équilibrés,
-# chemins absolus, traversées « .. » et options dangereuses qui chargent
-# du code ou une configuration hors dépôt.
-validate_test_cmd() {
-  local cmd=${1-} dq sq bare
-  case "$cmd" in
-    ''|*$'\n'*|*$'\r'*) return 1 ;;
-  esac
-  # shellcheck disable=SC2016
-  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
-     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
-     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
-    return 1
-  fi
-  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
-  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
-  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
-  bare=$(printf '%s' "$cmd" | tr -d "\"'")
-  case "$bare" in
-    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
-  esac
-  [[ "$bare" == *..* ]] && return 1
-  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
-    return 1
-  fi
-  if printf '%s' "$bare" | grep -Eq \
-    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
-    return 1
-  fi
-  if printf '%s' "$bare" | grep -Eq \
-    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
-    return 0
-  fi
-  return 1
-}
+# Source unique du validateur de commandes de test (partagé avec isa-features.sh).
+# shellcheck source=test-cmd-validate.sh
+# shellcheck disable=SC1091
+. "$script_dir/test-cmd-validate.sh"
 
 cmd_validate_cmd() {
   [ "$#" -ge 1 ] || die "validate-cmd : commande manquante"
@@ -157,7 +126,7 @@ cmd_run() {
   for cmd in "${cmds[@]}"; do
     [ -n "$cmd" ] || continue
     printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
-    if [ "$strict" -eq 1 ] && ! validate_test_cmd "$cmd"; then
+    if ! validate_test_cmd "$cmd"; then
       printf '%s\n' 'BLOCK commande de test refusée (liste blanche)' | tee -a "$out"
       printf '%s\n' '### rc=1' | tee -a "$out"
       rc_all=1
