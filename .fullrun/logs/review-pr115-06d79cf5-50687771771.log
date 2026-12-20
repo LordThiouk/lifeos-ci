@@ -310,3 +310,1574 @@ drwxr-xr-x 4 runner runner   4096 Dec 20 22:20 opencode
 drwxr-xr-x 2 runner runner   4096 Dec 20 22:20 prompts
 drwxr-xr-x 2 runner runner   4096 Dec 20 22:20 targets
 
+$ git diff --stat origin/main...HEAD; echo '---'; git diff origin/main...HEAD -- .github/workflows/_agent-run.yml opencode/verify-raw-tests.sh
+.github/workflows/_agent-run.yml        |  43 ++++++++++++
+ opencode/tests/verify-raw-tests-test.sh | 113 ++++++++++++++++++++++++++++++++
+ opencode/tests/verify-workflow-test.sh  |  16 +++++
+ opencode/verify-raw-tests.sh            |  80 ++++++++++++++++++++--
+ 4 files changed, 248 insertions(+), 4 deletions(-)
+---
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index d9aa412d..4219f8cc 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -149,6 +149,8 @@ env:
+   GITLEAKS_SHA256: "[REDACTED:hex64]"
+   AGE_VERSION: "1.2.1"
+   AGE_SHA256: "[REDACTED:hex64]"
++  UV_VERSION: "0.14.0"
++  UV_SHA256: "[REDACTED:hex64]"
+   # Copies root-owned, hors de l'espace de travail de l'agent (C1).
+   TOOLS_DIR: /opt/lifeos-ci-tools
+   # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
+@@ -705,6 +707,47 @@ jobs:
+         with:
+           bun-version: ${{ env.BUN_VERSION }}
+ 
++      # Détection générique de uv : fichiers de projet Python/uv dans la cible
++      # (racine ou sous-dossier, hors .git/.venv/node_modules) ou commandes de
++      # test extraites et scellées.
++      - name: Détecter uv (cible/verify)
++        id: detect_uv
++        run: |
++          set -euo pipefail
++          used=false
++          if [ -d target ]; then
++            uv_files=$(find target \
++              \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
++              \( -type f \( -name uv.lock -o -name pyproject.toml \) -print -quit \) \
++              2>/dev/null || true)
++            [ -z "$uv_files" ] || used=true
++          fi
++          if [ "$used" = false ] && [ -f "$STATE_DIR/verify-test-cmds.txt" ] \
++             && grep -Eq '(^|[[:space:]])uv([[:space:]]|$)' "$STATE_DIR/verify-test-cmds.txt" 2>/dev/null; then
++            used=true
++          fi
++          printf 'used=%s\n' "$used" >> "$GITHUB_OUTPUT"
++          echo "uv requis par la cible/verify : $used"
++
++      - name: Installer uv (Python/uv générique)
++        if: steps.detect_uv.outputs.used == 'true'
++        run: |
++          set -euo pipefail
++          f="$RUNNER_TEMP/uv.tgz"
++          curl -sSfL -o "$f" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
++          echo "${UV_SHA256}  ${f}" | sha256sum -c - >/dev/null
++          d="$RUNNER_TEMP/uv"
++          rm -rf "$d"; mkdir -p "$d"
++          tar -xzf "$f" -C "$d" --strip-components=1
++          # /usr/local/bin figure dans le PATH minimal de verify-raw-tests.sh et opencode.
++          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
++          if [ -f "$d/uvx" ]; then
++            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
++          fi
++          v=$(/usr/local/bin/uv --version | awk '{print $2}')
++          [ "$v" = "$UV_VERSION" ] || { echo "::error::uv $v au lieu de $UV_VERSION"; exit 1; }
++          /usr/local/bin/uv --version
++
+       - name: Préparer le socle ISA inscriptible (agents FullRun)
+         if: ${{ inputs.agent != 'task' }}
+         run: |
+diff --git a/opencode/verify-raw-tests.sh b/opencode/verify-raw-tests.sh
+index f927addb..7e661994 100755
+--- a/opencode/verify-raw-tests.sh
++++ b/opencode/verify-raw-tests.sh
+@@ -77,6 +77,30 @@ cmd_extract_cmds() {
+   ' "$prompt"
+ }
+ 
++# Détection générique d'un projet Python/uv dans le dépôt cible : présence de
++# uv.lock ou pyproject.toml à la racine ou dans un sous-dossier (hors .git,
++# .venv et node_modules).
++repo_uses_uv() {
++  local dir=$1 hit
++  [ -d "$dir" ] || return 1
++  hit=$(find "$dir" \
++    \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
++    \( -type f \( -name uv.lock -o -name pyproject.toml \) -print -quit \) \
++    2>/dev/null || true)
++  [ -n "$hit" ]
++}
++
++# Un .venv existant dans la cible doit être conservé (ne pas imposer un autre
++# environnement virtuel, au risque de casser un dépôt déjà préparé).
++repo_has_venv() {
++  local dir=$1 hit
++  [ -d "$dir" ] || return 1
++  hit=$(find "$dir" \
++    \( -type d \( -name .git -o -name node_modules \) -prune \) -o \
++    \( -type d -name .venv -print -quit \) 2>/dev/null || true)
++  [ -n "$hit" ]
++}
++
+ cmd_run() {
+   local prompt="" cmds_file="" dir="" out="" timeout_min=15
+   while [ "$#" -gt 0 ]; do
+@@ -118,10 +142,27 @@ cmd_run() {
+ 
+   local sandbox
+   sandbox=$(mktemp -d)
++  # /usr/local/bin est conservé : uv y est installé (épinglé, root-owned) par le runner.
+   local run_path="/usr/local/bin:/usr/bin:/bin"
+   if [ -n "${VERIFY_RAW_TESTS_BIN:-}" ] && [ -d "$VERIFY_RAW_TESTS_BIN" ]; then
+     run_path="$VERIFY_RAW_TESTS_BIN:$run_path"
+   fi
++  local uv_repo=0 has_venv=0
++  if repo_uses_uv "$dir"; then uv_repo=1; fi
++  if repo_has_venv "$dir"; then has_venv=1; fi
++  local any_uv=$uv_repo c
++  for c in "${cmds[@]:-}"; do
++    [ -n "$c" ] || continue
++    if [[ "$c" =~ (^|[[:space:]])uv([[:space:]]|$) ]]; then any_uv=1; fi
++  done
++  local uv_lock_snap="$sandbox/uv-locks.before"
++  : > "$uv_lock_snap"
++  if [ "$any_uv" -eq 1 ]; then
++    ( cd "$dir" && find . \
++      \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
++      \( -type f -name uv.lock -print \) 2>/dev/null \
++      | sed 's|^\./||' | sort > "$uv_lock_snap" ) || true
++  fi
+   local rc_all=0 cmd rc
+   for cmd in "${cmds[@]}"; do
+     [ -n "$cmd" ] || continue
+@@ -132,13 +173,32 @@ cmd_run() {
+       rc_all=1
+       continue
+     fi
++    local cmd_uses_uv=0
++    if [[ "$cmd" =~ (^|[[:space:]])uv([[:space:]]|$) ]]; then
++      cmd_uses_uv=1
++    fi
++    local -a env_args=(
++      PATH="$run_path"
++      HOME="$sandbox"
++      TMPDIR="$sandbox"
++      LANG=C.UTF-8
++    )
++    if [ "$uv_repo" -eq 1 ] || [ "$cmd_uses_uv" -eq 1 ]; then
++      # Cache uv hors de la cible ; si aucun .venv n'existe déjà, l'environnement
++      # du projet est créé dans le bac à sable temporaire et non dans la cible.
++      env_args+=("UV_CACHE_DIR=$sandbox/uv-cache")
++      if [ "$has_venv" -eq 0 ]; then
++        env_args+=("UV_PROJECT_ENVIRONMENT=$sandbox/uv-venv")
++        # Un uv.lock déjà présent est respecté sans être réécrit.
++        if [ -s "$uv_lock_snap" ]; then
++          env_args+=("UV_FROZEN=1")
++        fi
++      fi
++    fi
+     set +e
+     ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
+         env -i \
+-          PATH="$run_path" \
+-          HOME="$sandbox" \
+-          TMPDIR="$sandbox" \
+-          LANG=C.UTF-8 \
++          "${env_args[@]}" \
+           bash -c "$cmd" ) 2>&1 | tee -a "$out"
+     rc=${PIPESTATUS[0]}
+     set -e
+@@ -147,6 +207,18 @@ cmd_run() {
+       rc_all=1
+     fi
+   done
++  if [ "$any_uv" -eq 1 ]; then
++    # Ne pas laisser un uv.lock nouvellement résolu salir la cible (verify est
++    # en lecture seule) : seuls les lockfiles absents avant le run sont retirés.
++    while IFS= read -r rel; do
++      [ -n "$rel" ] || continue
++      case "$rel" in /*|*..*) continue ;; esac
++      grep -qxF -- "$rel" "$uv_lock_snap" \
++        || rm -f -- "$dir/$rel"
++    done < <( cd "$dir" && find . \
++      \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
++      \( -type f -name uv.lock -print \) 2>/dev/null | sed 's|^\./||' )
++  fi
+   rm -rf "$sandbox"
+   return "$rc_all"
+ }
+
+$ git diff --name-status origin/main...HEAD; echo '--- all changed files'; git diff origin/main...HEAD -- . ':(exclude).github/workflows/_agent-run.yml' ':(exclude)opencode/verify-raw-tests.sh'
+M	.github/workflows/_agent-run.yml
+M	opencode/tests/verify-raw-tests-test.sh
+M	opencode/tests/verify-workflow-test.sh
+M	opencode/verify-raw-tests.sh
+--- all changed files
+diff --git a/opencode/tests/verify-raw-tests-test.sh b/opencode/tests/verify-raw-tests-test.sh
+index c7dba348..430a93e8 100755
+--- a/opencode/tests/verify-raw-tests-test.sh
++++ b/opencode/tests/verify-raw-tests-test.sh
+@@ -343,5 +343,118 @@ VERIFY_RAW_TESTS_BIN="$T/stub-bin" bash "$S" run --cmds-file "$T/cmds-comment.tx
+   --dir "$T/repo" --out "$T/cmds-comment.log" >/dev/null
+ grep -q '^### aucune commande déclarée$' "$T/cmds-comment.log" && ok "6p commentaires seuls = aucune commande" || ko "6p"
+ 
++# --- 7. uv : PATH restreint, détection générique et venv hors dépôt ---
++mkdir -p "$T/uv-bin"
++cat > "$T/uv-bin/uv" <<'EOF'
++#!/bin/sh
++printf 'uv_path=%s\n' "$PATH"
++printf 'uv_venv=%s\n' "${UV_PROJECT_ENVIRONMENT:-}"
++printf 'uv_cache=%s\n' "${UV_CACHE_DIR:-}"
++echo "============================= test session starts =============================="
++echo "============================== 1 passed in 0.01s ==============================="
++exit 0
++EOF
++chmod +x "$T/uv-bin/uv"
++printf 'verify-test-cmd: uv run pytest tests/a.py\n' > "$T/run-uv.md"
++
++uv_repo="$T/uv-repo"
++mkdir -p "$uv_repo"
++git -C "$uv_repo" init -q
++git -C "$uv_repo" config user.email t@t.t
++git -C "$uv_repo" config user.name t
++printf '[project]\nname = "demo"\n' > "$uv_repo/pyproject.toml"
++printf 'version = 1\n' > "$uv_repo/uv.lock"
++git -C "$uv_repo" add -A && git -C "$uv_repo" commit -qm init
++out=$(VERIFY_RAW_TESTS_BIN="$T/uv-bin" bash "$S" run --prompt "$T/run-uv.md" \
++  --dir "$uv_repo" --out "$T/uv.log" 2>&1); rc=$?
++eq "$rc" "0" "7a uv run pytest -> code 0"
++grep -Eq '^uv_path=.*:/usr/local/bin:/usr/bin:/bin$' "$T/uv.log" \
++  && ok "7b PATH minimal conserve /usr/local/bin (uv)" || ko "7b PATH minimal [$out]"
++uv_venv=$(sed -n 's/^uv_venv=//p' "$T/uv.log" | head -n1)
++[ -n "$uv_venv" ] && [ "${uv_venv#"$uv_repo"}" = "$uv_venv" ] \
++  && ok "7c UV_PROJECT_ENVIRONMENT hors de la cible" || ko "7c UV_PROJECT_ENVIRONMENT [$uv_venv]"
++[ ! -e "$uv_repo/.venv" ] && ok "7d aucun .venv créé dans la cible" || ko "7d .venv créé dans la cible"
++[ -f "$uv_repo/uv.lock" ] && grep -qx 'version = 1' "$uv_repo/uv.lock" \
++  && ok "7d2 uv.lock existant préservé" || ko "7d2 uv.lock existant modifié"
++[ -z "$(git -C "$uv_repo" status --porcelain)" ] && ok "7e cible git propre après uv" \
++  || ko "7e cible git salie : $(git -C "$uv_repo" status --porcelain)"
++
++mkdir -p "$T/uv-lock-bin"
++cat > "$T/uv-lock-bin/uv" <<'EOF'
++#!/bin/sh
++printf 'resolved\n' > uv.lock
++echo "============================= test session starts =============================="
++echo "============================== 1 passed in 0.01s ==============================="
++exit 0
++EOF
++chmod +x "$T/uv-lock-bin/uv"
++lock_repo="$T/lock-repo"
++mkdir -p "$lock_repo"
++git -C "$lock_repo" init -q
++git -C "$lock_repo" config user.email t@t.t
++git -C "$lock_repo" config user.name t
++printf '[project]\nname = "demo"\n' > "$lock_repo/pyproject.toml"
++git -C "$lock_repo" add -A && git -C "$lock_repo" commit -qm init
++out=$(VERIFY_RAW_TESTS_BIN="$T/uv-lock-bin" bash "$S" run --prompt "$T/run-uv.md" \
++  --dir "$lock_repo" --out "$T/lock.log" 2>&1); rc=$?
++eq "$rc" "0" "7e2 uv run avec lock nouvellement créé -> code 0"
++[ ! -e "$lock_repo/uv.lock" ] && ok "7e3 uv.lock nouvellement créé nettoyé" \
++  || ko "7e3 uv.lock créé laissé dans la cible"
++[ -z "$(git -C "$lock_repo" status --porcelain)" ] && ok "7e4 cible git propre après nettoyage" \
++  || ko "7e4 cible git salie : $(git -C "$lock_repo" status --porcelain)"
++
++venv_repo="$T/venv-repo"
++mkdir -p "$venv_repo/.venv"
++git -C "$venv_repo" init -q
++git -C "$venv_repo" config user.email t@t.t
++git -C "$venv_repo" config user.name t
++printf '[project]\nname = "demo"\n' > "$venv_repo/pyproject.toml"
++printf 'version = 1\n' > "$venv_repo/uv.lock"
++printf 'existing\n' > "$venv_repo/.venv/marker"
++git -C "$venv_repo" add -A && git -C "$venv_repo" commit -qm init
++out=$(VERIFY_RAW_TESTS_BIN="$T/uv-bin" bash "$S" run --prompt "$T/run-uv.md" \
++  --dir "$venv_repo" --out "$T/venv.log" 2>&1); rc=$?
++eq "$rc" "0" "7f dépôt avec .venv existant -> code 0"
++uv_venv=$(sed -n 's/^uv_venv=//p' "$T/venv.log" | head -n1)
++[ -z "$uv_venv" ] && ok "7g .venv existant préservé" || ko "7g UV_PROJECT_ENVIRONMENT imposé [$uv_venv]"
++[ -f "$venv_repo/.venv/marker" ] && ok "7h .venv existant intact" || ko "7h .venv existant modifié"
++
++sub_repo="$T/sub-repo"
++mkdir -p "$sub_repo/service"
++git -C "$sub_repo" init -q
++git -C "$sub_repo" config user.email t@t.t
++git -C "$sub_repo" config user.name t
++printf '[project]\nname = "svc"\n' > "$sub_repo/service/pyproject.toml"
++printf 'version = 1\n' > "$sub_repo/service/uv.lock"
++git -C "$sub_repo" add -A && git -C "$sub_repo" commit -qm init
++printf 'verify-test-cmd: uv run --directory service pytest\n' > "$T/run-uv-sub.md"
++out=$(VERIFY_RAW_TESTS_BIN="$T/uv-bin" bash "$S" run --prompt "$T/run-uv-sub.md" \
++  --dir "$sub_repo" --out "$T/uv-sub.log" 2>&1); rc=$?
++eq "$rc" "0" "7i uv détecté dans un sous-dossier -> code 0"
++uv_venv=$(sed -n 's/^uv_venv=//p' "$T/uv-sub.log" | head -n1)
++[ -n "$uv_venv" ] && ok "7j sous-dossier uv -> venv hors cible" || ko "7j venv non isolé [$uv_venv]"
++[ ! -e "$sub_repo/service/.venv" ] && ok "7k aucun .venv dans le sous-dossier" \
++  || ko "7k .venv créé dans le sous-dossier"
++[ -z "$(git -C "$sub_repo" status --porcelain)" ] && ok "7l cible git propre (sous-dossier)" \
++  || ko "7l cible git salie : $(git -C "$sub_repo" status --porcelain)"
++
++plain_repo="$T/plain-repo"
++mkdir -p "$plain_repo" "$T/plain-bin"
++printf '[tool]\nvalue = 1\n' > "$plain_repo/config.toml"
++cat > "$T/plain-bin/pytest" <<'EOF'
++#!/bin/sh
++printf 'plain_uv_venv=%s\n' "${UV_PROJECT_ENVIRONMENT:-}"
++echo "============================= test session starts =============================="
++echo "============================== 1 passed in 0.01s ==============================="
++exit 0
++EOF
++chmod +x "$T/plain-bin/pytest"
++printf 'verify-test-cmd: pytest\n' > "$T/run-plain.md"
++out=$(VERIFY_RAW_TESTS_BIN="$T/plain-bin" bash "$S" run --prompt "$T/run-plain.md" \
++  --dir "$plain_repo" --out "$T/plain.log" 2>&1); rc=$?
++eq "$rc" "0" "7m dépôt sans uv -> code 0"
++grep -q '^plain_uv_venv=$' "$T/plain.log" && ok "7n aucun UV_PROJECT_ENVIRONMENT sans uv" \
++  || ko "7n UV_PROJECT_ENVIRONMENT parasite [$out]"
++
+ echo "résumé : $pass ok, $fail ko"
+ [ "$fail" -eq 0 ]
+diff --git a/opencode/tests/verify-workflow-test.sh b/opencode/tests/verify-workflow-test.sh
+index 1db751f5..31453997 100755
+--- a/opencode/tests/verify-workflow-test.sh
++++ b/opencode/tests/verify-workflow-test.sh
+@@ -113,6 +113,22 @@ for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
+ inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
+ assert "mech.md" in inject and "prompt.md" in inject
+ 
++# uv générique : détection cible/commandes avant installation épinglée, visible
++# dans le PATH minimal (/usr/local/bin) de verify-raw-tests.sh et opencode.
++i_detect_uv = idx("Détecter uv")
++i_install_uv = idx("Installer uv")
++assert i_detect_uv < i_install_uv < i_oc, "uv doit être détecté et installé avant opencode"
++detect_uv = steps[i_detect_uv].get("run", "")
++for needle in ("uv.lock", "pyproject.toml", "verify-test-cmds.txt", "used="):
++    assert needle in detect_uv, "détection uv incomplète : %r" % needle
++assert str(steps[i_install_uv].get("if", "")) == "steps.detect_uv.outputs.used == 'true'"
++install_uv = steps[i_install_uv].get("run", "")
++for needle in ("UV_VERSION", "UV_SHA256", "sha256sum -c",
++               "astral-sh/uv/releases/download", "/usr/local/bin/uv"):
++    assert needle in install_uv, "installation uv incomplète : %r" % needle
++for key in ("UV_VERSION", "UV_SHA256"):
++    assert key in y["env"], "version/sha256 uv non épinglés : %r" % key
++
+ oc = steps[i_oc]
+ assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
+
+$ rm -rf /tmp/uv-verify-test && mkdir -p /tmp/uv-verify-test && cd /tmp/uv-verify-test && url="https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz" && echo "URL=$url" && curl -sSIL -o /dev/null -w 'HTTP=%{http_code} final=%{url_effective}\n' "$url"; curl -sSfL -o uv.tgz "$url"; rc=$?; echo "curl_rc=$rc"; ls -l uv.tgz 2>/dev/null; sha256sum uv.tgz 2>/dev/null; echo "[REDACTED:hex64]  uv.tgz" > expected.sha; sha256sum -c expected.sha; echo "sha_rc=$?"; tar -xzf uv.tgz --strip-components=1 -C . 2>&1; echo "tar_rc=$?"; ./uv --version 2>&1; echo "uv_rc=$?"
+URL=https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz
+HTTP=200 final=https://release-assets.githubusercontent.com/github-production-release-asset/699532645/5018967a-ec51-4620-a0cc-b2df65ff04bf?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-12-20T23%3A05%3A34Z&rscd=attachment%3B+filename%3Duv-x86_64-unknown-linux-gnu.tar.gz&rsct=application%2Foctet-stream&skoid=96c2d410-5711-43a1-aedd-ab1947aa7ab0&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skt=2026-12-20T22%3A05%3A34Z&ske=2026-12-20T23%3A05%3A34Z&sks=b&skv=2018-11-09&sig=1tnvoZqTFYUhT6%2BIurI1pNnVKU4PGad%2F0G0ZFaiH0xw%3D&jwt=[REDACTED:jwt]&response-content-disposition=attachment%3B%20filename%3Duv-x86_64-unknown-linux-gnu.tar.gz&response-content-type=application%2Foctet-stream
+curl_rc=0
+-rw-r--r-- 1 runner runner 17300110 Dec 20 22:22 uv.tgz
+[REDACTED:hex64]  uv.tgz
+uv.tgz: OK
+sha_rc=0
+tar_rc=0
+uv 0.14.0 (x86_64-unknown-linux-gnu)
+uv_rc=0
+
+$ rg -n "UV_VERSION|UV_SHA256|detect_uv|Installer uv|TOOLS_DIR|/usr/local/bin|verify-raw-tests|READ_ONLY|verify-test-cmds|STATE_DIR" .github/workflows/_agent-run.yml opencode/verify-raw-tests.sh | head -n 200
+/usr/bin/bash: line 1: rg: command not found
+
+I will verify the pinned `uv` 0.14.0 archive against its SHA-256, then inspect the workflow's PATH and read-only settings alongside the lint and test suites.
+$ bash opencode/tests/verify-raw-tests-test.sh > /tmp/t1.log 2>&1; echo "raw_rc=$?"; tail -n 20 /tmp/t1.log; bash opencode/tests/isa-features-test.sh > /tmp/t2.log 2>&1; echo "isa_rc=$?"; tail -n 10 /tmp/t2.log; bash opencode/tests/verify-workflow-test.sh > /tmp/t3.log 2>&1; echo "wf_rc=$?"; tail -n 10 /tmp/t3.log; command -v shellcheck && shellcheck opencode/verify-raw-tests.sh opencode/tests/verify-raw-tests-test.sh opencode/tests/verify-workflow-test.sh .github/workflows/_agent-run.yml 2>&1; echo "sc_rc=$?"
+raw_rc=0
+ok 6p commentaires seuls = aucune commande
+ok 7a uv run pytest -> code 0
+ok 7b PATH minimal conserve /usr/local/bin (uv)
+ok 7c UV_PROJECT_ENVIRONMENT hors de la cible
+ok 7d aucun .venv créé dans la cible
+ok 7d2 uv.lock existant préservé
+ok 7e cible git propre après uv
+ok 7e2 uv run avec lock nouvellement créé -> code 0
+ok 7e3 uv.lock nouvellement créé nettoyé
+ok 7e4 cible git propre après nettoyage
+ok 7f dépôt avec .venv existant -> code 0
+ok 7g .venv existant préservé
+ok 7h .venv existant intact
+ok 7i uv détecté dans un sous-dossier -> code 0
+ok 7j sous-dossier uv -> venv hors cible
+ok 7k aucun .venv dans le sous-dossier
+ok 7l cible git propre (sous-dossier)
+ok 7m dépôt sans uv -> code 0
+ok 7n aucun UV_PROJECT_ENVIRONMENT sans uv
+résumé : 163 ok, 0 ko
+isa_rc=0
+ok 10o test-cmds ALLOWED [bun test --coverage]
+ok 10p test-cmds BLOCKED [pytest "-p" evil]
+ok 10p test-cmds BLOCKED [pytest "-pfoo"]
+ok 10p test-cmds BLOCKED [pytest "--rootdir=/tmp"]
+ok 10p test-cmds BLOCKED [pytest "/etc/passwd"]
+ok 10p test-cmds BLOCKED [go test "-toolexec=x" ./pkg]
+ok 10p test-cmds BLOCKED [uv run --directory /tmp pytest]
+ok 10p test-cmds BLOCKED [uv run --directory=../other pytest]
+ok 11 aucune écriture dans le dépôt cible
+résumé : 70 ok, 0 ko
+wf_rc=0
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota, rôles et _next
+PASS verify-workflow-test : workflows verify par feature
+/usr/bin/shellcheck
+
+In opencode/tests/verify-raw-tests-test.sh line 11:
+eq() { [ "$1" = "$2" ] && ok "$3" || ko "$3 (attendu [$2], obtenu [$1])"; }
+                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 51:
+grep -q '^### verify-test-cmd: pytest$' "$T/green.log" && ok "2b en-tête dans --out" || ko "2b en-tête absent"
+                                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 52:
+grep -q '^### rc=0$' "$T/green.log" && ok "2c rc=0 dans --out" || ko "2c rc=0 absent"
+                                    ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 53:
+grep -q '3 passed' "$T/green.log" && ok "2d sortie du test dans --out" || ko "2d sortie --out absente"
+                                  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 54:
+printf '%s' "$out" | grep -q '3 passed' && ok "2d2 sortie sur stdout" || ko "2d2 stdout absent [$out]"
+                                        ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 59:
+grep -q '^### rc=7$' "$T/red.log" && ok "2g ### rc=7 dans --out" || ko "2g ### rc=7 absent"
+                                  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 60:
+grep -q 'boom' "$T/red.log" && ok "2h stderr capturé dans --out" || ko "2h stderr absent"
+                            ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 65:
+grep -q 'BLOCK commande de test refusée' "$T/unauth.log" && ok "2f2 refus dans le log" || ko "2f2 refus absent"
+                                                         ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 74:
+grep -q 'CI_TOKEN=absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 78:
+grep -q '^### aucune commande déclarée$' "$T/none.log" && ok "2k marqueur aucune commande" || ko "2k marqueur absent"
+                                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 97:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3d passed sans session -> BLOCK" || ko "3d [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 107:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3f 1 failed -> BLOCK" || ko "3f [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 112:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3h log vide -> BLOCK" || ko "3h [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 122:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3j ### rc=2 -> BLOCK" || ko "3j [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 132:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3k3 flutter +0 -> BLOCK" || ko "3k3 [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 156:
+  && ok "3n log opencode sans cmd -> BLOCK (ignore 212 passed)" \
+  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 162:
+  && ok "3p marqueur aucune commande -> BLOCK" || ko "3p [$out]"
+  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 173:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3r 0 passed -> BLOCK" || ko "3r [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 183:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3t 0 pass. -> BLOCK" || ko "3t [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 193:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3v Tests: 0 passed -> BLOCK" || ko "3v [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 203:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "3x no tests ran -> BLOCK" || ko "3x [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 229:
+printf '%s' "$out" | grep -q '^BLOCK ' && ok "5e message BLOCK" || ko "5e [$out]"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 308:
+grep -q '^### verify-test-cmd: pytest$' "$T/cmds-valid.log" && ok "6b marqueur commande" || ko "6b marqueur absent"
+                                                            ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 309:
+grep -q '^### rc=0$' "$T/cmds-valid.log" && ok "6c marqueur rc=0" || ko "6c rc=0 absent"
+                                         ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 310:
+grep -q '3 passed' "$T/cmds-valid.log" && ok "6d sortie du test dans le log" || ko "6d sortie absente"
+                                       ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 320:
+grep -q 'BLOCK commande de test refusée' "$T/cmds-danger.log" && ok "6h refus dans le log" || ko "6h refus absent"
+                                                              ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 321:
+grep -q '^### rc=1$' "$T/cmds-danger.log" && ok "6i rc=1 dans le log" || ko "6i rc=1 absent"
+                                          ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 338:
+grep -q '^### aucune commande déclarée$' "$T/cmds-empty.log" && ok "6m marqueur aucune commande" || ko "6m marqueur absent"
+                                                             ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 341:
+printf '%s' "$out" | grep -q 'aucune commande de test déclarée' && ok "6o gate BLOCK aucune commande" || ko "6o [$out]"
+                                                                ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 344:
+grep -q '^### aucune commande déclarée$' "$T/cmds-comment.log" && ok "6p commentaires seuls = aucune commande" || ko "6p"
+                                                               ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 372:
+  && ok "7b PATH minimal conserve /usr/local/bin (uv)" || ko "7b PATH minimal [$out]"
+  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 375:
+  && ok "7c UV_PROJECT_ENVIRONMENT hors de la cible" || ko "7c UV_PROJECT_ENVIRONMENT [$uv_venv]"
+  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 376:
+[ ! -e "$uv_repo/.venv" ] && ok "7d aucun .venv créé dans la cible" || ko "7d .venv créé dans la cible"
+                          ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 378:
+  && ok "7d2 uv.lock existant préservé" || ko "7d2 uv.lock existant modifié"
+  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 379:
+[ -z "$(git -C "$uv_repo" status --porcelain)" ] && ok "7e cible git propre après uv" \
+                                                 ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 401:
+[ ! -e "$lock_repo/uv.lock" ] && ok "7e3 uv.lock nouvellement créé nettoyé" \
+                              ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 403:
+[ -z "$(git -C "$lock_repo" status --porcelain)" ] && ok "7e4 cible git propre après nettoyage" \
+                                                   ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 419:
+[ -z "$uv_venv" ] && ok "7g .venv existant préservé" || ko "7g UV_PROJECT_ENVIRONMENT imposé [$uv_venv]"
+                  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 420:
+[ -f "$venv_repo/.venv/marker" ] && ok "7h .venv existant intact" || ko "7h .venv existant modifié"
+                                 ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 435:
+[ -n "$uv_venv" ] && ok "7j sous-dossier uv -> venv hors cible" || ko "7j venv non isolé [$uv_venv]"
+                  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 436:
+[ ! -e "$sub_repo/service/.venv" ] && ok "7k aucun .venv dans le sous-dossier" \
+                                   ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 438:
+[ -z "$(git -C "$sub_repo" status --porcelain)" ] && ok "7l cible git propre (sous-dossier)" \
+                                                  ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-raw-tests-test.sh line 456:
+grep -q '^plain_uv_venv=$' "$T/plain.log" && ok "7n aucun UV_PROJECT_ENVIRONMENT sans uv" \
+                                          ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/verify-workflow-test.sh line 15:
+grep -q -- '--repo "$GITHUB_WORKSPACE/target"' "$fs" \
+           ^-- SC2016 (info): Expressions don't expand in single quotes, use double quotes for that.
+
+
+In .github/workflows/_agent-run.yml line 1:
+name: Agent run (lifeos-ci)
+^-- SC2148 (error): Tips depend on target shell and yours is unknown. Add a shebang or a 'shell' directive.
+                ^-- SC1036 (error): '(' is invalid here. Did you forget to escape it?
+                ^-- SC1088 (error): Parsing stopped here. Invalid use of parentheses?
+
+For more information:
+  https://www.shellcheck.net/wiki/SC2148 -- Tips depend on target shell and y...
+  https://www.shellcheck.net/wiki/SC2015 -- Note that A && B || C is not if-t...
+  https://www.shellcheck.net/wiki/SC2016 -- Expressions don't expand in singl...
+sc_rc=1
+
+$ grep -nE '^jobs:|^  [a-zA-Z0-9_-]+:|^    steps:|name: |uses:|READ_ONLY|verify-raw-tests|TOOLS_DIR|/usr/local/bin|PATH|GITHUB_WORKSPACE|chmod|chown|target' .github/workflows/_agent-run.yml | head -n 260
+1:name: Agent run (lifeos-ci)
+6:  workflow_call:
+12:      target_repo:
+13:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+31:        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+49:      read_only_target:
+114:      target_agent: {type: string, required: false, default: ""}
+143:  contents: read
+146:  OPENCODE_VERSION: "1.19.6"
+147:  BUN_VERSION: "1.4.4"
+148:  GITLEAKS_VERSION: "8.30.1"
+149:  GITLEAKS_SHA256: "[REDACTED:hex64]"
+150:  AGE_VERSION: "1.2.1"
+151:  AGE_SHA256: "[REDACTED:hex64]"
+152:  UV_VERSION: "0.14.0"
+153:  UV_SHA256: "[REDACTED:hex64]"
+155:  TOOLS_DIR: /opt/lifeos-ci-tools
+157:  STATE_DIR: /opt/lifeos-ci-state
+159:jobs:
+160:  run:
+167:      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+175:      TARGET_REPO: ${{ inputs.target_repo }}
+183:      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+197:      TARGET_AGENT: ${{ inputs.target_agent }}
+200:    steps:
+201:      - name: Checkout lifeos-ci (outils)
+202:        uses: actions/checkout@v4
+213:      - name: Outils de confiance figés (root, avant opencode)
+216:          T="$TOOLS_DIR"
+219:          sudo chmod go-w /opt
+225:          sudo cp -a ci/targets "$T/targets"
+228:          # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+241:            ci/targets/allowed-repos.sh "$FT/"
+244:          # Visible dans le PATH d'opencode (préambule : `bench-capped` sans chemin).
+245:          sudo install -o root -g root -m 0755 "$FT/bench-capped" /usr/local/bin/bench-capped
+247:            || { echo "::error::bench-capped absent du PATH"; exit 1; }
+248:          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+249:          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+250:          sudo find "$T" -type f -exec chmod 0644 {} +
+251:          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+252:          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+260:      - name: Validation des entrées
+275:          [[ "$IN_PROMPT" =~ ^(prompts|target):[A-Za-z0-9._/-]+$ && "$IN_PROMPT" != *..* ]] \
+276:            || fail "prompt_path invalide (prompts:<chemin> ou target:<chemin>)"
+287:          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+288:            fail "read_only_target exige isa_path"
+290:          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+291:            fail "read_only_target est incompatible avec lifeos_write=true"
+317:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+321:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+326:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+327:            || fail "target_repo ou extra_repos invalide"
+329:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+331:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+338:      - name: Checkout du dépôt cible
+339:        uses: actions/checkout@v4
+341:          repository: LordThiouk/${{ inputs.target_repo }}
+343:          path: target
+348:      - name: Checkout des dépôts supplémentaires
+386:      - name: Clone lifeos (lecture seule ou non selon lifeos_write)
+418:            chmod -R a-w lifeos
+419:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+426:      - name: Enregistrer l'état de départ (root, hors portée de l'agent)
+433:          base=$(git -C target rev-parse HEAD)
+434:          printf '%s\t%s\t%s\n' "$TARGET_REPO" "target" "$base" >> "$tmp"
+450:          sudo chmod 0644 "$STATE_DIR/bases"
+454:      - name: Charger le cache des verdicts (verify)
+456:        if: inputs.read_only_target && inputs.isa_path != ''
+476:               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+477:            git -C target archive FETCH_HEAD | tar -x -C "$cache"
+505:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+506:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+507:              --repo "$GITHUB_WORKSPACE/target")
+508:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+509:              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+512:            if bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" >/dev/null 2>&1; then
+532:      - name: Préparer le prompt (préambule + prompt + ISA)
+558:            if [ "$READ_ONLY_TARGET" = true ]; then
+602:            target)
+603:              git -C target show "HEAD:$rel" >> "$pfile" \
+613:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+614:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" >> "$pfile" \
+617:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+618:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+625:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+626:              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" 2>/dev/null || true)
+638:            git -C target show "HEAD:$IN_ISA" >> "$pfile" \
+645:          if [ "$READ_ONLY_TARGET" = true ]; then
+646:            base=$(awk -F'\t' '$2=="target"{print $3; exit}' "$STATE_DIR/bases" 2>/dev/null || true)
+647:            [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
+649:            git -C target show "$base:$IN_ISA" > "$isa_base" \
+654:              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+656:                --repo "$GITHUB_WORKSPACE/target" 2>/dev/null || true)
+665:          if [ -s "target/.fullrun/${IN_JOB}_checkpoint.json" ] \
+666:            && [ ! -L "target/.fullrun" ] \
+667:            && [ ! -L "target/.fullrun/${IN_JOB}_checkpoint.json" ]; then
+668:            { echo; bash /opt/fullrun-tools/checkpoint.sh resume-text --job "$IN_JOB" --repo "$GITHUB_WORKSPACE/target" | head -c 6000; } >> "$pfile" || true
+671:      - name: Installer opencode et gitleaks
+681:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+682:          # Copie figée utilisée par la porte post-opencode (jamais le PATH de l'agent).
+683:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+692:      - name: Installer age (journal en direct chiffré)
+700:          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+701:          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+704:      - name: Installer bun (FullRun + ISATool pour task)
+706:        uses: oven-sh/setup-bun@v2
+713:      - name: Détecter uv (cible/verify)
+718:          if [ -d target ]; then
+719:            uv_files=$(find target \
+732:      - name: Installer uv (Python/uv générique)
+742:          # /usr/local/bin figure dans le PATH minimal de verify-raw-tests.sh et opencode.
+743:          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
+745:            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
+747:          v=$(/usr/local/bin/uv --version | awk '{print $2}')
+749:          /usr/local/bin/uv --version
+751:      - name: Préparer le socle ISA inscriptible (agents FullRun)
+756:          # L'étape opencode tourne avec `env -i PATH=/usr/local/bin:/usr/bin:/bin` :
+757:          # le bun du tool cache n'y est pas visible, on l'installe dans /usr/local/bin.
+759:          sudo install -o root -g root -m 0755 "$bun_bin" /usr/local/bin/bun
+760:          /usr/local/bin/bun --version
+788:          chmod u+w "$agent_home/.local/share/opencode-lifeos/nix-lifeos.prompt.md"
+789:          chmod -R u+w "$agent_home/.claude"
+798:            bash "$TOOLS_DIR/opencode/install-hook-profile.sh" "$GITHUB_WORKSPACE/lifeos" "$oc_cfg" \
+801:          echo "Socle ISA prêt : bun $(/usr/local/bin/bun --version), ~/.claude/LIFEOS/TOOLS"
+803:      - name: Clé d'empreinte ISA (ISATool tick/verify ; carry/preflight)
+821:          # Bun sous PATH restreint d'opencode (env -i PATH=/usr/local/bin:...).
+824:            sudo install -o root -g root -m 0755 "$bun_bin" /usr/local/bin/bun
+828:      - name: Configurer opencode et git
+870:            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+871:              "$TOOLS_DIR/opencode/config/opencode.json" \
+875:          git -C target config user.name "Papa Diop"
+876:          git -C target config user.email "76528706+LordThiouk@users.noreply.github.com"
+893:      - name: Préflight du lien (porte de départ, agent imposé)
+918:          args=(--isa "$GITHUB_WORKSPACE/target/$IN_ISA" --start-step "$eff_step")
+942:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+948:              --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+977:      - name: Détecter le type de dépôt (verify)
+979:        if: inputs.read_only_target
+982:          if [ -f target/pubspec.yaml ]; then
+987:          if [ -f target/composer.json ] || [ -f target/artisan ]; then
+993:      - name: Installer Flutter 3.44.8 (verify)
+994:        if: inputs.read_only_target && steps.detect.outputs.flutter == 'true'
+995:        uses: subosito/flutter-action@v2
+1001:      - name: Contrôles mécaniques (sans modèle)
+1002:        if: inputs.read_only_target
+1008:            if git -C target rev-parse --verify --quiet "$b^{commit}" >/dev/null 2>&1; then
+1012:          [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
+1013:          args=(--repo target --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --base "$base"
+1023:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+1025:      - name: Injecter les contrôles mécaniques dans le prompt
+1026:        if: inputs.read_only_target
+1038:      - name: Installer ffmpeg
+1045:      - name: Journal en direct (démon root, jeton hors d'opencode)
+1047:        if: inputs.read_only_target != true
+1065:          if git -C target cat-file -e "HEAD:.gitleaks.toml" 2>/dev/null; then
+1066:            git -C target show "HEAD:.gitleaks.toml" | sudo tee "$T/gitleaks.toml" >/dev/null
+1067:            sudo chmod 0644 "$T/gitleaks.toml"
+1075:          printf '%s\n' "$PUSH_TOKEN" | sudo -n env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$L" \
+1095:      - name: Push périodique des wip (démon root, jeton hors d'opencode)
+1097:        if: inputs.read_only_target != true
+1117:          printf '%s\n' "$PUSH_TOKEN" | sudo -n env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$L" \
+1118:            WIP_STATE="$L" WIP_REPO="$GITHUB_WORKSPACE/target" WIP_BRANCH="$IN_BRANCH" \
+1122:            WIP_ISA_PATH="${IN_ISA:-}" WIP_ISA_SCOPED=1 \
+1137:      - name: Protection mémoire (OOM, best-effort)
+1153:      # GITHUB_PATH, ni de $RUNNER_TEMP. Son résultat est déposé en root dans
+1155:      - name: Exécuter opencode (quota/erreur, bascule bornée)
+1162:          HF_TOKEN: ${{ (inputs.target_repo == 'antenly' || inputs.target_repo == 'antenly-ci') && secrets.HF_TOKEN || '' }}
+1177:            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+1205:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+1243:          export OC_LOG="$live_log" TARGET_DIR="$GITHUB_WORKSPACE/target" OC_START
+1246:          [ -n "${IN_ISA:-}" ] && export OC_ISA_PATH="$GITHUB_WORKSPACE/target/$IN_ISA"
+1284:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+1295:            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+1305:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+1307:            (cd target && env -i \
+1308:              PATH="/usr/local/bin:/usr/bin:/bin" \
+1315:              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+1344:                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+1354:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1410:                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+1437:      - name: Statut opencode (publié hors de portée de l'agent)
+1513:      - name: Porte reject cache hit
+1522:          out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
+1546:      # explicite. Le script est figé dans TOOLS_DIR (copie root, hors d'atteinte).
+1547:      - name: Porte statut verify (quota = rouge)
+1548:        if: always() && inputs.read_only_target && !cancelled()
+1555:          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+1561:      # de verify-raw-tests.sh run compte ; la source est le fichier de commandes
+1563:      - name: Tests bruts (verify, mécanique)
+1565:          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+1576:          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+1577:            --cmds-file "$cmds_file" --dir target --out "$raw" \
+1583:      - name: Porte sortie brute des tests (verify)
+1585:          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+1596:          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+1611:      # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
+1613:      - name: Enregistrer le verdict dans le cache (verify)
+1614:        if: always() && inputs.read_only_target && inputs.isa_path != ''
+1621:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+1629:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+1630:            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+1631:            --repo "$GITHUB_WORKSPACE/target")
+1639:            if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
+1667:          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+1668:            --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+1670:            --verdict "$verdict" --reason "$reason" --sha "$(git -C target rev-parse HEAD)" \
+1674:      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+1681:          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+1704:            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent \
+1731:            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+1750:            if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+1756:              env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+1771:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
+1773:            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+1777:            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+1786:            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+1827:            local sb="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
+1843:            local bg="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunBuildGuard.ts"
+1849:              const { buildGuard, checkedIscIds } = await import(process.env.LIFEOS_BUILDGUARD_PATH);
+1857:              guard_out=$(LIFEOS_BUILDGUARD_PATH="$bg" LIFEOS_ISA_ABS="$dir/$IN_ISA" bun "$gd/check.mjs" 2>&1) || guard_rc=$?
+1900:            local sv="${TOOLS_DIR}/opencode/sign-vera-carry.mjs"
+1901:            [ -f "$sv" ] || { echo "::warning::sign-vera-carry.mjs absent de TOOLS_DIR : carry plan non réécrit"; return 0; }
+1902:            local carry_ts="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunCarry.ts"
+1952:            if [ "$READ_ONLY_TARGET" = true ]; then
+1982:          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+2004:              # local "$GITHUB_WORKSPACE/target" : celui-ci n'a jamais les branches
+2015:                if ls_out=$(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+2030:                  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+2047:                  if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+2087:              bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+2096:      - name: Statut final
+2100:          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+2108:              if [ "${READ_ONLY_TARGET:-}" = true ]; then
+2122:      - name: Notification de fin
+2133:          OC_TARGET_REPO: ${{ inputs.target_repo }}
+2139:          if [ -x "$TOOLS_DIR/opencode/notify.sh" ]; then
+2140:            bash "$TOOLS_DIR/opencode/notify.sh"
+
+$ ls .github/workflows; grep -rnE 'verify-raw-tests|READ_ONLY_TARGET|_agent-run|verify-test-cmds|TOOLS_DIR|/usr/local/bin' .github/workflows opencode --exclude-dir=tests | head -n 200
+_agent-run.yml
+_next.yml
+ci.yml
+fr-build-aditi-ui.yml
+fr-build-anvil.yml
+fr-build-engineer.yml
+fr-build-feature.yml
+fr-build-forge-code.yml
+fr-build-parallel.yml
+fr-close-max.yml
+fr-completeness-pre.yml
+fr-fullrun.yml
+fr-max-parallel.yml
+fr-plan-serena.yml
+fr-plan-vera.yml
+fr-sign-verify.yml
+fr-verify-code-review.yml
+fr-verify-forge-audit.yml
+fr-verify-parallel.yml
+fr-verify-silas.yml
+inventory-opencode-free-models.yml
+isa-human-tick.yml
+isa-pipeline.yml
+list-stale-build-branches.yml
+opencode-fullrun.yml
+pipeline.yml
+task.yml
+.github/workflows/_agent-run.yml:155:  TOOLS_DIR: /opt/lifeos-ci-tools
+.github/workflows/_agent-run.yml:183:      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+.github/workflows/_agent-run.yml:216:          T="$TOOLS_DIR"
+.github/workflows/_agent-run.yml:245:          sudo install -o root -g root -m 0755 "$FT/bench-capped" /usr/local/bin/bench-capped
+.github/workflows/_agent-run.yml:287:          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+.github/workflows/_agent-run.yml:290:          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+.github/workflows/_agent-run.yml:317:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+.github/workflows/_agent-run.yml:321:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+.github/workflows/_agent-run.yml:326:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+.github/workflows/_agent-run.yml:329:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+.github/workflows/_agent-run.yml:331:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+.github/workflows/_agent-run.yml:419:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+.github/workflows/_agent-run.yml:505:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+.github/workflows/_agent-run.yml:508:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+.github/workflows/_agent-run.yml:512:            if bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" >/dev/null 2>&1; then
+.github/workflows/_agent-run.yml:558:            if [ "$READ_ONLY_TARGET" = true ]; then
+.github/workflows/_agent-run.yml:613:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+.github/workflows/_agent-run.yml:617:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+.github/workflows/_agent-run.yml:625:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+.github/workflows/_agent-run.yml:645:          if [ "$READ_ONLY_TARGET" = true ]; then
+.github/workflows/_agent-run.yml:651:            cmds_tmp="$RUNNER_TEMP/oc/verify-test-cmds.$$.tmp"
+.github/workflows/_agent-run.yml:654:              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+.github/workflows/_agent-run.yml:661:            sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
+.github/workflows/_agent-run.yml:681:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+.github/workflows/_agent-run.yml:683:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+.github/workflows/_agent-run.yml:700:          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+.github/workflows/_agent-run.yml:701:          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+.github/workflows/_agent-run.yml:725:          if [ "$used" = false ] && [ -f "$STATE_DIR/verify-test-cmds.txt" ] \
+.github/workflows/_agent-run.yml:726:             && grep -Eq '(^|[[:space:]])uv([[:space:]]|$)' "$STATE_DIR/verify-test-cmds.txt" 2>/dev/null; then
+.github/workflows/_agent-run.yml:742:          # /usr/local/bin figure dans le PATH minimal de verify-raw-tests.sh et opencode.
+.github/workflows/_agent-run.yml:743:          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
+.github/workflows/_agent-run.yml:745:            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
+.github/workflows/_agent-run.yml:747:          v=$(/usr/local/bin/uv --version | awk '{print $2}')
+.github/workflows/_agent-run.yml:749:          /usr/local/bin/uv --version
+.github/workflows/_agent-run.yml:756:          # L'étape opencode tourne avec `env -i PATH=/usr/local/bin:/usr/bin:/bin` :
+.github/workflows/_agent-run.yml:757:          # le bun du tool cache n'y est pas visible, on l'installe dans /usr/local/bin.
+.github/workflows/_agent-run.yml:759:          sudo install -o root -g root -m 0755 "$bun_bin" /usr/local/bin/bun
+.github/workflows/_agent-run.yml:760:          /usr/local/bin/bun --version
+.github/workflows/_agent-run.yml:798:            bash "$TOOLS_DIR/opencode/install-hook-profile.sh" "$GITHUB_WORKSPACE/lifeos" "$oc_cfg" \
+.github/workflows/_agent-run.yml:801:          echo "Socle ISA prêt : bun $(/usr/local/bin/bun --version), ~/.claude/LIFEOS/TOOLS"
+.github/workflows/_agent-run.yml:821:          # Bun sous PATH restreint d'opencode (env -i PATH=/usr/local/bin:...).
+.github/workflows/_agent-run.yml:824:            sudo install -o root -g root -m 0755 "$bun_bin" /usr/local/bin/bun
+.github/workflows/_agent-run.yml:870:            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+.github/workflows/_agent-run.yml:871:              "$TOOLS_DIR/opencode/config/opencode.json" \
+.github/workflows/_agent-run.yml:942:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+.github/workflows/_agent-run.yml:1023:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+.github/workflows/_agent-run.yml:1075:          printf '%s\n' "$PUSH_TOKEN" | sudo -n env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$L" \
+.github/workflows/_agent-run.yml:1117:          printf '%s\n' "$PUSH_TOKEN" | sudo -n env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$L" \
+.github/workflows/_agent-run.yml:1177:            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+.github/workflows/_agent-run.yml:1205:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+.github/workflows/_agent-run.yml:1284:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+.github/workflows/_agent-run.yml:1295:            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+.github/workflows/_agent-run.yml:1305:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+.github/workflows/_agent-run.yml:1308:              PATH="/usr/local/bin:/usr/bin:/bin" \
+.github/workflows/_agent-run.yml:1315:              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+.github/workflows/_agent-run.yml:1344:                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+.github/workflows/_agent-run.yml:1354:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+.github/workflows/_agent-run.yml:1410:                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+.github/workflows/_agent-run.yml:1522:          out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
+.github/workflows/_agent-run.yml:1546:      # explicite. Le script est figé dans TOOLS_DIR (copie root, hors d'atteinte).
+.github/workflows/_agent-run.yml:1555:          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+.github/workflows/_agent-run.yml:1561:      # de verify-raw-tests.sh run compte ; la source est le fichier de commandes
+.github/workflows/_agent-run.yml:1574:          cmds_file="$STATE_DIR/verify-test-cmds.txt"
+.github/workflows/_agent-run.yml:1576:          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+.github/workflows/_agent-run.yml:1596:          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+.github/workflows/_agent-run.yml:1611:      # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
+.github/workflows/_agent-run.yml:1621:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+.github/workflows/_agent-run.yml:1629:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+.github/workflows/_agent-run.yml:1639:            if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
+.github/workflows/_agent-run.yml:1667:          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+.github/workflows/_agent-run.yml:1681:          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+.github/workflows/_agent-run.yml:1704:            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent \
+.github/workflows/_agent-run.yml:1731:            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+.github/workflows/_agent-run.yml:1750:            if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+.github/workflows/_agent-run.yml:1756:              env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+.github/workflows/_agent-run.yml:1771:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
+.github/workflows/_agent-run.yml:1773:            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+.github/workflows/_agent-run.yml:1777:            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+.github/workflows/_agent-run.yml:1786:            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+.github/workflows/_agent-run.yml:1900:            local sv="${TOOLS_DIR}/opencode/sign-vera-carry.mjs"
+.github/workflows/_agent-run.yml:1901:            [ -f "$sv" ] || { echo "::warning::sign-vera-carry.mjs absent de TOOLS_DIR : carry plan non réécrit"; return 0; }
+.github/workflows/_agent-run.yml:1952:            if [ "$READ_ONLY_TARGET" = true ]; then
+.github/workflows/_agent-run.yml:1982:          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+.github/workflows/_agent-run.yml:2015:                if ls_out=$(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+.github/workflows/_agent-run.yml:2030:                  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+.github/workflows/_agent-run.yml:2047:                  if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+.github/workflows/_agent-run.yml:2087:              bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+.github/workflows/_agent-run.yml:2100:          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+.github/workflows/_agent-run.yml:2108:              if [ "${READ_ONLY_TARGET:-}" = true ]; then
+.github/workflows/_agent-run.yml:2139:          if [ -x "$TOOLS_DIR/opencode/notify.sh" ]; then
+.github/workflows/_agent-run.yml:2140:            bash "$TOOLS_DIR/opencode/notify.sh"
+.github/workflows/fr-plan-serena.yml:138:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-plan-serena.yml:155:      # Voie rewrite carry étape 3 si scope_fp change (même input que Vera → _agent-run).
+.github/workflows/fr-max-parallel.yml:254:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/task.yml:71:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/task.yml:84:    # ISA_STAMP_KEY via inherit → étape « Clé d'empreinte ISA » de _agent-run.yml
+.github/workflows/fr-build-forge-code.yml:170:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/pipeline.yml:5:# Chaque étape appelle le workflow réutilisable _agent-run.yml.
+.github/workflows/pipeline.yml:48:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-sign-verify.yml:7:# autre workflow n'écrit l'étape 5 (voir _agent-run.yml sign_carry_step : build uniquement).
+.github/workflows/fr-sign-verify.yml:14:# slug que _agent-run.yml) ; le lifeos cloné doit alors savoir résoudre les ISC de chaque feature du groupe.
+.github/workflows/fr-plan-vera.yml:138:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-plan-vera.yml:153:      # Voie rewrite carry étape 2 (vera) si scope_fp change (input → _agent-run sign_vera_carry_step).
+.github/workflows/ci.yml:71:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+.github/workflows/ci.yml:92:          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+.github/workflows/ci.yml:93:          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+.github/workflows/opencode-fullrun.yml:389:          sudo install -m 0755 "$RUNNER_TEMP/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
+.github/workflows/opencode-fullrun.yml:400:          sudo install -m 0755 "$RUNNER_TEMP/rtk" /usr/local/bin/rtk
+.github/workflows/opencode-fullrun.yml:411:          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+.github/workflows/opencode-fullrun.yml:412:          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+.github/workflows/opencode-fullrun.yml:940:          sudo install -o root -g root -m 0755 "$T/bench-capped" /usr/local/bin/bench-capped
+.github/workflows/opencode-fullrun.yml:979:              printf 'Defaults!/opt/fullrun-tools/preannot.sh secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"\n'
+.github/workflows/opencode-fullrun.yml:1016:              printf 'Defaults!/opt/fullrun-tools/emu-e2e.sh secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"\n'
+.github/workflows/opencode-fullrun.yml:1045:          printf '%s\n' "$PUSH_TOKEN" | sudo -n env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$L" \
+.github/workflows/opencode-fullrun.yml:1087:          printf '%s\n' "$PUSH_TOKEN" | sudo -n env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$L" \
+.github/workflows/opencode-fullrun.yml:1290:          export PATH="$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin"
+.github/workflows/opencode-fullrun.yml:1728:          export PATH=/usr/local/bin:/usr/bin:/bin
+.github/workflows/opencode-fullrun.yml:1893:          # (plus haut dans ce job) installe bun dans ~/.bun/bin, jamais dans /usr/local/bin.
+.github/workflows/opencode-fullrun.yml:1897:          export PATH="$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin"
+.github/workflows/fr-build-engineer.yml:168:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-verify-silas.yml:150:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-anvil.yml:170:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-verify-parallel.yml:246:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-close-max.yml:170:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/_next.yml:103:          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+.github/workflows/_next.yml:203:            dispatch_args+=(-F read_only_target="$READ_ONLY_TARGET")
+.github/workflows/isa-human-tick.yml:317:          # Clé d'empreinte isa_stamp sur disque (comme _agent-run.yml) : sans ce fichier, ISATool crée une clé éphémère.
+.github/workflows/fr-completeness-pre.yml:4:# Étape mécanique 1 du FullRun (_agent-run / règle Papa) : CheckCompleteness sur l'ISA,
+.github/workflows/fr-completeness-pre.yml:6:# cible. Aucun modèle opencode. Ne remplace pas _agent-run.yml (inchangé).
+.github/workflows/fr-build-aditi-ui.yml:170:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-verify-forge-audit.yml:150:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/inventory-opencode-free-models.yml:31:      - name: Installer opencode (même pin que _agent-run)
+.github/workflows/fr-verify-code-review.yml:150:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-feature.yml:6:# Appelle _agent-run directement (pas fr-build-*) pour rester ≤4 niveaux de
+.github/workflows/fr-build-feature.yml:7:# workflows réutilisables : fullrun → build-parallel → build-feature → _agent-run.
+.github/workflows/fr-build-feature.yml:59:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-feature.yml:82:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-feature.yml:105:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-feature.yml:128:    uses: ./.github/workflows/_agent-run.yml
+opencode/raw-test-patterns.txt:1:# Signatures de sortie brute des tests pour verify-raw-tests.sh gate.
+opencode/isa-features.sh:38:# opencode/verify-raw-tests.sh).
+opencode/isa-features.sh:496:# opencode/verify-raw-tests.sh) et refuse toute construction shell non sûre.
+opencode/ci-preamble.md:3:<!-- Ce fichier est lu tel quel par opencode-fullrun.yml (antenly). _agent-run.yml
+opencode/verify-raw-tests.sh:4:#   opencode/verify-raw-tests.sh validate-cmd <commande>
+opencode/verify-raw-tests.sh:5:#   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
+opencode/verify-raw-tests.sh:6:#   opencode/verify-raw-tests.sh extract-cmds --cmds-file <fichier>
+opencode/verify-raw-tests.sh:7:#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+opencode/verify-raw-tests.sh:8:#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+opencode/verify-raw-tests.sh:9:#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+opencode/verify-raw-tests.sh:10:#   opencode/verify-raw-tests.sh empty-hash <hash>
+opencode/verify-raw-tests.sh:145:  # /usr/local/bin est conservé : uv y est installé (épinglé, root-owned) par le runner.
+opencode/verify-raw-tests.sh:146:  local run_path="/usr/local/bin:/usr/bin:/bin"
+opencode/max-parallel-plan.sh:29:# Branches d'état Max/feature : max/<isa>/<feature> (via _agent-run agent=max).
+opencode/test-cmd-validate.sh:4:# Un seul fichier partagé par opencode/verify-raw-tests.sh
+
+$ git diff origin/main...HEAD | grep -inE 'lifeos|isc[-_ ]?[0-9]|secret|token|password|apikey|api_key|/home/|/opt/|/srv/|LordThiouk' || true; echo '--- diff names & words'; git log origin/main..HEAD --format='%H %s'
+12:   TOOLS_DIR: /opt/lifeos-ci-tools
+--- diff names & words
+06d79cf513a2dd7ae51acccdc8416a11f8edcb05 fix(runner): install pinned uv generically for Python/uv target repos
+
+$ sed -n '1,180p' opencode/verify-raw-tests.sh
+#!/usr/bin/env bash
+# Porte « sortie brute des tests » et « empreinte vide » pour verify.
+#
+#   opencode/verify-raw-tests.sh validate-cmd <commande>
+#   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
+#   opencode/verify-raw-tests.sh extract-cmds --cmds-file <fichier>
+#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+#   opencode/verify-raw-tests.sh empty-hash <hash>
+#
+# validate-cmd : liste blanche stricte (lanceurs connus, options autorisées
+#                par lanceur, args sûrs), code 0/1.
+# extract-cmds : lignes `verify-test-cmd:` du prompt, ou une commande par ligne
+#                dans --cmds-file (# et lignes vides ignorés).
+# run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
+#                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+#                validate-cmd s'applique à chaque commande, quel que soit le mode
+#                (--cmds-file ou --prompt) : fail-closed sur les deux.
+# gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
+# empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Source unique du validateur de commandes de test (partagé avec isa-features.sh).
+# shellcheck source=test-cmd-validate.sh
+# shellcheck disable=SC1091
+. "$script_dir/test-cmd-validate.sh"
+
+cmd_validate_cmd() {
+  [ "$#" -ge 1 ] || die "validate-cmd : commande manquante"
+  if validate_test_cmd "$1"; then
+    printf 'PASS\n'
+    return 0
+  fi
+  printf 'BLOCK commande de test refusée (liste blanche)\n'
+  return 1
+}
+
+cmd_extract_cmds() {
+  local prompt="" cmds_file=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --cmds-file) [ "$#" -ge 2 ] || die "--cmds-file sans valeur"; cmds_file=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "extract-cmds : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$prompt" ] || [ -n "$cmds_file" ] || die "extract-cmds : --prompt ou --cmds-file requis"
+  [ -z "$prompt" ] || [ -z "$cmds_file" ] || die "extract-cmds : --prompt et --cmds-file exclusifs"
+  if [ -n "$cmds_file" ]; then
+    [ -f "$cmds_file" ] || die "extract-cmds : cmds-file introuvable"
+    awk '
+      { sub(/\r$/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+      $0 == "" || /^#/ { next }
+      { print }
+    ' "$cmds_file"
+    return 0
+  fi
+  [ -f "$prompt" ] || die "extract-cmds : prompt introuvable"
+  awk '
+    { sub(/\r$/, "") }
+    /^[[:space:]]*verify-test-cmd:[[:space:]]*[^[:space:]]/ {
+      sub(/^[[:space:]]*verify-test-cmd:[[:space:]]*/, "")
+      sub(/[[:space:]]+$/, "")
+      print
+    }
+  ' "$prompt"
+}
+
+# Détection générique d'un projet Python/uv dans le dépôt cible : présence de
+# uv.lock ou pyproject.toml à la racine ou dans un sous-dossier (hors .git,
+# .venv et node_modules).
+repo_uses_uv() {
+  local dir=$1 hit
+  [ -d "$dir" ] || return 1
+  hit=$(find "$dir" \
+    \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+    \( -type f \( -name uv.lock -o -name pyproject.toml \) -print -quit \) \
+    2>/dev/null || true)
+  [ -n "$hit" ]
+}
+
+# Un .venv existant dans la cible doit être conservé (ne pas imposer un autre
+# environnement virtuel, au risque de casser un dépôt déjà préparé).
+repo_has_venv() {
+  local dir=$1 hit
+  [ -d "$dir" ] || return 1
+  hit=$(find "$dir" \
+    \( -type d \( -name .git -o -name node_modules \) -prune \) -o \
+    \( -type d -name .venv -print -quit \) 2>/dev/null || true)
+  [ -n "$hit" ]
+}
+
+cmd_run() {
+  local prompt="" cmds_file="" dir="" out="" timeout_min=15
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
+      --cmds-file) [ "$#" -ge 2 ] || die "--cmds-file sans valeur"; cmds_file=$2; shift 2 ;;
+      --dir) [ "$#" -ge 2 ] || die "--dir sans valeur"; dir=$2; shift 2 ;;
+      --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
+      --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "run : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$prompt" ] || [ -n "$cmds_file" ] || die "run : --cmds-file ou --prompt requis"
+  [ -z "$prompt" ] || [ -z "$cmds_file" ] || die "run : --prompt et --cmds-file exclusifs"
+  local strict=0
+  if [ -n "$cmds_file" ]; then
+    strict=1
+    [ -f "$cmds_file" ] || die "run : cmds-file introuvable"
+  else
+    [ -f "$prompt" ] || die "run : prompt introuvable"
+  fi
+  [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
+  [ -n "$out" ] || die "run : --out requis"
+  [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
+  mkdir -p "$(dirname "$out")"
+  : > "$out"
+
+  local -a cmds=()
+  if [ "$strict" -eq 1 ]; then
+    mapfile -t cmds < <(cmd_extract_cmds --cmds-file "$cmds_file")
+  else
+    mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
+  fi
+  if [ "${#cmds[@]}" -eq 0 ]; then
+    printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
+    return 0
+  fi
+
+  local sandbox
+  sandbox=$(mktemp -d)
+  # /usr/local/bin est conservé : uv y est installé (épinglé, root-owned) par le runner.
+  local run_path="/usr/local/bin:/usr/bin:/bin"
+  if [ -n "${VERIFY_RAW_TESTS_BIN:-}" ] && [ -d "$VERIFY_RAW_TESTS_BIN" ]; then
+    run_path="$VERIFY_RAW_TESTS_BIN:$run_path"
+  fi
+  local uv_repo=0 has_venv=0
+  if repo_uses_uv "$dir"; then uv_repo=1; fi
+  if repo_has_venv "$dir"; then has_venv=1; fi
+  local any_uv=$uv_repo c
+  for c in "${cmds[@]:-}"; do
+    [ -n "$c" ] || continue
+    if [[ "$c" =~ (^|[[:space:]])uv([[:space:]]|$) ]]; then any_uv=1; fi
+  done
+  local uv_lock_snap="$sandbox/uv-locks.before"
+  : > "$uv_lock_snap"
+  if [ "$any_uv" -eq 1 ]; then
+    ( cd "$dir" && find . \
+      \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+      \( -type f -name uv.lock -print \) 2>/dev/null \
+      | sed 's|^\./||' | sort > "$uv_lock_snap" ) || true
+  fi
+  local rc_all=0 cmd rc
+  for cmd in "${cmds[@]}"; do
+    [ -n "$cmd" ] || continue
+    printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
+    if ! validate_test_cmd "$cmd"; then
+      printf '%s\n' 'BLOCK commande de test refusée (liste blanche)' | tee -a "$out"
+      printf '%s\n' '### rc=1' | tee -a "$out"
+      rc_all=1
+      continue
+    fi
+    local cmd_uses_uv=0
+    if [[ "$cmd" =~ (^|[[:space:]])uv([[:space:]]|$) ]]; then
+      cmd_uses_uv=1
+    fi
+    local -a env_args=(
+
+$ sed -n '640,770p' .github/workflows/_agent-run.yml; echo '=== 1540-1610 ==='; sed -n '1540,1610p' .github/workflows/_agent-run.yml; echo '=== 1935-1975 ==='; sed -n '1935,1975p' .github/workflows/_agent-run.yml
+elif grep -q 'MEMORY/WORK/' "$pfile"; then
+            echo "::warning::le prompt référence un dossier ISA mais isa_path est vide"
+          fi
+          # Porte raw-tests : commandes générées depuis l'ISA à la base figée,
+          # scellées root hors portée de l'agent (jamais lues depuis prompt.md).
+          if [ "$READ_ONLY_TARGET" = true ]; then
+            base=$(awk -F'\t' '$2=="target"{print $3; exit}' "$STATE_DIR/bases" 2>/dev/null || true)
+            [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
+            isa_base="$RUNNER_TEMP/oc/isa-base.$$.md"
+            git -C target show "$base:$IN_ISA" > "$isa_base" \
+              || { echo "::error::ISA introuvable à la base figée : $base:$IN_ISA"; exit 1; }
+            cmds_tmp="$RUNNER_TEMP/oc/verify-test-cmds.$$.tmp"
+            : > "$cmds_tmp"
+            if [ -n "$IN_FEATURE" ]; then
+              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+                "$isa_base" --feature "$IN_FEATURE" \
+                --repo "$GITHUB_WORKSPACE/target" 2>/dev/null || true)
+              if [ -n "$test_cmds" ]; then
+                printf '%s\n' "$test_cmds" > "$cmds_tmp"
+              fi
+            fi
+            sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
+            rm -f "$isa_base" "$cmds_tmp"
+          fi
+          # Reprise : checkpoint versionné sur la branche (copie figée, comme opencode-fullrun).
+          if [ -s "target/.fullrun/${IN_JOB}_checkpoint.json" ] \
+            && [ ! -L "target/.fullrun" ] \
+            && [ ! -L "target/.fullrun/${IN_JOB}_checkpoint.json" ]; then
+            { echo; bash /opt/fullrun-tools/checkpoint.sh resume-text --job "$IN_JOB" --repo "$GITHUB_WORKSPACE/target" | head -c 6000; } >> "$pfile" || true
+          fi
+
+      - name: Installer opencode et gitleaks
+        run: |
+          set -euo pipefail
+          npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" >/dev/null 2>&1
+          v=$(opencode --version | awk '{print $NF}')
+          [ "$v" = "$OPENCODE_VERSION" ] || { echo "::error::opencode $v au lieu de $OPENCODE_VERSION"; exit 1; }
+          f="$RUNNER_TEMP/gitleaks.tgz"
+          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${f}" | sha256sum -c - >/dev/null
+          mkdir -p "$RUNNER_TEMP/gl" && tar -xzf "$f" -C "$RUNNER_TEMP/gl" gitleaks
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+          # Copie figée utilisée par la porte post-opencode (jamais le PATH de l'agent).
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+          # Copie figée pour le démon du journal en direct (/opt/fullrun-tools, même modèle
+          # que opencode-fullrun.yml).
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /opt/fullrun-tools/gitleaks
+          gitleaks version
+
+      # Chiffrement des instantanés du journal en direct quand gitleaks trouve encore
+      # un secret après masquage (leaklog.sh). Facultatif : sans age, livelog ne pousse
+      # que les instantanés en clair, jamais un secret.
+      - name: Installer age (journal en direct chiffré)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/age.tgz"
+          curl -sSfL -o "$f" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $f" | sha256sum -c --quiet
+          tar -xzf "$f" -C "$RUNNER_TEMP" age/age age/age-keygen
+          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+          age --version
+
+      - name: Installer bun (FullRun + ISATool pour task)
+        # Bun aussi pour agent=task : ISATool tick/verify (ex. D2).
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # Détection générique de uv : fichiers de projet Python/uv dans la cible
+      # (racine ou sous-dossier, hors .git/.venv/node_modules) ou commandes de
+      # test extraites et scellées.
+      - name: Détecter uv (cible/verify)
+        id: detect_uv
+        run: |
+          set -euo pipefail
+          used=false
+          if [ -d target ]; then
+            uv_files=$(find target \
+              \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+              \( -type f \( -name uv.lock -o -name pyproject.toml \) -print -quit \) \
+              2>/dev/null || true)
+            [ -z "$uv_files" ] || used=true
+          fi
+          if [ "$used" = false ] && [ -f "$STATE_DIR/verify-test-cmds.txt" ] \
+             && grep -Eq '(^|[[:space:]])uv([[:space:]]|$)' "$STATE_DIR/verify-test-cmds.txt" 2>/dev/null; then
+            used=true
+          fi
+          printf 'used=%s\n' "$used" >> "$GITHUB_OUTPUT"
+          echo "uv requis par la cible/verify : $used"
+
+      - name: Installer uv (Python/uv générique)
+        if: steps.detect_uv.outputs.used == 'true'
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/uv.tgz"
+          curl -sSfL -o "$f" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  ${f}" | sha256sum -c - >/dev/null
+          d="$RUNNER_TEMP/uv"
+          rm -rf "$d"; mkdir -p "$d"
+          tar -xzf "$f" -C "$d" --strip-components=1
+          # /usr/local/bin figure dans le PATH minimal de verify-raw-tests.sh et opencode.
+          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
+          if [ -f "$d/uvx" ]; then
+            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
+          fi
+          v=$(/usr/local/bin/uv --version | awk '{print $2}')
+          [ "$v" = "$UV_VERSION" ] || { echo "::error::uv $v au lieu de $UV_VERSION"; exit 1; }
+          /usr/local/bin/uv --version
+
+      - name: Préparer le socle ISA inscriptible (agents FullRun)
+        if: ${{ inputs.agent != 'task' }}
+        run: |
+          set -euo pipefail
+          command -v bun >/dev/null || { echo "::error::bun absent après installation"; exit 1; }
+          # L'étape opencode tourne avec `env -i PATH=/usr/local/bin:/usr/bin:/bin` :
+          # le bun du tool cache n'y est pas visible, on l'installe dans /usr/local/bin.
+          bun_bin=$(readlink -f "$(command -v bun)")
+          sudo install -o root -g root -m 0755 "$bun_bin" /usr/local/bin/bun
+          /usr/local/bin/bun --version
+          agent_home="$RUNNER_TEMP/oc-agent/home"
+          rm -rf "$agent_home/.claude/LIFEOS" "$agent_home/.claude/hooks"
+          mkdir -p "$agent_home/.claude"
+          # Copie inscriptible du socle LifeOS : ISATool écrit sa clé d'empreinte
+          # dans ~/.claude/LIFEOS/MEMORY/STATE, impossible dans lifeos/ (lecture seule).
+          cp -a lifeos/LIFEOS "$agent_home/.claude/LIFEOS"
+          cp -a lifeos/hooks "$agent_home/.claude/hooks"
+          # Fiches attendues par la config opencode (~/.claude/agents/<Nom>.md).
+          # lifeos/agents = fiches Claude canoniques ; lifeos/opencode/agent =
+          # alias FullRun (code-reviewer, Vera, Serena) absents de lifeos/agents.
+=== 1540-1610 ===
+              exit 1
+              ;;
+          esac
+
+      # Porte quota du verify : quota/timeout/vide/erreur = rouge. Un run n'est
+      # vert que si le statut est `ok` ET que task_done.md porte un verdict PASS
+      # explicite. Le script est figé dans TOOLS_DIR (copie root, hors d'atteinte).
+      - name: Porte statut verify (quota = rouge)
+        if: always() && inputs.read_only_target && !cancelled()
+        env:
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+        run: |
+          set -euo pipefail
+          td="$RUNNER_TEMP/oc/task-done.gate"
+          sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
+          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+
+      # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
+      # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
+      # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
+      # de verify-raw-tests.sh run compte ; la source est le fichier de commandes
+      # scellé généré avant l'agent depuis l'ISA à la base figée ; sans commande → BLOCK.
+      - name: Tests bruts (verify, mécanique)
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          mkdir -p "$RUNNER_TEMP/oc"
+          cmds_file="$STATE_DIR/verify-test-cmds.txt"
+          [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
+          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+            --cmds-file "$cmds_file" --dir target --out "$raw" \
+            --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
+          echo "::group::Sortie brute des tests"
+          cat "$raw" || true
+          echo "::endgroup::"
+
+      - name: Porte sortie brute des tests (verify)
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          gatef="$RUNNER_TEMP/oc/raw-gate.txt"
+          mkdir -p "$RUNNER_TEMP/oc"
+          set +e
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+          grc=$?
+          set -e
+          printf '%s\n' "$out" > "$gatef"
+          echo "$out"
+          {
+            echo "### Porte sortie brute des tests (verify)"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$grc" -ne 0 ] || [ "$out" != "PASS" ]; then
+            echo "::error::$out"
+            exit 1
+          fi
+
+      # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
+=== 1935-1975 ===
+          while IFS=$'\t' read -r r dir base; do
+            [ -n "$r" ] || continue
+            [ -d "$dir/.git" ] || continue
+            if [ "$r" != "$TARGET_REPO" ]; then
+              # extra_repos en lecture seule : seul compte le fait qu'aucun push
+              # n'a eu lieu (référence distante inchangée). Le HEAD local est
+              # ignoré, l'agent peut changer de branche pour inspecter le dépôt.
+              remote=$(remote_sha "$dir" "$IN_BRANCH") \
+                || fail "$r : lecture de la référence distante $IN_BRANCH impossible"
+              if [ -n "$remote" ] && [ "$remote" != "$base" ]; then
+                fail "$r : référence distante $IN_BRANCH modifiée (extra en lecture seule)"
+              fi
+              echo "$r : extra en lecture seule, aucun push (HEAD local ignoré)"
+              continue
+            fi
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            if [ "$READ_ONLY_TARGET" = true ]; then
+              echo "$r : verify en lecture seule, aucun push de la branche cible"
+              continue
+            fi
+            wip_commit "$r" "$dir" "$IN_BRANCH"
+            # Lot B : sur build/<isa>/<feature>-<run_id>, pas de signature ni PR mid-flight
+            # (signature + commentaires uniquement après merge-back sur la branche PR produit).
+            if [ "${SKIP_SIGN_CARRY:-}" = true ]; then
+              echo "$r : skip_sign_carry — carry non signé (merge-back / sign-post-merge)"
+            else
+              sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+              sign_vera_carry_step "$dir" || fail "$r : rewrite carry plan (scope_fp) échouée"
+            fi
+            h=$(gclean -C "$dir" rev-parse HEAD)
+            head_sha="$h"
+            count=$(gclean -C "$dir" rev-list --count "$base..$h")
+            if [ "$count" -eq 0 ]; then
+              echo "$r : aucun nouveau commit"
+              continue
+            fi
+            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+            if [ "${SKIP_PR:-}" = true ]; then
+              echo "$r : skip_pr — pas de PR draft sur $IN_BRANCH"
+            else
+
+$ sed -n '400,460p' .github/workflows/_agent-run.yml; echo '=== readonly refs ==='; grep -nE 'a-w|go-w|chmod|readonly|READ_ONLY_TARGET' .github/workflows/_agent-run.yml | head -n 120
+fi
+          if ! GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+               git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+               clone "${depth_args[@]}" --branch "$LIFEOS_REF" "$url" lifeos >/dev/null 2>&1; then
+            [ -n "${CI_TOKEN:-}" ] || { echo "::error::clone lifeos impossible"; exit 1; }
+            auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth"
+            GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+              clone "${depth_args[@]}" --branch "$LIFEOS_REF" "$url" lifeos >/dev/null
+          fi
+          # Aucun identifiant dans le remote, dans tous les modes.
+          git -C lifeos remote set-url origin "$url"
+          git -C lifeos config --local --unset-all http.https://github.com/.extraheader 2>/dev/null || true
+          if [ "$LIFEOS_WRITE" = false ]; then
+            chmod -R a-w lifeos
+            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+          fi
+          echo "lifeos cloné à $LIFEOS_REF (write=$LIFEOS_WRITE)"
+
+      # C3 : les SHA de départ sont écrits en root dans STATE_DIR avant opencode.
+      # L'agent ne peut pas les réécrire ; les étapes suivantes les relisent là,
+      # jamais depuis un fichier de $RUNNER_TEMP ni depuis GITHUB_ENV.
+      - name: Enregistrer l'état de départ (root, hors portée de l'agent)
+        env:
+          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/bases.$$"
+          : > "$tmp"
+          base=$(git -C target rev-parse HEAD)
+          printf '%s\t%s\t%s\n' "$TARGET_REPO" "target" "$base" >> "$tmp"
+          IFS=',' read -r -a repos <<< "$EXTRA_NORM"
+          for r in "${repos[@]}"; do
+            [ -n "$r" ] || continue
+            [ -d "extra/$r/.git" ] || { echo "::error::dépôt extra absent : $r"; exit 1; }
+            b=$(git -C "extra/$r" rev-parse HEAD)
+            printf '%s\t%s\t%s\n' "$r" "extra/$r" "$b" >> "$tmp"
+          done
+          sudo install -o root -g root -m 0644 "$tmp" "$STATE_DIR/bases"
+          rm -f "$tmp"
+          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ]; then
+            ltmp="$RUNNER_TEMP/lifeos-base.$$"
+            git -C lifeos rev-parse HEAD > "$ltmp"
+            sudo install -o root -g root -m 0644 "$ltmp" "$STATE_DIR/lifeos-base"
+            rm -f "$ltmp"
+          fi
+          sudo chmod 0644 "$STATE_DIR/bases"
+          echo "État de départ figé (root) dans $STATE_DIR"
+
+      # Cache des verdicts : verify/<isa>/<feature>/<role> ou max/<isa>/<feature> (lot D), jamais la branche cible.
+      - name: Charger le cache des verdicts (verify)
+        id: verdictcache
+        if: inputs.read_only_target && inputs.isa_path != ''
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+=== readonly refs ===
+183:      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+219:          sudo chmod go-w /opt
+249:          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+250:          sudo find "$T" -type f -exec chmod 0644 {} +
+251:          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+252:          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+287:          if [ "$READ_ONLY_TARGET" = true ] && [ -z "$IN_ISA" ]; then
+290:          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+418:            chmod -R a-w lifeos
+419:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+450:          sudo chmod 0644 "$STATE_DIR/bases"
+558:            if [ "$READ_ONLY_TARGET" = true ]; then
+645:          if [ "$READ_ONLY_TARGET" = true ]; then
+788:          chmod u+w "$agent_home/.local/share/opencode-lifeos/nix-lifeos.prompt.md"
+789:          chmod -R u+w "$agent_home/.claude"
+1067:            sudo chmod 0644 "$T/gitleaks.toml"
+1681:          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+1952:            if [ "$READ_ONLY_TARGET" = true ]; then
+1982:          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
+2100:          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+2108:              if [ "${READ_ONLY_TARGET:-}" = true ]; then
+
