@@ -1,0 +1,22 @@
+# galass-ci : autoriser le track Android `production` dans store-release.yml
+
+Dépôt cible : `LordThiouk/galass-ci`. Branche de travail : `feat/android-production-track` (déjà créée depuis `main` @ `47fe0836692655afdfc4a884868a2a31cc4227fd`). Le workflow pousse la branche et ouvre une PR brouillon vers `main` : **toi, tu ne fais ni push, ni PR, ni merge, ni gh**.
+
+## Règles d'exécution (preflight)
+- Travaille uniquement sur la branche courante `feat/android-production-track`, jamais `main`. Commit `wip: <étape>` après chaque sous-étape terminée (au moins toutes les 20 min).
+- Recherches : toujours exclure `node_modules`, `.git`, `build`, `.dart_tool`, `dist`, `vendor`, `Pods` (ex. `rg --glob '!node_modules' --glob '!.git' --glob '!build' --glob '!.dart_tool' --glob '!vendor'`). Arrête-toi après 2 passes de recherche vides.
+- Zéro secret en dur (clés, mots de passe, tokens, JSON de service Google Play, `.jks`). Les valeurs viennent de variables d'environnement. Les fausses clés de test sont générées pendant le test, jamais écrites dans le dépôt.
+- Ne touche qu'aux fichiers listés ci-dessous. Si une ligne annoncée n'existe plus, relis le fichier et adapte (ne devine pas).
+- Fin : écris dans /tmp/task_done.md, **dont la toute première ligne est exactement** `{"status":"pass"}` (ou `{"status":"fail"}` si un contrôle obligatoire échoue), puis les SHA des commits, les commandes de test lancées et leur résultat réel (PASS/FAIL, ou « non exécuté : outil absent »). N'invente aucun résultat.
+- **RÈGLE STRICTE (19/12) : ZÉRO dossier `docs/` dans ce dépôt public** (ni doc, ni patch, ni secret). Aucun fichier de prompt/compte rendu dans le dépôt.
+
+## Contexte (faits vérifiés sur main, ne pas re-chercher ailleurs)
+- `.github/workflows/store-release.yml` : input `android_track` (type choice, défaut `internal`, options `internal`, `alpha`) ; input `ios_track` (options `beta`, `release`). Job `validate` : pour `platform` = `android` **et** pour `both`, `case "$INPUT_ANDROID_TRACK" in internal|alpha) ;; *) fail "Android track must be internal or alpha" ;; esac` (2 occurrences). Le job `release-android` appelle `bundle exec fastlane android "$TRACK"` (TRACK = sortie `android_track` du job validate) — **ne pas le modifier** : la lane `production` arrive dans les PR parallèles Rider/Driver.
+- `scripts/test_release_workflows_security.sh` : script bash + Python embarqué. Il vérifie notamment que les options de `android_track` valent exactement `{"internal","alpha"}` (erreur « options de android_track invalides pour store », variante PyYAML ~l.159-161, et une variante texte sans PyYAML plus bas) ; dossier `docs/` absent (l.7-8) ; YAML valide ; `platform=both` accepté (« requires two different tracks » interdit) ; présence des inputs `android_track`/`ios_track` ; absence de `3.44.9`, `SHOREBIRD_FLUTTER_VERSION`, `3.50.1`, `--flavor` ; `ALLOW_DIFFS` dans `patch-ios`.
+
+## À faire
+1. `git rev-parse HEAD` + `git log -3 --oneline`. Lire les deux fichiers ci-dessus en entier.
+2. **Workflow** : dans `store-release.yml`, ajouter `- production` aux options de `android_track` (ordre : internal, alpha, production ; défaut `internal` inchangé) et remplacer dans **les deux** blocs `case "$INPUT_ANDROID_TRACK"` (`android` et `both`) `internal|alpha) ;;` par `internal|alpha|production) ;;`, avec le message d'erreur « Android track must be internal, alpha or production ». Ne rien changer d'autre (iOS, Shorebird, `environment`, secrets, permissions). Commit `wip: android_track production`.
+3. **Script de sécurité** : dans `scripts/test_release_workflows_security.sh`, mettre à jour la vérification des options (variantes PyYAML **et** texte) pour exiger exactement `{"internal","alpha","production"}` ; ajouter un contrôle que le bloc `validate` accepte `production` pour `android_track` (par ex. `internal|alpha|production` présent au moins 2 fois : cas `android` et `both`) ; **garder tous les contrôles existants** (docs/ absent, YAML valide, `platform=both`, absence de `3.44.9`/`SHOREBIRD_FLUTTER_VERSION`, `ALLOW_DIFFS`, etc.). Commit `wip: test android_track production`.
+4. **Vérifs** : `bash scripts/test_release_workflows_security.sh` doit finir en PASS (code 0, ligne « OK: … workflow(s) conformes ») ; `test ! -d docs` ; `git ls-files | rg '^docs/'` vide. Reporter les sorties réelles dans le compte rendu.
+5. Pas de CHANGELOG ni de docs dans ce dépôt (ils vont dans les PR Rider/Driver). Commit final propre (`feat(ci): track Android production dans store-release`). `git status` propre.
