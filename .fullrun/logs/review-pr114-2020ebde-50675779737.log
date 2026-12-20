@@ -3151,3 +3151,143 @@ feature_test_cmds() {
 
 # --repo est accepté (rétrocompatibilité avec les appels existants) mais
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && T=$(mktemp -d) && cat > "$T/ok.md" <<'EOF'
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | phpunit | check | ok | phpunit --bootstrap=evil.php tests | literal |
+
+## Features
+
+### F1 · commandes
+
+- [x] **ISC-1** — claim · tool: pytest -pfoo tests/a.py · anchors_to: literal
+EOF
+sed 's/phpunit --bootstrap=evil.php tests/phpunit tests/; s/pytest -pfoo tests\/a.py/pytest tests\/a.py/' "$T/ok.md" > "$T/benign.md"
+echo "== benign =="; bash opencode/isa-features.sh test-cmds "$T/benign.md" --feature F1; echo "rc=$?"
+echo "== reject =="; bash opencode/isa-features.sh test-cmds "$T/ok.md" --feature F1; echo "rc=$?"
+echo "== reject again =="; bash opencode/isa-features.sh test-cmds "$T/ok.md" --feature F1; echo "rc=$?"
+rm -rf "$T"
+== benign ==
+pytest tests/a.py
+phpunit tests
+rc=0
+== reject ==
+rc=0
+== reject again ==
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff origin/main..HEAD -- opencode/tests/verify-workflow-test.sh | head -40; echo "=== main fr-sign-verify repo line ==="; git show origin/main:.github/workflows/fr-sign-verify.yml | grep -n -- 'repo'
+diff --git a/opencode/tests/verify-workflow-test.sh b/opencode/tests/verify-workflow-test.sh
+index 7327c5b9..1db751f5 100755
+--- a/opencode/tests/verify-workflow-test.sh
++++ b/opencode/tests/verify-workflow-test.sh
+@@ -10,6 +10,14 @@ next="$wf/_next.yml"
+ for f in "$run" "$next" "$wf/fr-verify-forge-audit.yml" "$wf/fr-verify-silas.yml" "$wf/fr-verify-code-review.yml"; do
+   [ -f "$f" ] || { echo "FAIL fichier absent : $f" >&2; exit 1; }
+ done
++# fr-sign-verify.yml : le --repo de la signature de verdict doit être absolu.
++fs="$wf/fr-sign-verify.yml"
++grep -q -- '--repo "$GITHUB_WORKSPACE/target"' "$fs" \
++  || { echo "FAIL fr-sign-verify.yml : --repo absolu absent" >&2; exit 1; }
++if grep -q -- '--repo target' "$fs"; then
++  echo "FAIL fr-sign-verify.yml : --repo relatif encore présent" >&2
++  exit 1
++fi
+ 
+ python3 - "$run" "$next" "$wf" <<'PY'
+ import sys, yaml
+@@ -56,8 +64,10 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
+     for role in role_needles:
+         assert role in cond, "%s sans filtre rôle %r" % (label, role)
+ raw = steps[i_raw].get("run", "")
+-for needle in ("verify-raw-tests.sh", "run", "--prompt", "--dir target", "--out"):
++for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
++               "--dir target", "--out", "--timeout-min", "IN_VERIFY_RAW_TIMEOUT_MIN"):
+     assert needle in raw, "tests bruts incomplets : %r" % needle
++assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
+ # Jamais de validation via le log opencode (prompt / texte modèle).
+ for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
+     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
+@@ -81,7 +91,22 @@ prompt = steps[i_prompt].get("run", "")
+ assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
+ assert "Preuves citées" in prompt and "Consigne verify" in prompt
+ assert "ne modifie pas la cible" in prompt
+-
++assert "test-cmds" in prompt and "verify-test-cmds.txt" in prompt, \
++    "prompt verify doit générer le fichier de commandes scellé"
++assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt, \
++    "commandes générées depuis l'ISA à la base figée"
+=== main fr-sign-verify repo line ===
+2:run-name: FullRun sign-verify ${{ inputs.feature }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+19:      target_repo:
+20:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+53:      target_repo:
+54:        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+80:  # pas s'annuler mutuellement sur le même groupe repo+branche.
+81:  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}-sign-${{ inputs.feature }}
+89:      TARGET_REPO: ${{ inputs.target_repo }}
+136:          hash=$(bash "$T/isa-features.sh" hash "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn "is_safe_test_cmd\|validate_test_cmd\|test-cmd-validate" --include=*.sh --include=*.yml . | grep -v "^./opencode/tests/" ; echo "=== added lines in prod files ==="; git diff origin/main..HEAD -- .github/workflows opencode/isa-features.sh opencode/verify-raw-tests.sh opencode/test-cmd-validate.sh | grep '^+' | grep -v '^+++' | grep -Ei 'lifeos|lordthiouk|isc-[0-9]|/opt/|/home/|/users/|stamp|secret|key' || echo CLEAN
+./opencode/isa-features.sh:39:# shellcheck source=test-cmd-validate.sh
+./opencode/isa-features.sh:41:. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
+./opencode/isa-features.sh:495:# blanche stricte (validate_test_cmd, source unique partagée avec
+./opencode/isa-features.sh:569:    validate_test_cmd "$cmd" || continue
+./opencode/verify-raw-tests.sh:34:# shellcheck source=test-cmd-validate.sh
+./opencode/verify-raw-tests.sh:36:. "$script_dir/test-cmd-validate.sh"
+./opencode/verify-raw-tests.sh:40:  if validate_test_cmd "$1"; then
+./opencode/verify-raw-tests.sh:129:    if ! validate_test_cmd "$cmd"; then
+./opencode/test-cmd-validate.sh:31:# validate_test_cmd <cmd> : retourne 0 si la commande est sûre, 1 sinon.
+./opencode/test-cmd-validate.sh:32:validate_test_cmd() {
+=== added lines in prod files ===
+CLEAN
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash -c '
+source opencode/test-cmd-validate.sh
+p(){ if validate_test_cmd "$1" >/dev/null 2>&1; then echo "PASS  [$1]"; else echo "BLOCK [$1]"; fi; }
+p "pytest \"-r\" evil.ts"
+p "pytest \"--rootdir=/tmp\""
+p "pytest \"-o\" addopts=-p"
+p "bun test \"--coverage\""
+p "go test \"-toolexec=x\" ./pkg"
+p "uv run --directory \"/tmp\" pytest"
+p "uv run --directory tests/../x pytest"
+'
+PASS  [pytest "-r" evil.ts]
+PASS  [pytest "--rootdir=/tmp"]
+PASS  [pytest "-o" addopts=-p]
+PASS  [bun test "--coverage"]
+PASS  [go test "-toolexec=x" ./pkg]
+PASS  [uv run --directory "/tmp" pytest]
+BLOCK [uv run --directory tests/../x pytest]
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+**Verdict** : `REQUEST_CHANGES`
+
+**Critique** (bloquants avant merge)
+- `opencode/test-cmd-validate.sh:57` (+ `:111`, `:139`) : les tokens entre guillemets contournent la liste blanche (`read -r -a` garde les guillemets, `tok_abs` et `-*`/`--*` testent le token brut). Vérifié PASS : `pytest "-p" evil`, `pytest "-pfoo"`, `pytest "-o" addopts=-pfoo`, `pytest "--rootdir=/tmp"`, `pytest "/etc/passwd"`, `go test "-toolexec=x" ./pkg` — donc aussi via `run --prompt` (`opencode/verify-raw-tests.sh:129`).
+- `opencode/test-cmd-validate.sh:67-75` : valeur de `uv run --directory` sautée sans `tok_abs`. Vérifié PASS : `--directory /tmp`, `--directory=/tmp`, `--directory "/tmp"`, contre la règle documentée lignes 11-12.
+- Généricité (checklist 1c) : `opencode/test-cmd-validate.sh:114-143` refuse toute option hors `php --filter`, `:54` tout `..`, `:74-81` limite les lanceurs. Vérifié BLOCK : `pytest -v/-q/--maxfail=1`, `cargo test --all/--release`, `bun test --coverage`, `flutter test --coverage`, `go test -v ./pkg`, `go test ./...`, `go test ./pkg/...`, `./vendor/bin/phpunit`, `php vendor/bin/phpunit`, `phpunit --filter Foo`.
+
+**Avertissements**
+- `opencode/tests/verify-raw-tests-test.sh:252` : `go test -toolexec=evil ./...` rejeté par le test `..`, pas par la politique d'options → non discriminant.
+- Aucun test ne couvre variantes quotées, `--directory=/tmp` ni options légitimes : les 3 blocages passent inaperçus (101+56 ok, PASS).
+- `opencode/isa-features.sh:44` : `--help` imprime `set -euo pipefail` — préexistant sur `main`, cosmétique.
+
+**Suggestions**
+- Déquoter chaque token avant classement option/argument et `tok_abs` (ou rejeter les options quotées).
+- `tok_abs` sur la valeur de `--directory` ; `..` = segment de chemin (laisser `./...`) ; options bénignes par lanceur.
+- Tests : `pytest "-pfoo"`, `uv run --directory=/tmp pytest`, `pytest -v`, `go test ./...`.
+
+**Points validés**
+- Source unique : `isa-features.sh:41` + `verify-raw-tests.sh:36` sourcent le validateur ; appel unique `validate_test_cmd` (`:569`, `:40`, `:129`) ; `is_safe_test_cmd` supprimé.
+- `run --prompt` validé sans condition ; tests `2f2`/`2f3`/`2i` réellement discriminants.
+- Contournements non quotés bloqués (`--bootstrap=`, `-pfoo`, `-o addopts`, `--rootdir=/tmp`, `--junitxml=/tmp`, `-r`/`--require`, `-toolexec=`, `--opt=/…`, `--opt=../`, `$`, `` ` ``, `;|&<>()`).
+- Aucun nom produit/chemin métier/ISC en dur ajouté, aucun secret ni `ISA_STAMP_KEY` ; cap 110 aligné sur `timeout-minutes: 110` (`.github/workflows/_agent-run.yml:297`).
+- Tests : `verify-raw-tests-test.sh` 101 ok/0 ko, `isa-features-test.sh` 56 ok/0 ko (10n4 différentiel vérifié), `verify-workflow-test.sh` PASS (`--repo` absolu discriminant) ; shellcheck propre.
+
+Résumé écrit dans `/tmp/task_done.md` ; aucun fichier du dépôt modifié, aucun commit, aucune action GitHub.
