@@ -6544,3 +6544,98 @@ $ grep -rhoE "\| [^|]*\| [^|]*\| [^|]*\| [^|]*\| [^|]*\|" /home/runner/work/life
 | ISC-82.1 | flutter-test | flutter test ou ligne BUGS.md | test vert ou statut OBSOLÈTE | flutter test test/presentation/dispatch/single_offer_surface_test.dart |
 | ISC-9 | phpunit | php artisan test --filter BridgeTest | bridge-2 photo visible | php artisan test --filter BridgeTest |
 
+$ sed -n '150,162p' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml; echo ====; sed -n '290,306p' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+AGE_VERSION: "1.2.1"
+  AGE_SHA256: "[REDACTED:hex64]"
+  # Copies root-owned, hors de l'espace de travail de l'agent (C1).
+  TOOLS_DIR: /opt/lifeos-ci-tools
+  # État de sécurité écrit avant opencode, root-owned, non modifiable par l'agent (C3).
+  STATE_DIR: /opt/lifeos-ci-state
+
+jobs:
+  run:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+====
+          fi
+          [[ "$LIFEOS_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "lifeos_ref invalide"
+          case "${LIFEOS_REF,,}" in
+            refs/*|*..*|*/|*.lock) fail "lifeos_ref invalide" ;;
+          esac
+          [[ "$IN_TIMEOUT_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MIN" -ge 10 ] && [ "$IN_TIMEOUT_MIN" -le 90 ] \
+            || fail "timeout_minutes doit être entre 10 et 90"
+          [[ "$IN_VERIFY_RAW_TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] && [ "$IN_VERIFY_RAW_TIMEOUT_MIN" -le 180 ] \
+            || fail "verify_raw_timeout_minutes doit être entre 1 et 180"
+          [[ "$IN_SILENCE_SEC" =~ ^[0-9]+$ ]] && [ "$IN_SILENCE_SEC" -ge 30 ] && [ "$IN_SILENCE_SEC" -le 3600 ] \
+            || fail "silence_seconds doit être entre 30 et 3600"
+          [[ "$IN_TIMEOUT_MARGIN_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MARGIN_MIN" -ge 0 ] \
+            && [ "$IN_TIMEOUT_MARGIN_MIN" -lt "$IN_TIMEOUT_MIN" ] \
+            || fail "timeout_margin_minutes doit être entre 0 et timeout_minutes-1"
+          model_norm=""
+          if [ -n "$IN_MODEL" ]; then
+            # Le modèle vient d'un input YAML : on retire les espaces/retours parasites
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/target/targets/ 2>/dev/null; ls /home/runner/work/lifeos-ci/lifeos-ci/target/*.sh 2>/dev/null | head
+allowed-repos.sh
+
+$ grep -n "is_safe_test_cmd\|set -euo\|script_dir\|^die()\|^usage()" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh | head -20
+22:set -euo pipefail
+37:die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+38:usage() {
+491:is_safe_test_cmd() {
+592:    is_safe_test_cmd "$cmd" || continue
+
+$ sed -n '470,520p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh
+[ -n "$feature" ] || die "--feature requis"
+  feature_files "$isa" "$feature"
+}
+
+cmd_evidence() {
+  local isa="" feature=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  feature_evidence "$isa" "$feature"
+}
+
+# Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+# et colonne outil de la table Test Strategy pour ses ISC. Filtre liste blanche
+# de lanceurs connus et refuse toute construction shell non sûre.
+is_safe_test_cmd() {
+  local cmd=${1-} bare dq sq
+  case "$cmd" in
+    ''|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  # shellcheck disable=SC2016
+  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+    return 1
+  fi
+  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+  case "$bare" in
+    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+  esac
+  [[ "$bare" == *..* ]] && return 1
+  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+    return 1
+  fi
+  if printf '%s' "$bare" | grep -Eq \
+    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+    return 1
+  fi
+  printf '%s' "$bare" | grep -Eq \
+    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
+}
+
