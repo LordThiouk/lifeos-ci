@@ -1,11 +1,11 @@
 # VERIFY PUR — LECTURE SEULE ABSOLUE — antenly fr-01 (PR #53)
 
-Dépôt antenly, branche `isa/fr-01-vera-2026-11-26` (PR #53), tête figée attendue `04bcf84310b0f2f9f42908ef14aeb480be940f97`. ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
+Dépôt antenly, branche `isa/fr-01-vera-2026-11-26` (PR #53), tête figée attendue `9d40a4ee03ad3f072c5d20be212178394f707c43`. ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
 Ce prompt sert uniquement à VÉRIFIER la feature qui t'est assignée (F1, F2, F5 ou F6), dans ton seul rôle (revue de code, Silas ou audit Forge). Ce n'est PAS un prompt de build ni de clôture : n'écris, ne corrige et ne clôture rien.
 
 ## 1. Lecture seule stricte (impératif)
 - Ne modifie, ne crée et ne supprime AUCUN fichier du dépôt (ni code, ni test, ni ISA, ni rapport dans le dépôt).
-- AUCUN `git add`, AUCUN `git commit`, AUCUN `git push`, aucune création de branche. La tête `04bcf843` ne doit jamais bouger (un commit local provoque `HEAD a bougé` et bloque la cellule).
+- AUCUN `git add`, AUCUN `git commit`, AUCUN `git push`, aucune création de branche. La tête `9d40a4ee` ne doit jamais bouger (un commit local provoque `HEAD a bougé` et bloque la cellule).
 - Le seul fichier que tu écris est `/tmp/task_done.md` (hors dépôt).
 - Ne coche, ne décoche, n'exclus et ne signe aucune ISC. Ne lance ni build, ni max, ni human-tick.
 
@@ -22,7 +22,7 @@ Ce prompt sert uniquement à VÉRIFIER la feature qui t'est assignée (F1, F2, F
 - `bun LIFEOS/TOOLS/ISATool.ts verify MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md` → attendu 0 erreur (pas de `provenance-mismatch`).
 - `ISAGate.ts` sur l'ISA → 0 hard ; CheckCompleteness → 0 erreur.
 - Les 4 signatures `HUMAIN` de `ISC-1`, `ISC-2`, `ISC-3`, `ISC-20` sont présentes et valides.
-- `git rev-parse HEAD` = `04bcf84310b0f2f9f42908ef14aeb480be940f97` et `git status --porcelain` vide, au début et à la fin.
+- `git rev-parse HEAD` = `9d40a4ee03ad3f072c5d20be212178394f707c43` et `git status --porcelain` vide, au début et à la fin.
 - Le code de la feature assignée correspond à ses ISC (lecture du code et des tests).
 
 ## 5. Tests bruts réels (impératif, pour chaque feature F1, F2, F5, F6)
