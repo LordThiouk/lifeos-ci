@@ -307,3 +307,911 @@ task.yml
 .github/workflows/opencode-fullrun.yml:1658:          # shellcheck disable=SC1091
 .github/workflows/opencode-fullrun.yml:1731:          # shellcheck disable=SC1091
 
+$ sed -n '1,100p' .github/workflows/ci.yml; echo ---; command -v uv; uv --version; uv run --help | head -80
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AGE_VERSION: "1.2.1"
+  AGE_SHA256: "[REDACTED:hex64]"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # done_check.sh lit le verdict via le CLI lifeos (source unique, LIFEOS/TOOLS/FullRunVerdict.ts) :
+      # les tests qui font tourner le vrai done_check.sh en ont besoin. Dépôt privé : CI_TOKEN, lecture seule.
+      - name: Checkout LifeOS (lecture seule, CLI de verdict)
+        uses: actions/checkout@v4
+        with:
+          repository: LordThiouk/lifeos
+          # Épinglé : lifeos#24 mergée (4fac2d5 : préflight + CLI de verdict de #23). Un `main` mouvant changerait le verdict sous nos pieds.
+          ref: 4fac2d59de94bf6a5fa6c68c7f09874a2f9cd634
+          token: ${{ secrets.CI_TOKEN }}
+          path: lifeos
+          persist-credentials: false
+
+      - name: Installer ShellCheck si absent
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+          shellcheck --version | head -2
+
+      - name: ShellCheck
+        run: |
+          set -euo pipefail
+          shellcheck -x opencode/*.sh targets/*.sh
+
+      # ripgrep n'est plus fourni par l'image ubuntu-latest : les tests shell l'appellent (rg -q), et le step
+      # extrait par preflight-test.sh tourne avec PATH=/usr/bin:/bin, d'où apt (binaire dans /usr/bin).
+      - name: Installer ripgrep (tests shell)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep && rg --version | head -1
+
+      - name: Installer actionlint (binaire officiel épinglé)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+        run: |
+          set -euo pipefail
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          curl -sSfL -o "$RUNNER_TEMP/${archive}" "${base}/${archive}"
+          (cd "$RUNNER_TEMP" && grep " ${archive}\$" checksums.txt | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" actionlint
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+          actionlint --version
+
+      - name: Actionlint
+        run: |
+          set -euo pipefail
+          actionlint -ignore 'SC2129' .github/workflows/*.yml
+
+      - name: Setup bun (épinglé par SHA)
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      # Chiffrement du journal opencode quand les contrôles refusent le push : sans age, le
+      # journal disparaît avec le runner et personne ne sait ce que l'agent a fait.
+      - name: Installer age (épinglé, sha256 vérifié)
+        run: |
+          f="$RUNNER_TEMP/age.tgz"
+          curl -sSfL -o "$f" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $f" | sha256sum -c --quiet
+          tar -xzf "$f" -C "$RUNNER_TEMP" age/age age/age-keygen
+          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+          age --version
+
+      # Marqueur root (non inscriptible) sans lequel done_check.sh refuse le mode test sous GITHUB_ACTIONS :
+      # posé ici pour la seule suite de tests, jamais par opencode-fullrun.yml.
+      - name: Marqueur root du mode test (suite de tests seulement)
+        run: sudo install -o root -g root -m 0644 /dev/null /etc/fullrun-done-test-mode
+
+---
+/usr/bin/bash: line 1: uv: command not found
+/usr/bin/bash: line 1: uv: command not found
+
+$ cat opencode/tests/lib.sh; echo ---; cat opencode/tests/run-all.sh; echo ---; grep -n "verify-raw-tests" -A30 -B5 .github/workflows/_agent-run.yml | sed -n '1,120p'
+# shellcheck shell=bash
+# Outils communs aux tests locaux (sourcé). gitleaks : binaire du PATH, sinon version épinglée
+# téléchargée et vérifiée (sha256), comme dans le workflow.
+ok() { printf 'OK   %s\n' "$*"; }
+ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+# Faux jetons générés à l'exécution : jamais de valeur fixe dans le dépôt. Les clés AWS
+# « EXAMPLE » de la doc sont sur la liste blanche de gitleaks : inutilisables ici.
+rand_alnum() { head -c 256 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+fake_ghp() { printf 'ghp_%s' "$(rand_alnum 36)"; }
+fake_glpat() { printf 'glpat-%s' "$(rand_alnum 20)"; }
+find_gitleaks() {
+  local v="${GITLEAKS_VERSION:-8.30.1}" sum="${GITLEAKS_SHA256:-[REDACTED:hex64]}" d="$1"
+  if command -v gitleaks >/dev/null 2>&1; then command -v gitleaks; return; fi
+  curl -sSfL -o "$d/gitleaks.tgz" \
+    "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz" || return 1
+  echo "${sum}  $d/gitleaks.tgz" | sha256sum -c --quiet >/dev/null || return 1
+  tar -xzf "$d/gitleaks.tgz" -C "$d" gitleaks && printf '%s\n' "$d/gitleaks"
+}
+---
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-concurrency-test.sh
+  agent-autostop-test.sh
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-build-reanchor-test.sh
+  agent-run-wippush-test.sh
+  agent-run-silence-test.sh
+  silence-watch-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  isa-features-test.sh
+  build-parallel-plan-test.sh
+  build-parallel-e2e-harness-test.sh
+  human-tick-pr-test.sh
+  isa-pipeline-concurrency-test.sh
+  isa-pipeline-advance-test.sh
+  isa-pipeline-wake-test.sh
+  isa-pipeline-prompt-guard-test.sh
+  isa-pipeline-timeout-test.sh
+  isa-pipeline-bricks-test.sh
+  isa-pipeline-close-prep-test.sh
+  isa-pipeline-stop-test.sh
+  verify-verdict-test.sh
+  verify-status-gate-test.sh
+  verify-raw-tests-test.sh
+  verify-mech-checks-test.sh
+  verify-workflow-test.sh
+  reject-cache-hit-test.sh
+  sign-vera-carry-test.sh
+  verify-parallel-plan-test.sh
+  max-parallel-plan-test.sh
+  isa-pipeline-router-test.sh
+  isa-pipeline-dashboard-test.sh
+  isa-pipeline-dash-refresh-test.sh
+  max-global-preflight-feature-test.sh
+  max-global-preflight-gate-test.sh
+  split-diff-test.sh
+  subagent-fail-test.sh
+  watchdog-test.sh
+  upstream-fullrun/agent-idle-test.sh
+  upstream-fullrun/allowed-repos-cwd-test.sh
+  upstream-fullrun/chain-step-test.sh
+  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+  upstream-fullrun/done-check-test.sh
+  upstream-fullrun/extra-repos-test.sh
+  upstream-fullrun/ffmpeg-install-test.sh
+  upstream-fullrun/first-link-prompt-test.sh
+  upstream-fullrun/hmac-state-test.sh
+  upstream-fullrun/hook-profile-install-test.sh
+  upstream-fullrun/leaklog-test.sh
+  upstream-fullrun/livelog-test.sh
+  upstream-fullrun/merge-signed-carry-test.sh
+  upstream-fullrun/oc-deadline-test.sh
+  upstream-fullrun/preannot-test.sh
+  upstream-fullrun/preflight-test.sh
+  upstream-fullrun/prompt-contract-test.sh
+  upstream-fullrun/stall-resume-test.sh
+  upstream-fullrun/start-step-test.sh
+  upstream-fullrun/stop-after-step-test.sh
+  upstream-fullrun/stop-step-target-agent-test.sh
+  upstream-fullrun/turn-end-test.sh
+  upstream-fullrun/unit-contract-test.sh
+  upstream-fullrun/wippush-test.sh
+  upstream-fullrun/with-emulators-test.sh
+)
+
+failed=0
+ran=0
+for name in "${TESTS[@]}"; do
+  t="$here/$name"
+  if [ ! -f "$t" ]; then
+    echo "::error::test listé mais absent : $t"
+    failed=1
+    continue
+  fi
+  ran=$((ran + 1))
+  echo "==> $name"
+  if bash "$t"; then
+    echo "<== ok $name"
+  else
+    echo "::error::test échoué : $t"
+    failed=1
+  fi
+done
+
+# Complétude : tout fichier *-test.sh présent doit figurer dans TESTS.
+for t in "$here"/*-test.sh; do
+  [ -f "$t" ] || continue
+  base=$(basename "$t")
+  found=0
+  for name in "${TESTS[@]}"; do
+    [ "$name" = "$base" ] && { found=1; break; }
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "::error::test non listé dans run-all.sh : $base"
+    failed=1
+  fi
+done
+
+if [ "$ran" -eq 0 ]; then
+  echo "::error::aucun test trouvé dans $here"
+  exit 1
+fi
+if [ "$failed" -ne 0 ]; then
+  echo "ECHEC : au moins un test a échoué"
+  exit 1
+fi
+echo "PASS : $ran suite(s) de tests"
+---
+507-              --repo "$GITHUB_WORKSPACE/target")
+508-            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+509-              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+510-              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+511-            empty_ok=0
+512:            if bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" >/dev/null 2>&1; then
+513-              empty_ok=1
+514-            fi
+515-            if [ "$verdict" = PASS ] && [ "$empty_ok" -eq 1 ]; then
+516-              printf '{"status":"pass"}\n' > "$RUNNER_TEMP/oc/cached-task-done.md"
+517-              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+518-              printf 'status=ok\nmodel=cache\nrc=0\n' > "$RUNNER_TEMP/oc/cached-result"
+519-              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+520-              printf 'cached=true\n' >> "$GITHUB_OUTPUT"
+521-              echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+522-            else
+523-              printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+524-              if [ "$verdict" = PASS ]; then
+525-                echo "Cache ignoré : empreinte de feature vide pour $IN_FEATURE"
+526-              fi
+527-            fi
+528-          else
+529-            printf 'cached=false\n' >> "$GITHUB_OUTPUT"
+530-          fi
+531-
+532-      - name: Préparer le prompt (préambule + prompt + ISA)
+533-        env:
+534-          EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+535-        run: |
+536-          set -euo pipefail
+537-          mkdir -p "$RUNNER_TEMP/oc"
+538-          pfile="$RUNNER_TEMP/oc/prompt.md"
+539-          {
+540-            printf '# Contexte d exécution lifeos-ci\n\n'
+541-            printf -- '- Job : %s\n' "$IN_JOB"
+542-            printf -- '- Agent : %s\n' "$IN_AGENT"
+--
+737-          curl -sSfL -o "$f" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+738-          echo "${UV_SHA256}  ${f}" | sha256sum -c - >/dev/null
+739-          d="$RUNNER_TEMP/uv"
+740-          rm -rf "$d"; mkdir -p "$d"
+741-          tar -xzf "$f" -C "$d" --strip-components=1
+742:          # /usr/local/bin figure dans le PATH minimal de verify-raw-tests.sh et opencode.
+743-          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
+744-          if [ -f "$d/uvx" ]; then
+745-            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
+746-          fi
+747-          v=$(/usr/local/bin/uv --version | awk '{print $2}')
+748-          [ "$v" = "$UV_VERSION" ] || { echo "::error::uv $v au lieu de $UV_VERSION"; exit 1; }
+749-          /usr/local/bin/uv --version
+750-
+751-      - name: Préparer le socle ISA inscriptible (agents FullRun)
+752-        if: ${{ inputs.agent != 'task' }}
+753-        run: |
+754-          set -euo pipefail
+755-          command -v bun >/dev/null || { echo "::error::bun absent après installation"; exit 1; }
+756-          # L'étape opencode tourne avec `env -i PATH=/usr/local/bin:/usr/bin:/bin` :
+757-          # le bun du tool cache n'y est pas visible, on l'installe dans /usr/local/bin.
+758-          bun_bin=$(readlink -f "$(command -v bun)")
+759-          sudo install -o root -g root -m 0755 "$bun_bin" /usr/local/bin/bun
+760-          /usr/local/bin/bun --version
+761-          agent_home="$RUNNER_TEMP/oc-agent/home"
+762-          rm -rf "$agent_home/.claude/LIFEOS" "$agent_home/.claude/hooks"
+763-          mkdir -p "$agent_home/.claude"
+764-          # Copie inscriptible du socle LifeOS : ISATool écrit sa clé d'empreinte
+765-          # dans ~/.claude/LIFEOS/MEMORY/STATE, impossible dans lifeos/ (lecture seule).
+766-          cp -a lifeos/LIFEOS "$agent_home/.claude/LIFEOS"
+767-          cp -a lifeos/hooks "$agent_home/.claude/hooks"
+768-          # Fiches attendues par la config opencode (~/.claude/agents/<Nom>.md).
+769-          # lifeos/agents = fiches Claude canoniques ; lifeos/opencode/agent =
+770-          # alias FullRun (code-reviewer, Vera, Serena) absents de lifeos/agents.
+771-          rm -rf "$agent_home/.claude/agents"
+772-          mkdir -p "$agent_home/.claude/agents"
+--
+1556-            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+1557-
+1558-      # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
+1559-      # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
+1560-      # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
+1561:      # de verify-raw-tests.sh run compte ; la source est le fichier de commandes
+1562-      # scellé généré avant l'agent depuis l'ISA à la base figée ; sans commande → BLOCK.
+1563-      - name: Tests bruts (verify, mécanique)
+1564-        if: >-
+1565-          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+1566-          && (env.IN_AGENT == 'code-review'
+1567-              || env.TARGET_AGENT == 'Forge'
+1568-              || env.TARGET_AGENT == 'Silas')
+1569-          && !cancelled()
+1570-        run: |
+1571-          set -euo pipefail
+1572-          raw="$RUNNER_TEMP/oc/raw-tests.log"
+1573-          mkdir -p "$RUNNER_TEMP/oc"
+1574-          cmds_file="$STATE_DIR/verify-test-cmds.txt"
+1575-          [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
+1576:          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+1577-            --cmds-file "$cmds_file" --dir target --out "$raw" \
+1578-            --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
+1579-          echo "::group::Sortie brute des tests"
+1580-          cat "$raw" || true
+1581-          echo "::endgroup::"
+1582-
+1583-      - name: Porte sortie brute des tests (verify)
+1584-        if: >-
+1585-          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+1586-          && (env.IN_AGENT == 'code-review'
+1587-              || env.TARGET_AGENT == 'Forge'
+1588-              || env.TARGET_AGENT == 'Silas')
+1589-          && !cancelled()
+1590-        run: |
+1591-          set -euo pipefail
+1592-          raw="$RUNNER_TEMP/oc/raw-tests.log"
+1593-          gatef="$RUNNER_TEMP/oc/raw-gate.txt"
+1594-          mkdir -p "$RUNNER_TEMP/oc"
+1595-          set +e
+1596:          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+1597-          grc=$?
+1598-          set -e
+1599-          printf '%s\n' "$out" > "$gatef"
+1600-          echo "$out"
+1601-          {
+
+→ Read opencode/tests/verify-raw-tests-test.sh
+
+$ git -C /home/runner/work/lifeos-ci/lifeos-ci/ci status --porcelain 2>/dev/null; ls -la /home/runner/work/lifeos-ci/lifeos-ci/ci | head; echo ---; ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos | head
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 20 22:48 .
+drwxr-xr-x 5 runner runner   4096 Dec 20 22:48 ..
+drwxr-xr-x 7 runner runner   4096 Dec 20 22:50 .git
+drwxr-xr-x 3 runner runner   4096 Dec 20 22:48 .github
+-rw-r--r-- 1 runner runner   3308 Dec 20 22:48 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 20 22:48 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 20 22:48 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 20 22:48 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 20 22:48 README.md
+---
+CLAUDE.md
+ISA.md
+LIFEOS
+MEMORY
+README.md
+Workflows
+agents
+bun.lock
+commands
+hooks
+
+$ ls -la /usr/local/bin/uv* /root/.local/bin/uv* /home/runner/.local/bin/uv* 2>/dev/null; find / -maxdepth 4 -name uv -type f 2>/dev/null | head; sed -n '680,755p' .github/workflows/_agent-run.yml
+mkdir -p "$RUNNER_TEMP/gl" && tar -xzf "$f" -C "$RUNNER_TEMP/gl" gitleaks
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+          # Copie figée utilisée par la porte post-opencode (jamais le PATH de l'agent).
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+          # Copie figée pour le démon du journal en direct (/opt/fullrun-tools, même modèle
+          # que opencode-fullrun.yml).
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /opt/fullrun-tools/gitleaks
+          gitleaks version
+
+      # Chiffrement des instantanés du journal en direct quand gitleaks trouve encore
+      # un secret après masquage (leaklog.sh). Facultatif : sans age, livelog ne pousse
+      # que les instantanés en clair, jamais un secret.
+      - name: Installer age (journal en direct chiffré)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/age.tgz"
+          curl -sSfL -o "$f" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $f" | sha256sum -c --quiet
+          tar -xzf "$f" -C "$RUNNER_TEMP" age/age age/age-keygen
+          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+          age --version
+
+      - name: Installer bun (FullRun + ISATool pour task)
+        # Bun aussi pour agent=task : ISATool tick/verify (ex. D2).
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # Détection générique de uv : fichiers de projet Python/uv dans la cible
+      # (racine ou sous-dossier, hors .git/.venv/node_modules) ou commandes de
+      # test extraites et scellées.
+      - name: Détecter uv (cible/verify)
+        id: detect_uv
+        run: |
+          set -euo pipefail
+          used=false
+          if [ -d target ]; then
+            uv_files=$(find target \
+              \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+              \( -type f \( -name uv.lock -o -name pyproject.toml \) -print -quit \) \
+              2>/dev/null || true)
+            [ -z "$uv_files" ] || used=true
+          fi
+          if [ "$used" = false ] && [ -f "$STATE_DIR/verify-test-cmds.txt" ] \
+             && grep -Eq '(^|[[:space:]])uv([[:space:]]|$)' "$STATE_DIR/verify-test-cmds.txt" 2>/dev/null; then
+            used=true
+          fi
+          printf 'used=%s\n' "$used" >> "$GITHUB_OUTPUT"
+          echo "uv requis par la cible/verify : $used"
+
+      - name: Installer uv (Python/uv générique)
+        if: steps.detect_uv.outputs.used == 'true'
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/uv.tgz"
+          curl -sSfL -o "$f" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  ${f}" | sha256sum -c - >/dev/null
+          d="$RUNNER_TEMP/uv"
+          rm -rf "$d"; mkdir -p "$d"
+          tar -xzf "$f" -C "$d" --strip-components=1
+          # /usr/local/bin figure dans le PATH minimal de verify-raw-tests.sh et opencode.
+          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
+          if [ -f "$d/uvx" ]; then
+            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
+          fi
+          v=$(/usr/local/bin/uv --version | awk '{print $2}')
+          [ "$v" = "$UV_VERSION" ] || { echo "::error::uv $v au lieu de $UV_VERSION"; exit 1; }
+          /usr/local/bin/uv --version
+
+      - name: Préparer le socle ISA inscriptible (agents FullRun)
+        if: ${{ inputs.agent != 'task' }}
+        run: |
+          set -euo pipefail
+          command -v bun >/dev/null || { echo "::error::bun absent après installation"; exit 1; }
+
+$ grep -n "UV_VERSION\|UV_SHA256" .github/workflows/_agent-run.yml | head; grep -rn "UV_PROJECT\|uv run" opencode/tests opencode/*.sh docs | head -50
+152:  UV_VERSION: "0.14.0"
+153:  UV_SHA256: "[REDACTED:hex64]"
+737:          curl -sSfL -o "$f" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+738:          echo "${UV_SHA256}  ${f}" | sha256sum -c - >/dev/null
+748:          [ "$v" = "$UV_VERSION" ] || { echo "::error::uv $v au lieu de $UV_VERSION"; exit 1; }
+opencode/tests/verify-raw-tests-test.sh:221:out=$(bash "$S" validate-cmd 'uv run --directory pkg pytest tests/unit/a.py'); rc=$?
+opencode/tests/verify-raw-tests-test.sh:258:out=$(bash "$S" validate-cmd 'uv run pytest tests/a.py'); rc=$?
+opencode/tests/verify-raw-tests-test.sh:259:eq "$rc" "0" "5q2 validate-cmd uv run pytest -> PASS"
+opencode/tests/verify-raw-tests-test.sh:268:         'uv run --directory /tmp pytest' 'uv run --directory=/tmp pytest' \
+opencode/tests/verify-raw-tests-test.sh:269:         'uv run --directory "/tmp" pytest' 'uv run --directory ../other pytest' \
+opencode/tests/verify-raw-tests-test.sh:285:         'uv run --directory sub pytest' 'uv run --directory=sub pytest'; do
+opencode/tests/verify-raw-tests-test.sh:351:printf 'uv_venv=%s\n' "${UV_PROJECT_ENVIRONMENT:-}"
+opencode/tests/verify-raw-tests-test.sh:358:printf 'verify-test-cmd: uv run pytest tests/a.py\n' > "$T/run-uv.md"
+opencode/tests/verify-raw-tests-test.sh:370:eq "$rc" "0" "7a uv run pytest -> code 0"
+opencode/tests/verify-raw-tests-test.sh:375:  && ok "7c UV_PROJECT_ENVIRONMENT hors de la cible" || ko "7c UV_PROJECT_ENVIRONMENT [$uv_venv]"
+opencode/tests/verify-raw-tests-test.sh:400:eq "$rc" "0" "7e2 uv run avec lock nouvellement créé -> code 0"
+opencode/tests/verify-raw-tests-test.sh:419:[ -z "$uv_venv" ] && ok "7g .venv existant préservé" || ko "7g UV_PROJECT_ENVIRONMENT imposé [$uv_venv]"
+opencode/tests/verify-raw-tests-test.sh:430:printf 'verify-test-cmd: uv run --directory service pytest\n' > "$T/run-uv-sub.md"
+opencode/tests/verify-raw-tests-test.sh:446:printf 'plain_uv_venv=%s\n' "${UV_PROJECT_ENVIRONMENT:-}"
+opencode/tests/verify-raw-tests-test.sh:456:grep -q '^plain_uv_venv=$' "$T/plain.log" && ok "7n aucun UV_PROJECT_ENVIRONMENT sans uv" \
+opencode/tests/verify-raw-tests-test.sh:457:  || ko "7n UV_PROJECT_ENVIRONMENT parasite [$out]"
+opencode/tests/isa-features-test.sh:220:| ISC-1 | pytest | check | ok | uv run pytest tests/a.py | literal |
+opencode/tests/isa-features-test.sh:226:- [x] **ISC-1** — claim · tool: uv run pytest tests/b.py · anchors_to: literal
+opencode/tests/isa-features-test.sh:231:printf '%s\n' "$cmds" | grep -qx 'uv run pytest tests/a.py' && ok "10i test-cmds colonne Test Strategy" || ko "10i [$cmds]"
+opencode/tests/isa-features-test.sh:232:printf '%s\n' "$cmds" | grep -qx 'uv run pytest tests/b.py' && ok "10j test-cmds champ tool:" || ko "10j [$cmds]"
+opencode/tests/isa-features-test.sh:287:- [x] **ISC-6** — claim · tool: uv run --directory /tmp pytest · anchors_to: literal
+opencode/tests/isa-features-test.sh:288:- [x] **ISC-7** — claim · tool: uv run --directory=../other pytest · anchors_to: literal
+opencode/tests/isa-features-test.sh:289:- [x] **ISC-8** — claim · tool: uv run --directory sub pytest · anchors_to: literal
+opencode/tests/isa-features-test.sh:298:for c in 'uv run --directory sub pytest' 'go test ./...' \
+opencode/tests/isa-features-test.sh:306:         'uv run --directory /tmp pytest' 'uv run --directory=../other pytest'; do
+opencode/test-cmd-validate.sh:17:# - « uv run [--directory <d>] » : la valeur de --directory est validée.
+opencode/test-cmd-validate.sh:156:  # Préfixe optionnel « uv run [--directory <d>] ».
+opencode/verify-raw-tests.sh:191:        env_args+=("UV_PROJECT_ENVIRONMENT=$sandbox/uv-venv")
+
+$ curl -sSfI --max-time 10 https://github.com/astral-sh/uv/releases/latest 2>&1 | head -5; ls -la /tmp | head
+HTTP/2 302 
+date: Sun, 20 Dec 2026 22:50:34 GMT
+content-type: text/html; charset=utf-8
+vary: X-PJAX, X-PJAX-Container, Turbo-Visit, Turbo-Frame, X-Requested-With, X-GitHub-Client-Version, Sec-Fetch-Site,Accept-Encoding, Accept, X-Requested-With
+location: https://github.com/astral-sh/uv/releases/tag/0.14.0
+total 52
+drwxrwxrwt 13 root   root   4096 Dec 20 22:49 .
+drwxr-xr-x 20 root   root   4096 Dec 20 22:47 ..
+drwxrwxrwt  2 root   root   4096 Dec 14 21:48 .ICE-unix
+drwxrwxrwt  2 root   root   4096 Dec 14 21:48 .X11-unix
+drwxrwxrwt  2 root   root   4096 Dec 14 21:48 .XIM-unix
+drwxrwxrwt  2 root   root   4096 Dec 14 21:48 .font-unix
+prwx------  1 runner runner    0 Dec 20 22:48 clr-debug-pipe-2195-8354-in
+prwx------  1 runner runner    0 Dec 20 22:48 clr-debug-pipe-2195-8354-out
+prwx------  1 runner runner    0 Dec 20 22:48 clr-debug-pipe-2210-8517-in
+
+$ mkdir -p /tmp/uvdl && curl -sSfL -o /tmp/uvdl/uv.tgz https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz && echo "[REDACTED:hex64]  /tmp/uvdl/uv.tgz" | sha256sum -c - && tar -xzf /tmp/uvdl/uv.tgz -C /tmp/uvdl --strip-components=1 && /tmp/uvdl/uv --version && /tmp/uvdl/uv run --help | sed -n '1,140p'
+/tmp/uvdl/uv.tgz: OK
+uv 0.14.0 (x86_64-unknown-linux-gnu)
+Run a command or script
+
+Usage: uv run [OPTIONS] [COMMAND]
+
+Options:
+      --extra <EXTRA>
+          Include optional dependencies from the specified extra name
+      --all-extras
+          Include all optional dependencies
+      --no-extra <NO_EXTRA>
+          Exclude the specified optional dependencies, if `--all-extras` is supplied
+      --no-dev
+          Disable the development dependency group [env: UV_NO_DEV=]
+      --only-dev
+          Only include the development dependency group
+      --group <GROUP>
+          Include dependencies from the specified dependency group
+      --no-group <NO_GROUP>
+          Disable the specified dependency group [env: `UV_NO_GROUP`=]
+      --no-default-groups
+          Ignore the default dependency groups [env: UV_NO_DEFAULT_GROUPS=]
+      --only-group <ONLY_GROUP>
+          Only include dependencies from the specified dependency group
+      --all-groups
+          Include dependencies from all dependency groups
+  -m, --module
+          Run a Python module
+      --no-editable
+          Install any editable dependencies, including the project and any workspace members, as
+          non-editable [env: UV_NO_EDITABLE=]
+      --no-editable-package <NO_EDITABLE_PACKAGE>
+          Install the specified editable packages as non-editable
+      --exact
+          Perform an exact sync, removing extraneous packages
+      --env-file <ENV_FILE>
+          Load environment variables from a `.env` file [env: UV_ENV_FILE=]
+      --no-env-file
+          Avoid reading environment variables from a `.env` file [env: UV_NO_ENV_FILE=]
+  -w, --with <WITH>
+          Run with the given packages installed
+      --with-editable <WITH_EDITABLE>
+          Run with the given packages installed in editable mode
+      --with-requirements <WITH_REQUIREMENTS>
+          Run with the packages listed in the given files
+      --isolated
+          Run the command in an isolated virtual environment [env: UV_ISOLATED=]
+      --active
+          Prefer the active virtual environment over the project's virtual environment
+      --no-sync
+          Avoid syncing the virtual environment [env: UV_NO_SYNC=]
+      --locked
+          Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+      --frozen
+          Run without updating the `uv.lock` file [env: UV_FROZEN=]
+  -s, --script
+          Run the given path as a Python script
+      --gui-script
+          Run the given path as a Python GUI script
+      --all-packages
+          Run the command with all workspace members installed
+      --package <PACKAGE>
+          Run the command in a specific package in the workspace
+      --no-project
+          Avoid discovering the project or workspace [env: UV_NO_PROJECT=]
+      --python-platform <PYTHON_PLATFORM>
+          The platform for which requirements should be installed [possible values: windows, linux,
+          macos, x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, i686-pc-windows-msvc,
+          x86_64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin,
+          aarch64-unknown-linux-gnu, aarch64-unknown-linux-musl, x86_64-unknown-linux-musl,
+          riscv64-unknown-linux, x86_64-manylinux2014, x86_64-manylinux_2_17, x86_64-manylinux_2_28,
+          x86_64-manylinux_2_31, x86_64-manylinux_2_32, x86_64-manylinux_2_33,
+          x86_64-manylinux_2_34, x86_64-manylinux_2_35, x86_64-manylinux_2_36,
+          x86_64-manylinux_2_37, x86_64-manylinux_2_38, x86_64-manylinux_2_39,
+          x86_64-manylinux_2_40, aarch64-manylinux2014, aarch64-manylinux_2_17,
+          aarch64-manylinux_2_28, aarch64-manylinux_2_31, aarch64-manylinux_2_32,
+          aarch64-manylinux_2_33, aarch64-manylinux_2_34, aarch64-manylinux_2_35,
+          aarch64-manylinux_2_36, aarch64-manylinux_2_37, aarch64-manylinux_2_38,
+          aarch64-manylinux_2_39, aarch64-manylinux_2_40, aarch64-linux-android,
+          x86_64-linux-android, wasm32-pyodide2024, wasm32-pyodide2025, wasm32-pyemscripten_2026_0,
+          arm64-apple-ios, arm64-apple-ios-simulator, x86_64-apple-ios-simulator]
+
+Index options:
+      --index <INDEX>
+          The indexes to use when resolving dependencies, in addition to the default index [env:
+          UV_INDEX]
+      --default-index <DEFAULT_INDEX>
+          The default package index (by default: <https://pypi.org/simple>) [env: UV_DEFAULT_INDEX]
+  -i, --index-url <INDEX_URL>
+          (Deprecated: use `--default-index` instead) The URL of the Python package index (by
+          default: <https://pypi.org/simple>) [env: UV_INDEX_URL]
+      --extra-index-url <EXTRA_INDEX_URL>
+          (Deprecated: use `--index` instead) Extra URLs of package indexes to use, in addition to
+          `--index-url` [env: UV_EXTRA_INDEX_URL]
+  -f, --find-links <FIND_LINKS>
+          Locations to search for candidate distributions, in addition to those found in the
+          registry indexes [env: UV_FIND_LINKS]
+      --no-index
+          Ignore the registry index (e.g., PyPI), instead relying on direct URL dependencies and
+          those provided via `--find-links`
+      --index-strategy <INDEX_STRATEGY>
+          The strategy to use when resolving against multiple index URLs [env: UV_INDEX_STRATEGY=]
+          [possible values: first-index, unsafe-first-match, unsafe-best-match]
+      --keyring-provider <KEYRING_PROVIDER>
+          Attempt to use `keyring` for authentication for index URLs [env: UV_KEYRING_PROVIDER=]
+          [possible values: disabled, subprocess]
+
+Resolver options:
+  -U, --upgrade
+          Allow package upgrades, ignoring pinned versions in any existing output file. Implies
+          `--refresh`
+  -P, --upgrade-package <UPGRADE_PACKAGE>
+          Allow upgrades for a specific package, ignoring pinned versions in any existing output
+          file. Implies `--refresh-package`
+      --upgrade-group <UPGRADE_GROUP>
+          Allow upgrades for all packages in a dependency group, ignoring pinned versions in any
+          existing output file
+      --resolution <RESOLUTION>
+          The strategy to use when selecting between the different compatible versions for a given
+          package requirement [env: UV_RESOLUTION=] [possible values: highest, lowest,
+          lowest-direct]
+      --prerelease <PRERELEASE>
+          The strategy to use when considering pre-release versions [env: UV_PRERELEASE=] [possible
+          values: disallow, allow, if-necessary, explicit, if-necessary-or-explicit]
+      --prerelease-package <PRERELEASE_PACKAGE>
+          The strategy to use when considering pre-release versions for a specific package
+      --fork-strategy <FORK_STRATEGY>
+          The strategy to use when selecting multiple versions of a given package across Python
+          versions and platforms [env: UV_FORK_STRATEGY=] [possible values: fewest, requires-python]
+      --exclude-newer <EXCLUDE_NEWER>
+          Limit candidate packages to those that were uploaded prior to the given date [env:
+          UV_EXCLUDE_NEWER=]
+      --exclude-newer-package <EXCLUDE_NEWER_PACKAGE>
+          Limit candidate packages for specific packages to those that were uploaded prior to the
+          given date
+      --no-sources
+          Ignore the `tool.uv.sources` table when resolving dependencies. Used to lock against the
+          standards-compliant, publishable package metadata, as opposed to using any workspace, Git,
+          URL, or local path sources [env: UV_NO_SOURCES=]
+      --no-sources-package <NO_SOURCES_PACKAGE>
+          Don't use sources from the `tool.uv.sources` table for the specified packages [env:
+
+$ /tmp/uvdl/uv run --help | grep -n -A4 -E -- "--project|--directory| -C|UV_PROJECT"
+157:  -C, --config-setting <CONFIG_SETTING>
+158-          Settings to pass to the PEP 517 build backend, specified as `KEY=VALUE` pairs
+159-      --config-settings-package <CONFIG_SETTINGS_PACKAGE>
+160-          Settings to pass to the PEP 517 build backend for a specific package, specified as
+161-          `PACKAGE:KEY=VALUE` pairs
+--
+215:      --directory <DIRECTORY>
+216-          Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+217:      --project <PROJECT>
+218:          Discover a project in the given directory [env: UV_PROJECT=]
+219-      --config-file <CONFIG_FILE>
+220-          The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+221-      --no-config
+222-          Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+
+$ set -e
+W=/tmp/uvprobe; rm -rf "$W"; mkdir -p "$W/repo/subproj/tests" "$W/home" "$W/cache" "$W/venv"
+printf '[project]\nname = "demo"\nversion = "0.1.0"\nrequires-python = ">=3.8"\n[dependency-groups]\ndev = ["pytest"]\n' > "$W/repo/subproj/pyproject.toml"
+printf 'def test_ok():\n    assert True\n' > "$W/repo/subproj/tests/test_a.py"
+cd "$W/repo"
+env -i PATH=/tmp/uvdl:/usr/bin:/bin HOME="$W/home" TMPDIR="$W/home" LANG=C.UTF-8 UV_CACHE_DIR="$W/cache" UV_PROJECT="$W/repo/subproj" UV_PROJECT_ENVIRONMENT="$W/venv" /tmp/uvdl/uv run pytest subproj/tests/test_a.py > "$W/out.log" 2>&1; rc=$?; echo rc=$rc; cat "$W/out.log" | tail -30; find "$W/repo" -maxdepth 4 -type f | sort; ls -la "$W/repo/subproj"
+rc=0
+Using CPython 3.14.4 interpreter at: /usr/bin/python3
+Creating virtual environment at: /tmp/uvprobe/venv
+Downloading pygments (1.2MiB)
+ Downloaded pygments
+Installed 5 packages in 9ms
+============================= test session starts ==============================
+platform linux -- Python 3.14.4, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/uvprobe/repo/subproj
+configfile: pyproject.toml
+collected 1 item
+
+subproj/tests/test_a.py .                                                [100%]
+
+============================== 1 passed in 0.02s ===============================
+/tmp/uvprobe/repo/subproj/.pytest_cache/.gitignore
+/tmp/uvprobe/repo/subproj/.pytest_cache/CACHEDIR.TAG
+/tmp/uvprobe/repo/subproj/.pytest_cache/README.md
+/tmp/uvprobe/repo/subproj/pyproject.toml
+/tmp/uvprobe/repo/subproj/tests/__pycache__/test_a.cpython-314-pytest-9.2.0.pyc
+/tmp/uvprobe/repo/subproj/tests/test_a.py
+/tmp/uvprobe/repo/subproj/uv.lock
+total 56
+drwxr-xr-x 4 runner runner  4096 Dec 20 22:50 .
+drwxr-xr-x 3 runner runner  4096 Dec 20 22:50 ..
+drwxr-xr-x 3 runner runner  4096 Dec 20 22:50 .pytest_cache
+-rw-r--r-- 1 runner runner   105 Dec 20 22:50 pyproject.toml
+drwxr-xr-x 3 runner runner  4096 Dec 20 22:50 tests
+-rw-r--r-- 1 runner runner 35334 Dec 20 22:50 uv.lock
+
+$ /tmp/uvdl/uv --help | grep -n -B2 -A3 -E -- " -C|--directory|--project"; echo ---; /tmp/uvdl/uv run --help | grep -n -B1 -A2 -E -- "--no-project|--project"
+56-      --no-progress
+57-          Hide all progress outputs [env: UV_NO_PROGRESS=]
+58:      --directory <DIRECTORY>
+59-          Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+60:      --project <PROJECT>
+61-          Discover a project in the given directory [env: UV_PROJECT=]
+62-      --config-file <CONFIG_FILE>
+63-          The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+---
+62-          Run the command in a specific package in the workspace
+63:      --no-project
+64-          Avoid discovering the project or workspace [env: UV_NO_PROJECT=]
+65-      --python-platform <PYTHON_PLATFORM>
+--
+216-          Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+217:      --project <PROJECT>
+218-          Discover a project in the given directory [env: UV_PROJECT=]
+219-      --config-file <CONFIG_FILE>
+
+$ command -v shellcheck || true; shellcheck --version 2>/dev/null | head -2 || true
+/usr/bin/shellcheck
+ShellCheck - shell script analysis tool
+version: 0.11.0
+
+← Edit opencode/verify-raw-tests.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+@@ -100,8 +100,94 @@
+     \( -type d -name .venv -print -quit \) 2>/dev/null || true)
+   [ -n "$hit" ]
+ }
+ 
++# Résolution générique du sous-projet uv pour une commande `uv run ...` :
++# - uniquement sans pyproject.toml à la racine et sans option de projet explicite ;
++# - les arguments non-option qui désignent des chemins relatifs sous $dir sont
++#   remontés jusqu'au premier dossier contenant pyproject.toml ;
++# - un seul sous-projet trouvé -> code 0 et chemin en sortie ;
++# - plusieurs sous-projets distincts -> code 2 (ambigu, pas de choix silencieux) ;
++# - aucun sous-projet -> code 1.
++uv_resolve_subproject() {
++  local dir_abs=$1 cmd=$2
++  local -a t=() projs=() hits=()
++  local n i k tok rel probe p found proj pr
++  read -r -a t <<< "$cmd" || true
++  n=${#t[@]}
++  [ "${t[0]:-}" = "uv" ] && [ "${t[1]:-}" = "run" ] || return 1
++  for ((k = 0; k < n; k++)); do
++    t[k]=$(dequote "${t[k]}")
++  done
++  # Option de projet/dossier déjà explicite : ne rien surcharger.
++  for ((i = 2; i < n; i++)); do
++    tok=${t[i]}
++    case "$tok" in
++      --project|--directory|-C|--no-project|--project=*|--directory=*) return 1 ;;
++      -C*) return 1 ;;
++    esac
++  done
++  local -a cands=()
++  for ((i = 2; i < n; i++)); do
++    tok=${t[i]}
++    case "$tok" in
++      -*|"") continue ;;
++    esac
++    rel=$tok
++    while [ "${rel#./}" != "$rel" ]; do rel=${rel#./}; done
++    [ -n "$rel" ] && [ "$rel" != "." ] || continue
++    case "$rel" in /*) continue ;; esac
++    if tok_dotdot "$rel"; then continue; fi
++    probe=$rel
++    found=0
++    while [ -n "$probe" ] && [ "$probe" != "." ]; do
++      if [ -e "$dir_abs/$probe" ]; then
++        found=1
++        break
++      fi
++      probe=$(dirname -- "$probe")
++    done
++    [ "$found" -eq 1 ] || continue
++    p=$probe
++    if [ -f "$dir_abs/$p" ]; then p=$(dirname -- "$p"); fi
++    while [ -n "$p" ] && [ "$p" != "." ]; do
++      [ -f "$dir_abs/$p/pyproject.toml" ] || p=$(dirname -- "$p") && [ -f "$dir_abs/$p/pyproject.toml" ] || continue
++      # Vérification explicite ci-dessus : p pointe un dossier projet.
++      proj=$p
++      local seen=0
++      for pr in "${projs[@]:-}"; do
++        [ "$pr" = "$proj" ] && seen=1
++      done
++      [ "$seen" -eq 1 ] || projs+=("$proj")
++      break
++    done
++  done
++  if [ "${#projs[@]}" -eq 1 ]; then
++    printf '%s/%s\n' "$dir_abs" "${projs[0]}"
++    return 0
++  fi
++  if [ "${#projs[@]}" -gt 1 ]; then
++    return 2
++  fi
++  mapfile -t hits < <(find "$dir_abs" \
++    \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
++    \( -type f -name pyproject.toml -print \) 2>/dev/null || true)
++  if [ "${#hits[@]}" -eq 1 ]; then
++    p=$(dirname -- "${hits[0]}")
++    printf '%s\n' "$p"
++    return 0
++  fi
++  if [ "${#hits[@]}" -gt 1 ]; then
++    return 2
++  fi
++  return 1
++}
++
++# Empreinte courte et déterministe d'un chemin projet (isolation des venv).
++uv_project_hash() {
++  printf '%s' "$1" | sha256sum | awk '{print substr($1, 1, 12)}'
++}
++
+ cmd_run() {
+   local prompt="" cmds_file="" dir="" out="" timeout_min=15
+   while [ "$#" -gt 0 ]; do
+     case "$1" in
+
+
+← Edit opencode/verify-raw-tests.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+@@ -110,9 +110,9 @@
+ # - aucun sous-projet -> code 1.
+ uv_resolve_subproject() {
+   local dir_abs=$1 cmd=$2
+   local -a t=() projs=() hits=()
+-  local n i k tok rel probe p found proj pr
++  local n i k tok rel probe p found proj pr seen
+   read -r -a t <<< "$cmd" || true
+   n=${#t[@]}
+   [ "${t[0]:-}" = "uv" ] && [ "${t[1]:-}" = "run" ] || return 1
+   for ((k = 0; k < n; k++)); do
+
+
+← Edit opencode/verify-raw-tests.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-raw-tests.sh
+@@ -149,17 +149,18 @@
+   [ "$found" -eq 1 ] || continue
+   p=$probe
+   if [ -f "$dir_abs/$p" ]; then p=$(dirname -- "$p"); fi
+   while [ -n "$p" ] && [ "$p" != "." ]; do
+-    [ -f "$dir_abs/$p/pyproject.toml" ] || p=$(dirname -- "$p") && [ -f "$dir_abs/$p/pyproject.toml" ] || continue
+-    # Vérification explicite ci-dessus : p pointe un dossier projet.
+-    proj=$p
+-    local seen=0
+-    for pr in "${projs[@]:-}"; do
+-      [ "$pr" = "$proj" ] && seen=1
+-    done
+-    [ "$seen" -eq 1 ] || projs+=("$proj")
+-    break
++    if [ -f "$dir_abs/$p/pyproject.toml" ]; then
++      proj=$p
++      seen=0
++      for pr in "${projs[@]:-}"; do
++        [ "$pr" = "$proj" ] && seen=1
++      done
++      [ "$seen" -eq 1 ] || projs+=("$proj")
++      break
++    fi
++    p=$(dirname -- "$p")
+   done
+ done
+ if [ "${#projs[@]}" -eq 1 ]; then
+   printf '%s/%s\n' "$dir_abs" "${projs[0]}"
+
+
