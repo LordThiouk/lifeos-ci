@@ -2501,3 +2501,484 @@ $ git status --short | head -20; git log --oneline -5; git branch -a | head -20
 * fix/verify-gate-generic
   remotes/origin/cursor/agent-idle-push-e410
 
+$ grep -n "Commit revu\|699ade2c" /home/runner/work/_temp/oc/opencode.log | head -30; echo ===; grep -c "" /home/runner/work/_temp/oc/opencode.log
+257:699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+267:$ git diff 699ade2c..HEAD --stat && echo "---MAIN STAT---" && git diff origin/main..HEAD --stat
+289:$ git diff 699ade2c..HEAD
+930:$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git show 699ade2c:opencode/verify-raw-tests.sh > /tmp/old-vrt.sh && chmod +x /tmp/old-vrt.sh && for c in 'pytest "/etc/passwd"' 'pytest "/tmp/evil_test.py"' 'go test ./...' 'pytest -v' 'cargo test --all' 'uv run --directory /tmp pytest tests'; do bash /tmp/old-vrt.sh validate-cmd "$c" >/dev/null 2>&1; printf 'old rc=%s  %s\n' "$?" "$c"; done
+956:$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff 699ade2c..HEAD | grep -nEi 'isa_stamp|secret|token|password|api[_-]?key' || echo "no secret-ish tokens in diff"
+991:1. **Chemin absolu entre guillemets accepté — régression vs `699ade2c`.** `opencode/test-cmd-validate.sh:50` ne retire les guillemets que pour `bare` (contrôle caractères + `..`), alors que `tok_abs` n'est appliqué qu'aux tokens issus de `$cmd` brut (`:57`, `:111`), où les guillemets restent. Vérifié : `pytest "/etc/passwd"` et `pytest "/tmp/evil_test.py"` → `rc=0` (ancien code → `rc=1`).
+1046:699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+1299:$ git diff 699ade2c..HEAD --stat
+1324:$ git diff 699ade2c..HEAD -- opencode/isa-features.sh opencode/verify-raw-tests.sh
+1477:$ git diff 699ade2c..HEAD -- .github/workflows/_agent-run.yml .github/workflows/fr-verify-parallel.yml opencode/tests/verify-workflow-test.sh
+1544:$ git diff 699ade2c..HEAD -- opencode/tests/verify-raw-tests-test.sh opencode/tests/isa-features-test.sh
+1673:$ git diff 699ade2c..HEAD -- .github/workflows/fr-sign-verify.yml; git log --oneline origin/main..HEAD
+1675:699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+1889:$ git show origin/main:opencode/isa-features.sh | sed -n '1,30p' | grep -n 'usage\|sed -n' ; echo ---; git show 699ade2c:opencode/isa-features.sh | grep -n "sed -n '2," ; echo ---; git log -S"sed -n '2,22p'" --oneline -- opencode/isa-features.sh
+1893:699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+1955:699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+2015:$ git diff 699ade2c..HEAD -- opencode/test-cmd-validate.sh
+2178:- Commit revu : 2020ebde (HEAD), diff vs 699ade2c et origin/main
+2227:$ git show 699ade2c --stat; echo ===; git diff 699ade2c..HEAD --stat
+2228:commit 699ade2ca66ff8ee3dc1cf3bbd8072d1ec3bcf32
+2273:$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff 699ade2c..HEAD | grep -nEi 'isa_stamp|secret|token|password|api[_-]?key' || echo "no secret-ish tokens in diff"
+2308:1. **Chemin absolu entre guillemets accepté — régression vs `699ade2c`.** `opencode/test-cmd-validate.sh:50` ne retire les guillemets que pour `bare` (contrôle caractères + `..`), alors que `tok_abs` n'est appliqué qu'aux tokens issus de `$cmd` brut (`:57`, `:111`), où les guillemets restent. Vérifié : `pytest "/etc/passwd"` et `pytest "/tmp/evil_test.py"` → `rc=0` (ancien code → `rc=1`).
+2363:699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+2416:1. **Chemin absolu entre guillemets accepté — régression vs `699ade2c`.** `opencode/test-cmd-validate.sh:50` ne retire les guillemets que pour `bare` (contrôle caractères + `..`), alors que `tok_abs` n'est appliqué qu'aux tokens issus de `$cmd` brut (`:57`, `:111`), où les guillemets restent. Vérifié : `pytest "/etc/passwd"` et `pytest "/tmp/evil_test.py"` → `rc=0` (ancien code → `rc=1`).
+2497:699ade2c wip(fix-verify-gate-generic): partial work (agent stopped)
+===
+2503
+
+$ grep -rn "REQUEST_CHANGES" /home/runner/work/lifeos-ci/lifeos-ci/target --include=*.md -l | head; ls /home/runner/work/lifeos-ci/lifeos-ci/
+ci
+lifeos
+target
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash -c '
+source opencode/test-cmd-validate.sh
+probe() { if validate_test_cmd "$1" >/dev/null 2>&1; then echo "PASS  $1"; else echo "BLOCK $1"; fi }
+echo "--- quoted bypass ---"
+for c in "pytest \"-p\" evil" "pytest \"-pfoo\"" "pytest \"-o\" addopts=-pfoo" "pytest \"-c\" evil.ini" "pytest \"/etc/passwd\"" "pytest \"/tmp/evil_test.py\"" "go test \"-toolexec=evil\" ./pkg"; do probe "$c"; done
+echo "--- uv directory ---"
+probe "uv run --directory /tmp pytest tests"
+probe "uv run --directory=/tmp pytest tests"
+probe "uv run --directory=../x pytest"
+echo "--- legit ---"
+for c in pytest "bun test" phpunit "go test" "flutter test" "cargo test" "python3 -m pytest" "npx vitest" "php vendor/bin/phpunit" "./vendor/bin/phpunit" "flutter test test/widget_test.dart" "go test ./..." "go test ./pkg/..." "pytest -v" "pytest -q" "pytest --maxfail=1" "cargo test --release" "cargo test --all" "bun test --coverage" "flutter test --coverage" "go test -v ./pkg" "uv run pytest" "uv run --directory tests pytest" "php artisan test --filter Foo" "vendor/bin/phpunit" "phpunit --filter Foo"; do probe "$c"; done
+echo "--- other bypass ---"
+for c in "pytest -r evil.ts" "pytest --require evil.ts" "pytest --bootstrap=/tmp/x" "pytest --rootdir=/tmp" "pytest --junitxml=/tmp/x.xml" "pytest --opt=/tmp/x" "pytest --opt=../x" "pytest \$(id)" "pytest \`id\`" "pytest a;id" "pytest a|id" "pytest a > /tmp/x"; do probe "$c"; done
+'
+--- quoted bypass ---
+PASS  pytest "-p" evil
+PASS  pytest "-pfoo"
+PASS  pytest "-o" addopts=-pfoo
+PASS  pytest "-c" evil.ini
+PASS  pytest "/etc/passwd"
+PASS  pytest "/tmp/evil_test.py"
+PASS  go test "-toolexec=evil" ./pkg
+--- uv directory ---
+PASS  uv run --directory /tmp pytest tests
+PASS  uv run --directory=/tmp pytest tests
+BLOCK uv run --directory=../x pytest
+--- legit ---
+PASS  pytest
+PASS  bun test
+PASS  phpunit
+PASS  go test
+PASS  flutter test
+PASS  cargo test
+PASS  python3 -m pytest
+PASS  npx vitest
+BLOCK php vendor/bin/phpunit
+BLOCK ./vendor/bin/phpunit
+PASS  flutter test test/widget_test.dart
+BLOCK go test ./...
+BLOCK go test ./pkg/...
+BLOCK pytest -v
+BLOCK pytest -q
+BLOCK pytest --maxfail=1
+BLOCK cargo test --release
+BLOCK cargo test --all
+BLOCK bun test --coverage
+BLOCK flutter test --coverage
+BLOCK go test -v ./pkg
+PASS  uv run pytest
+PASS  uv run --directory tests pytest
+PASS  php artisan test --filter Foo
+PASS  vendor/bin/phpunit
+BLOCK phpunit --filter Foo
+--- other bypass ---
+BLOCK pytest -r evil.ts
+BLOCK pytest --require evil.ts
+BLOCK pytest --bootstrap=/tmp/x
+BLOCK pytest --rootdir=/tmp
+BLOCK pytest --junitxml=/tmp/x.xml
+BLOCK pytest --opt=/tmp/x
+BLOCK pytest --opt=../x
+BLOCK pytest $(id)
+BLOCK pytest `id`
+BLOCK pytest a;id
+BLOCK pytest a|id
+BLOCK pytest a > /tmp/x
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "test-cmd-validate\|validate_test_cmd\|is_safe_test_cmd" opencode/isa-features.sh opencode/verify-raw-tests.sh
+opencode/isa-features.sh:39:# shellcheck source=test-cmd-validate.sh
+opencode/isa-features.sh:41:. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
+opencode/isa-features.sh:495:# blanche stricte (validate_test_cmd, source unique partagée avec
+opencode/isa-features.sh:569:    validate_test_cmd "$cmd" || continue
+opencode/verify-raw-tests.sh:34:# shellcheck source=test-cmd-validate.sh
+opencode/verify-raw-tests.sh:36:. "$script_dir/test-cmd-validate.sh"
+opencode/verify-raw-tests.sh:40:  if validate_test_cmd "$1"; then
+opencode/verify-raw-tests.sh:129:    if ! validate_test_cmd "$cmd"; then
+
+→ Read opencode/verify-raw-tests.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff 699ade2c..HEAD -- opencode/tests/verify-raw-tests-test.sh opencode/tests/isa-features-test.sh opencode/tests/verify-workflow-test.sh
+diff --git a/opencode/tests/isa-features-test.sh b/opencode/tests/isa-features-test.sh
+index 4be8d4f2..04f825db 100755
+--- a/opencode/tests/isa-features-test.sh
++++ b/opencode/tests/isa-features-test.sh
+@@ -250,6 +250,29 @@ EOF
+ cmds=$(bash "$S" test-cmds "$T/cmds-reord-isa.md" --feature F1)
+ printf '%s\n' "$cmds" | grep -qx 'pytest tests/z.py' && ok "10m test-cmds colonne tool par en-tête" || ko "10m [$cmds]"
+ 
++# --- 10n. test-cmds : en erreur / feature absente / commande rejetée par le validateur unifié ---
++bash "$S" test-cmds "$T/cmds-isa.md" --feature >/dev/null 2>&1; rc=$?
++eq "$rc" "2" "10n test-cmds --feature sans valeur -> code 2"
++bash "$S" test-cmds "$T/cmds-isa.md" --feature F9 >/dev/null 2>&1; rc=$?
++eq "$rc" "1" "10n2 test-cmds feature absente -> code 1"
++bash "$S" test-cmds "$T/absent-isa.md" --feature F1 >/dev/null 2>&1; rc=$?
++eq "$rc" "2" "10n3 test-cmds ISA introuvable -> code 2"
++cat > "$T/cmds-reject-isa.md" <<'EOF'
++## Test Strategy
++
++| isc | type | check | threshold | tool | anchors_to |
++|-----|------|-------|-----------|------|------------|
++| ISC-1 | phpunit | check | ok | phpunit --bootstrap=evil.php tests | literal |
++
++## Features
++
++### F1 · commandes
++
++- [x] **ISC-1** — claim · tool: pytest -pfoo tests/a.py · anchors_to: literal
++EOF
++cmds=$(bash "$S" test-cmds "$T/cmds-reject-isa.md" --feature F1)
++[ -z "$cmds" ] && ok "10n4 commandes rejetées par le validateur unifié -> liste vide" || ko "10n4 [$cmds] (doivent être filtrées)"
++
+ # --- 11. aucune écriture dans le dépôt cible ---
+ before=$(git -C "$repo2" status --porcelain)
+ bash "$S" list "$DRIVER" >/dev/null
+diff --git a/opencode/tests/verify-raw-tests-test.sh b/opencode/tests/verify-raw-tests-test.sh
+index dc89135e..b7e05b8f 100755
+--- a/opencode/tests/verify-raw-tests-test.sh
++++ b/opencode/tests/verify-raw-tests-test.sh
+@@ -26,25 +26,52 @@ out=$(bash "$S" extract-cmds --prompt "$T/p2"); rc=$?
+ eq "$rc" "0" "1e 2 commandes -> code 0"
+ eq "$out" "$(printf 'echo un\necho deux')" "1f 2 commandes extraites (espaces de tête tolérés)"
+ 
+-# --- 2. run : commande verte / rouge / aucune commande ---
+-mkdir -p "$T/repo"
+-printf 'verify-test-cmd: echo bonjour\n' > "$T/run-green.md"
+-out=$(bash "$S" run --prompt "$T/run-green.md" --dir "$T/repo" --out "$T/green.log"); rc=$?
++# --- 2. run : commande verte / rouge / commande non autorisée / aucune commande ---
++mkdir -p "$T/repo" "$T/stub-ok" "$T/stub-bad" "$T/stub-env"
++cat > "$T/stub-ok/pytest" <<'EOF'
++#!/bin/sh
++echo "============================= test session starts =============================="
++echo "============================== 3 passed in 0.01s ==============================="
++exit 0
++EOF
++cat > "$T/stub-bad/pytest" <<'EOF'
++#!/bin/sh
++echo "boom" >&2
++exit 7
++EOF
++cat > "$T/stub-env/pytest" <<'EOF'
++#!/bin/sh
++printf 'CI_TOKEN=%s\n' "${CI_TOKEN:-absent}"
++EOF
++chmod +x "$T/stub-ok/pytest" "$T/stub-bad/pytest" "$T/stub-env/pytest"
++
++printf 'verify-test-cmd: pytest\n' > "$T/run-green.md"
++out=$(VERIFY_RAW_TESTS_BIN="$T/stub-ok" bash "$S" run --prompt "$T/run-green.md" --dir "$T/repo" --out "$T/green.log"); rc=$?
+ eq "$rc" "0" "2a commande verte -> code 0"
+-grep -q '^### verify-test-cmd: echo bonjour$' "$T/green.log" && ok "2b en-tête dans --out" || ko "2b en-tête absent"
++grep -q '^### verify-test-cmd: pytest$' "$T/green.log" && ok "2b en-tête dans --out" || ko "2b en-tête absent"
+ grep -q '^### rc=0$' "$T/green.log" && ok "2c rc=0 dans --out" || ko "2c rc=0 absent"
+-printf '%s' "$out" | grep -q 'bonjour' && ok "2d sortie sur stdout" || ko "2d sortie stdout absente [$out]"
+-grep -q 'bonjour' "$T/green.log" && ok "2e sortie dans --out" || ko "2e sortie --out absente"
++grep -q '3 passed' "$T/green.log" && ok "2d sortie du test dans --out" || ko "2d sortie --out absente"
++printf '%s' "$out" | grep -q '3 passed' && ok "2d2 sortie sur stdout" || ko "2d2 stdout absent [$out]"
+ 
+-printf 'verify-test-cmd: echo oups >&2; exit 7\n' > "$T/run-red.md"
+-out=$(bash "$S" run --prompt "$T/run-red.md" --dir "$T/repo" --out "$T/red.log" 2>&1); rc=$?
++printf 'verify-test-cmd: pytest\n' > "$T/run-red.md"
++out=$(VERIFY_RAW_TESTS_BIN="$T/stub-bad" bash "$S" run --prompt "$T/run-red.md" --dir "$T/repo" --out "$T/red.log" 2>&1); rc=$?
+ eq "$rc" "1" "2f commande rouge -> code 1"
+ grep -q '^### rc=7$' "$T/red.log" && ok "2g ### rc=7 dans --out" || ko "2g ### rc=7 absent"
+-grep -q 'oups' "$T/red.log" && ok "2h stderr capturé dans --out" || ko "2h stderr absent"
++grep -q 'boom' "$T/red.log" && ok "2h stderr capturé dans --out" || ko "2h stderr absent"
++
++printf 'verify-test-cmd: echo bonjour\n' > "$T/run-unauth.md"
++out=$(bash "$S" run --prompt "$T/run-unauth.md" --dir "$T/repo" --out "$T/unauth.log"); rc=$?
++eq "$rc" "1" "2f2 commande non autorisée -> code 1"
++grep -q 'BLOCK commande de test refusée' "$T/unauth.log" && ok "2f2 refus dans le log" || ko "2f2 refus absent"
++if grep -v '^### verify-test-cmd:' "$T/unauth.log" | grep -q 'bonjour'; then
++  ko "2f3 commande non autorisée non exécutée"
++else
++  ok "2f3 commande non autorisée non exécutée"
++fi
+ 
+-printf 'verify-test-cmd: printf "%s" "${CI_TOKEN:-absent}"\n' > "$T/run-env.md"
+-CI_TOKEN=secret-test bash "$S" run --prompt "$T/run-env.md" --dir "$T/repo" --out "$T/env.log" >/dev/null
+-grep -q 'absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
++printf 'verify-test-cmd: pytest\n' > "$T/run-env.md"
++CI_TOKEN=secret-test VERIFY_RAW_TESTS_BIN="$T/stub-env" bash "$S" run --prompt "$T/run-env.md" --dir "$T/repo" --out "$T/env.log" >/dev/null
++grep -q 'CI_TOKEN=absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
+ 
+ out=$(bash "$S" run --prompt "$T/p0" --dir "$T/repo" --out "$T/none.log"); rc=$?
+ eq "$rc" "0" "2j aucune commande -> code 0"
+@@ -218,6 +245,20 @@ out=$(bash "$S" validate-cmd 'pytest ../evil.py'); rc=$?
+ eq "$rc" "1" "5m validate-cmd traversée .. -> refus"
+ out=$(bash "$S" validate-cmd 'pytest -p evilplugin'); rc=$?
+ eq "$rc" "1" "5n validate-cmd option dangereuse -p -> refus"
++# --- 5q. liste blanche stricte : options non autorisées refusées ---
++for c in 'phpunit --bootstrap=/tmp/x tests' 'phpunit --bootstrap=evil.php tests' \
++         'pytest -pfoo' 'pytest -o addopts=-pfoo' 'pytest --rootdir=/tmp/x' \
++         'pytest --junitxml=/tmp/x tests' 'bun test -r evil.ts' \
++         'go test -toolexec=evil ./pkg' 'go test -toolexec=evil ./...' \
++         'pytest -r evil.ts' 'pytest --require evil.ts' 'pytest --setupFiles=evil.js' \
++         'pytest --preload=evil.js' 'pytest -c evil.ini' 'pytest --config evil.ini'; do
++  out=$(bash "$S" validate-cmd "$c"); rc=$?
++  eq "$rc" "1" "5q refuse contournement [$c]"
++done
++out=$(bash "$S" validate-cmd 'uv run pytest tests/a.py'); rc=$?
++eq "$rc" "0" "5q2 validate-cmd uv run pytest -> PASS"
++out=$(bash "$S" validate-cmd 'php artisan test --filter=ExampleTest'); rc=$?
++eq "$rc" "0" "5q3 validate-cmd php artisan --filter= -> PASS"
+ 
+ # --- 6. run --cmds-file : valide, refus injection, vide fail-closed ---
+ mkdir -p "$T/stub-bin"
+diff --git a/opencode/tests/verify-workflow-test.sh b/opencode/tests/verify-workflow-test.sh
+index 2d98f29a..1db751f5 100755
+--- a/opencode/tests/verify-workflow-test.sh
++++ b/opencode/tests/verify-workflow-test.sh
+@@ -10,6 +10,14 @@ next="$wf/_next.yml"
+ for f in "$run" "$next" "$wf/fr-verify-forge-audit.yml" "$wf/fr-verify-silas.yml" "$wf/fr-verify-code-review.yml"; do
+   [ -f "$f" ] || { echo "FAIL fichier absent : $f" >&2; exit 1; }
+ done
++# fr-sign-verify.yml : le --repo de la signature de verdict doit être absolu.
++fs="$wf/fr-sign-verify.yml"
++grep -q -- '--repo "$GITHUB_WORKSPACE/target"' "$fs" \
++  || { echo "FAIL fr-sign-verify.yml : --repo absolu absent" >&2; exit 1; }
++if grep -q -- '--repo target' "$fs"; then
++  echo "FAIL fr-sign-verify.yml : --repo relatif encore présent" >&2
++  exit 1
++fi
+ 
+ python3 - "$run" "$next" "$wf" <<'PY'
+ import sys, yaml
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff 699ade2c..HEAD -- opencode/isa-features.sh .github/workflows/_agent-run.yml .github/workflows/fr-verify-parallel.yml .github/workflows/fr-sign-verify.yml
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index 9bb3e357..d9aa412d 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -91,7 +91,7 @@ on:
+         type: string
+         default: "45"
+       verify_raw_timeout_minutes:
+-        description: "Timeout max par commande de test brute verify (défaut 15)"
++        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+         required: false
+         type: string
+         default: "15"
+@@ -294,8 +294,8 @@ jobs:
+           esac
+           [[ "$IN_TIMEOUT_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MIN" -ge 10 ] && [ "$IN_TIMEOUT_MIN" -le 90 ] \
+             || fail "timeout_minutes doit être entre 10 et 90"
+-          [[ "$IN_VERIFY_RAW_TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] && [ "$IN_VERIFY_RAW_TIMEOUT_MIN" -le 180 ] \
+-            || fail "verify_raw_timeout_minutes doit être entre 1 et 180"
++          [[ "$IN_VERIFY_RAW_TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] && [ "$IN_VERIFY_RAW_TIMEOUT_MIN" -le 110 ] \
++            || fail "verify_raw_timeout_minutes doit être entre 1 et 110 (timeout du job)"
+           [[ "$IN_SILENCE_SEC" =~ ^[0-9]+$ ]] && [ "$IN_SILENCE_SEC" -ge 30 ] && [ "$IN_SILENCE_SEC" -le 3600 ] \
+             || fail "silence_seconds doit être entre 30 et 3600"
+           [[ "$IN_TIMEOUT_MARGIN_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MARGIN_MIN" -ge 0 ] \
+diff --git a/.github/workflows/fr-verify-parallel.yml b/.github/workflows/fr-verify-parallel.yml
+index ad8acbda..154dc464 100644
+--- a/.github/workflows/fr-verify-parallel.yml
++++ b/.github/workflows/fr-verify-parallel.yml
+@@ -60,7 +60,7 @@ on:
+         required: false
+         default: "28"
+       verify_raw_timeout_minutes:
+-        description: "Timeout max par commande de test brute verify (défaut 15)"
++        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+         type: string
+         required: false
+         default: "15"
+@@ -127,7 +127,7 @@ on:
+         required: false
+         default: "28"
+       verify_raw_timeout_minutes:
+-        description: "Timeout max par commande de test brute verify (défaut 15)"
++        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+         type: string
+         required: false
+         default: "15"
+diff --git a/opencode/isa-features.sh b/opencode/isa-features.sh
+index 75b84293..8f841d10 100755
+--- a/opencode/isa-features.sh
++++ b/opencode/isa-features.sh
+@@ -34,6 +34,11 @@ cleanup_tmp() {
+ trap cleanup_tmp EXIT
+ 
+ PROG=${0##*/}
++# Source unique du validateur de commandes de test (partagé avec
++# opencode/verify-raw-tests.sh).
++# shellcheck source=test-cmd-validate.sh
++# shellcheck disable=SC1091
++. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
+ die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+ usage() {
+   sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+@@ -486,37 +491,9 @@ cmd_evidence() {
+ }
+ 
+ # Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+-# et colonne outil de la table Test Strategy pour ses ISC. Filtre liste blanche
+-# de lanceurs connus et refuse toute construction shell non sûre.
+-is_safe_test_cmd() {
+-  local cmd=${1-} bare dq sq
+-  case "$cmd" in
+-    ''|*$'\n'*|*$'\r'*) return 1 ;;
+-  esac
+-  # shellcheck disable=SC2016
+-  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+-     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+-     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+-    return 1
+-  fi
+-  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+-  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+-  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+-  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+-  case "$bare" in
+-    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+-  esac
+-  [[ "$bare" == *..* ]] && return 1
+-  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+-    return 1
+-  fi
+-  if printf '%s' "$bare" | grep -Eq \
+-    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+-    return 1
+-  fi
+-  printf '%s' "$bare" | grep -Eq \
+-    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
+-}
++# et colonne outil de la table Test Strategy pour ses ISC. Filtre la liste
++# blanche stricte (validate_test_cmd, source unique partagée avec
++# opencode/verify-raw-tests.sh) et refuse toute construction shell non sûre.
+ 
+ feature_test_cmds() {
+   local isa_file=$1 target_feature=$2
+@@ -589,12 +566,14 @@ feature_test_cmds() {
+   local cmd
+   while IFS= read -r cmd; do
+     [ -n "$cmd" ] || continue
+-    is_safe_test_cmd "$cmd" || continue
++    validate_test_cmd "$cmd" || continue
+     printf '%s\n' "$cmd"
+   done < <(uniq_lines < "$raw")
+   rm -f "$raw"
+ }
+ 
++# --repo est accepté (rétrocompatibilité avec les appels existants) mais
++# non utilisé : test-cmds est en lecture seule et ne résout pas de dépôt.
+ cmd_test_cmds() {
+   local isa="" feature="" repo=""
+   while [ "$#" -gt 0 ]; do
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/isa-features.sh --help 2>&1 | head -30; echo "RC=$?"
+Découpe un ISA en features vérifiables, sans modèle.
+
+  opencode/isa-features.sh list <isa> [--json]
+  opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+  opencode/isa-features.sh files <isa> --feature <id>
+  opencode/isa-features.sh evidence <isa> --feature <id>
+  opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+  opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+  opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+  opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+                                 [--cache-dir <dir>] [--role <role>] [--json]
+
+Le format lu est celui de LifeOS : section `## Features`, blocs
+`### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+`- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+déterministe : la voisine précédente, sinon la suivante.
+
+Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+set -euo pipefail
+RC=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff origin/main..HEAD > /tmp/d.txt; grep -nEi 'isa_stamp|ISA_STAMP_KEY|secret|api[_-]?key|password|bearer|ghp_' /tmp/d.txt; echo "--- product/business ---"; grep -nE 'ISC-[0-9]|lifeos|LifeOS|/home/|/Users/|LordThiouk' /tmp/d.txt | head -30; echo "--- in production scripts/workflows (non-test) ---"; grep -nE 'ISC-[0-9]|lifeos|LordThiouk' .github/workflows/*.yml opencode/*.sh | grep -v tests | head -20
+90:           OPENCODE_HTTPS_PROXY: ${{ secrets.OPENCODE_HTTPS_PROXY }}
+215:     secrets: inherit
+798:-CI_TOKEN=secret-test bash "$S" run --prompt "$T/run-env.md" --dir "$T/repo" --out "$T/env.log" >/dev/null
+799:-grep -q 'absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
+801:+CI_TOKEN=secret-test VERIFY_RAW_TESTS_BIN="$T/stub-env" bash "$S" run --prompt "$T/run-env.md" --dir "$T/repo" --out "$T/env.log" >/dev/null
+802:+grep -q 'CI_TOKEN=absent' "$T/env.log" && ok "2i environnement minimal sans secret" || ko "2i environnement non minimal"
+--- product/business ---
+29:       LIFEOS_REF: ${{ inputs.lifeos_ref }}
+208:       lifeos_ref: ${{ inputs.lifeos_ref }}
+624:@@ -126,6 +133,27 @@ sed -i 's/- \[x\] ISC-22:/- [ ] ISC-22:/' "$T/driver-progress2.md"
+626: eq "$h2b" "$h2d" "8f case ISC-22 (F0, pas F2) sans effet sur le hash de F2"
+634:+- [x] **ISC-1** — premier critère
+635:+- [ ] **ISC-2** — second critère
+644:+sed -i 's/- \[x\] \*\*ISC-1\*\*/- [ ] **ISC-1**/' "$T/bold-isa.md"
+662:+- [ ] ISC-1: sonde `<probes.jsonl>` et `data/events.jsonl`
+663:+- [ ] ISC-2: autre
+664:+- [ ] ISC-3: autre
+677:+| ISC-1 | pytest | check | ok | uv run pytest tests/a.py | literal |
+683:+- [x] **ISC-1** — claim · tool: uv run pytest tests/b.py · anchors_to: literal
+684:+- [x] **ISC-2** — claim · tool: pytest tests/c.py; echo pwned · anchors_to: literal
+685:+- [x] **ISC-3** — claim · tool: php artisan test --filter ExampleTest
+699:+| pytest tests/z.py | ISC-1 | ok |
+705:+- [x] **ISC-1** — claim
+722:+| ISC-1 | phpunit | check | ok | phpunit --bootstrap=evil.php tests | literal |
+728:+- [x] **ISC-1** — claim · tool: pytest -pfoo tests/a.py · anchors_to: literal
+--- in production scripts/workflows (non-test) ---
+.github/workflows/_agent-run.yml:1:name: Agent run (lifeos-ci)
+.github/workflows/_agent-run.yml:3:# Workflow réutilisable : toute la logique commune d'un run opencode lifeos-ci.
+.github/workflows/_agent-run.yml:21:      lifeos_write:
+.github/workflows/_agent-run.yml:22:        description: "Autoriser l'écriture (branche + PR) vers LordThiouk/lifeos"
+.github/workflows/_agent-run.yml:31:        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+.github/workflows/_agent-run.yml:83:      lifeos_ref:
+.github/workflows/_agent-run.yml:84:        description: "Réf lifeos cloné en référence (lecture seule si lifeos_write=false)"
+.github/workflows/_agent-run.yml:153:  TOOLS_DIR: /opt/lifeos-ci-tools
+.github/workflows/_agent-run.yml:155:  STATE_DIR: /opt/lifeos-ci-state
+.github/workflows/_agent-run.yml:159:    if: github.actor == 'LordThiouk'
+.github/workflows/_agent-run.yml:175:      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+.github/workflows/_agent-run.yml:188:      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+.github/workflows/_agent-run.yml:199:      - name: Checkout lifeos-ci (outils)
+.github/workflows/_agent-run.yml:216:          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+.github/workflows/_agent-run.yml:226:          # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+.github/workflows/_agent-run.yml:289:            fail "read_only_target est incompatible avec lifeos_write=true"
+.github/workflows/_agent-run.yml:291:          [[ "$LIFEOS_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "lifeos_ref invalide"
+.github/workflows/_agent-run.yml:293:            refs/*|*..*|*/|*.lock) fail "lifeos_ref invalide" ;;
+.github/workflows/_agent-run.yml:327:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+.github/workflows/_agent-run.yml:328:            || fail "garde-fou lifeos_write"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,25p' opencode/isa-features.sh; echo "=== fr-sign-verify repo ==="; grep -n -- '--repo' .github/workflows/fr-sign-verify.yml
+#!/usr/bin/env bash
+# Découpe un ISA en features vérifiables, sans modèle.
+#
+#   opencode/isa-features.sh list <isa> [--json]
+#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+#   opencode/isa-features.sh files <isa> --feature <id>
+#   opencode/isa-features.sh evidence <isa> --feature <id>
+#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+#                                  [--cache-dir <dir>] [--role <role>] [--json]
+#
+# Le format lu est celui de LifeOS : section `## Features`, blocs
+# `### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+# `- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+# déterministe : la voisine précédente, sinon la suivante.
+#
+# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+set -euo pipefail
+
+TMP_DIRS=()
+TMP_FILES=()
+=== fr-sign-verify repo ===
+137:            --repo "$GITHUB_WORKSPACE/target")
+
