@@ -4119,3 +4119,219 @@ Error: {
 
 > build · mimo-v2.6-flash-free
 
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ git status && git log --oneline -5 && git rev-parse HEAD origin/main 2>/dev/null
+On branch fix/uv-subproject-generic
+Your branch is up to date with 'origin/fix/uv-subproject-generic'.
+
+nothing to commit, working tree clean
+a8abd55f fix(verify-raw-tests): close uv subproject symlink escape and accept -C
+220ac834 wip(fix-uv-subproject-generic): partial work (agent stopped)
+8b6b7fbb fix(runner): install pinned uv generically for Python/uv target repos (#115)
+b9c6df1b fix(verify-gate): generic test-cmd validation, feature fingerprint, and timeout budgets (#114)
+63ecceff fix(human-tick): écrire .isa-stamp-key avant le tick + garde-fou ISATool verify avant commit (#112)
+a8abd55f3010e30a04776b1356b59d5c496ca213
+8b6b7fbb04c10043dd2653bb3046cd89cb2ef5d8
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/
+ci
+lifeos
+target
+
+$ git diff --stat origin/main..HEAD
+opencode/test-cmd-validate.sh           |  50 +--
+ opencode/tests/verify-raw-tests-test.sh | 561 ++++++++++++++++++++++++++------
+ opencode/verify-raw-tests.sh            | 187 ++++++++++-
+ 3 files changed, 675 insertions(+), 123 deletions(-)
+
+$ git log --oneline origin/main..HEAD; git log --oneline -3 50692134503 2>/dev/null || echo "commit not found locally"
+a8abd55f fix(verify-raw-tests): close uv subproject symlink escape and accept -C
+220ac834 wip(fix-uv-subproject-generic): partial work (agent stopped)
+commit not found locally
+
+→ Read opencode/verify-raw-tests.sh
+→ Read opencode/test-cmd-validate.sh
+
+$ git diff origin/main..HEAD -- opencode/test-cmd-validate.sh
+diff --git a/opencode/test-cmd-validate.sh b/opencode/test-cmd-validate.sh
+index 71cf7c79..3a607747 100755
+--- a/opencode/test-cmd-validate.sh
++++ b/opencode/test-cmd-validate.sh
+@@ -14,7 +14,8 @@
+ # - seules les options explicitement autorisées par lanceur sont acceptées,
+ #   y compris sous forme déquotée (-pfoo, --opt="/tmp") ; les valeurs
+ #   d'option doivent être sûres (ni absolues, ni segment « .. ») ;
+-# - « uv run [--directory <d>] » : la valeur de --directory est validée.
++# - « uv run [--directory <d>| -C <d>] [--project <p>] [--no-project] » :
++#   les valeurs de --directory, -C et --project sont validées.
+ 
+ # tok_abs <token> : retourne 0 si le token contient un chemin absolu
+ # (début de token, « =/ » ou option courte avec valeur collée).
+@@ -153,26 +154,37 @@ validate_test_cmd() {
+   done
+   i=0
+   policy=""
+-  # Préfixe optionnel « uv run [--directory <d>] ».
++  # Préfixe optionnel « uv run [--directory <d>| -C <d>] [--project <p>] [--no-project] ».
+   if [ "${t[0]}" = "uv" ] && [ "${t[1]:-}" = "run" ]; then
+     i=2
+-    if [ "$i" -lt "$n" ] && [ "${t[i]}" = "--directory" ]; then
+-      if [ "$((i + 1))" -lt "$n" ]; then
+-        val=${t[i+1]}
+-        if ! check_value "$val"; then
+-          return 1
+-        fi
+-        i=$((i + 2))
+-      else
+-        return 1
+-      fi
+-    elif [ "$i" -lt "$n" ] && [[ "${t[i]}" == --directory=* ]]; then
+-      val=${t[i]#--directory=}
+-      if ! check_value "$val"; then
+-        return 1
+-      fi
+-      i=$((i + 1))
+-    fi
++    while [ "$i" -lt "$n" ]; do
++      case "${t[i]}" in
++        --directory|--project|-C)
++          if [ "$((i + 1))" -lt "$n" ]; then
++            val=${t[i+1]}
++            if ! check_value "$val"; then
++              return 1
++            fi
++            i=$((i + 2))
++          else
++            return 1
++          fi
++          ;;
++        --directory=*|--project=*|-C=*)
++          val=${t[i]#*=}
++          if ! check_value "$val"; then
++            return 1
++          fi
++          i=$((i + 1))
++          ;;
++        --no-project)
++          i=$((i + 1))
++          ;;
++        *)
++          break
++          ;;
++      esac
++    done
+   fi
+   # Détection du lanceur (nombre de tokens du lanceur) et fin de la partie
+   # lanceur ; policy détermine les options autorisées.
+
+→ Read opencode/tests/verify-raw-tests-test.sh
+
+$ ls opencode/tests/ && command -v shellcheck && shellcheck --version | head -3
+agent-autostop-test.sh
+agent-run-build-reanchor-test.sh
+agent-run-concurrency-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+agent-run-silence-test.sh
+agent-run-wippush-test.sh
+agents-load-test.sh
+allowed-repos-lifeos-test.sh
+allowed-repos-test.sh
+autosave-test.sh
+build-parallel-e2e-harness-test.sh
+build-parallel-plan-test.sh
+critical-frozen-tools-test.sh
+critical-git-isolation-test.sh
+critical-state-isolation-test.sh
+fixtures
+human-tick-pr-test.sh
+internals-test.sh
+isa-features-test.sh
+isa-pipeline-advance-test.sh
+isa-pipeline-bricks-test.sh
+isa-pipeline-close-prep-test.sh
+isa-pipeline-concurrency-test.sh
+isa-pipeline-dash-refresh-test.sh
+isa-pipeline-dashboard-test.sh
+isa-pipeline-prompt-guard-test.sh
+isa-pipeline-router-test.sh
+isa-pipeline-stop-test.sh
+isa-pipeline-timeout-test.sh
+isa-pipeline-wake-test.sh
+lib.sh
+lifeos-chain-test.sh
+lifeos-guard-test.sh
+max-global-preflight-feature-test.sh
+max-global-preflight-gate-test.sh
+max-parallel-plan-test.sh
+memcap-livelog-test.sh
+memcap-test.sh
+notify-test.sh
+quota-test.sh
+redact-test.sh
+reject-cache-hit-test.sh
+run-all.sh
+sign-vera-carry-test.sh
+silence-watch-test.sh
+split-diff-test.sh
+subagent-fail-test.sh
+upstream-fullrun
+verify-mech-checks-test.sh
+verify-parallel-plan-test.sh
+verify-raw-tests-test.sh
+verify-status-gate-test.sh
+verify-verdict-test.sh
+verify-workflow-test.sh
+watchdog-test.sh
+/usr/bin/shellcheck
+ShellCheck - shell script analysis tool
+version: 0.11.0
+license: GNU General Public License, version 3
+
+$ bash opencode/tests/verify-raw-tests-test.sh 2>&1 | tail -40; echo "EXIT=$?"
+ok 8i deux sous-projets uv -> code 0
+ok 8j UV_PROJECT_ENVIRONMENT distincts par sous-projet
+ok 8k venv des deux sous-projets hors cible
+ok 8l UV_FROZEN=1 pour le sous-projet avec uv.lock
+ok 8m UV_FROZEN absent pour le sous-projet sans uv.lock
+ok 8n UV_PROJECT résolu pour chaque sous-projet
+ok 8o cible git propre (deux sous-projets)
+ok 8p --project et --no-project explicites -> code 0
+ok 8q aucun UV_PROJECT injecté avec option explicite
+ok 8r --project conservé tel quel
+ok 8s --no-project conservé tel quel
+ok 8t cas ambigu -> code 0 (commande laissée telle quelle)
+ok 8u ambiguïté signalée explicitement
+ok 8v aucun sous-projet deviné en cas d'ambiguïté
+ok 8w ALLOWED [uv run --project sub pytest]
+ok 8w ALLOWED [uv run --project=sub pytest]
+ok 8w ALLOWED [uv run -C sub pytest]
+ok 8w ALLOWED [uv run -C=sub pytest]
+ok 8w ALLOWED [uv run --no-project pytest]
+ok 8x BLOCKED [uv run --project /tmp pytest]
+ok 8x BLOCKED [uv run --project=/tmp pytest]
+ok 8x BLOCKED [uv run --project ../x pytest]
+ok 8x BLOCKED [uv run --no-project=evil pytest]
+ok 8x BLOCKED [uv run -C /tmp pytest]
+ok 8x BLOCKED [uv run -C=/tmp pytest]
+ok 8x BLOCKED [uv run -C ../x pytest]
+ok 8x BLOCKED [uv run -C=../x pytest]
+ok 8x BLOCKED [uv run -C]
+ok 8x BLOCKED [uv run -C=]
+ok 8x BLOCKED [uv run -Csub pytest]
+ok 8y symlink dossier hors cible -> code 0 (fail-closed)
+ok 8z symlink dossier externe non sélectionné comme projet
+ok 8aa venv du dossier symlink isolé hors projet externe
+ok 8ab symlink pyproject hors cible -> code 0 (fail-closed)
+ok 8ac symlink pyproject externe non sélectionné comme projet
+ok 8ad venv du pyproject symlink isolé hors cible
+ok 8ae sous-projet avec .venv symlink externe -> code 0
+ok 8af sous-projet réel sélectionné malgré .venv externe
+ok 8ag .venv symlink externe ne contourne pas UV_PROJECT_ENVIRONMENT
+résumé : 210 ok, 0 ko
+EXIT=0
+
+$ shellcheck opencode/verify-raw-tests.sh opencode/test-cmd-validate.sh opencode/tests/verify-raw-tests-test.sh; echo "SHELLCHECK_EXIT=$?"
+SHELLCHECK_EXIT=0
+
