@@ -2982,3 +2982,172 @@ TMP_FILES=()
 === fr-sign-verify repo ===
 137:            --repo "$GITHUB_WORKSPACE/target")
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n '^+' /tmp/d.txt | grep -Ei 'lifeos|LordThiouk|ISC-[0-9]|/opt/|/home/|/Users/|isa.stamp|ISA_STAMP' ; echo "=== rc $? (no output = clean) ==="; git show origin/main:opencode/isa-features.sh | grep -n "sed -n '2," 
+634:+- [x] **ISC-1** — premier critère
+635:+- [ ] **ISC-2** — second critère
+644:+sed -i 's/- \[x\] \*\*ISC-1\*\*/- [ ] **ISC-1**/' "$T/bold-isa.md"
+662:+- [ ] ISC-1: sonde `<probes.jsonl>` et `data/events.jsonl`
+663:+- [ ] ISC-2: autre
+664:+- [ ] ISC-3: autre
+677:+| ISC-1 | pytest | check | ok | uv run pytest tests/a.py | literal |
+683:+- [x] **ISC-1** — claim · tool: uv run pytest tests/b.py · anchors_to: literal
+684:+- [x] **ISC-2** — claim · tool: pytest tests/c.py; echo pwned · anchors_to: literal
+685:+- [x] **ISC-3** — claim · tool: php artisan test --filter ExampleTest
+699:+| pytest tests/z.py | ISC-1 | ok |
+705:+- [x] **ISC-1** — claim
+722:+| ISC-1 | phpunit | check | ok | phpunit --bootstrap=evil.php tests | literal |
+728:+- [x] **ISC-1** — claim · tool: pytest -pfoo tests/a.py · anchors_to: literal
+=== rc 0 (no output = clean) ===
+38:  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/verify-raw-tests-test.sh 2>&1 | tail -5; echo "RC=$?"
+ok 6m marqueur aucune commande
+ok 6n fichier vide -> gate code 1 (fail-closed)
+ok 6o gate BLOCK aucune commande
+ok 6p commentaires seuls = aucune commande
+résumé : 101 ok, 0 ko
+RC=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/verify-workflow-test.sh 2>&1 | tail -5; echo "RC=$?"; echo "=== main usage ctx ==="; git show origin/main:opencode/isa-features.sh | sed -n '17,23p'
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota, rôles et _next
+PASS verify-workflow-test : workflows verify par feature
+RC=0
+=== main usage ctx ===
+# déterministe : la voisine précédente, sinon la suivante.
+#
+# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+set -euo pipefail
+
+TMP_DIRS=()
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/isa-features-test.sh 2>&1 | tail -3; echo "RC=$?"
+ok 10n4 commandes rejetées par le validateur unifié -> liste vide
+ok 11 aucune écriture dans le dépôt cible
+résumé : 56 ok, 0 ko
+RC=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && T=$(mktemp -d) && cat > "$T/ok.md" <<'EOF'
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | phpunit | check | ok | phpunit tests | literal |
+
+## Features
+
+### F1 · commandes
+
+- [x] **ISC-1** — claim · tool: pytest tests/a.py · anchors_to: literal
+EOF
+sed 's/phpunit --bootstrap=evil.php tests/phpunit tests/; s/pytest -pfoo tests\/a.py/pytest tests\/a.py/' "$T/ok.md" > "$T/benign.md"
+echo "benign:"; bash opencode/isa-features.sh test-cmds "$T/benign.md" --feature F1; echo "rc=$?"
+echo "reject:"; bash opencode/isa-features.sh test-cmds "$T/ok.md" --feature F1; echo "rc=$?"; rm -rf "$T"
+benign:
+pytest tests/a.py
+phpunit tests
+rc=0
+reject:
+pytest tests/a.py
+phpunit tests
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && command -v shellcheck >/dev/null && shellcheck opencode/test-cmd-validate.sh opencode/verify-raw-tests.sh opencode/isa-features.sh && echo SHELLCHECK_OK || echo "shellcheck absent"; grep -n "sed -n '2," opencode/isa-features.sh; git show origin/main:.github/workflows/fr-sign-verify.yml | grep -n -- '--repo'
+SHELLCHECK_OK
+44:  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+136:          hash=$(bash "$T/isa-features.sh" hash "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && T=$(mktemp -d) && printf '%s\n' '## Test Strategy' '' '| isc | type | check | threshold | tool | anchors_to |' '|-----|------|-------|-----------|------|------------|' '| ISC-1 | phpunit | check | ok | phpunit --bootstrap=evil.php tests | literal |' '' '## Features' '' '### F1 · commandes' '' '- [x] **ISC-1** — claim · tool: pytest -pfoo tests/a.py · anchors_to: literal' > "$T/reject.md"
+echo "--- reject ---"; bash opencode/isa-features.sh test-cmds "$T/reject.md" --feature F1 | cat -A | head; echo "rc=$?"
+printf '%s\n' '## Test Strategy' '' '| isc | type | check | threshold | tool | anchors_to |' '|-----|------|-------|-----------|------|------------|' '| ISC-1 | phpunit | check | ok | phpunit tests | literal |' '' '## Features' '' '### F1 · commandes' '' '- [x] **ISC-1** — claim · tool: pytest tests/a.py · anchors_to: literal' > "$T/benign.md"
+echo "--- benign ---"; bash opencode/isa-features.sh test-cmds "$T/benign.md" --feature F1 | cat -A | head; echo "rc=$?"; rm -rf "$T"
+--- reject ---
+rc=0
+--- benign ---
+pytest tests/a.py$
+phpunit tests$
+rc=0
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '495,575p' opencode/isa-features.sh
+# blanche stricte (validate_test_cmd, source unique partagée avec
+# opencode/verify-raw-tests.sh) et refuse toute construction shell non sûre.
+
+feature_test_cmds() {
+  local isa_file=$1 target_feature=$2
+  local -a source_ids=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && source_ids+=("$s"); done < <(feature_set "$target_feature")
+  [ "${#source_ids[@]}" -gt 0 ] || return 1
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa_file" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa_file" "$tmp/feat"
+
+  local raw
+  raw=$(new_tmpfile)
+  local id body isc
+  local -a ids=()
+  while IFS=$'\t' read -r id _; do
+    ids+=("$id")
+  done < "$tmp/feat/index.tsv"
+
+  local i found=0
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${source_ids[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      awk '
+        {
+          line = $0
+          if (match(line, /tool:[[:space:]]+/)) {
+            cmd = substr(line, RSTART + RLENGTH)
+            sub(/[[:space:]]*[·•|].*$/, "", cmd)
+            sub(/[[:space:]]*[),;]+$/, "", cmd)
+            sub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
+            if (cmd != "") print cmd
+          }
+        }
+      ' "$body" >> "$raw"
+      while IFS= read -r isc; do
+        [ -n "$isc" ] || continue
+        awk -F'|' -v id="$isc" '
+          BEGIN { isc_col = 2; tool_col = 6 }
+          {
+            for (i = 1; i <= NF; i++) {
+              gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+              gsub(/\*\*/, "", $i)
+            }
+            # En-tête : repère isc/id et tool (ordre libre, tuyau initial optionnel).
+            hdr_isc = 0; hdr_tool = 0
+            for (i = 1; i <= NF; i++) {
+              low = tolower($i)
+              if (low == "isc" || low == "id") hdr_isc = i
+              if (low == "tool") hdr_tool = i
+            }
+            if (hdr_isc && hdr_tool) { isc_col = hdr_isc; tool_col = hdr_tool }
+            if (NF < isc_col || NF < tool_col) next
+            if ($isc_col != id) next
+            cmd = $tool_col
+            if (cmd != "" && cmd != "tool") print cmd
+          }
+        ' "$isa_file" >> "$raw" || true
+      done < <(extract_iscs "$body")
+    done
+  done
+  [ "$found" -eq 1 ] || { rm -f "$raw"; return 1; }
+
+  local cmd
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    validate_test_cmd "$cmd" || continue
+    printf '%s\n' "$cmd"
+  done < <(uniq_lines < "$raw")
+  rm -f "$raw"
+}
+
+# --repo est accepté (rétrocompatibilité avec les appels existants) mais
+
