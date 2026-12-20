@@ -343,5 +343,118 @@ VERIFY_RAW_TESTS_BIN="$T/stub-bin" bash "$S" run --cmds-file "$T/cmds-comment.tx
   --dir "$T/repo" --out "$T/cmds-comment.log" >/dev/null
 grep -q '^### aucune commande déclarée$' "$T/cmds-comment.log" && ok "6p commentaires seuls = aucune commande" || ko "6p"
 
+# --- 7. uv : PATH restreint, détection générique et venv hors dépôt ---
+mkdir -p "$T/uv-bin"
+cat > "$T/uv-bin/uv" <<'EOF'
+#!/bin/sh
+printf 'uv_path=%s\n' "$PATH"
+printf 'uv_venv=%s\n' "${UV_PROJECT_ENVIRONMENT:-}"
+printf 'uv_cache=%s\n' "${UV_CACHE_DIR:-}"
+echo "============================= test session starts =============================="
+echo "============================== 1 passed in 0.01s ==============================="
+exit 0
+EOF
+chmod +x "$T/uv-bin/uv"
+printf 'verify-test-cmd: uv run pytest tests/a.py\n' > "$T/run-uv.md"
+
+uv_repo="$T/uv-repo"
+mkdir -p "$uv_repo"
+git -C "$uv_repo" init -q
+git -C "$uv_repo" config user.email t@t.t
+git -C "$uv_repo" config user.name t
+printf '[project]\nname = "demo"\n' > "$uv_repo/pyproject.toml"
+printf 'version = 1\n' > "$uv_repo/uv.lock"
+git -C "$uv_repo" add -A && git -C "$uv_repo" commit -qm init
+out=$(VERIFY_RAW_TESTS_BIN="$T/uv-bin" bash "$S" run --prompt "$T/run-uv.md" \
+  --dir "$uv_repo" --out "$T/uv.log" 2>&1); rc=$?
+eq "$rc" "0" "7a uv run pytest -> code 0"
+grep -Eq '^uv_path=.*:/usr/local/bin:/usr/bin:/bin$' "$T/uv.log" \
+  && ok "7b PATH minimal conserve /usr/local/bin (uv)" || ko "7b PATH minimal [$out]"
+uv_venv=$(sed -n 's/^uv_venv=//p' "$T/uv.log" | head -n1)
+[ -n "$uv_venv" ] && [ "${uv_venv#"$uv_repo"}" = "$uv_venv" ] \
+  && ok "7c UV_PROJECT_ENVIRONMENT hors de la cible" || ko "7c UV_PROJECT_ENVIRONMENT [$uv_venv]"
+[ ! -e "$uv_repo/.venv" ] && ok "7d aucun .venv créé dans la cible" || ko "7d .venv créé dans la cible"
+[ -f "$uv_repo/uv.lock" ] && grep -qx 'version = 1' "$uv_repo/uv.lock" \
+  && ok "7d2 uv.lock existant préservé" || ko "7d2 uv.lock existant modifié"
+[ -z "$(git -C "$uv_repo" status --porcelain)" ] && ok "7e cible git propre après uv" \
+  || ko "7e cible git salie : $(git -C "$uv_repo" status --porcelain)"
+
+mkdir -p "$T/uv-lock-bin"
+cat > "$T/uv-lock-bin/uv" <<'EOF'
+#!/bin/sh
+printf 'resolved\n' > uv.lock
+echo "============================= test session starts =============================="
+echo "============================== 1 passed in 0.01s ==============================="
+exit 0
+EOF
+chmod +x "$T/uv-lock-bin/uv"
+lock_repo="$T/lock-repo"
+mkdir -p "$lock_repo"
+git -C "$lock_repo" init -q
+git -C "$lock_repo" config user.email t@t.t
+git -C "$lock_repo" config user.name t
+printf '[project]\nname = "demo"\n' > "$lock_repo/pyproject.toml"
+git -C "$lock_repo" add -A && git -C "$lock_repo" commit -qm init
+out=$(VERIFY_RAW_TESTS_BIN="$T/uv-lock-bin" bash "$S" run --prompt "$T/run-uv.md" \
+  --dir "$lock_repo" --out "$T/lock.log" 2>&1); rc=$?
+eq "$rc" "0" "7e2 uv run avec lock nouvellement créé -> code 0"
+[ ! -e "$lock_repo/uv.lock" ] && ok "7e3 uv.lock nouvellement créé nettoyé" \
+  || ko "7e3 uv.lock créé laissé dans la cible"
+[ -z "$(git -C "$lock_repo" status --porcelain)" ] && ok "7e4 cible git propre après nettoyage" \
+  || ko "7e4 cible git salie : $(git -C "$lock_repo" status --porcelain)"
+
+venv_repo="$T/venv-repo"
+mkdir -p "$venv_repo/.venv"
+git -C "$venv_repo" init -q
+git -C "$venv_repo" config user.email t@t.t
+git -C "$venv_repo" config user.name t
+printf '[project]\nname = "demo"\n' > "$venv_repo/pyproject.toml"
+printf 'version = 1\n' > "$venv_repo/uv.lock"
+printf 'existing\n' > "$venv_repo/.venv/marker"
+git -C "$venv_repo" add -A && git -C "$venv_repo" commit -qm init
+out=$(VERIFY_RAW_TESTS_BIN="$T/uv-bin" bash "$S" run --prompt "$T/run-uv.md" \
+  --dir "$venv_repo" --out "$T/venv.log" 2>&1); rc=$?
+eq "$rc" "0" "7f dépôt avec .venv existant -> code 0"
+uv_venv=$(sed -n 's/^uv_venv=//p' "$T/venv.log" | head -n1)
+[ -z "$uv_venv" ] && ok "7g .venv existant préservé" || ko "7g UV_PROJECT_ENVIRONMENT imposé [$uv_venv]"
+[ -f "$venv_repo/.venv/marker" ] && ok "7h .venv existant intact" || ko "7h .venv existant modifié"
+
+sub_repo="$T/sub-repo"
+mkdir -p "$sub_repo/service"
+git -C "$sub_repo" init -q
+git -C "$sub_repo" config user.email t@t.t
+git -C "$sub_repo" config user.name t
+printf '[project]\nname = "svc"\n' > "$sub_repo/service/pyproject.toml"
+printf 'version = 1\n' > "$sub_repo/service/uv.lock"
+git -C "$sub_repo" add -A && git -C "$sub_repo" commit -qm init
+printf 'verify-test-cmd: uv run --directory service pytest\n' > "$T/run-uv-sub.md"
+out=$(VERIFY_RAW_TESTS_BIN="$T/uv-bin" bash "$S" run --prompt "$T/run-uv-sub.md" \
+  --dir "$sub_repo" --out "$T/uv-sub.log" 2>&1); rc=$?
+eq "$rc" "0" "7i uv détecté dans un sous-dossier -> code 0"
+uv_venv=$(sed -n 's/^uv_venv=//p' "$T/uv-sub.log" | head -n1)
+[ -n "$uv_venv" ] && ok "7j sous-dossier uv -> venv hors cible" || ko "7j venv non isolé [$uv_venv]"
+[ ! -e "$sub_repo/service/.venv" ] && ok "7k aucun .venv dans le sous-dossier" \
+  || ko "7k .venv créé dans le sous-dossier"
+[ -z "$(git -C "$sub_repo" status --porcelain)" ] && ok "7l cible git propre (sous-dossier)" \
+  || ko "7l cible git salie : $(git -C "$sub_repo" status --porcelain)"
+
+plain_repo="$T/plain-repo"
+mkdir -p "$plain_repo" "$T/plain-bin"
+printf '[tool]\nvalue = 1\n' > "$plain_repo/config.toml"
+cat > "$T/plain-bin/pytest" <<'EOF'
+#!/bin/sh
+printf 'plain_uv_venv=%s\n' "${UV_PROJECT_ENVIRONMENT:-}"
+echo "============================= test session starts =============================="
+echo "============================== 1 passed in 0.01s ==============================="
+exit 0
+EOF
+chmod +x "$T/plain-bin/pytest"
+printf 'verify-test-cmd: pytest\n' > "$T/run-plain.md"
+out=$(VERIFY_RAW_TESTS_BIN="$T/plain-bin" bash "$S" run --prompt "$T/run-plain.md" \
+  --dir "$plain_repo" --out "$T/plain.log" 2>&1); rc=$?
+eq "$rc" "0" "7m dépôt sans uv -> code 0"
+grep -q '^plain_uv_venv=$' "$T/plain.log" && ok "7n aucun UV_PROJECT_ENVIRONMENT sans uv" \
+  || ko "7n UV_PROJECT_ENVIRONMENT parasite [$out]"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

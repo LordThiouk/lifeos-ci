@@ -113,6 +113,22 @@ for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
 inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
 assert "mech.md" in inject and "prompt.md" in inject
 
+# uv générique : détection cible/commandes avant installation épinglée, visible
+# dans le PATH minimal (/usr/local/bin) de verify-raw-tests.sh et opencode.
+i_detect_uv = idx("Détecter uv")
+i_install_uv = idx("Installer uv")
+assert i_detect_uv < i_install_uv < i_oc, "uv doit être détecté et installé avant opencode"
+detect_uv = steps[i_detect_uv].get("run", "")
+for needle in ("uv.lock", "pyproject.toml", "verify-test-cmds.txt", "used="):
+    assert needle in detect_uv, "détection uv incomplète : %r" % needle
+assert str(steps[i_install_uv].get("if", "")) == "steps.detect_uv.outputs.used == 'true'"
+install_uv = steps[i_install_uv].get("run", "")
+for needle in ("UV_VERSION", "UV_SHA256", "sha256sum -c",
+               "astral-sh/uv/releases/download", "/usr/local/bin/uv"):
+    assert needle in install_uv, "installation uv incomplète : %r" % needle
+for key in ("UV_VERSION", "UV_SHA256"):
+    assert key in y["env"], "version/sha256 uv non épinglés : %r" % key
+
 oc = steps[i_oc]
 assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
 

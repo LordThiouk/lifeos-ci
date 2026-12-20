@@ -77,6 +77,30 @@ cmd_extract_cmds() {
   ' "$prompt"
 }
 
+# Détection générique d'un projet Python/uv dans le dépôt cible : présence de
+# uv.lock ou pyproject.toml à la racine ou dans un sous-dossier (hors .git,
+# .venv et node_modules).
+repo_uses_uv() {
+  local dir=$1 hit
+  [ -d "$dir" ] || return 1
+  hit=$(find "$dir" \
+    \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+    \( -type f \( -name uv.lock -o -name pyproject.toml \) -print -quit \) \
+    2>/dev/null || true)
+  [ -n "$hit" ]
+}
+
+# Un .venv existant dans la cible doit être conservé (ne pas imposer un autre
+# environnement virtuel, au risque de casser un dépôt déjà préparé).
+repo_has_venv() {
+  local dir=$1 hit
+  [ -d "$dir" ] || return 1
+  hit=$(find "$dir" \
+    \( -type d \( -name .git -o -name node_modules \) -prune \) -o \
+    \( -type d -name .venv -print -quit \) 2>/dev/null || true)
+  [ -n "$hit" ]
+}
+
 cmd_run() {
   local prompt="" cmds_file="" dir="" out="" timeout_min=15
   while [ "$#" -gt 0 ]; do
@@ -118,9 +142,26 @@ cmd_run() {
 
   local sandbox
   sandbox=$(mktemp -d)
+  # /usr/local/bin est conservé : uv y est installé (épinglé, root-owned) par le runner.
   local run_path="/usr/local/bin:/usr/bin:/bin"
   if [ -n "${VERIFY_RAW_TESTS_BIN:-}" ] && [ -d "$VERIFY_RAW_TESTS_BIN" ]; then
     run_path="$VERIFY_RAW_TESTS_BIN:$run_path"
+  fi
+  local uv_repo=0 has_venv=0
+  if repo_uses_uv "$dir"; then uv_repo=1; fi
+  if repo_has_venv "$dir"; then has_venv=1; fi
+  local any_uv=$uv_repo c
+  for c in "${cmds[@]:-}"; do
+    [ -n "$c" ] || continue
+    if [[ "$c" =~ (^|[[:space:]])uv([[:space:]]|$) ]]; then any_uv=1; fi
+  done
+  local uv_lock_snap="$sandbox/uv-locks.before"
+  : > "$uv_lock_snap"
+  if [ "$any_uv" -eq 1 ]; then
+    ( cd "$dir" && find . \
+      \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+      \( -type f -name uv.lock -print \) 2>/dev/null \
+      | sed 's|^\./||' | sort > "$uv_lock_snap" ) || true
   fi
   local rc_all=0 cmd rc
   for cmd in "${cmds[@]}"; do
@@ -132,13 +173,32 @@ cmd_run() {
       rc_all=1
       continue
     fi
+    local cmd_uses_uv=0
+    if [[ "$cmd" =~ (^|[[:space:]])uv([[:space:]]|$) ]]; then
+      cmd_uses_uv=1
+    fi
+    local -a env_args=(
+      PATH="$run_path"
+      HOME="$sandbox"
+      TMPDIR="$sandbox"
+      LANG=C.UTF-8
+    )
+    if [ "$uv_repo" -eq 1 ] || [ "$cmd_uses_uv" -eq 1 ]; then
+      # Cache uv hors de la cible ; si aucun .venv n'existe déjà, l'environnement
+      # du projet est créé dans le bac à sable temporaire et non dans la cible.
+      env_args+=("UV_CACHE_DIR=$sandbox/uv-cache")
+      if [ "$has_venv" -eq 0 ]; then
+        env_args+=("UV_PROJECT_ENVIRONMENT=$sandbox/uv-venv")
+        # Un uv.lock déjà présent est respecté sans être réécrit.
+        if [ -s "$uv_lock_snap" ]; then
+          env_args+=("UV_FROZEN=1")
+        fi
+      fi
+    fi
     set +e
     ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
         env -i \
-          PATH="$run_path" \
-          HOME="$sandbox" \
-          TMPDIR="$sandbox" \
-          LANG=C.UTF-8 \
+          "${env_args[@]}" \
           bash -c "$cmd" ) 2>&1 | tee -a "$out"
     rc=${PIPESTATUS[0]}
     set -e
@@ -147,6 +207,18 @@ cmd_run() {
       rc_all=1
     fi
   done
+  if [ "$any_uv" -eq 1 ]; then
+    # Ne pas laisser un uv.lock nouvellement résolu salir la cible (verify est
+    # en lecture seule) : seuls les lockfiles absents avant le run sont retirés.
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      case "$rel" in /*|*..*) continue ;; esac
+      grep -qxF -- "$rel" "$uv_lock_snap" \
+        || rm -f -- "$dir/$rel"
+    done < <( cd "$dir" && find . \
+      \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+      \( -type f -name uv.lock -print \) 2>/dev/null | sed 's|^\./||' )
+  fi
   rm -rf "$sandbox"
   return "$rc_all"
 }
