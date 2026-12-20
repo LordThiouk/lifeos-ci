@@ -314,6 +314,11 @@ jobs:
             exit 0
           fi
 
+          # Clé d'empreinte isa_stamp sur disque (comme _agent-run.yml) : sans ce fichier, ISATool crée une clé éphémère.
+          K="$HOME/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key"
+          mkdir -p "$(dirname "$K")"
+          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$K" )
+
           ev=$(bash "$HT" evidence --pr "$IN_PR" --sha "$sha" --run-url "$RUN_URL" \
             --extra "human-tick CI lifeos-ci")
 
@@ -362,6 +367,14 @@ jobs:
           tar -xzf "$f" -C "$RUNNER_TEMP" gitleaks
           (cd "$GITHUB_WORKSPACE/target" && "$RUNNER_TEMP/gitleaks" detect --source . --no-banner --redact) \
             || { echo "::error::gitleaks a trouvé un secret"; exit 1; }
+
+          # Garde-fou : ne jamais committer/pousser une ISA dont l'isa_stamp ne vérifie pas.
+          if ! git -C "$GITHUB_WORKSPACE/target" diff --quiet -- "$IN_ISA_PATH"; then
+            if ! bun "$LIFEOS_ISATOOL" verify "$ABS"; then
+              echo "::error::ISA modifiée avec un isa_stamp invalide — commit/push refusé."
+              exit 1
+            fi
+          fi
 
           # Commit + push FF si l'ISA a changé
           cd "$GITHUB_WORKSPACE/target"
