@@ -201,4 +201,59 @@ fi
 grep -q "github.actor == 'LordThiouk'" "$WF" || grep -q 'LordThiouk' "$WF" || ko "garde acteur absente du YAML"
 ok "contrat auteur LordThiouk présent dans le workflow"
 
+# --- 7. clé isa_stamp sur disque : tick + verify sous HOME isolé -------------
+# Le workflow écrit $HOME/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key avant le tick ; sans ce
+# fichier ISATool fabrique une clé éphémère et `verify` casse ensuite en [provenance-mismatch].
+grep -q 'MEMORY/STATE/\.isa-stamp-key' "$WF" || ko "workflow n'écrit pas la clé isa_stamp sur disque"
+grep -q 'bun "\$LIFEOS_ISATOOL" verify' "$WF" || ko "workflow sans garde-fou ISATool verify avant commit"
+ok "workflow : clé isa_stamp écrite sur disque + garde-fou verify présents"
+
+if [ -n "$ISATOOL" ]; then
+  THOME="$tmp/home-isa"
+  TSTATE="$THOME/.claude/LIFEOS/MEMORY/STATE"
+  mkdir -p "$TSTATE"
+  chmod 700 "$THOME" "$THOME/.claude" "$THOME/.claude/LIFEOS" "$THOME/.claude/LIFEOS/MEMORY" "$TSTATE"
+  TKEY=$(openssl rand -hex 32)
+  ( umask 077; printf '%s' "$TKEY" > "$TSTATE/.isa-stamp-key" )
+  chmod 600 "$TSTATE/.isa-stamp-key"
+  [ "$(stat -c '%a' "$TSTATE")" = "700" ] || ko "répertoire de clé non 700"
+  [ "$(stat -c '%a' "$TSTATE/.isa-stamp-key")" = "600" ] || ko "fichier de clé non 600"
+
+  ISA2="$tmp/ISA-stamp.md"
+  cat > "$ISA2" <<'EOF'
+---
+task: Démo clé isa_stamp
+slug: 2026-12-10-isa-stamp-demo
+phase: observe
+progress: 0/1
+---
+
+## Features
+
+### F1 · Coche humaine
+
+- [ ] ISC-ST-1: Papa ratifie la démo isa_stamp. [scope:human — ratification démo clé sur disque]
+
+## Verification
+
+EOF
+  HOME="$THOME" bun "$ISATOOL" adopt "$ISA2" >/dev/null || ko "adopt a échoué sous HOME isolé"
+  ev2=$(bash "$HT" evidence --pr 8 --sha deadbef --run-url "https://example.test/runs/100" \
+    --extra "preuve test clé isa_stamp")
+  HOME="$THOME" ISA_STAMP_KEY="$TKEY" bash "$HT" tick --isa "$ISA2" --isc ISC-ST-1 \
+    --evidence "$ev2" --isatool "$ISATOOL" >/dev/null || ko "tick avec clé sur disque a échoué"
+  HOME="$THOME" bun "$ISATOOL" verify "$ISA2" >/dev/null || ko "verify échoue avec la bonne clé"
+  ok "tick + verify OK avec la clé écrite sur disque"
+
+  printf '%s' "$(openssl rand -hex 32)" > "$TSTATE/.isa-stamp-key"
+  set +e
+  HOME="$THOME" bun "$ISATOOL" verify "$ISA2" >/dev/null 2>&1
+  rc=$?
+  set -e
+  [ "$rc" -ne 0 ] || ko "verify accepte une clé qui n'est pas la bonne"
+  ok "verify échoue avec une autre clé (exit $rc)"
+else
+  echo "SKIP clé isa_stamp sur disque (bun/ISATool indisponible)"
+fi
+
 echo "PASS human-tick-pr-test"
