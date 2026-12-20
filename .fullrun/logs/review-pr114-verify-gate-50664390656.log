@@ -8060,3 +8060,342 @@ index ce92322a..00e33c40 100755
 
 → Read opencode/verify-raw-tests.sh
 → Read opencode/isa-features.sh
+
+$ wc -l .github/workflows/_agent-run.yml && grep -n 'STATE_DIR\|bases' .github/workflows/_agent-run.yml | head -60
+2098 .github/workflows/_agent-run.yml
+155:  STATE_DIR: /opt/lifeos-ci-state
+220:          sudo rm -rf "$T" "$STATE_DIR"
+221:          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+246:          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+247:          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+421:      # C3 : les SHA de départ sont écrits en root dans STATE_DIR avant opencode.
+429:          tmp="$RUNNER_TEMP/bases.$$"
+440:          sudo install -o root -g root -m 0644 "$tmp" "$STATE_DIR/bases"
+445:            sudo install -o root -g root -m 0644 "$ltmp" "$STATE_DIR/lifeos-base"
+448:          sudo chmod 0644 "$STATE_DIR/bases"
+449:          echo "État de départ figé (root) dans $STATE_DIR"
+515:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+517:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+644:            base=$(awk -F'\t' '$2=="target"{print $3; exit}' "$STATE_DIR/bases" 2>/dev/null || true)
+659:            sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
+1067:          [ -f "$STATE_DIR/bases" ] || { echo "::warning::bases absent : pas de push périodique"; exit 0; }
+1068:          BASE_SHA=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+1111:      # STATE_DIR ; le statut est publié par l'étape suivante, hors de sa portée.
+1345:            done < "$STATE_DIR/bases"
+1346:            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+1348:                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+1368:                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+1384:            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+1386:            sudo rm -f "$STATE_DIR/oc-tail"
+1390:          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+1402:          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+1425:            if td=$(sudo cat "$STATE_DIR/task-done" 2>/dev/null); then
+1433:              verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
+1450:            if [ -s "$STATE_DIR/oc-tail" ]; then
+1452:              sudo cat "$STATE_DIR/oc-tail" || true
+1463:          if { [ "$gate_applies" = true ] || [ "${IN_AGENT:-}" = task ]; } && [ -s "$STATE_DIR/task-done" ]; then
+1465:            sudo cat "$STATE_DIR/task-done" | head -c 20000 || true
+1478:          sudo cat "$STATE_DIR/oc-result" 2>/dev/null | sudo tee "$oc" >/dev/null || : > "$oc"
+1511:          sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
+1531:          cmds_file="$STATE_DIR/verify-test-cmds.txt"
+1577:          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+1578:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+1582:            reason=$(sudo tail -n +2 "$STATE_DIR/task-done" 2>/dev/null \
+1621:          if [ -s "$STATE_DIR/oc-result" ]; then
+1622:            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+1647:          [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
+1935:          done < "$STATE_DIR/bases"
+2033:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ] && [ -f "$STATE_DIR/lifeos-base" ]; then
+2035:            base=$(cat "$STATE_DIR/lifeos-base")
+
+→ Read .github/workflows/_agent-run.yml [offset=400, limit=120]
+→ Read .github/workflows/_agent-run.yml [limit=110, offset=560]
+→ Read .github/workflows/_agent-run.yml [limit=170]
+
+$ grep -rn 'read_only_target: true' .github/workflows/ | head -40
+.github/workflows/fr-max-parallel.yml:268:      read_only_target: true
+.github/workflows/fr-max-parallel.yml:458:      read_only_target: true
+.github/workflows/fr-verify-silas.yml:163:      read_only_target: true
+.github/workflows/fr-verify-silas.yml:188:      read_only_target: true
+.github/workflows/fr-verify-parallel.yml:259:      read_only_target: true
+.github/workflows/fr-verify-forge-audit.yml:163:      read_only_target: true
+.github/workflows/fr-verify-forge-audit.yml:188:      read_only_target: true
+.github/workflows/fr-verify-code-review.yml:163:      read_only_target: true
+.github/workflows/fr-verify-code-review.yml:188:      read_only_target: true
+
+$ sed -n '230,290p' .github/workflows/fr-max-parallel.yml; echo ====; sed -n '430,470p' .github/workflows/fr-max-parallel.yml
+preflight_feature=$(printf '%s' "$features" | tr ',' '+')
+          count=$(printf '%s' "$matrix" | jq 'length')
+          [ "$count" -gt 0 ] || { echo "::error::matrice vide"; exit 1; }
+
+          echo "SHA figé=$head_sha PR=#$pr features=$features preflight_feature=$preflight_feature Max/feature=$count max-parallel=$max"
+          {
+            printf 'matrix=%s\n' "$matrix"
+            printf 'features=%s\n' "$features"
+            printf 'preflight_feature=%s\n' "$preflight_feature"
+            printf 'head_sha=%s\n' "$head_sha"
+            printf 'pr_number=%s\n' "$pr"
+            printf 'max_parallel=%s\n' "$max"
+            printf 'product_repo=%s\n' "$product_repo"
+            printf 'global_prompt=%s\n' "$global_prompt"
+          } >> "$GITHUB_OUTPUT"
+
+  max_feature:
+    needs: plan
+    if: github.actor == 'LordThiouk' && needs.plan.result == 'success'
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: ${{ matrix.agent }}
+      target_agent: ${{ matrix.target_agent }}
+      stop_after_step: "6"
+      chain_phase: verify
+      start_step: max
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ""
+      lifeos_write: false
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      read_only_target: true
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      no_cache: true
+      reject_cache_hit: true
+    secrets: inherit
+
+  collect:
+    needs:
+      - plan
+      - max_feature
+    if: always() && !cancelled() && needs.plan.result == 'success' && github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      status: ${{ steps.summary.outputs.status }}
+      blocked_features: ${{ steps.summary.outputs.blocked_features }}
+      pass_features: ${{ steps.summary.outputs.pass_features }}
+      all_pass: ${{ steps.summary.outputs.all_pass }}
+      global_hint: ${{ steps.summary.outputs.global_hint }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+====
+
+  max_global:
+    needs:
+      - plan
+      - max_feature
+      - collect
+    if: |
+      always() && !cancelled()
+      && github.actor == 'LordThiouk'
+      && needs.plan.result == 'success'
+      && needs.max_feature.result == 'success'
+      && needs.collect.result == 'success'
+      && inputs.run_global
+      && needs.collect.outputs.all_pass == 'true'
+    uses: ./.github/workflows/fr-close-max.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ""
+      lifeos_write: false
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ needs.plan.outputs.global_prompt }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ""
+      preflight_feature: ${{ needs.plan.outputs.preflight_feature }}
+      job_name: ${{ format('{0}-global', inputs.job_name) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.global_timeout_minutes }}
+      chain: false
+      read_only_target: true
+    secrets: inherit
+
+  global_gate:
+    needs:
+      - plan
+      - collect
+      - max_global
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.collect.result == 'success' && github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      global_status: ${{ steps.gate.outputs.global_status }}
+
+$ grep -n 'isa_path' -A3 .github/workflows/fr-verify-parallel.yml | head -30; echo ===; grep -n 'isa_path' -A3 .github/workflows/fr-verify-code-review.yml | head -20
+30:      isa_path:
+31-        description: "Chemin de l'ISA sur la branche cible"
+32-        type: string
+33-        required: true
+--
+97:      isa_path:
+98-        description: "Chemin de l'ISA sur la branche cible"
+99-        type: string
+100-        required: true
+--
+188:      IN_ISA: ${{ inputs.isa_path }}
+189-      IN_FEATURES: ${{ inputs.features }}
+190-      IN_MAX: ${{ inputs.max_parallel }}
+191-      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+--
+204:          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+205-          max="$IN_MAX"
+206-          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+207-          [ "$max" -le 16 ] || max=16
+--
+257:      isa_path: ${{ inputs.isa_path }}
+258-      feature: ${{ matrix.feature }}
+259-      read_only_target: true
+260-      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+--
+285:      IN_ISA: ${{ inputs.isa_path }}
+286-      IN_FEATURES: ${{ needs.plan.outputs.features }}
+287-      HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+288-      PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
+--
+===
+41:      isa_path:
+42-        description: "Chemin optionnel de l'ISA sur la branche cible"
+43-        type: string
+44-        required: false
+--
+99:      isa_path:
+100-        description: "Chemin optionnel de l'ISA sur la branche cible"
+101-        type: string
+102-        required: false
+--
+161:      isa_path: ${{ inputs.isa_path }}
+162-      feature: ${{ inputs.feature }}
+163-      read_only_target: true
+164-      job_name: ${{ inputs.job_name }}
+--
+186:      isa_path: ${{ inputs.isa_path }}
+187-      feature: ${{ inputs.feature }}
+188-      read_only_target: true
+189-      job_name: ${{ inputs.job_name }}
+
+$ grep -rn 'fr-verify-code-review\|fr-verify-silas\|fr-verify-forge-audit' .github/workflows/ | grep -v '^\.github/workflows/fr-verify-\(code-review\|silas\|forge-audit\)\.yml' | head -20
+.github/workflows/fr-fullrun.yml:282:    uses: ./.github/workflows/fr-verify-code-review.yml
+.github/workflows/fr-fullrun.yml:308:    uses: ./.github/workflows/fr-verify-forge-audit.yml
+.github/workflows/fr-fullrun.yml:335:    uses: ./.github/workflows/fr-verify-silas.yml
+
+$ sed -n '270,345p' .github/workflows/fr-fullrun.yml
+sign_pass: true
+    secrets: inherit
+
+  code_review:
+    needs:
+      - vera
+      - serena
+      - aditi_ui
+      - engineer
+      - anvil
+      - forge_code
+    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'code-review' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+    uses: ./.github/workflows/fr-verify-code-review.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+      chain: false
+    secrets: inherit
+
+  forge_audit:
+    needs:
+      - vera
+      - serena
+      - aditi_ui
+      - engineer
+      - anvil
+      - forge_code
+      - code_review
+    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'forge-audit' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+    uses: ./.github/workflows/fr-verify-forge-audit.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+      chain: false
+    secrets: inherit
+
+  silas:
+    needs:
+      - vera
+      - serena
+      - aditi_ui
+      - engineer
+      - anvil
+      - forge_code
+      - code_review
+      - forge_audit
+    if: ${{ !cancelled() && inputs.only != 'verify-parallel' && (inputs.only == 'silas' || (inputs.only == '' && (needs.vera.result == 'skipped' || (needs.vera.result == 'success' && needs.vera.outputs.status == 'ok' && needs.vera.outputs.head_sha != '')) && (needs.serena.result == 'skipped' || (needs.serena.result == 'success' && needs.serena.outputs.status == 'ok' && needs.serena.outputs.head_sha != '')) && (needs.aditi_ui.result == 'skipped' || (needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && needs.aditi_ui.outputs.head_sha != '')) && (needs.engineer.result == 'skipped' || (needs.engineer.result == 'success' && needs.engineer.outputs.status == 'ok' && needs.engineer.outputs.head_sha != '')) && (needs.anvil.result == 'skipped' || (needs.anvil.result == 'success' && needs.anvil.outputs.status == 'ok' && needs.anvil.outputs.head_sha != '')) && (needs.forge_code.result == 'skipped' || (needs.forge_code.result == 'success' && needs.forge_code.outputs.status == 'ok' && needs.forge_code.outputs.head_sha != '')) && (needs.code_review.result == 'skipped' || (needs.code_review.result == 'success' && needs.code_review.outputs.status == 'ok' && needs.code_review.outputs.head_sha != '')) && (needs.forge_audit.result == 'skipped' || (needs.forge_audit.result == 'success' && needs.forge_audit.outputs.status == 'ok' && needs.forge_audit.outputs.head_sha != '')))) && (inputs.start_phase == 'plan' || inputs.start_phase == 'build' || inputs.start_phase == 'verify') }}
+    uses: ./.github/workflows/fr-verify-silas.yml
+    with:
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ inputs.feature }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+
+$ grep -n 'isa_path' -A6 .github/workflows/fr-fullrun.yml | head -30; echo ===; grep -rn 'isa_path' .github/workflows/task.yml | head
+40:      isa_path:
+41-        description: "Chemin optionnel de l'ISA sur la branche cible"
+42-        type: string
+43-        required: false
+44-        default: ""
+45-      job_name:
+46-        description: "Nom court du job (lettres, chiffres, - _ .)"
+--
+115:      isa_path: ${{ inputs.isa_path }}
+116-      job_name: ${{ inputs.job_name }}
+117-      lifeos_ref: ${{ inputs.lifeos_ref }}
+118-      timeout_minutes: ${{ inputs.timeout_minutes }}
+119-      model: ${{ inputs.model }}
+120-      chain: false
+121-    secrets: inherit
+--
+134:      isa_path: ${{ inputs.isa_path }}
+135-      job_name: ${{ inputs.job_name }}
+136-      lifeos_ref: ${{ inputs.lifeos_ref }}
+137-      timeout_minutes: ${{ inputs.timeout_minutes }}
+138-      model: ${{ inputs.model }}
+139-      chain: false
+140-    secrets: inherit
+--
+154:      isa_path: ${{ inputs.isa_path }}
+155-      feature: ${{ inputs.feature }}
+156-      job_name: ${{ inputs.job_name }}
+157-      lifeos_ref: ${{ inputs.lifeos_ref }}
+158-      timeout_minutes: ${{ inputs.timeout_minutes }}
+159-      model: ${{ inputs.model }}
+===
+41:      isa_path:
+79:      isa_path: ${{ inputs.isa_path }}
+
+→ Read .github/workflows/_agent-run.yml [limit=110, offset=1510]
