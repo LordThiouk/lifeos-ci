@@ -1380,3 +1380,613 @@ fi
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
 
+$ sed -n '1,260p' opencode/test-cmd-validate.sh
+#!/usr/bin/env bash
+# Source unique du validateur de commandes de test.
+#
+# Un seul fichier partagé par opencode/verify-raw-tests.sh
+# (validate-cmd / run) et opencode/isa-features.sh (test-cmds) :
+# toute commande de test passée par l'un passe par l'autre.
+#
+# Règles (analyse token par token, après découpage et déquotage) :
+# - refuse les constructions shell non sûres ( ; & | $ ` < > ( ) ),
+#   des guillemets non équilibrés et des caractères hors jeu ;
+# - refuse tout chemin absolu et tout segment de chemin « .. » (le motif
+#   Go « ./... » reste autorisé), y compris dans une valeur d'option ;
+# - la commande doit commencer par un lanceur de test connu ;
+# - seules les options explicitement autorisées par lanceur sont acceptées,
+#   y compris sous forme déquotée (-pfoo, --opt="/tmp") ; les valeurs
+#   d'option doivent être sûres (ni absolues, ni segment « .. ») ;
+# - « uv run [--directory <d>| -C <d>] [--project <p>] [--no-project] » :
+#   les valeurs de --directory, -C et --project sont validées.
+
+# tok_abs <token> : retourne 0 si le token contient un chemin absolu
+# (début de token, « =/ » ou option courte avec valeur collée).
+tok_abs() {
+  local t=$1
+  case "$t" in
+    /*) return 0 ;;
+    *=/) return 0 ;;
+    -[a-zA-Z]/*) return 0 ;;
+  esac
+  return 1
+}
+
+# tok_dotdot <token> : retourne 0 si un segment de chemin vaut exactement « .. ».
+# Autorise « ... » (motif Go ./... ou ./pkg/...), bloque .., ../x, x/../y.
+tok_dotdot() {
+  local t=$1 seg
+  local -a parts=()
+  local IFS='/'
+  read -r -a parts <<< "$t" || true
+  for seg in "${parts[@]}"; do
+    if [ "$seg" = ".." ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# dequote <token> : retire les guillemets simples et doubles d'un token.
+dequote() {
+  local t=$1
+  t=${t//\"/}
+  t=${t//\'/}
+  printf '%s' "$t"
+}
+
+# opt_allowed <policy> <name> : affiche none|value, retourne 1 si inconnue.
+opt_allowed() {
+  local policy=$1 name=$2
+  case "$policy" in
+    pytest)
+      case "$name" in
+        --no-header) printf 'none'; return 0 ;;
+        --maxfail|--tb) printf 'value'; return 0 ;;
+      esac ;;
+    cargo)
+      case "$name" in
+        --all|--workspace|--release|--lib|--bins|--tests|--doc|--no-fail-fast)
+          printf 'none'; return 0 ;;
+        --package) printf 'value'; return 0 ;;
+      esac ;;
+    js)
+      case "$name" in
+        --coverage|--bail|--verbose|--run) printf 'none'; return 0 ;;
+      esac ;;
+    flutter)
+      case "$name" in
+        --coverage) printf 'none'; return 0 ;;
+        --reporter|--name|--plain-name) printf 'value'; return 0 ;;
+      esac ;;
+    phpunit)
+      case "$name" in
+        --stop-on-failure|--testdox) printf 'none'; return 0 ;;
+        --filter|--testsuite) printf 'value'; return 0 ;;
+      esac ;;
+  esac
+  return 1
+}
+
+# short_opt_allowed <policy> <name> : affiche none|value, 1 si inconnue.
+short_opt_allowed() {
+  local policy=$1 name=$2
+  case "$policy" in
+    pytest)
+      case "$name" in
+        -v|-vv|-q|-s|-x) printf 'none'; return 0 ;;
+        -k|-m) printf 'value'; return 0 ;;
+      esac ;;
+    cargo)
+      case "$name" in
+        -p) printf 'value'; return 0 ;;
+      esac ;;
+    go)
+      case "$name" in
+        -v|-race|-short) printf 'none'; return 0 ;;
+        -count|-run|-timeout) printf 'value'; return 0 ;;
+      esac ;;
+    js)
+      case "$name" in
+        -t) printf 'value'; return 0 ;;
+      esac ;;
+  esac
+  return 1
+}
+
+# check_value <val> : retourne 0 si la valeur d'option est sûre.
+check_value() {
+  local v=$1
+  [ -n "$v" ] || return 1
+  if tok_abs "$v" || tok_dotdot "$v"; then
+    return 1
+  fi
+  return 0
+}
+
+# validate_test_cmd <cmd> : retourne 0 si la commande est sûre, 1 sinon.
+validate_test_cmd() {
+  local cmd=${1-} dq sq bare tok val name mode has_eq
+  local -a t=()
+  local n i k policy
+  case "$cmd" in
+    ''|*$'\n'*|*$'\r'*) return 1 ;;
+  esac
+  # shellcheck disable=SC2016
+  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+    return 1
+  fi
+  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+  if [ $((dq % 2)) -ne 0 ] || [ $((sq % 2)) -ne 0 ]; then
+    return 1
+  fi
+  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+  case "$bare" in
+    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+  esac
+  read -r -a t <<< "$cmd" || true
+  n=${#t[@]}
+  if [ "$n" -lt 1 ]; then
+    return 1
+  fi
+  for ((k = 0; k < n; k++)); do
+    t[k]=$(dequote "${t[k]}")
+  done
+  i=0
+  policy=""
+  # Préfixe optionnel « uv run [--directory <d>| -C <d>] [--project <p>] [--no-project] ».
+  if [ "${t[0]}" = "uv" ] && [ "${t[1]:-}" = "run" ]; then
+    i=2
+    while [ "$i" -lt "$n" ]; do
+      case "${t[i]}" in
+        --directory|--project|-C)
+          if [ "$((i + 1))" -lt "$n" ]; then
+            val=${t[i+1]}
+            if ! check_value "$val"; then
+              return 1
+            fi
+            i=$((i + 2))
+          else
+            return 1
+          fi
+          ;;
+        --directory=*|--project=*|-C=*)
+          val=${t[i]#*=}
+          if ! check_value "$val"; then
+            return 1
+          fi
+          i=$((i + 1))
+          ;;
+        --no-project)
+          i=$((i + 1))
+          ;;
+        *)
+          break
+          ;;
+      esac
+    done
+  fi
+  # Détection du lanceur (nombre de tokens du lanceur) et fin de la partie
+  # lanceur ; policy détermine les options autorisées.
+  case "${t[i]:-}" in
+    pytest)
+      policy="pytest"; i=$((i + 1)) ;;
+    phpunit|./vendor/bin/phpunit|vendor/bin/phpunit)
+      policy="phpunit"; i=$((i + 1)) ;;
+    vitest|jest)
+      policy="js"; i=$((i + 1)) ;;
+    python|python3)
+      if [ "${t[i+1]:-}" != "-m" ] || [ "${t[i+2]:-}" != "pytest" ]; then
+        return 1
+      fi
+      policy="pytest"; i=$((i + 3)) ;;
+    flutter|bun|npm|pnpm|yarn|cargo|go)
+      if [ "${t[i+1]:-}" != "test" ]; then
+        return 1
+      fi
+      case "${t[i]}" in
+        flutter) policy="flutter" ;;
+        cargo) policy="cargo" ;;
+        go) policy="go" ;;
+        *) policy="js" ;;
+      esac
+      i=$((i + 2)) ;;
+    php)
+      if [ "${t[i+1]:-}" = "artisan" ] && [ "${t[i+2]:-}" = "test" ]; then
+        policy="phpunit"; i=$((i + 3))
+      elif [ "${t[i+1]:-}" = "vendor/bin/phpunit" ] \
+        || [ "${t[i+1]:-}" = "./vendor/bin/phpunit" ]; then
+        policy="phpunit"; i=$((i + 2))
+      else
+        return 1
+      fi ;;
+    npx)
+      if [ "${t[i+1]:-}" != "vitest" ] && [ "${t[i+1]:-}" != "jest" ]; then
+        return 1
+      fi
+      policy="js"; i=$((i + 2)) ;;
+    *)
+      return 1 ;;
+  esac
+  # Options et arguments restants : chaque token doit être sûr et, s'il est
+  # une option, explicitement autorisée pour le lanceur.
+  k=$i
+  while [ "$k" -lt "$n" ]; do
+    tok=${t[k]}
+    if tok_abs "$tok" || tok_dotdot "$tok"; then
+      return 1
+    fi
+    case "$tok" in
+      --*)
+        name=${tok%%=*}
+        if [[ "$tok" == *"="* ]]; then
+          has_eq=1
+          val=${tok#*=}
+        else
+          has_eq=0
+          val=""
+        fi
+        if ! mode=$(opt_allowed "$policy" "$name"); then
+          return 1
+        fi
+        if [ "$mode" = "none" ]; then
+          if [ "$has_eq" -eq 1 ]; then
+            return 1
+          fi
+        else
+          if [ "$has_eq" -eq 0 ]; then
+            if [ "$((k + 1))" -lt "$n" ]; then
+              val=${t[k+1]}
+              k=$((k + 1))
+
+$ grep -n "verify-raw-tests\|validate_test_cmd\|uv" opencode/tests/isa-features-test.sh | head -50; which shellcheck; shellcheck --version | head -2
+3:# des petites features, extraction des ISC/chemins/preuves, hash et filtre par
+83:# --- 7. evidence : uniquement les chemins des lignes preuve ---
+85:printf '%s\n' "$ev" | grep -qx 'route.dart' && ok "7a preuve route.dart" || ko "7a preuve route.dart"
+89:printf '%s\n' "$ev" | grep -qx 'docs/BUGS.md' && ok "7d preuve docs/BUGS.md" || ko "7d preuve docs/BUGS.md"
+220:| ISC-1 | pytest | check | ok | uv run pytest tests/a.py | literal |
+226:- [x] **ISC-1** — claim · tool: uv run pytest tests/b.py · anchors_to: literal
+231:printf '%s\n' "$cmds" | grep -qx 'uv run pytest tests/a.py' && ok "10i test-cmds colonne Test Strategy" || ko "10i [$cmds]"
+232:printf '%s\n' "$cmds" | grep -qx 'uv run pytest tests/b.py' && ok "10j test-cmds champ tool:" || ko "10j [$cmds]"
+259:eq "$rc" "2" "10n3 test-cmds ISA introuvable -> code 2"
+276:# --- 10o. test-cmds : guillemets, uv --directory et généricité ---
+287:- [x] **ISC-6** — claim · tool: uv run --directory /tmp pytest · anchors_to: literal
+288:- [x] **ISC-7** — claim · tool: uv run --directory=../other pytest · anchors_to: literal
+289:- [x] **ISC-8** — claim · tool: uv run --directory sub pytest · anchors_to: literal
+298:for c in 'uv run --directory sub pytest' 'go test ./...' \
+306:         'uv run --directory /tmp pytest' 'uv run --directory=../other pytest'; do
+/usr/bin/shellcheck
+ShellCheck - shell script analysis tool
+version: 0.11.0
+
+$ python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/verify-raw-tests.sh')
+s=p.read_text()
+anchor='''# Empreinte courte et déterministe d'un chemin projet (isolation des venv).
+'''
+func='''# Résolution des options explicites de projet uv (--directory, -C, --project) :
+# - canonicalise chaque chemin cible et exige qu'il reste sous $dir_real ;
+# - refuse (code 2, fail-closed) un chemin absent, un lien symbolique sortant
+#   ou un pyproject.toml ciblé pointant hors de $dir_real ;
+# - code 0 et dossier projet réel en sortie si une option explicite valide existe ;
+# - code 1 si aucune option de projet explicite n'est présente.
+uv_resolve_explicit_project() {
+  local dir_arg=$1 cmd=$2
+  local dir_real tok val candidate real_proj real_py last="" explicit=0
+  dir_real=$(cd -P -- "$dir_arg" 2>/dev/null && pwd -P) || return 1
+  local -a t=()
+  local n i k
+  read -r -a t <<< "$cmd" || true
+  n=${#t[@]}
+  [ "${t[0]:-}" = "uv" ] && [ "${t[1]:-}" = "run" ] || return 1
+  for ((k = 0; k < n; k++)); do
+    t[k]=$(dequote "${t[k]}")
+  done
+  for ((i = 2; i < n; i++)); do
+    tok=${t[i]}
+    val=""
+    case "$tok" in
+      --directory|--project|-C)
+        if [ "$((i + 1))" -lt "$n" ]; then
+          val=${t[i+1]}
+          i=$((i + 1))
+        else
+          return 2
+        fi
+        ;;
+      --directory=*|--project=*|-C=*)
+        val=${tok#*=}
+        ;;
+      *) continue ;;
+    esac
+    [ -n "$val" ] || return 2
+    explicit=1
+    case "$val" in
+      /*) candidate=$val ;;
+      *) candidate="$dir_real/$val" ;;
+    esac
+    if ! real_proj=$(uv_real_dir_in_dir "$dir_real" "$candidate"); then
+      return 2
+    fi
+    if [ -e "$real_proj/pyproject.toml" ] || [ -L "$real_proj/pyproject.toml" ]; then
+      if ! real_py=$(uv_real_path_in_dir "$dir_real" "$real_proj/pyproject.toml"); then
+        return 2
+      fi
+      [ -f "$real_py" ] || return 2
+    fi
+    last=$real_proj
+  done
+  [ "$explicit" -eq 1 ] || return 1
+  printf '%s\\n' "$last"
+}
+
+'''
+assert anchor in s
+s=s.replace(anchor,func+anchor,1)
+old='''    if [ "$uv_repo" -eq 1 ] || [ "$cmd_uses_uv" -eq 1 ]; then
+      # Cache uv hors de la cible ; l'environnement du projet est créé dans le
+      # bac à sable temporaire et non dans la cible.
+      env_args+=("UV_CACHE_DIR=$sandbox/uv-cache")
+      local proj_dir="" proj_status=0 proj_real=""
+      if [ "$cmd_uses_uv" -eq 1 ] && [ "$root_pyproject" -eq 0 ]; then
+        proj_dir=$(uv_resolve_subproject "$dir_abs" "$cmd") || proj_status=$?
+'''
+new='''    local explicit_status=0 explicit_proj="" explicit_real=""
+    if [ "$cmd_uses_uv" -eq 1 ]; then
+      explicit_proj=$(uv_resolve_explicit_project "$dir_abs" "$cmd") || explicit_status=$?
+    fi
+    if [ "$explicit_status" -eq 2 ]; then
+      printf '%s\\n' 'BLOCK uv: option de projet explicite hors du dépôt cible' | tee -a "$out"
+      printf '%s\\n' '### rc=1' | tee -a "$out"
+      rc_all=1
+      continue
+    fi
+    if [ "$uv_repo" -eq 1 ] || [ "$cmd_uses_uv" -eq 1 ]; then
+      # Cache uv hors de la cible ; l'environnement du projet est créé dans le
+      # bac à sable temporaire et non dans la cible.
+      env_args+=("UV_CACHE_DIR=$sandbox/uv-cache")
+      local proj_dir="" proj_status=0 proj_real="" lock_real=""
+      if [ "$explicit_status" -eq 0 ] && [ -n "$explicit_proj" ]; then
+        proj_dir=$explicit_proj
+        explicit_real=$explicit_proj
+      elif [ "$cmd_uses_uv" -eq 1 ] && [ "$root_pyproject" -eq 0 ]; then
+        proj_dir=$(uv_resolve_subproject "$dir_abs" "$cmd") || proj_status=$?
+'''
+assert old in s
+s=s.replace(old,new,1)
+old2='''      if [ -n "$proj_dir" ]; then
+        env_args+=("UV_PROJECT=$proj_dir")
+        local venv_inside=0
+        if [ -e "$proj_dir/.venv" ] || [ -L "$proj_dir/.venv" ]; then
+          if uv_real_dir_in_dir "$dir_abs" "$proj_dir/.venv" >/dev/null 2>&1; then
+            venv_inside=1
+          fi
+        fi
+        if [ "$venv_inside" -eq 0 ]; then
+          local rel_proj=${proj_dir#"$dir_abs"}
+          rel_proj=${rel_proj#/}
+          env_args+=("UV_PROJECT_ENVIRONMENT=$sandbox/uv-venv-$(uv_project_hash "$rel_proj")")
+          # Un uv.lock déjà présent est respecté sans être réécrit.
+          if [ -f "$proj_dir/uv.lock" ]; then
+            env_args+=("UV_FROZEN=1")
+          fi
+        fi
+'''
+new2='''      if [ -n "$proj_dir" ]; then
+        if [ -z "$explicit_real" ]; then
+          env_args+=("UV_PROJECT=$proj_dir")
+        fi
+        local venv_inside=0
+        if [ -e "$proj_dir/.venv" ] || [ -L "$proj_dir/.venv" ]; then
+          if uv_real_dir_in_dir "$dir_abs" "$proj_dir/.venv" >/dev/null 2>&1; then
+            venv_inside=1
+          fi
+        fi
+        if [ "$venv_inside" -eq 0 ]; then
+          local rel_proj=${proj_dir#"$dir_abs"}
+          rel_proj=${rel_proj#/}
+          env_args+=("UV_PROJECT_ENVIRONMENT=$sandbox/uv-venv-$(uv_project_hash "$rel_proj")")
+          # Un uv.lock déjà présent (réel sous la cible) est respecté sans être réécrit.
+          if lock_real=$(uv_real_path_in_dir "$dir_abs" "$proj_dir/uv.lock") \\
+            && [ -f "$lock_real" ]; then
+            env_args+=("UV_FROZEN=1")
+          fi
+        fi
+'''
+assert old2 in s
+s=s.replace(old2,new2,1)
+p.write_text(s)
+PY
+(no output)
+
+$ python3 - <<'PY'
+from pathlib import Path
+p=Path('opencode/tests/verify-raw-tests-test.sh')
+s=p.read_text()
+anchor='''echo "résumé : $pass ok, $fail ko"
+[ "$fail" -eq 0 ]
+'''
+add='''# 8ah–8am. options explicites --directory / -C / --project : refus fail-closed
+# si la cible explicite est un symlink hors de $dir (jamais exécuter uv).
+for opt in "--directory escape" "-C escape" "--project escape"; do
+  label=${opt%% *}
+  printf 'verify-test-cmd: uv run %s pytest\\n' "$opt" > "$T/run-uv-explicit-escape.md"
+  out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-explicit-escape.md" \\
+    --dir "$sym_dir_repo" --out "$T/uv-explicit-escape.log" 2>&1); rc=$?
+  eq "$rc" "1" "8ah $label symlink hors cible -> code 1 (fail-closed)"
+  if grep -q '^BLOCK uv: option de projet explicite hors du dépôt cible$' "$T/uv-explicit-escape.log" \\
+    && grep -q '^### rc=1$' "$T/uv-explicit-escape.log"; then
+    ok "8ai $label symlink hors cible -> BLOCK rc=1"
+  else
+    ko "8ai $label symlink hors cible -> log [$out]"
+  fi
+  if grep -q '^uv_args=' "$T/uv-explicit-escape.log"; then
+    ko "8aj $label symlink hors cible -> uv exécuté"
+  else
+    ok "8aj $label symlink hors cible -> uv non exécuté"
+  fi
+done
+for opt in "--directory=escape" "-C=escape" "--project=escape"; do
+  printf 'verify-test-cmd: uv run %s pytest\\n' "$opt" > "$T/run-uv-explicit-escape-eq.md"
+  out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-explicit-escape-eq.md" \\
+    --dir "$sym_dir_repo" --out "$T/uv-explicit-escape-eq.log" 2>&1); rc=$?
+  eq "$rc" "1" "8ak $opt symlink hors cible -> code 1"
+  if grep -q '^BLOCK uv: option de projet explicite hors du dépôt cible$' "$T/uv-explicit-escape-eq.log" \\
+    && ! grep -q '^uv_args=' "$T/uv-explicit-escape-eq.log"; then
+    ok "8al $opt symlink hors cible -> BLOCK sans exécution"
+  else
+    ko "8al $opt symlink hors cible -> log [$out]"
+  fi
+done
+printf 'verify-test-cmd: uv run --project proj pytest\\n' > "$T/run-uv-explicit-pysym.md"
+out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-explicit-pysym.md" \\
+  --dir "$sym_file_repo" --out "$T/uv-explicit-pysym.log" 2>&1); rc=$?
+eq "$rc" "1" "8am pyproject.toml symlink hors cible -> code 1"
+if grep -q '^BLOCK uv: option de projet explicite hors du dépôt cible$' "$T/uv-explicit-pysym.log" \\
+  && ! grep -q '^uv_args=' "$T/uv-explicit-pysym.log"; then
+  ok "8am pyproject.toml hors cible -> BLOCK sans exécution"
+else
+  ko "8am pyproject.toml hors cible -> log [$out]"
+fi
+
+# 8an–8at. options explicites valides sous $dir : exécution et isolation venv.
+for opt in "--directory service" "-C service" "--project service"; do
+  label=${opt%% *}
+  printf 'verify-test-cmd: uv run %s pytest\\n' "$opt" > "$T/run-uv-explicit-valid.md"
+  out=$(VERIFY_RAW_TESTS_BIN="$probe_bin" bash "$S" run --prompt "$T/run-uv-explicit-valid.md" \\
+    --dir "$sub_repo" --out "$T/uv-explicit-valid.log" 2>&1); rc=$?
+  eq "$rc" "0" "8an $label sous-dossier valide -> code 0"
+  if grep -qx 'uv_project=' "$T/uv-explicit-valid.log" \\
+    && grep -q '^uv_args=.*service' "$T/uv-explicit-valid.log"; then
+    ok "8ao $label option conservée sans UV_PROJECT imposé"
+  else
+    ko "8ao $label option/uv_project [$out]"
+  fi
+  uv_venv=$(sed -n 's/^uv_venv=//p' "$T/uv-explicit-valid.log" | head -n1)
+  if [ -n "$uv_venv" ] && [ "${uv_venv#"$sub_repo"}" = "$uv_venv" ]; then
+    ok "8ap $label UV_PROJECT_ENVIRONMENT isolé hors cible"
+  else
+    ko "8ap $label venv [$uv_venv]"
+  fi
+  if grep -qx 'uv_frozen=1' "$T/uv-explicit-valid.log"; then
+    ok "8aq $label UV_FROZEN=1 avec uv.lock réel"
+  else
+    ko "8aq $label UV_FROZEN absent"
+  fi
+  if [ ! -e "$sub_repo/service/.venv" ] \\
+    && [ -z "$(git -C "$sub_repo" status --porcelain)" ]; then
+    ok "8ar $label aucun .venv et cible git propre"
+  else
+    ko "8ar $label cible salie"
+  fi
+done
+
+'''
+assert anchor in s
+s=s.replace(anchor,add+anchor,1)
+p.write_text(s)
+PY
+bash opencode/tests/verify-raw-tests-test.sh > /tmp/verify-test.out 2>&1; rc=$?; tail -30 /tmp/verify-test.out; echo RC=$rc
+ok 8ah -C symlink hors cible -> code 1 (fail-closed)
+ok 8ai -C symlink hors cible -> BLOCK rc=1
+ok 8aj -C symlink hors cible -> uv non exécuté
+ok 8ah --project symlink hors cible -> code 1 (fail-closed)
+ok 8ai --project symlink hors cible -> BLOCK rc=1
+ok 8aj --project symlink hors cible -> uv non exécuté
+ok 8ak --directory=escape symlink hors cible -> code 1
+ok 8al --directory=escape symlink hors cible -> BLOCK sans exécution
+ok 8ak -C=escape symlink hors cible -> code 1
+ok 8al -C=escape symlink hors cible -> BLOCK sans exécution
+ok 8ak --project=escape symlink hors cible -> code 1
+ok 8al --project=escape symlink hors cible -> BLOCK sans exécution
+ok 8am pyproject.toml symlink hors cible -> code 1
+ok 8am pyproject.toml hors cible -> BLOCK sans exécution
+ok 8an --directory sous-dossier valide -> code 0
+ok 8ao --directory option conservée sans UV_PROJECT imposé
+ok 8ap --directory UV_PROJECT_ENVIRONMENT isolé hors cible
+ok 8aq --directory UV_FROZEN=1 avec uv.lock réel
+ok 8ar --directory aucun .venv et cible git propre
+ok 8an -C sous-dossier valide -> code 0
+ok 8ao -C option conservée sans UV_PROJECT imposé
+ok 8ap -C UV_PROJECT_ENVIRONMENT isolé hors cible
+ok 8aq -C UV_FROZEN=1 avec uv.lock réel
+ok 8ar -C aucun .venv et cible git propre
+ok 8an --project sous-dossier valide -> code 0
+ok 8ao --project option conservée sans UV_PROJECT imposé
+ok 8ap --project UV_PROJECT_ENVIRONMENT isolé hors cible
+ok 8aq --project UV_FROZEN=1 avec uv.lock réel
+ok 8ar --project aucun .venv et cible git propre
+résumé : 242 ok, 0 ko
+RC=0
+
+$ shellcheck opencode/verify-raw-tests.sh opencode/test-cmd-validate.sh opencode/tests/verify-raw-tests-test.sh; echo RC=$?
+RC=0
+
+$ bash opencode/tests/isa-features-test.sh > /tmp/isa-features.out 2>&1; rc=$?; tail -5 /tmp/isa-features.out; echo RC=$rc
+ok 10p test-cmds BLOCKED [go test "-toolexec=x" ./pkg]
+ok 10p test-cmds BLOCKED [uv run --directory /tmp pytest]
+ok 10p test-cmds BLOCKED [uv run --directory=../other pytest]
+ok 11 aucune écriture dans le dépôt cible
+résumé : 70 ok, 0 ko
+RC=0
+
+$ git status --short && git diff --stat && git diff --check
+(no output)
+
+$ pwd; git rev-parse --show-toplevel; git status; ls -l opencode/verify-raw-tests.sh; git ls-files -v opencode/verify-raw-tests.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target
+/home/runner/work/lifeos-ci/lifeos-ci/target
+On branch fix/uv-subproject-generic
+Your branch is ahead of 'origin/fix/uv-subproject-generic' by 1 commit.
+  (use "git push" to publish your local commits)
+
+nothing to commit, working tree clean
+-rwxr-xr-x 1 runner runner 21831 Dec 20 23:41 opencode/verify-raw-tests.sh
+H opencode/verify-raw-tests.sh
+
+$ git log --oneline -3; git show --stat HEAD; git show --format=fuller --no-patch HEAD
+6b89902e wip(autosave): arbre de travail
+a8abd55f fix(verify-raw-tests): close uv subproject symlink escape and accept -C
+220ac834 wip(fix-uv-subproject-generic): partial work (agent stopped)
+commit 6b89902e18a056aa6bdf95ceb973c220f266fa82
+Author: Nix <nix@galass.local>
+Date:   Sun Dec 20 23:41:38 2026 +0000
+
+    wip(autosave): arbre de travail
+
+ opencode/tests/verify-raw-tests-test.sh | 75 ++++++++++++++++++++++++++++++
+ opencode/verify-raw-tests.sh            | 82 +++++++++++++++++++++++++++++++--
+ 2 files changed, 152 insertions(+), 5 deletions(-)
+commit 6b89902e18a056aa6bdf95ceb973c220f266fa82
+Author:     Nix <nix@galass.local>
+AuthorDate: Sun Dec 20 23:41:38 2026 +0000
+Commit:     Nix <nix@galass.local>
+CommitDate: Sun Dec 20 23:41:38 2026 +0000
+
+    wip(autosave): arbre de travail
+
+$ git reset --soft HEAD~1 && git commit -m "fix(verify-raw-tests): canonicaliser les options uv explicites hors dépôt" && git log --oneline -2 && git status --short
+[fix/uv-subproject-generic 589dd426] fix(verify-raw-tests): canonicaliser les options uv explicites hors dépôt
+ 2 files changed, 152 insertions(+), 5 deletions(-)
+589dd426 fix(verify-raw-tests): canonicaliser les options uv explicites hors dépôt
+a8abd55f fix(verify-raw-tests): close uv subproject symlink escape and accept -C
+
+$ grep -E '^(résumé|RC=)' /tmp/verify-test.out /tmp/isa-features.out; shellcheck opencode/verify-raw-tests.sh opencode/test-cmd-validate.sh opencode/tests/verify-raw-tests-test.sh; echo "shellcheck rc=$?"; git rev-parse HEAD; git status --short
+/tmp/verify-test.out:résumé : 242 ok, 0 ko
+/tmp/isa-features.out:résumé : 70 ok, 0 ko
+shellcheck rc=0
+589dd426eca0c96cad8fa995d34dedcae5eb3918
+
+← Write /tmp/task_done.md
+Wrote file successfully.
+
+Terminé.
+
+- Modifié `opencode/verify-raw-tests.sh` et `opencode/tests/verify-raw-tests-test.sh`.
+- Commit local : `589dd426` sur `fix/uv-subproject-generic` (pas de push, conformément aux règles).
+- Tests : `verify-raw-tests-test.sh` 242 ok / 0 ko ; `isa-features-test.sh` 70 ok / 0 ko ; `shellcheck` rc=0.
+- Résumé écrit dans `/tmp/task_done.md`.
