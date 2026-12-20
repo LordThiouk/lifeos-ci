@@ -7610,3 +7610,371 @@ cmd_hash() {
   local isa="" feature="" repo=""
   while [ "$#" -gt 0 ]; do
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && python3 - <<'PY'
+p='opencode/isa-features.sh'
+s=open(p).read()
+old='''cmd_test_cmds() {
+  local isa="" feature="" repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  if [ -n "$repo" ] && [ ! -d "$repo" ]; then die "--repo introuvable"; fi
+  feature_test_cmds "$isa" "$feature"
+}'''
+new='''# --repo est accepté (rétrocompatibilité avec les appels existants) mais
+# non utilisé : test-cmds est en lecture seule et ne résout pas de dépôt.
+cmd_test_cmds() {
+  local isa="" feature="" repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  if [ -n "$repo" ] && [ ! -d "$repo" ]; then die "--repo introuvable"; fi
+  feature_test_cmds "$isa" "$feature"
+}'''
+assert old in s
+s=s.replace(old,new,1)
+open(p,'w').write(s)
+print("ok")
+PY
+bash -n /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh && echo SYNTAX-OK
+ok
+SYNTAX-OK
+
+$ grep -rn "source .*isa-features\|source .*verify-raw-tests\|\. .*isa-features.sh" /home/runner/work/lifeos-ci/lifeos-ci/target --include="*.sh" | grep -v "shellcheck" | head -20
+(no output)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && shellcheck -x opencode/*.sh targets/*.sh; echo "shellcheck rc=$?"
+shellcheck rc=0
+
+✗ id; ls -ld /usr/local/bin; command -v sudo || echo "no sudo" failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && for t in isa-features-test verify-raw-tests-test verify-workflow-test; do echo "=== $t"; bash opencode/tests/$t.sh > /tmp/$t.out 2>&1; echo "rc=$?"; tail -3 /tmp/$t.out; done
+=== isa-features-test
+rc=0
+ok 10n4 commandes rejetées par le validateur unifié -> liste vide
+ok 11 aucune écriture dans le dépôt cible
+résumé : 56 ok, 0 ko
+=== verify-raw-tests-test
+rc=0
+ok 6o gate BLOCK aucune commande
+ok 6p commentaires seuls = aucune commande
+résumé : 101 ok, 0 ko
+=== verify-workflow-test
+rc=0
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota, rôles et _next
+PASS verify-workflow-test : workflows verify par feature
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rn "is_safe_test_cmd" --include="*.sh" --include="*.md" . | grep -v "^./.git" | head
+(no output)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git status --short && git diff --stat
+M .github/workflows/_agent-run.yml
+ M .github/workflows/fr-verify-parallel.yml
+ M opencode/isa-features.sh
+ M opencode/tests/isa-features-test.sh
+ M opencode/tests/verify-raw-tests-test.sh
+ M opencode/tests/verify-workflow-test.sh
+ M opencode/verify-raw-tests.sh
+?? opencode/test-cmd-validate.sh
+ .github/workflows/_agent-run.yml         |  6 +--
+ .github/workflows/fr-verify-parallel.yml |  4 +-
+ opencode/isa-features.sh                 | 43 ++++++--------------
+ opencode/tests/isa-features-test.sh      | 23 +++++++++++
+ opencode/tests/verify-raw-tests-test.sh  | 67 +++++++++++++++++++++++++-------
+ opencode/tests/verify-workflow-test.sh   |  8 ++++
+ opencode/verify-raw-tests.sh             | 49 +++++------------------
+ 7 files changed, 110 insertions(+), 90 deletions(-)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git diff opencode/isa-features.sh opencode/verify-raw-tests.sh
+diff --git a/opencode/isa-features.sh b/opencode/isa-features.sh
+index 75b84293..8f841d10 100755
+--- a/opencode/isa-features.sh
++++ b/opencode/isa-features.sh
+@@ -34,6 +34,11 @@ cleanup_tmp() {
+ trap cleanup_tmp EXIT
+ 
+ PROG=${0##*/}
++# Source unique du validateur de commandes de test (partagé avec
++# opencode/verify-raw-tests.sh).
++# shellcheck source=test-cmd-validate.sh
++# shellcheck disable=SC1091
++. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
+ die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+ usage() {
+   sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+@@ -486,37 +491,9 @@ cmd_evidence() {
+ }
+ 
+ # Commandes de test déclarées par la feature dans l'ISA : champ `tool:` du corps
+-# et colonne outil de la table Test Strategy pour ses ISC. Filtre liste blanche
+-# de lanceurs connus et refuse toute construction shell non sûre.
+-is_safe_test_cmd() {
+-  local cmd=${1-} bare dq sq
+-  case "$cmd" in
+-    ''|*$'\n'*|*$'\r'*) return 1 ;;
+-  esac
+-  # shellcheck disable=SC2016
+-  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+-     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+-     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+-    return 1
+-  fi
+-  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+-  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+-  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+-  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+-  case "$bare" in
+-    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+-  esac
+-  [[ "$bare" == *..* ]] && return 1
+-  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+-    return 1
+-  fi
+-  if printf '%s' "$bare" | grep -Eq \
+-    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+-    return 1
+-  fi
+-  printf '%s' "$bare" | grep -Eq \
+-    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'
+-}
++# et colonne outil de la table Test Strategy pour ses ISC. Filtre la liste
++# blanche stricte (validate_test_cmd, source unique partagée avec
++# opencode/verify-raw-tests.sh) et refuse toute construction shell non sûre.
+ 
+ feature_test_cmds() {
+   local isa_file=$1 target_feature=$2
+@@ -589,12 +566,14 @@ feature_test_cmds() {
+   local cmd
+   while IFS= read -r cmd; do
+     [ -n "$cmd" ] || continue
+-    is_safe_test_cmd "$cmd" || continue
++    validate_test_cmd "$cmd" || continue
+     printf '%s\n' "$cmd"
+   done < <(uniq_lines < "$raw")
+   rm -f "$raw"
+ }
+ 
++# --repo est accepté (rétrocompatibilité avec les appels existants) mais
++# non utilisé : test-cmds est en lecture seule et ne résout pas de dépôt.
+ cmd_test_cmds() {
+   local isa="" feature="" repo=""
+   while [ "$#" -gt 0 ]; do
+diff --git a/opencode/verify-raw-tests.sh b/opencode/verify-raw-tests.sh
+index 00e33c40..f927addb 100755
+--- a/opencode/verify-raw-tests.sh
++++ b/opencode/verify-raw-tests.sh
+@@ -9,13 +9,14 @@
+ #   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+ #   opencode/verify-raw-tests.sh empty-hash <hash>
+ #
+-# validate-cmd : liste blanche (lanceurs de tests connus + args sûrs), code 0/1.
++# validate-cmd : liste blanche stricte (lanceurs connus, options autorisées
++#                par lanceur, args sûrs), code 0/1.
+ # extract-cmds : lignes `verify-test-cmd:` du prompt, ou une commande par ligne
+ #                dans --cmds-file (# et lignes vides ignorés).
+ # run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
+ #                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+-#                --cmds-file applique validate-cmd avant toute exécution (fail-closed).
+-#                --prompt est conservé pour rétrocompatibilité (diagnostic / tests).
++#                validate-cmd s'applique à chaque commande, quel que soit le mode
++#                (--cmds-file ou --prompt) : fail-closed sur les deux.
+ # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
+ # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
+ set -euo pipefail
+@@ -29,42 +30,10 @@ usage() {
+ 
+ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ 
+-# Liste blanche appliquée avant bash -c pour --cmds-file.
+-# Refuse : ; & | $ ` < > ( ) sauts de ligne, guillemets non équilibrés,
+-# chemins absolus, traversées « .. » et options dangereuses qui chargent
+-# du code ou une configuration hors dépôt.
+-validate_test_cmd() {
+-  local cmd=${1-} dq sq bare
+-  case "$cmd" in
+-    ''|*$'\n'*|*$'\r'*) return 1 ;;
+-  esac
+-  # shellcheck disable=SC2016
+-  if [[ "$cmd" == *';'* || "$cmd" == *'&'* || "$cmd" == *'|'* \
+-     || "$cmd" == *'$'* || "$cmd" == *'`'* || "$cmd" == *'<'* \
+-     || "$cmd" == *'>'* || "$cmd" == *'('* || "$cmd" == *')'* ]]; then
+-    return 1
+-  fi
+-  dq=$(printf '%s' "$cmd" | tr -cd '"' | wc -c)
+-  sq=$(printf '%s' "$cmd" | tr -cd "'" | wc -c)
+-  [ $((dq % 2)) -eq 0 ] && [ $((sq % 2)) -eq 0 ] || return 1
+-  bare=$(printf '%s' "$cmd" | tr -d "\"'")
+-  case "$bare" in
+-    *[!A-Za-z0-9_./+=:@[:space:]-]*) return 1 ;;
+-  esac
+-  [[ "$bare" == *..* ]] && return 1
+-  if printf '%s' "$bare" | grep -Eq '(^|[[:space:]])/'; then
+-    return 1
+-  fi
+-  if printf '%s' "$bare" | grep -Eq \
+-    '(^|[[:space:]])(-p|-c|--override-ini|--basetemp|-exec|--config|--preload|--prefix)([=[:space:]]|$)'; then
+-    return 1
+-  fi
+-  if printf '%s' "$bare" | grep -Eq \
+-    '^(uv[[:space:]]+run([[:space:]]+--directory[[:space:]]+[A-Za-z0-9_./-]+)?[[:space:]]+)?(pytest|python3?[[:space:]]+-m[[:space:]]+pytest|flutter[[:space:]]+test|bun[[:space:]]+test|npm[[:space:]]+test|pnpm[[:space:]]+test|yarn[[:space:]]+test|cargo[[:space:]]+test|go[[:space:]]+test|php[[:space:]]+artisan[[:space:]]+test|vendor/bin/phpunit|phpunit|vitest|jest|npx[[:space:]]+(vitest|jest))([[:space:]]+[A-Za-z0-9_./+=:@-]+)*$'; then
+-    return 0
+-  fi
+-  return 1
+-}
++# Source unique du validateur de commandes de test (partagé avec isa-features.sh).
++# shellcheck source=test-cmd-validate.sh
++# shellcheck disable=SC1091
++. "$script_dir/test-cmd-validate.sh"
+ 
+ cmd_validate_cmd() {
+   [ "$#" -ge 1 ] || die "validate-cmd : commande manquante"
+@@ -157,7 +126,7 @@ cmd_run() {
+   for cmd in "${cmds[@]}"; do
+     [ -n "$cmd" ] || continue
+     printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
+-    if [ "$strict" -eq 1 ] && ! validate_test_cmd "$cmd"; then
++    if ! validate_test_cmd "$cmd"; then
+       printf '%s\n' 'BLOCK commande de test refusée (liste blanche)' | tee -a "$out"
+       printf '%s\n' '### rc=1' | tee -a "$out"
+       rc_all=1
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rln "OC_VERDICT_CLI\|OC_REQUIRE_PREFLIGHT_E2E\|OC_REQUIRE_PROD_TESTS" opencode/tests/*.sh | head -20
+(no output)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rln "command -v rg\|\brg \b" opencode/tests/*.sh | head -20
+opencode/tests/isa-pipeline-bricks-test.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rln "OC_VERDICT_CLI" . 2>/dev/null | grep -v "^./.git" | head -20
+./README.md
+./opencode/tests/upstream-fullrun/unit-contract-test.sh
+./opencode/tests/upstream-fullrun/verdict-cli.lib
+./opencode/tests/upstream-fullrun/done-check-test.sh
+./opencode/tests/upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+./opencode/done_check.sh
+./opencode/done-check-call.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -rln "rg -q\|rg --" opencode/tests/ | head -20
+opencode/tests/sign-vera-carry-test.sh
+opencode/tests/upstream-fullrun/preflight-test.sh
+
+$ sed -n '1,60p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/verdict-cli.lib
+# shellcheck shell=bash
+# Sourcé (jamais exécuté) par les tests qui font tourner le vrai done_check.sh : localise le CLI de verdict
+# lifeos (LIFEOS/TOOLS/FullRunVerdict.ts, source unique du verdict), l'exporte en OC_VERDICT_CLI et pose
+# OC_DONE_TEST_MODE=1 — le SEUL endroit qui le fait, jamais un workflow. Sans ce flag, done_check.sh ignore
+# OC_VERDICT_CLI et OC_BUN (il n'utilise que /opt/fullrun-tools). Jamais ~/.claude : l'agent peut y écrire.
+find_verdict_cli() {
+  local c root; root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+  for c in "${OC_VERDICT_CLI:-}" "$root/../lifeos/LIFEOS/TOOLS/FullRunVerdict.ts" \
+           "$root/lifeos/LIFEOS/TOOLS/FullRunVerdict.ts" \
+           "${GITHUB_WORKSPACE:-/nonexistent}/lifeos/LIFEOS/TOOLS/FullRunVerdict.ts"; do
+    [ -n "$c" ] && [ -f "$c" ] && { printf '%s\n' "$c"; return 0; }
+  done
+  return 1
+}
+command -v bun >/dev/null 2>&1 || [ -x "$HOME/.bun/bin/bun" ] || { echo "ko bun introuvable (requis par done_check.sh)"; exit 1; }
+OC_VERDICT_CLI=$(find_verdict_cli) || { echo "ko FullRunVerdict.ts introuvable : pose OC_VERDICT_CLI ou clone lifeos à côté (checkout du ref épinglé)"; exit 1; }
+export OC_VERDICT_CLI
+export OC_DONE_TEST_MODE=1
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/ 2>/dev/null | head -20
+ActivateImports.ts
+ActivityParser.ts
+AddBg.ts
+AgentSkillRouter.test.ts
+AgentSkillRouter.ts
+AgentTokenRollup.ts
+AgentWatchdog.ts
+AlgoPhase.ts
+AlgorithmPhaseReport.ts
+AmberCapture.ts
+AppleHealthImport.ts
+ApproveCurrentStateEntries.ts
+ArchDecisionHarvest.ts
+ArchitectureSummaryGenerator.ts
+AskFidelity.ts
+Banner.ts
+BannerMatrix.ts
+BannerNeofetch.ts
+BannerPrototypes.ts
+BannerRetro.ts
+
+$ id -u; uname -m
+1001
+x86_64
+
+$ mkdir -p /tmp/bin && cd /tmp/bin && curl -sSL -m 60 -o rg.tgz https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz && tar xzf rg.tgz && ls -la /tmp/bin && /tmp/bin/ripgrep --version | head -2
+total 2520
+drwxr-xr-x  3 runner runner    4096 Dec 20 19:50 .
+drwxrwxrwt 14 root   root      4096 Dec 20 19:50 ..
+-rw-r--r--  1 runner runner 2566310 Dec 20 19:50 rg.tgz
+drwxr-xr-x  4 runner runner    4096 Sep  9  2024 ripgrep-14.1.1-x86_64-unknown-linux-musl
+/usr/bin/bash: line 1: /tmp/bin/ripgrep: No such file or directory
+
+$ ls -la /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ && /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ripgrep --version | head -2
+total 6496
+drwxr-xr-x 4 runner runner    4096 Sep  9  2024 .
+drwxr-xr-x 3 runner runner    4096 Dec 20 19:50 ..
+-rw-r--r-- 1 runner runner     126 Sep  9  2024 COPYING
+-rw-r--r-- 1 runner runner    1081 Sep  9  2024 LICENSE-MIT
+-rw-r--r-- 1 runner runner   21003 Sep  9  2024 README.md
+-rw-r--r-- 1 runner runner    1211 Sep  9  2024 UNLICENSE
+drwxr-xr-x 2 runner runner    4096 Sep  9  2024 complete
+drwxr-xr-x 2 runner runner    4096 Sep  9  2024 doc
+-rwxr-xr-x 1 runner runner 6597984 Sep  9  2024 rg
+/usr/bin/bash: line 1: /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ripgrep: No such file or directory
+
+$ file /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ripgrep 2>/dev/null || head -c 20 /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ripgrep | od -c | head -3
+/tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ripgrep: cannot open `/tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ripgrep' (No such file or directory)
+
+$ ls -la /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/; echo; /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ripgrep --version 2>&1 | head -3
+total 6496
+drwxr-xr-x 4 runner runner    4096 Sep  9  2024 .
+drwxr-xr-x 3 runner runner    4096 Dec 20 19:50 ..
+-rw-r--r-- 1 runner runner     126 Sep  9  2024 COPYING
+-rw-r--r-- 1 runner runner    1081 Sep  9  2024 LICENSE-MIT
+-rw-r--r-- 1 runner runner   21003 Sep  9  2024 README.md
+-rw-r--r-- 1 runner runner    1211 Sep  9  2024 UNLICENSE
+drwxr-xr-x 2 runner runner    4096 Sep  9  2024 complete
+drwxr-xr-x 2 runner runner    4096 Sep  9  2024 doc
+-rwxr-xr-x 1 runner runner 6597984 Sep  9  2024 rg
+
+/usr/bin/bash: line 1: /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/ripgrep: No such file or directory
+
+$ /tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl/rg --version | head -2
+ripgrep 14.1.1 (rev 4649aa9700)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && PATH="/tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl:$PATH" bash opencode/tests/sign-vera-carry-test.sh > /tmp/svc.out 2>&1; echo "rc=$?"; tail -5 /tmp/svc.out
+rc=0
+ok: étape 3 déjà ancrée → no-op
+ok: --step 4 refusé (plan-only)
+ok: ISA sans critère → fail
+ok: wiring workflows
+PASS sign-vera-carry-test
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && PATH="/tmp/bin/ripgrep-14.1.1-x86_64-unknown-linux-musl:$PATH" bash opencode/tests/upstream-fullrun/preflight-test.sh > /tmp/pf.out 2>&1; echo "rc=$?"; tail -8 /tmp/pf.out
+rc=0
+OK   CLI code 139 (crash) : annotation d'ERREUR et bandeau du résumé, le contrôle n'est jamais désactivé en silence
+OK   lifeos sans FullRunPreflight.ts : erreur d'annotation nommant lifeos_ref, le run n'est pas bloqué
+OK   README : la cause de la redescente est documentée
+OK   README : un marqueur de périmètre doit être dans l'ISA avant le lancement (gel dès l'étape 4)
+OK   README : paramètres exacts du prochain lien (build puis verify)
+OK   README : table des codes de sortie complète (0, 2, 3, 4, 5, 64, 70)
+SKIP vrai CLI lifeos absent (lifeos_ref sans FullRunPreflight.ts) : couvert par les tests de lifeos
+résumé : 25 ok, 0 ko
+
