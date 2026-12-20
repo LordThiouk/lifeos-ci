@@ -90,6 +90,21 @@ on:
         required: false
         type: string
         default: "45"
+      verify_raw_timeout_minutes:
+        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+        required: false
+        type: string
+        default: "15"
+      silence_seconds:
+        description: "Seuil de silence watchdog opencode en secondes (défaut 180)"
+        required: false
+        type: string
+        default: "180"
+      timeout_margin_minutes:
+        description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
+        required: false
+        type: string
+        default: "5"
       model:
         description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
         required: false
@@ -172,6 +187,9 @@ jobs:
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+      IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
+      IN_TIMEOUT_MARGIN_MIN: ${{ inputs.timeout_margin_minutes }}
       IN_MODEL: ${{ inputs.model }}
       STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
       TARGET_AGENT: ${{ inputs.target_agent }}
@@ -276,6 +294,13 @@ jobs:
           esac
           [[ "$IN_TIMEOUT_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MIN" -ge 10 ] && [ "$IN_TIMEOUT_MIN" -le 90 ] \
             || fail "timeout_minutes doit être entre 10 et 90"
+          [[ "$IN_VERIFY_RAW_TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] && [ "$IN_VERIFY_RAW_TIMEOUT_MIN" -le 110 ] \
+            || fail "verify_raw_timeout_minutes doit être entre 1 et 110 (timeout du job)"
+          [[ "$IN_SILENCE_SEC" =~ ^[0-9]+$ ]] && [ "$IN_SILENCE_SEC" -ge 30 ] && [ "$IN_SILENCE_SEC" -le 3600 ] \
+            || fail "silence_seconds doit être entre 30 et 3600"
+          [[ "$IN_TIMEOUT_MARGIN_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MARGIN_MIN" -ge 0 ] \
+            && [ "$IN_TIMEOUT_MARGIN_MIN" -lt "$IN_TIMEOUT_MIN" ] \
+            || fail "timeout_margin_minutes doit être entre 0 et timeout_minutes-1"
           model_norm=""
           if [ -n "$IN_MODEL" ]; then
             # Le modèle vient d'un input YAML : on retire les espaces/retours parasites
@@ -476,7 +501,8 @@ jobs:
             fi
           elif [ -n "$IN_FEATURE" ]; then
             hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
-              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+              --repo "$GITHUB_WORKSPACE/target")
             verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
               --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
               --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
@@ -611,6 +637,27 @@ jobs:
               || { echo "::error::ISA introuvable : $IN_ISA"; exit 1; }
           elif grep -q 'MEMORY/WORK/' "$pfile"; then
             echo "::warning::le prompt référence un dossier ISA mais isa_path est vide"
+          fi
+          # Porte raw-tests : commandes générées depuis l'ISA à la base figée,
+          # scellées root hors portée de l'agent (jamais lues depuis prompt.md).
+          if [ "$READ_ONLY_TARGET" = true ]; then
+            base=$(awk -F'\t' '$2=="target"{print $3; exit}' "$STATE_DIR/bases" 2>/dev/null || true)
+            [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
+            isa_base="$RUNNER_TEMP/oc/isa-base.$$.md"
+            git -C target show "$base:$IN_ISA" > "$isa_base" \
+              || { echo "::error::ISA introuvable à la base figée : $base:$IN_ISA"; exit 1; }
+            cmds_tmp="$RUNNER_TEMP/oc/verify-test-cmds.$$.tmp"
+            : > "$cmds_tmp"
+            if [ -n "$IN_FEATURE" ]; then
+              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+                "$isa_base" --feature "$IN_FEATURE" \
+                --repo "$GITHUB_WORKSPACE/target" 2>/dev/null || true)
+              if [ -n "$test_cmds" ]; then
+                printf '%s\n' "$test_cmds" > "$cmds_tmp"
+              fi
+            fi
+            sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
+            rm -f "$isa_base" "$cmds_tmp"
           fi
           # Reprise : checkpoint versionné sur la branche (copie figée, comme opencode-fullrun).
           if [ -s "target/.fullrun/${IN_JOB}_checkpoint.json" ] \
@@ -1075,6 +1122,7 @@ jobs:
           OPENCODE_HTTPS_PROXY: ${{ secrets.OPENCODE_HTTPS_PROXY }}
           MODEL_NORM: ${{ steps.validate.outputs.model_norm }}
           LIVE_BRANCH: ${{ steps.live.outputs.branch }}
+          OC_SILENCE_SEC: ${{ inputs.silence_seconds }}
         run: |
           set -euo pipefail
           agent_tmp="$RUNNER_TEMP/oc-agent"
@@ -1122,9 +1170,10 @@ jobs:
             done
             models=("${ordered[@]}")
           fi
-          # Marge de 5 min sous le timeout-minutes du step : le kill vient de `timeout`,
-          # pas de GitHub, ce qui laisse le temps du commit partiel et du push.
-          secs=$(( (IN_TIMEOUT_MIN - 5) * 60 ))
+          # Marge configurable (défaut 5 min) sous le timeout-minutes du step : le
+          # kill vient de `timeout`, pas de GitHub, ce qui laisse le temps du commit
+          # partiel et du push.
+          secs=$(( (IN_TIMEOUT_MIN - IN_TIMEOUT_MARGIN_MIN) * 60 ))
           deadline=$(( $(date +%s) + secs ))
           agent_args=()
           if [ -n "$TARGET_AGENT" ]; then
@@ -1466,7 +1515,8 @@ jobs:
       # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
       # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
       # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
-      # de verify-raw-tests.sh run compte ; sans verify-test-cmd → BLOCK.
+      # de verify-raw-tests.sh run compte ; la source est le fichier de commandes
+      # scellé généré avant l'agent depuis l'ISA à la base figée ; sans commande → BLOCK.
       - name: Tests bruts (verify, mécanique)
         if: >-
           always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
@@ -1478,8 +1528,11 @@ jobs:
           set -euo pipefail
           raw="$RUNNER_TEMP/oc/raw-tests.log"
           mkdir -p "$RUNNER_TEMP/oc"
+          cmds_file="$STATE_DIR/verify-test-cmds.txt"
+          [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
           bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
-            --prompt "$RUNNER_TEMP/oc/prompt.md" --dir target --out "$raw" || true
+            --cmds-file "$cmds_file" --dir target --out "$raw" \
+            --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
           echo "::group::Sortie brute des tests"
           cat "$raw" || true
           echo "::endgroup::"
@@ -1531,7 +1584,8 @@ jobs:
             [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
           fi
           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
-            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" --repo target)
+            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+            --repo "$GITHUB_WORKSPACE/target")
           gate_reason=""
           # empty-hash + raw-gate : réservés aux rôles verify (code-review / Forge / Silas),
           # pas à Max (fr-max-parallel / fr-close-max, chain_phase=verify).

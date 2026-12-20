@@ -107,9 +107,16 @@ git -C "$repo" add -A && git -C "$repo" commit -qm init
 h1=$(bash "$S" hash "$DRIVER" --feature F2 --repo "$repo")
 h1b=$(bash "$S" hash "$DRIVER" --feature F2 --repo "$repo")
 eq "$h1" "$h1b" "8a hash stable"
+empty_hash=$(printf '' | sha256sum | awk '{print $1}')
+[ -n "$h1" ] && [ "$h1" != "$empty_hash" ] && ok "8a2 empreinte non vide sur une vraie feature" \
+  || ko "8a2 empreinte vide"
+hrel=$(cd "$T" && bash "$S" hash "$DRIVER" --feature F2 --repo repo)
+eq "$hrel" "$h1" "8a3 --repo relatif == --repo absolu"
 printf 'modifié\n' >> "$repo/test/data/controller/firebase_phone_auth_errors_test.dart"
 h2=$(bash "$S" hash "$DRIVER" --feature F2 --repo "$repo")
 [ "$h1" != "$h2" ] && ok "8b hash change avec le contenu" || ko "8b hash inchangé"
+hrel2=$(cd "$T" && bash "$S" hash "$DRIVER" --feature F2 --repo repo)
+[ "$h1" != "$hrel2" ] && ok "8b2 hash relatif change avec le contenu" || ko "8b2 hash relatif inchangé"
 h3=$(bash "$S" hash "$BACKEND" --feature F2+F2.1 --repo "$repo")
 [ "$h1" != "$h3" ] && ok "8c hash diffère entre features" || ko "8c hash identique"
 
@@ -125,6 +132,27 @@ cp "$DRIVER" "$T/driver-progress2.md"
 sed -i 's/- \[x\] ISC-22:/- [ ] ISC-22:/' "$T/driver-progress2.md"
 h2d=$(bash "$S" hash "$T/driver-progress2.md" --feature F2 --repo "$repo")
 eq "$h2b" "$h2d" "8f case ISC-22 (F0, pas F2) sans effet sur le hash de F2"
+
+# --- 8g-8h. ISC en gras (**ISC-…**) reconnus et casse sensible ---
+cat > "$T/bold-isa.md" <<'EOF'
+## Features
+
+### F1 · critères en gras
+
+- [x] **ISC-1** — premier critère
+- [ ] **ISC-2** — second critère
+EOF
+mkdir -p "$T/bold-repo"
+git -C "$T/bold-repo" init -q
+git -C "$T/bold-repo" config user.email t@t.t
+git -C "$T/bold-repo" config user.name t
+hb1=$(bash "$S" hash "$T/bold-isa.md" --feature F1 --repo "$T/bold-repo")
+[ -n "$hb1" ] && [ "$hb1" != "$empty_hash" ] && ok "8g ISC en gras -> hash non vide" \
+  || ko "8g hash vide malgré ISC en gras"
+sed -i 's/- \[x\] \*\*ISC-1\*\*/- [ ] **ISC-1**/' "$T/bold-isa.md"
+hb2=$(bash "$S" hash "$T/bold-isa.md" --feature F1 --repo "$T/bold-repo")
+[ "$hb1" != "$hb2" ] && ok "8h case ISC en gras modifiée -> hash change" \
+  || ko "8h hash inchangé malgré case grasse"
 
 # --- 9. changed : vrai seulement si un fichier de la feature change ---
 repo2="$T/repo2"; mkdir -p "$repo2"
@@ -167,6 +195,121 @@ sel=$(bash "$S" filter "$DRIVER" --repo "$repo2" --base main --json \
   --cache-dir "$cache" --role verify)
 printf '%s' "$sel" | jq -e '.selected | map(.id) | index("F2")' >/dev/null \
   && ok "10e hash changé -> F2 resélectionnée" || ko "10e cache utilisé à tort"
+
+# --- 10f. chemins .jsonl et délimiteurs <...> ---
+cat > "$T/jsonl-isa.md" <<'EOF'
+## Features
+
+### F1 · probes
+
+- [ ] ISC-1: sonde `<probes.jsonl>` et `data/events.jsonl`
+- [ ] ISC-2: autre
+- [ ] ISC-3: autre
+EOF
+files=$(bash "$S" files "$T/jsonl-isa.md" --feature F1)
+printf '%s\n' "$files" | grep -qx 'probes.jsonl' && ok "10f .jsonl entre <> extrait" || ko "10f [$files]"
+printf '%s\n' "$files" | grep -qx 'data/events.jsonl' && ok "10g .jsonl avec chemin extrait" || ko "10g [$files]"
+printf '%s\n' "$files" | grep -qx 'probes.json' && ko "10h .jsonl tronqué en .json" || ok "10h pas de troncature .json"
+
+# --- 10i. test-cmds : commandes déclarées génériques, injection refusée ---
+cat > "$T/cmds-isa.md" <<'EOF'
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | pytest | check | ok | uv run pytest tests/a.py | literal |
+
+## Features
+
+### F1 · commandes
+
+- [x] **ISC-1** — claim · tool: uv run pytest tests/b.py · anchors_to: literal
+- [x] **ISC-2** — claim · tool: pytest tests/c.py; echo pwned · anchors_to: literal
+- [x] **ISC-3** — claim · tool: php artisan test --filter ExampleTest
+EOF
+cmds=$(bash "$S" test-cmds "$T/cmds-isa.md" --feature F1)
+printf '%s\n' "$cmds" | grep -qx 'uv run pytest tests/a.py' && ok "10i test-cmds colonne Test Strategy" || ko "10i [$cmds]"
+printf '%s\n' "$cmds" | grep -qx 'uv run pytest tests/b.py' && ok "10j test-cmds champ tool:" || ko "10j [$cmds]"
+printf '%s\n' "$cmds" | grep -qx 'php artisan test --filter ExampleTest' && ok "10k test-cmds lanceur php artisan" || ko "10k [$cmds]"
+printf '%s\n' "$cmds" | grep -q 'pwned\|tests/c.py' && ko "10l injection tool: filtrée" || ok "10l injection tool: filtrée"
+
+# Table Test Strategy à colonnes réordonnées : tool détecté par l'en-tête.
+cat > "$T/cmds-reord-isa.md" <<'EOF'
+## Test Strategy
+
+| tool | isc | check |
+|------|-----|-------|
+| pytest tests/z.py | ISC-1 | ok |
+
+## Features
+
+### F1 · commandes réordonnées
+
+- [x] **ISC-1** — claim
+EOF
+cmds=$(bash "$S" test-cmds "$T/cmds-reord-isa.md" --feature F1)
+printf '%s\n' "$cmds" | grep -qx 'pytest tests/z.py' && ok "10m test-cmds colonne tool par en-tête" || ko "10m [$cmds]"
+
+# --- 10n. test-cmds : en erreur / feature absente / commande rejetée par le validateur unifié ---
+bash "$S" test-cmds "$T/cmds-isa.md" --feature >/dev/null 2>&1; rc=$?
+eq "$rc" "2" "10n test-cmds --feature sans valeur -> code 2"
+bash "$S" test-cmds "$T/cmds-isa.md" --feature F9 >/dev/null 2>&1; rc=$?
+eq "$rc" "1" "10n2 test-cmds feature absente -> code 1"
+bash "$S" test-cmds "$T/absent-isa.md" --feature F1 >/dev/null 2>&1; rc=$?
+eq "$rc" "2" "10n3 test-cmds ISA introuvable -> code 2"
+cat > "$T/cmds-reject-isa.md" <<'EOF'
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | phpunit | check | ok | phpunit --bootstrap=evil.php tests | literal |
+
+## Features
+
+### F1 · commandes
+
+- [x] **ISC-1** — claim · tool: pytest -pfoo tests/a.py · anchors_to: literal
+EOF
+cmds=$(bash "$S" test-cmds "$T/cmds-reject-isa.md" --feature F1)
+[ -z "$cmds" ] && ok "10n4 commandes rejetées par le validateur unifié -> liste vide" || ko "10n4 [$cmds] (doivent être filtrées)"
+
+# --- 10o. test-cmds : guillemets, uv --directory et généricité ---
+cat > "$T/cmds-hard-isa.md" <<'EOF'
+## Features
+
+### F1 · durcissement
+
+- [x] **ISC-1** — claim · tool: pytest "-p" evil · anchors_to: literal
+- [x] **ISC-2** — claim · tool: pytest "-pfoo" · anchors_to: literal
+- [x] **ISC-3** — claim · tool: pytest "--rootdir=/tmp" · anchors_to: literal
+- [x] **ISC-4** — claim · tool: pytest "/etc/passwd" · anchors_to: literal
+- [x] **ISC-5** — claim · tool: go test "-toolexec=x" ./pkg · anchors_to: literal
+- [x] **ISC-6** — claim · tool: uv run --directory /tmp pytest · anchors_to: literal
+- [x] **ISC-7** — claim · tool: uv run --directory=../other pytest · anchors_to: literal
+- [x] **ISC-8** — claim · tool: uv run --directory sub pytest · anchors_to: literal
+- [x] **ISC-9** — claim · tool: go test ./... · anchors_to: literal
+- [x] **ISC-10** — claim · tool: ./vendor/bin/phpunit · anchors_to: literal
+- [x] **ISC-11** — claim · tool: php vendor/bin/phpunit · anchors_to: literal
+- [x] **ISC-12** — claim · tool: pytest -v · anchors_to: literal
+- [x] **ISC-13** — claim · tool: cargo test --all · anchors_to: literal
+- [x] **ISC-14** — claim · tool: bun test --coverage · anchors_to: literal
+EOF
+cmds=$(bash "$S" test-cmds "$T/cmds-hard-isa.md" --feature F1)
+for c in 'uv run --directory sub pytest' 'go test ./...' \
+         './vendor/bin/phpunit' 'php vendor/bin/phpunit' 'pytest -v' \
+         'cargo test --all' 'bun test --coverage'; do
+  printf '%s\n' "$cmds" | grep -qxF -- "$c" \
+    && ok "10o test-cmds ALLOWED [$c]" || ko "10o test-cmds ALLOWED [$c]"
+done
+for c in 'pytest "-p" evil' 'pytest "-pfoo"' 'pytest "--rootdir=/tmp"' \
+         'pytest "/etc/passwd"' 'go test "-toolexec=x" ./pkg' \
+         'uv run --directory /tmp pytest' 'uv run --directory=../other pytest'; do
+  if printf '%s\n' "$cmds" | grep -qxF -- "$c"; then
+    ko "10p test-cmds BLOCKED [$c]"
+  else
+    ok "10p test-cmds BLOCKED [$c]"
+  fi
+done
 
 # --- 11. aucune écriture dans le dépôt cible ---
 before=$(git -C "$repo2" status --porcelain)
