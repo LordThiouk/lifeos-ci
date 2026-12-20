@@ -1121,3 +1121,439 @@ if [ "$failed" -ne 0 ]; then
 fi
 echo "PASS : $ran suite(s) de tests"
 
+$ grep -rn "50664390656" . 2>/dev/null | head; echo ---; sed -n '640,670p' .github/workflows/_agent-run.yml; echo ---; sed -n '1510,1605p' .github/workflows/_agent-run.yml
+./.git/FETCH_HEAD:208:5302b815fa58ca15813734a3e6927a57ae8017a4		branch 'fullrun-logs/review-pr114-verify-gate-50664390656' of https://github.com/LordThiouk/lifeos-ci
+---
+          fi
+          # Porte raw-tests : commandes générées depuis l'ISA à la base figée,
+          # scellées root hors portée de l'agent (jamais lues depuis prompt.md).
+          if [ "$READ_ONLY_TARGET" = true ]; then
+            base=$(awk -F'\t' '$2=="target"{print $3; exit}' "$STATE_DIR/bases" 2>/dev/null || true)
+            [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
+            isa_base="$RUNNER_TEMP/oc/isa-base.$$.md"
+            git -C target show "$base:$IN_ISA" > "$isa_base" \
+              || { echo "::error::ISA introuvable à la base figée : $base:$IN_ISA"; exit 1; }
+            cmds_tmp="$RUNNER_TEMP/oc/verify-test-cmds.$$.tmp"
+            : > "$cmds_tmp"
+            if [ -n "$IN_FEATURE" ]; then
+              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+                "$isa_base" --feature "$IN_FEATURE" \
+                --repo "$GITHUB_WORKSPACE/target" 2>/dev/null || true)
+              if [ -n "$test_cmds" ]; then
+                printf '%s\n' "$test_cmds" > "$cmds_tmp"
+              fi
+            fi
+            sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
+            rm -f "$isa_base" "$cmds_tmp"
+          fi
+          # Reprise : checkpoint versionné sur la branche (copie figée, comme opencode-fullrun).
+          if [ -s "target/.fullrun/${IN_JOB}_checkpoint.json" ] \
+            && [ ! -L "target/.fullrun" ] \
+            && [ ! -L "target/.fullrun/${IN_JOB}_checkpoint.json" ]; then
+            { echo; bash /opt/fullrun-tools/checkpoint.sh resume-text --job "$IN_JOB" --repo "$GITHUB_WORKSPACE/target" | head -c 6000; } >> "$pfile" || true
+          fi
+
+      - name: Installer opencode et gitleaks
+        run: |
+---
+          td="$RUNNER_TEMP/oc/task-done.gate"
+          sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
+          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+            --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
+
+      # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
+      # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
+      # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
+      # de verify-raw-tests.sh run compte ; la source est le fichier de commandes
+      # scellé généré avant l'agent depuis l'ISA à la base figée ; sans commande → BLOCK.
+      - name: Tests bruts (verify, mécanique)
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          mkdir -p "$RUNNER_TEMP/oc"
+          cmds_file="$STATE_DIR/verify-test-cmds.txt"
+          [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
+          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+            --cmds-file "$cmds_file" --dir target --out "$raw" \
+            --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
+          echo "::group::Sortie brute des tests"
+          cat "$raw" || true
+          echo "::endgroup::"
+
+      - name: Porte sortie brute des tests (verify)
+        if: >-
+          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
+          && (env.IN_AGENT == 'code-review'
+              || env.TARGET_AGENT == 'Forge'
+              || env.TARGET_AGENT == 'Silas')
+          && !cancelled()
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          gatef="$RUNNER_TEMP/oc/raw-gate.txt"
+          mkdir -p "$RUNNER_TEMP/oc"
+          set +e
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+          grc=$?
+          set -e
+          printf '%s\n' "$out" > "$gatef"
+          echo "$out"
+          {
+            echo "### Porte sortie brute des tests (verify)"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$grc" -ne 0 ] || [ "$out" != "PASS" ]; then
+            echo "::error::$out"
+            exit 1
+          fi
+
+      # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
+      # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
+      # filtre, include ou alias du dépôt de l'agent n'est exécuté avec CI_TOKEN.
+      - name: Enregistrer le verdict dans le cache (verify)
+        if: always() && inputs.read_only_target && inputs.isa_path != ''
+        run: |
+          set -euo pipefail
+          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          mkdir -p "$cache"
+          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+          # Motif pour commentaires BLOCK complets (lot D / lot C) : corps task_done hors 1re ligne.
+          reason=""
+          if [ "$verdict" != PASS ]; then
+            reason=$(sudo tail -n +2 "$STATE_DIR/task-done" 2>/dev/null \
+              | tr '\n' ' ' | tr -s ' ' | head -c 240 | sed 's/[[:space:]]*$//' || true)
+            [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
+          fi
+          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+            --repo "$GITHUB_WORKSPACE/target")
+          gate_reason=""
+          # empty-hash + raw-gate : réservés aux rôles verify (code-review / Forge / Silas),
+          # pas à Max (fr-max-parallel / fr-close-max, chain_phase=verify).
+          raw_tests_role=0
+          case "${IN_AGENT:-}" in code-review) raw_tests_role=1 ;; esac
+          case "${TARGET_AGENT:-}" in Forge|Silas) raw_tests_role=1 ;; esac
+          if [ "${CHAIN_PHASE:-}" = "verify" ] && [ "$raw_tests_role" -eq 1 ]; then
+            if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
+              gate_reason=$empty_res
+            fi
+            raw_gate="$RUNNER_TEMP/oc/raw-gate.txt"
+            if [ ! -f "$raw_gate" ]; then
+              [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests absente"
+            else
+              raw_gate_line=$(head -n1 "$raw_gate" | tr -d '\r')
+              case "$raw_gate_line" in
+                PASS) ;;
+
+$ bash opencode/tests/verify-raw-tests-test.sh 2>&1 | tail -5; echo "== rc $?"; bash opencode/tests/isa-features-test.sh 2>&1 | tail -5; echo "== rc $?"; bash opencode/tests/verify-workflow-test.sh 2>&1 | tail -5; echo "== rc $?"
+ok 6m marqueur aucune commande
+ok 6n fichier vide -> gate code 1 (fail-closed)
+ok 6o gate BLOCK aucune commande
+ok 6p commentaires seuls = aucune commande
+résumé : 81 ok, 0 ko
+== rc 0
+ok 10k test-cmds lanceur php artisan
+ok 10l injection tool: filtrée
+ok 10m test-cmds colonne tool par en-tête
+ok 11 aucune écriture dans le dépôt cible
+résumé : 52 ok, 0 ko
+== rc 0
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota, rôles et _next
+PASS verify-workflow-test : workflows verify par feature
+== rc 0
+
+$ git branch -a; git log --all --oneline -3 5302b815fa58ca15813734a3e6927a57ae8017a4 2>/dev/null; git show --stat 5302b815fa58ca15813734a3e6927a57ae8017a4 2>/dev/null | head -20
+* fix/verify-gate-generic
+  remotes/origin/cursor/agent-idle-push-e410
+  remotes/origin/cursor/agent-run-parallel-plan-8312
+  remotes/origin/cursor/build-nominal-reanchor-evidence-5465
+  remotes/origin/cursor/close-prep-claim-id-only-d865
+  remotes/origin/cursor/close-prep-phase2-exclude-d865
+  remotes/origin/cursor/driver-f5-19-prompt-e410
+  remotes/origin/cursor/driver-f6-prompts-e410
+  remotes/origin/cursor/e3-accel-forge-e410
+  remotes/origin/cursor/e3-backend-carry-e410
+  remotes/origin/cursor/e3-carry-build-papa-e410
+  remotes/origin/cursor/e3-disable-wip-carry-e410
+  remotes/origin/cursor/e3-disable-wip-on-fix-e410
+  remotes/origin/cursor/e3-forge-ms-mimo-e410
+  remotes/origin/cursor/e3-isa-stamp-seed-e410
+  remotes/origin/cursor/e3-lot-carry-pf2-e410
+  remotes/origin/cursor/e3-serena-key-hint-e410
+  remotes/origin/cursor/essai5-smoke-prep-e410
+  remotes/origin/cursor/etape-a-isa-replace-e410
+  remotes/origin/cursor/etape-a-slice-a1a8-e410
+  remotes/origin/cursor/f0-corpus-measure-8577
+  remotes/origin/cursor/f4-21-forge-prompt-e410
+  remotes/origin/cursor/f4-23-forge-prompt-e410
+  remotes/origin/cursor/f4-24-forge-prompt-e410
+  remotes/origin/cursor/f421-finish-prompt-e410
+  remotes/origin/cursor/f427-verify-prompt-e410
+  remotes/origin/cursor/f428-finish-prompt-e410
+  remotes/origin/cursor/f428-prompt-e410
+  remotes/origin/cursor/f430-finish-prompt-e410
+  remotes/origin/cursor/f6-run-1113a93-5e1f
+  remotes/origin/cursor/features-chain-propagation-1e7c
+  remotes/origin/cursor/fix-f6-hash-verify-cmds-8189
+  remotes/origin/cursor/fix-max-global-dash-f30c
+  remotes/origin/cursor/fix-serena-stop-step-618d
+  remotes/origin/cursor/fix-sign-verify-carry-2033
+  remotes/origin/cursor/fix-venv-relocate-scripts-8189
+  remotes/origin/cursor/fr-completeness-pre-618d
+  remotes/origin/cursor/fr01-build-maison-serena-618d
+  remotes/origin/cursor/fr01-s12-and-verify-prompts-618d
+  remotes/origin/cursor/fullrun-ci-token-secrets-618d
+  remotes/origin/cursor/galass-prompts-e410
+  remotes/origin/cursor/isa-human-tick-f078
+  remotes/origin/cursor/isa-pipeline-assembler-plan-b11a
+  remotes/origin/cursor/isa-pipeline-e2e-fixes-7b01
+  remotes/origin/cursor/l5-backend-review-prompt-e410
+  remotes/origin/cursor/lifeos-clone-hang-e410
+  remotes/origin/cursor/lot-b-build-parallel-6af7
+  remotes/origin/cursor/lot-bugs-tests-prompt-e410
+  remotes/origin/cursor/lot-c-verify-parallel-a030
+  remotes/origin/cursor/lot-d-max-parallel-9b4b
+  remotes/origin/cursor/lot-isc10-etape2-prompt-e410
+  remotes/origin/cursor/lot-isc10-prompts-e410
+  remotes/origin/cursor/lot-otp-restore-ticks-e410
+  remotes/origin/cursor/lot-p1-router-dashboard-20c4
+  remotes/origin/cursor/lot-p2-chain-timeout-2155
+  remotes/origin/cursor/lot-p3-assembler-bricks-60b1
+  remotes/origin/cursor/lot-p4-close-prep-stop-fe69
+  remotes/origin/cursor/lot-rollup-camera-otp-e410
+  remotes/origin/cursor/lot-signup-relaunch-e410
+  remotes/origin/cursor/lot-w3-prompts-e410
+  remotes/origin/cursor/lot-w4-prompts-e410
+  remotes/origin/cursor/max-global-phase2-dropped-bc53
+  remotes/origin/cursor/models-txt-refresh-140c
+  remotes/origin/cursor/ms-f424-seq-prompts-e410
+  remotes/origin/cursor/ms-isc39-tick-prompt-e410
+  remotes/origin/cursor/nix-0000-prompts-618d
+  remotes/origin/cursor/nix-0100-builds-618d
+  remotes/origin/cursor/nix-0245-prompts-618d
+  remotes/origin/cursor/nix-0315-prompts-618d
+  remotes/origin/cursor/nix-0350-builds-618d
+  remotes/origin/cursor/nix-1250-prompts-618d
+  remotes/origin/cursor/nix-1310-prompts-618d
+  remotes/origin/cursor/nix-1345-prompts-618d
+  remotes/origin/cursor/nix-1425-prompts-618d
+  remotes/origin/cursor/nix-1520-prompts-618d
+  remotes/origin/cursor/nix-1615-prompts-618d
+  remotes/origin/cursor/nix-1655-prompts-618d
+  remotes/origin/cursor/nix-1715-prompts-618d
+  remotes/origin/cursor/nix-1745-prompts-618d
+  remotes/origin/cursor/nix-1840-prompts-618d
+  remotes/origin/cursor/nix-1920-prompts-618d
+  remotes/origin/cursor/nix-1955-prompts-618d
+  remotes/origin/cursor/nix-2250-prompts-618d
+  remotes/origin/cursor/opencode-free-models-probe-140c
+  remotes/origin/cursor/papa-f427-ticks-etape3-e410
+  remotes/origin/cursor/porte-cache-reject-9377
+  remotes/origin/cursor/precommit-carry-fail-closed-e048
+  remotes/origin/cursor/preflight-plan-map-e410
+  remotes/origin/cursor/reports-galass-chantiers-e410
+  remotes/origin/cursor/rescue-merge-push-e410
+  remotes/origin/cursor/restore-preflight-model-e410
+  remotes/origin/cursor/rider-ms-tiny-f429-e410
+  remotes/origin/cursor/runner-isolation-e410
+  remotes/origin/cursor/serena-prompts-advance-step3-618d
+  remotes/origin/cursor/serena-resign-plan-step3-5465
+  remotes/origin/cursor/silence-switch-e410
+  remotes/origin/cursor/soak-v2-a644ec5-5e1f
+  remotes/origin/cursor/sot-e3-prompts-e410
+  remotes/origin/cursor/task-model-deepseek-e410
+  remotes/origin/cursor/vera-prompts-advance-step2-618d
+  remotes/origin/cursor/verify-quality-security-618d
+  remotes/origin/cursor/wire-livelog-e410
+  remotes/origin/cursor/wstunnel-proxy-e410
+  remotes/origin/diag/verify-gate-50646087713
+  remotes/origin/feat/verify-par-feature-20261202
+  remotes/origin/fix/agent-auto-stop-20261202
+  remotes/origin/fix/agent-run-carry-auto-sign
+  remotes/origin/fix/agent-run-isa-stamp-key-20261201
+  remotes/origin/fix/agent-run-lifeos-unshallow
+  remotes/origin/fix/agent-run-verify-verdict-gate-20261201
+  remotes/origin/fix/agents-load-2026-11-26
+  remotes/origin/fix/autosave-carry-scope-isa
+  remotes/origin/fix/build-guard-before-sign-carry
+  remotes/origin/fix/evidence-basename-search-20261202
+  remotes/origin/fix/flutter-analyze-non-fatal-infos-20261202
+  remotes/origin/fix/max-close-start-step
+  remotes/origin/fix/opencode-1.19.6
+  remotes/origin/fix/sign-verify-feature-group
+  remotes/origin/fix/task-isa-stamp-key
+  remotes/origin/fix/verdict-cache-progress-fp
+  remotes/origin/fix/verify-branch-push-ff
+  remotes/origin/fix/verify-concurrency-20261202
+  remotes/origin/fix/verify-gate-generic
+  remotes/origin/fix/verify-mech-extra-repos
+  remotes/origin/fix/verify-no-cache
+  remotes/origin/fix/verify-raw-tests-gate
+  remotes/origin/fix/wire-livelog-2026-11-26
+  remotes/origin/fr/agent-run-inputs
+  remotes/origin/fr/assemble
+  remotes/origin/fr/brick-build-aditi-ui
+  remotes/origin/fr/brick-build-anvil
+  remotes/origin/fr/brick-build-engineer
+  remotes/origin/fr/brick-build-forge-code
+  remotes/origin/fr/brick-close-max
+  remotes/origin/fr/brick-fullrun
+  remotes/origin/fr/brick-plan-serena
+  remotes/origin/fr/brick-verify-code-review
+  remotes/origin/fr/brick-verify-forge-audit
+  remotes/origin/fr/brick-verify-silas
+  remotes/origin/fr/brick-wire-inputs
+  remotes/origin/fr/fix-push
+  remotes/origin/fr/pipeline
+  remotes/origin/full/extra-repos-full
+  remotes/origin/fullrun-logs/diag-verify-gate-50646087713-50658047767
+  remotes/origin/fullrun-logs/e2e-fixes-r1-48922656363
+  remotes/origin/fullrun-logs/e2e-fixes-r2-48922656564
+  remotes/origin/fullrun-logs/e3-task-push-rescue-merge-46248882878
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r2-46845934285
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r3-46850440146
+  remotes/origin/fullrun-logs/fix-agent-auto-stop-r4-46852121522
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1-48970736975
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1b-48973699800
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1c-48974996804
+  remotes/origin/fullrun-logs/fix-max-global-dash-r1d-48978856351
+  remotes/origin/fullrun-logs/fix-max-global-dash-r2-48970736873
+  remotes/origin/fullrun-logs/fix-max-global-dash-r2d-48979222075
+  remotes/origin/fullrun-logs/fix-verify-concurrency-46813463478
+  remotes/origin/fullrun-logs/fix-verify-concurrency-r3-46842249407
+  remotes/origin/fullrun-logs/fix-verify-gate-generic-50659781931
+  remotes/origin/fullrun-logs/fix-verify-raw-tests-gate-49687527182
+  remotes/origin/fullrun-logs/isa-pipe-plan-rev-01-48832040206
+  remotes/origin/fullrun-logs/lot-b-rev-01b-48791567908
+  remotes/origin/fullrun-logs/lot-b-rev-02-48794649406
+  remotes/origin/fullrun-logs/lot-b-rev-03-48796428636
+  remotes/origin/fullrun-logs/lot-b-rev-04-48796428179
+  remotes/origin/fullrun-logs/lot-c-final-b1-48719456941
+  remotes/origin/fullrun-logs/lot-c-final-b2-48720819085
+  remotes/origin/fullrun-logs/lot-c-final-b2a-48729030013
+  remotes/origin/fullrun-logs/lot-c-final-b2b-48730454174
+  remotes/origin/fullrun-logs/lot-c-final-review-a2-48714904711
+  remotes/origin/fullrun-logs/lot-c-final-review-b2-48714904720
+  remotes/origin/fullrun-logs/lot-c-final-review-b2b1-48780089333
+  remotes/origin/fullrun-logs/lot-c-final-review-b2b2-48781750694
+  remotes/origin/fullrun-logs/lot-d-code-rereview-9e0ffea-48729064468
+  remotes/origin/fullrun-logs/lot-d-code-review-48719705526
+  remotes/origin/fullrun-logs/lot-d-code-review2-48722526232
+  remotes/origin/fullrun-logs/lot-d-opencode-review-b-48715816954
+  remotes/origin/fullrun-logs/lot-p1-rev-a-48835894159
+  remotes/origin/fullrun-logs/lot-p1-rev-b-48835894315
+  remotes/origin/fullrun-logs/lot-p1-rev-b1-48843097202
+  remotes/origin/fullrun-logs/lot-p1-rev-b2-48843097177
+  remotes/origin/fullrun-logs/lot-p2-rev-r1-48884853398
+  remotes/origin/fullrun-logs/lot-p2-rev-r2-48884853291
+  remotes/origin/fullrun-logs/lot-p3-rev-r1-48890409616
+  remotes/origin/fullrun-logs/lot-p3-rev-r2-48890409063
+  remotes/origin/fullrun-logs/lot-p4-rev-r1-48893661316
+  remotes/origin/fullrun-logs/lot-p4-rev-r2-48893661396
+  remotes/origin/fullrun-logs/n1-lifeos-fix-humantick-buildguard-46621839174
+  remotes/origin/fullrun-logs/n1b-lifeos-fix-humantick-buildguard-46625488855
+  remotes/origin/fullrun-logs/pipe-smoke-main2-45815967855
+  remotes/origin/fullrun-logs/pipe-smoke-t10-retest-45832427158
+  remotes/origin/fullrun-logs/pr101-phase2-r1-49063627949
+  remotes/origin/fullrun-logs/pr101-phase2-r2-49063627952
+  remotes/origin/fullrun-logs/pr102-r1-close-prep-phase2-49072958510
+  remotes/origin/fullrun-logs/pr102-r1b-close-prep-phase2-49075457587
+  remotes/origin/fullrun-logs/pr102-r2-close-prep-phase2-49072958359
+  remotes/origin/fullrun-logs/pr103-r1-claim-id-49076258379
+  remotes/origin/fullrun-logs/pr103-r2-claim-id-49076258438
+  remotes/origin/fullrun-logs/pr104-r1-vera-carry-49078416507
+  remotes/origin/fullrun-logs/pr104-r2-vera-carry-49078416486
+  remotes/origin/fullrun-logs/pr105-r1-global-timeout-49122469417
+  remotes/origin/fullrun-logs/pr105-r2-global-timeout-49122469209
+  remotes/origin/fullrun-logs/pr106-r1-vera-plan-only-49126067935
+  remotes/origin/fullrun-logs/pr106-r2-vera-plan-only-49126067948
+  remotes/origin/fullrun-logs/pr107-r1-serena-step3-49145241122
+  remotes/origin/fullrun-logs/pr107-r2-serena-step3-49145241320
+  remotes/origin/fullrun-logs/proof-autostop-20261202-46854150059
+  remotes/origin/fullrun-logs/proof-autostop-write-20261202-46860552183
+  remotes/origin/fullrun-logs/review-pr114-verify-gate-50664390656
+  remotes/origin/fullrun-logs/review-pr74-completeness-48061865017
+  remotes/origin/fullrun-logs/review-pr75-serena-48160928288
+  remotes/origin/fullrun-logs/review-pr88-models-48702532539
+  remotes/origin/fullrun-logs/review-pr88-models-fix-48704416939
+  remotes/origin/fullrun-logs/smoke-direct1-45837936884
+  remotes/origin/fullrun-logs/smoke-old-0813-45839494834
+  remotes/origin/fullrun-logs/smoke-post27-45824600816
+  remotes/origin/fullrun-logs/smoke-post27b-45826380621
+  remotes/origin/fullrun-logs/smoke-proxy1-45828288794
+  remotes/origin/fullrun-logs/smoke-proxy2-45832536724
+  remotes/origin/fullrun-logs/smoke-quota-check-45909075240
+  remotes/origin/fullrun-logs/smoke-usbox3-45842094698
+  remotes/origin/fullrun-logs/smoke-wstunnel2-45835867455
+  remotes/origin/fullrun-logs/smoke-wstunnel3-45837074924
+  remotes/origin/fullrun-logs/verify-par-feature-46799287567
+  remotes/origin/fullrun-logs/verify-par-feature-46807002440
+  remotes/origin/fullrun-prompts
+  remotes/origin/main
+  remotes/origin/ops/host-lifeos-buildguard-fix-20261201
+  remotes/origin/pipe-smoke-main
+  remotes/origin/plan/agents-2026-11-25
+  remotes/origin/report
+  remotes/origin/review/bricks
+  remotes/origin/review/bricks-a
+  remotes/origin/review/bricks-c
+  remotes/origin/seed/socle-2026-11-25
+  remotes/origin/test/autostop-proof-20261202
+  remotes/origin/test/ci-old-0813
+  remotes/origin/test/verify-concurrency-proof-20261202
+  remotes/origin/verify/agents-load-cr
+  remotes/origin/verify/agents-load-forge
+  remotes/origin/verify/agents-load-silas
+786b2709 chore(prompts): prompt durcissement validate_test_cmd PR 114
+5302b815 chore(ci): journal en direct du run review-pr114-verify-gate (50664390656), 19:04 Dakar, clair — branche à supprimer après lecture
+fecd7215 chore(ci): journal en direct du run review-pr114-verify-gate (50664390656), 19:02 Dakar, clair — branche à supprimer après lecture
+commit 5302b815fa58ca15813734a3e6927a57ae8017a4
+Author: Nix <nix@galass.local>
+Date:   Sun Dec 20 19:04:30 2026 +0000
+
+    chore(ci): journal en direct du run review-pr114-verify-gate (50664390656), 19:04 Dakar, clair — branche à supprimer après lecture
+
+ .../logs/review-pr114-verify-gate-50664390656.log  | 822 +++++++++++++++++++++
+ 1 file changed, 822 insertions(+)
+
+$ git show 5302b815fa58ca15813734a3e6927a57ae8017a4 --name-only --format=; git show 5302b815fa58ca15813734a3e6927a57ae8017a4 | grep -n "REQUEST_CHANGES\|CRITIQUE\|AVERTISSEMENT\|SUGGESTION\|BLOCK\|--repo\|bootstrap\|toolexec\|-pfoo" | head -60
+.fullrun/logs/review-pr114-verify-gate-50664390656.log
+11:@@ -12516,3 +12516,825 @@ opencode/checkpoint.sh:6:#   checkpoint.sh verdict --job J --agent A [--repo D]
+12: opencode/checkpoint.sh:7:#   checkpoint.sh resume-text --job J [--repo D]
+13: opencode/checkpoint.sh:8:#   checkpoint.sh show    --job J [--repo D]
+43:++              --repo "$GITHUB_WORKSPACE/target")
+57:++                --repo "$GITHUB_WORKSPACE/target" 2>/dev/null || true)
+71:++      # scellé généré avant l'agent depuis l'ISA à la base figée ; sans commande → BLOCK.
+77:++            --repo "$GITHUB_WORKSPACE/target")
+79:++            --repo "$GITHUB_WORKSPACE/target")
+113:++                --role "$role" --repo "$GITHUB_WORKSPACE/target" > "$fields"
+114:++            --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
+115:++            --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
+116:++              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" --repo "$GITHUB_WORKSPACE/target")
+117:++#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+237:++      --repo) [ "$#" -ge 2 ] || die "--repo sans valeur"; repo=$2; shift 2 ;;
+244:++  if [ -n "$repo" ] && [ ! -d "$repo" ]; then die "--repo introuvable"; fi
+252:++    # qui produirait un double préfixe quand --repo est relatif).
+265:++hrel=$(cd "$T" && bash "$S" hash "$DRIVER" --feature F2 --repo repo)
+266:++eq "$hrel" "$h1" "8a3 --repo relatif == --repo absolu"
+267:++hrel2=$(cd "$T" && bash "$S" hash "$DRIVER" --feature F2 --repo repo)
+282:++hb1=$(bash "$S" hash "$T/bold-isa.md" --feature F1 --repo "$T/bold-repo")
+286:++hb2=$(bash "$S" hash "$T/bold-isa.md" --feature F1 --repo "$T/bold-repo")
+353:++printf '%s' "$out" | grep -q '^BLOCK ' && ok "5e message BLOCK" || ko "5e [$out]"
+398:++grep -q 'BLOCK commande de test refusée' "$T/cmds-danger.log" && ok "6h refus dans le log" || ko "6h refus absent"
+419:++printf '%s' "$out" | grep -q 'aucune commande de test déclarée' && ok "6o gate BLOCK aucune commande" || ko "6o [$out]"
+444:++    assert '--repo "$GITHUB_WORKSPACE/target"' in src, "%s: --repo doit être absolu" % label
+445:++    assert "--repo target" not in src, "%s: --repo relatif encore présent" % label
+511:++  printf 'BLOCK commande de test refusée (liste blanche)\n'
+550:++      printf '%s\n' 'BLOCK commande de test refusée (liste blanche)' | tee -a "$out"
+649:+              --repo "$GITHUB_WORKSPACE/target")
+833:+ok 6o gate BLOCK aucune commande
+
