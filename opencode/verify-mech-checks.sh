@@ -272,7 +272,7 @@ if [ -n "$feature" ]; then
   ev_text=$("$script_dir/isa-features.sh" extract "$isa" --feature "$feature" 2>/dev/null || true)
 else
   # shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
-  ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null | sort -u || true)
+  ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)' 2>/dev/null | sed -E 's/[^A-Za-z0-9_]$//' | sort -u || true)
   ev_text=$(cat "$isa")
 fi
 declare -a ev_notes=()
