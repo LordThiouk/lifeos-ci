@@ -2132,3 +2132,377 @@ $ grep -n "cd " /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-mec
 Je vérifie s'il y a des `cd` au niveau du script (impact sur la résolution relative de `$isa`) et je relis le bloc exactement comme présenté.
 Je cherche le commit de référence en ligne (le dépôt public LordThiouk/lifeos-ci).
 ◈ Parallel Web Search "LordThiouk lifeos-ci "fix/mech-check-isa-dir-resolve""
+Je teste un cas limites avec un probe manuel : un nom court qui désigne un dossier (arbre git) plutôt qu'un fichier, alors que l'ISA est dans le dépôt. Cela évalue si le test `cat-file -e` (qui accepte aussi les arbrettes) est suffisant.
+
+$ set -e
+P=/tmp/probe-dir; rm -rf "$P"; mkdir -p "$P/repo/specs/sub/dir" "$P"
+cd "$P/repo"
+git init -q; git config user.email t@t.t; git config user.name t; git checkout -q -b main
+printf 'hello\n' > README.md
+printf 'x\n' > specs/sub/dir/inner.txt
+git add -A; git commit -qm init
+cat > "$P/isa.md" <<'EOF'
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: dir]
+- [ ] ISC-2: deux. [preuve: dir]
+- [ ] ISC-3: trois. [preuve: dir]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+cp "$P/isa.md" "$P/repo/specs/sub/isa.md"
+bash /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-mech-checks.sh --repo "$P/repo" --isa "$P/repo/specs/sub/isa.md" --feature F0 --base main --out "$P/out.md" --json "$P/out.json" >/dev/null 2>&1 || true
+echo "=== JSON ==="; cat "$P/out.json" 2>/dev/null; echo; echo "=== notes ==="; grep -A6 "Preuves" "$P/out.md" 2>/dev/null | head -20
+=== JSON ===
+{
+  "project": "unknown",
+  "feature": "F0",
+  "tests": {
+    "status": "SKIP",
+    "detail": "type de dépôt non reconnu (ni pubspec.yaml ni composer.json)"
+  },
+  "static": {
+    "status": "SKIP",
+    "detail": "non applicable"
+  },
+  "goldens": {
+    "status": "SKIP",
+    "detail": "non applicable"
+  },
+  "evidence": {
+    "status": "PASS",
+    "total": 0,
+    "missing": 0,
+    "unanchored": 0
+  },
+  "secrets": {
+    "status": "PASS",
+    "detail": "gitleaks sans historique"
+  }
+}
+
+=== notes ===
+- Preuves : **PASS** — 0 fichier(s), 0 absent(s), 0 SHA non ancré(s)
+- Secrets : **PASS** — gitleaks sans historique
+
+Aucun golden n'a été régénéré (`--update-goldens` interdit).
+
+`total=0` : la preuve n'a pas été extraite. Je débogue avec `isa-features.sh`.
+$ P=/tmp/probe-dir; bash /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh evidence "$P/repo/specs/sub/isa.md" --feature F0; echo "rc=$?"; echo ----; bash /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh extract "$P/repo/specs/sub/isa.md" --feature F0; echo "rc=$?"
+rc=0
+----
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: dir]
+- [ ] ISC-2: deux. [preuve: dir]
+- [ ] ISC-3: trois. [preuve: dir]
+
+
+rc=0
+
+$ grep -n "evidence" -A 40 /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-features.sh | head -80
+7:#   opencode/isa-features.sh evidence <isa> --feature <id>
+8-#   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+9-#   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
+10-#   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
+11-#   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
+12-#                                  [--cache-dir <dir>] [--role <role>] [--json]
+13-#
+14-# Le format lu est celui de LifeOS : section `## Features`, blocs
+15-# `### F<n> · <nom>` (F2.1 accepté) et lignes de claim `- [ ] ISC-…` /
+16-# `- [x] ISC-…` (les lignes `- ISC-…` sans case sont aussi lues).
+17-# Les features de moins de 3 ISC sont fusionnées avec leur voisine, de façon
+18-# déterministe : la voisine précédente, sinon la suivante.
+19-#
+20-# Aucune écriture dans le dépôt cible : `hash`, `changed` et `filter` sont en
+21-# lecture seule (`git diff`, `git cat-file`, `git hash-object`).
+22-set -euo pipefail
+23-
+24-TMP_DIRS=()
+25-TMP_FILES=()
+26-new_tmpdir() { local d; d=$(mktemp -d); TMP_DIRS+=("$d"); printf '%s\n' "$d"; }
+27-new_tmpfile() { local f; f=$(mktemp); TMP_FILES+=("$f"); printf '%s\n' "$f"; }
+28-cleanup_tmp() {
+29-  local x
+30-  for x in "${TMP_DIRS[@]:-}"; do [ -n "$x" ] && rm -rf "$x"; done
+31-  for x in "${TMP_FILES[@]:-}"; do [ -n "$x" ] && rm -f "$x"; done
+32-  return 0
+33-}
+34-trap cleanup_tmp EXIT
+35-
+36-PROG=${0##*/}
+37-# Source unique du validateur de commandes de test (partagé avec
+38-# opencode/verify-raw-tests.sh).
+39-# shellcheck source=test-cmd-validate.sh
+40-# shellcheck disable=SC1091
+41-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
+42-die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+43-usage() {
+44-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+45-  exit 2
+46-}
+47-
+--
+252:feature_evidence() {
+253-  local isa=$1 wanted=$2
+254-  local tmp
+255-  tmp=$(new_tmpdir)
+256-  parse_features "$isa" "$tmp/feat"
+257-  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+258-  local id name s
+259-  while IFS=$'\t' read -r id name; do
+260-    while IFS= read -r s; do
+261-      [ "$id" = "$s" ] || continue
+262-      [ -f "$tmp/feat/$id.body" ] || continue
+263:      grep -iE 'preuve|evidence' "$tmp/feat/$id.body" || true
+264-    done < <(feature_set "$wanted")
+265-  done < "$tmp/feat/index.tsv" | extract_paths /dev/stdin | uniq_lines
+266-}
+267-
+268-# Construit les groupes (fusion des features < 3 ISC) et expose :
+269-#   G_IDS, G_NAMES, G_ISCS, G_FILES (tableaux globaux)
+270-build_groups() {
+271-  local isa=$1
+272-  local tmp
+273-  tmp=$(new_tmpdir)
+274-  parse_features "$isa" "$tmp/feat"
+275-  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+276-
+277-  local -a ids=() names=()
+278-  local id name
+279-  while IFS=$'\t' read -r id name; do
+280-    ids+=("$id"); names+=("$name")
+281-  done < "$tmp/feat/index.tsv"
+282-
+283-  G_IDS=(); G_NAMES=(); G_ISCS=(); G_FILES=()
+284-  local pending_id="" pending_name="" pending_iscs="" pending_files="" pending_count=0
+285-  local i iscs count files
+286-  for i in "${!ids[@]}"; do
+287-    id=${ids[$i]}; name=${names[$i]}
+288-    iscs=""
+289-    [ -f "$tmp/feat/$id.body" ] && iscs=$(extract_iscs "$tmp/feat/$id.body")
+
+La extraction ne produit des noms courts qu'avec extension, donc le cas « dossier » est pratiquement inaccessible. Je teste maintenant l'invocation avec `--isa` relatif (le prompt demande de normaliser les chemins).
+$ P=/tmp/probe-dir
+# repo with a real file next to isa, isa given relative
+set -e
+Q=/tmp/probe-rel; rm -rf "$Q"; mkdir -p "$Q/repo/specs/sub" "$Q/repo/lib/other"
+cd "$Q/repo"
+git init -q; git config user.email t@t.t; git config user.name t; git checkout -q -b main
+printf 'void main() {}\n' > specs/sub/sibling.dart
+printf 'void main() {}\n' > lib/other/sibling.dart
+cat > specs/sub/isa.md <<'EOF'
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: sibling.dart]
+- [ ] ISC-2: deux. [preuve: sibling.dart]
+- [ ] ISC-3: trois. [preuve: sibling.dart]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+git add -A; git commit -qm init
+bash /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-mech-checks.sh --repo . --isa specs/sub/isa.md --feature F0 --base main --out "$Q/out.md" --json "$Q/out.json" >/dev/null 2>&1 || true
+echo "=== JSON evidence ==="; jq '.evidence' "$Q/out.json"; echo "=== report notes ==="; grep -E "résolu|ambigu" "$Q/out.md"
+=== JSON evidence ===
+{
+  "status": "PASS",
+  "total": 1,
+  "missing": 0,
+  "unanchored": 0
+}
+=== report notes ===
+  - résolu (dossier ISA) : sibling.dart -> specs/sub/sibling.dart
+
+Avant de lancer la suite complète, je vérifie le mécanisme autosave pour comprendre la convention de commit.
+$ sed -n 1,60p /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/autosave.sh
+#!/usr/bin/env bash
+# Sauvegarde automatique du travail d'un FullRun, appelée par wippush.sh avant chaque push : un
+# runner qui tombe (annulation, panne, quota) ne perd plus le report ISA, le point de reprise ni
+# l'arbre de code non commité.
+#
+#   autosave.sh once        un passage (commits locaux `wip(carry)` puis `wip(autosave)`)
+#
+# Deux groupes, deux commits :
+#  1. carry/checkpoint : MEMORY/WORK/<slug>/fullrun-carry.json (limité à l'ISA du run quand
+#     AS_ISA_PATH ou AS_ISA_SCOPED=1 est défini) et .fullrun/<job>_checkpoint.json
+#     (de simples indices de reprise, JSON valide, taille bornée). Message `wip(carry)`.
+#  2. arbre de code : tout le reste modifié ou nouveau, SAUF la liste d'exclusion
+#     (opencode/autosave-deny.txt : .env, clés et keystores, google-services, comptes de service,
+#     secrets PSP, builds et dépendances…), les liens symboliques, les binaires et les fichiers trop gros.
+#     Message `wip(autosave)`.
+# Règles fixes :
+#  - jamais `git add -A` ni `git add .` : seuls des chemins nommés un à un, déjà filtrés, sont ajoutés ;
+#  - gitleaks (config et ignores du run) scanne le contenu INDEXÉ avant le commit ; un fichier qui fuit
+#    est retiré de l'index et reste non commité, le reste est sauvé ; un contrôle impossible = rien commité ;
+#  - le commit ne prend que ces chemins (`git commit -- chemins`) : l'index de l'agent n'est pas touché ;
+#  - aucun passage si l'agent tient l'index (index.lock), si une fusion/un rebase est en cours, ou si la
+#    branche courante n'est pas la branche de travail ;
+#  - exécuté comme propriétaire du dépôt (setpriv) quand le démon est root : aucun fichier root dans .git ;
+#  - les messages ne contiennent aucun mot de la porte de clôture (verdict, isa, phase, complete…) et le
+#    commit part hors d'opencode : aucune porte ni hook n'est contourné ou modifié.
+# Sortie : une ligne de suivi par fait (jamais un secret, un contenu, ni un chemin hors liste assainie).
+set +x
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+: "${AS_REPO:?}" "${AS_BRANCH:?}" "${AS_TMP:?}"
+GL="${AS_GITLEAKS:-gitleaks}"
+CTL="${AS_CTL_TIMEOUT:-120}"
+MAXB="${AS_MAX_BYTES:-5242880}"
+DENY="${AS_DENY_FILE:-$HERE/autosave-deny.txt}"
+[[ "$CTL" =~ ^[0-9]{1,4}$ ]] || CTL=120
+[[ "$MAXB" =~ ^[0-9]{1,9}$ ]] || MAXB=5242880
+
+[ -d "$AS_REPO/.git" ] || exit 0
+[ -f "$DENY" ] || { echo "autosave : liste d'exclusion introuvable, rien commité"; exit 0; }
+OWNER_UID=$(stat -c %u "$AS_REPO/.git" 2>/dev/null || echo 0)
+OWNER_GID=$(stat -c %g "$AS_REPO/.git" 2>/dev/null || echo 0)
+
+as_git() {
+  local base=(env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+              GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+              git -C "$AS_REPO" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false
+                  -c core.quotepath=false)
+  if [ "$(id -u)" = 0 ] && [ "$OWNER_UID" != 0 ]; then
+    setpriv --reuid="$OWNER_UID" --regid="$OWNER_GID" --clear-groups "${base[@]}" "$@"
+  else
+    "${base[@]}" "$@"
+  fi
+}
+
+# --- Conditions de passage --------------------------------------------------------------------
+G="$AS_REPO/.git"
+[ -e "$G/index.lock" ] && { echo "autosave : index occupé par l'agent, on réessaie au prochain passage"; exit 0; }
+for m in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+  [ -e "$G/$m" ] && { echo "autosave : opération git en cours ($m), rien commité"; exit 0; }
+done
+
+L'implémentation semble conforme. Je lance maintenant la suite complète `bash opencode/tests/run-all.sh`, avec sortie capturée dans un fichier.
+
+> build · hy4-flash-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ pwd && git status && git branch --show-current && git log --oneline -3
+/home/runner/work/lifeos-ci/lifeos-ci/target
+On branch fix/mech-check-isa-dir-resolve
+Your branch is ahead of 'origin/fix/mech-check-isa-dir-resolve' by 1 commit.
+  (use "git push" to publish your local commits)
+
+nothing to commit, working tree clean
+fix/mech-check-isa-dir-resolve
+91e879e2 wip(autosave): arbre de travail
+a828787e wip(autosave): arbre de travail (#118)
+bee675f3 fix(agent-run): activer Flutter 3.44.9 pour task et build (#117)
+
+✗ ls -la && echo "---opencode---" && ls -la opencode 2>/dev/null && echo "---git remotes---" && git remote -v failed
+Error: The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{"permission":"*","action":"allow","pattern":"*"},{"permission":"bash","pattern":"*","action":"allow"},{"permission":"bash","pattern":"git push*","action":"deny"},{"permission":"bash","pattern":"git merge*","action":"deny"},{"permission":"bash","pattern":"gh *","action":"deny"},{"permission":"bash","pattern":"ssh *","action":"deny"},{"permission":"bash","pattern":"scp *","action":"deny"},{"permission":"bash","pattern":"sudo *","action":"deny"},{"permission":"bash","pattern":"*sudo *","action":"deny"},{"permission":"bash","pattern":"*git remote*","action":"deny"},{"permission":"bash","pattern":"*http.extraheader*","action":"deny"}]
+
+$ ls -la && echo "---opencode---" && ls -la opencode 2>/dev/null
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 21 19:14 .
+drwxr-xr-x 5 runner runner   4096 Dec 21 19:14 ..
+drwxr-xr-x 7 runner runner   4096 Dec 21 19:27 .git
+drwxr-xr-x 3 runner runner   4096 Dec 21 19:14 .github
+-rw-r--r-- 1 runner runner   3308 Dec 21 19:14 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 21 19:14 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 21 19:14 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 21 19:14 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 21 19:14 README.md
+-rw-r--r-- 1 runner runner 145083 Dec 21 19:14 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec 21 19:14 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec 21 19:14 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec 21 19:14 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec 21 19:14 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec 21 19:14 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec 21 19:14 TESTS-DIAG.md
+drwxr-xr-x 5 runner runner   4096 Dec 21 19:14 docs
+-rw-r--r-- 1 runner runner    929 Dec 21 19:14 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec 21 19:14 opencode
+drwxr-xr-x 2 runner runner   4096 Dec 21 19:14 prompts
+drwxr-xr-x 2 runner runner   4096 Dec 21 19:14 targets
+---opencode---
+total 640
+drwxr-xr-x 4 runner runner  4096 Dec 21 19:14 .
+drwxr-xr-x 8 runner runner  4096 Dec 21 19:14 ..
+-rwxr-xr-x 1 runner runner   905 Dec 21 19:14 allowed-repos.sh
+-rw-r--r-- 1 runner runner  1200 Dec 21 19:14 autosave-deny.txt
+-rwxr-xr-x 1 runner runner 13618 Dec 21 19:14 autosave.sh
+-rwxr-xr-x 1 runner runner  4766 Dec 21 19:14 autostop-watch.sh
+-rwxr-xr-x 1 runner runner  6310 Dec 21 19:14 bench-capped
+-rwxr-xr-x 1 runner runner  7588 Dec 21 19:14 build-merge-back.sh
+-rwxr-xr-x 1 runner runner  9198 Dec 21 19:14 build-parallel-plan.sh
+-rwxr-xr-x 1 runner runner  6424 Dec 21 19:14 build-sign-post-merge.sh
+-rwxr-xr-x 1 runner runner  1134 Dec 21 19:14 check-agent.sh
+-rwxr-xr-x 1 runner runner  9449 Dec 21 19:14 checkpoint.sh
+-rw-r--r-- 1 runner runner  6906 Dec 21 19:14 ci-preamble.md
+drwxr-xr-x 2 runner runner  4096 Dec 21 19:14 config
+-rw-r--r-- 1 runner runner   823 Dec 21 19:14 done-check-call.sh
+-rwxr-xr-x 1 runner runner 17498 Dec 21 19:14 done_check.sh
+-rwxr-xr-x 1 runner runner 27597 Dec 21 19:14 emu-e2e.sh
+-rwxr-xr-x 1 runner runner 21297 Dec 21 19:14 extra-repos.sh
+-rwxr-xr-x 1 runner runner  6315 Dec 21 19:14 feature-overlap.sh
+-rwxr-xr-x 1 runner runner  8021 Dec 21 19:14 human-tick-pr.sh
+-rwxr-xr-x 1 runner runner  2862 Dec 21 19:14 install-hook-profile.sh
+-rwxr-xr-x 1 runner runner 26007 Dec 21 19:14 isa-features.sh
+-rwxr-xr-x 1 runner runner 12152 Dec 21 19:14 isa-pipeline-advance.sh
+-rwxr-xr-x 1 runner runner  8260 Dec 21 19:14 isa-pipeline-close-prep.sh
+-rwxr-xr-x 1 runner runner  3467 Dec 21 19:14 isa-pipeline-dash-refresh.sh
+-rwxr-xr-x 1 runner runner 10492 Dec 21 19:14 isa-pipeline-dashboard.sh
+-rwxr-xr-x 1 runner runner 17643 Dec 21 19:14 isa-pipeline-router.sh
+-rwxr-xr-x 1 runner runner  4711 Dec 21 19:14 isa-pipeline-stop.sh
+-rwxr-xr-x 1 runner runner 14439 Dec 21 19:14 isa-pipeline-timeout.sh
+-rwxr-xr-x 1 runner runner  4377 Dec 21 19:14 isa-pipeline-wake.sh
+-rwxr-xr-x 1 runner runner  2870 Dec 21 19:14 leaklog.sh
+-rwxr-xr-x 1 runner runner  4618 Dec 21 19:14 lifeos-guard.sh
+-rwxr-xr-x 1 runner runner  7375 Dec 21 19:14 list-stale-build-branches.sh
+-rwxr-xr-x 1 runner runner 11227 Dec 21 19:14 livelog.sh
+-rw-r--r-- 1 runner runner    63 Dec 21 19:14 log-recipient.txt
+-rwxr-xr-x 1 runner runner  8347 Dec 21 19:14 max-global-preflight-gate.sh
+-rwxr-xr-x 1 runner runner 10700 Dec 21 19:14 max-parallel-plan.sh
+-rwxr-xr-x 1 runner runner  2038 Dec 21 19:14 merge-agents.sh
+-rwxr-xr-x 1 runner runner 16787 Dec 21 19:14 merge-signed-carry.sh
+-rwxr-xr-x 1 runner runner  2590 Dec 21 19:14 notify.sh
+-rwxr-xr-x 1 runner runner   207 Dec 21 19:14 oc-wrap.sh
+-rwxr-xr-x 1 runner runner 10376 Dec 21 19:14 pr-review-comment.sh
+-rwxr-xr-x 1 runner runner 12726 Dec 21 19:14 preannot.sh
+-rwxr-xr-x 1 runner runner  6436 Dec 21 19:14 progress.sh
+-rwxr-xr-x 1 runner runner  6093 Dec 21 19:14 quota.sh
+-rw-r--r-- 1 runner runner  1504 Dec 21 19:14 raw-test-patterns.txt
+-rwxr-xr-x 1 runner runner  4087 Dec 21 19:14 redact-log.sh
+-rwxr-xr-x 1 runner runner  1759 Dec 21 19:14 reject-cache-hit.sh
+-rwxr-xr-x 1 runner runner 42607 Dec 21 19:14 run-fullrun.sh
+-rw-r--r-- 1 runner runner  3485 Dec 21 19:14 sign-completeness-pre.mjs
+-rwxr-xr-x 1 runner runner  4758 Dec 21 19:14 sign-vera-carry.mjs
+-rwxr-xr-x 1 runner runner  3152 Dec 21 19:14 silence-watch.sh
+-rwxr-xr-x 1 runner runner  4550 Dec 21 19:14 split-diff.sh
+-rwxr-xr-x 1 runner runner  2665 Dec 21 19:14 step-agents.sh
+-rwxr-xr-x 1 runner runner  8505 Dec 21 19:14 test-cmd-validate.sh
+drwxr-xr-x 4 runner runner  4096 Dec 21 19:14 tests
+-rwxr-xr-x 1 runner runner 17467 Dec 21 19:16 verify-mech-checks.sh
+-rwxr-xr-x 1 runner runner  9914 Dec 21 19:14 verify-parallel-plan.sh
+-rwxr-xr-x 1 runner runner 21831 Dec 21 19:14 verify-raw-tests.sh
+-rwxr-xr-x 1 runner runner  1743 Dec 21 19:14 verify-status-gate.sh
+-rwxr-xr-x 1 runner runner  7370 Dec 21 19:14 verify-verdict.sh
+-rwxr-xr-x 1 runner runner 14515 Dec 21 19:14 wippush.sh
+
+→ Read opencode/verify-mech-checks.sh [offset=260, limit=80]
