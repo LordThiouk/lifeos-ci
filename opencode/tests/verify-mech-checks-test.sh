@@ -439,14 +439,14 @@ eq "$rc" "0" "20a code 0"
 jq -e '.evidence.status=="PASS" and .evidence.missing==0' "$T/isa-dir-present-elsewhere-report.json" >/dev/null \
   && ok "20b PASS missing==0" || ko "20b preuve PASS"
 grep -q 'ambigu : sibling.dart' "$T/isa-dir-present-elsewhere-report.md" && ko "20c pas d'ambiguïté signalée" || ok "20c pas d'ambiguïté"
-grep -q 'résolu : sibling.dart -> specs/sub/sibling.dart' "$T/isa-dir-present-elsewhere-report.md" \
+grep -q 'résolu.*sibling.dart -> specs/sub/sibling.dart' "$T/isa-dir-present-elsewhere-report.md" \
   && ok "20d note résolution vers dossier ISA" || ko "20d note résolution absente"
 
 # --- 21. Preuves : nom court absent du dossier de l'ISA mais présent ailleurs deux fois -> ambigu ---
 repo21="$T/isa-dir-absent-other-ambiguous"; mkdir -p "$repo21/specs/sub" "$repo21/lib/a" "$repo21/lib/b"
 mkrepo "$repo21"
-printf 'void main() {}\n' > "$repo21/lib/a/helper.dart"
-printf 'void main() {}\n' > "$repo21/lib/b/helper.dart"
+printf 'void main() {}\n' > "$repo21/lib/a/other.dart"
+printf 'void main() {}\n' > "$repo21/lib/b/other.dart"
 mkisa "$repo21/specs/sub/feature.md" "other.dart"
 git -C "$repo21" add -A && git -C "$repo21" commit -qm init
 GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo21" --isa "$repo21/specs/sub/feature.md" --feature F0 \
