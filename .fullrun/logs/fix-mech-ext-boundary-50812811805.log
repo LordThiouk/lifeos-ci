@@ -2366,3 +2366,127 @@ data/report.json
 rc=0
 data/report.json
 
+$ bash -n opencode/verify-mech-checks.sh && echo SYNTAX_OK_SCRIPT; bash -n opencode/tests/verify-mech-checks-test.sh && echo SYNTAX_OK_TEST
+SYNTAX_OK_SCRIPT
+SYNTAX_OK_TEST
+
+$ which jq git grep sed awk; grep --version | head -1; sed --version | head -1
+/usr/bin/jq
+/usr/bin/git
+/usr/bin/grep
+/usr/bin/sed
+/usr/bin/awk
+grep (GNU grep) 3.12
+sed (GNU sed) 4.9
+
+$ bash opencode/tests/verify-mech-checks-test.sh 2>&1 | tail -80
+ok 1a dépôt PHP sain -> code 0
+ok 1b tests/analyse PASS, goldens SKIP
+ok 1c preuve existante et ancrée
+ok 1d secrets PASS
+ok 1e rapport interdit la régénération
+ok 2a --allow-fail -> code 0
+ok 2b syntaxe invalide -> tests/analyse FAIL
+ok 2c sans --allow-fail -> code 1
+ok 3a --allow-fail -> code 0
+ok 3b preuve absente -> FAIL
+ok 3c sans --allow-fail -> code 1
+ok 4a Flutter sain -> code 0
+ok 4b tests/analyse/goldens PASS
+ok 4c goldens relancés
+ok 4d aucun --update-goldens
+ok 5a --allow-fail -> code 0
+ok 5b secret -> FAIL
+ok 5c sans --allow-fail -> code 1
+ok 6a type inconnu -> code 0
+ok 6b type inconnu -> SKIP
+ok 7a --no-copy ne modifie pas la cible
+ok 7b la copie ne modifie pas la cible
+ok 8a Flutter avec infos/warnings seuls -> code 0
+ok 8b analyse statique reste PASS (rien de fatal)
+ok 8c flutter analyze appelé avec --no-fatal-infos --no-fatal-warnings
+ok 8d infos/warnings listés dans le rapport
+ok 8e détail JSON mentionne les non-bloquants
+ok 9a --allow-fail -> code 0
+ok 9b une vraie erreur reste FAIL malgré --no-fatal-infos/--no-fatal-warnings
+ok 10a nom unique -> code 0
+ok 10b nom de fichier sans chemin résolu -> PASS
+ok 10c chemin résolu noté dans le rapport
+ok 11a --allow-fail -> code 0
+ok 11b nom ambigu -> FAIL
+ok 11c ambiguïté notée dans le rapport
+ok 12a --allow-fail -> code 0
+ok 12b nom absent -> FAIL
+ok 12c absence notée dans le rapport
+ok 13a --allow-fail -> code 0
+ok 13b chemin exact absent -> FAIL (pas de repli basename)
+ok 14a sans --extra-repo : 2 fichiers absents + 1 SHA non ancré -> FAIL
+ok 14b avec --extra-repo -> code 0
+ok 14c preuves trouvées dans le dépôt annexe (chemin, nom seul, SHA d'une branche distante)
+ok 14d rapport nomme le dépôt annexe
+ok 15a introuvable partout -> code 1
+ok 15b fichier absent et SHA inconnu restent des FAIL
+ok 16a mode global, extensions bornées -> code 0
+ok 16b .jsonl présent ne produit pas de .json absent
+ok 16c seuls .json/.py/.ts/.tsx réels sont extraits (4 fichiers)
+ok 16d aucun faux absent .json
+ok 17a --allow-fail -> code 0
+ok 17b vrai .json absent -> FAIL (missing 1)
+résumé : 52 ok, 0 ko
+
+$ grep -n "jsonl\|ext\b\|extension" opencode/isa-features.sh | head -60
+5:#   opencode/isa-features.sh extract <isa> --feature <id> [--format text|json]
+104:    /^##[ \t]+Features[ \t]*$/ { inf = 1; next }
+105:    inf && /^##[ \t]+/ { inf = 0; cur = ""; next }
+108:      if (!match(line, /F[0-9]+(\.[0-9]+)?/)) next
+115:      next
+125:    /^##[ \t]+(Claims|Criteria|ISC Criteria)[ \t]*$/ { inc = 1; next }
+139:      if (line !~ /^[[:space:]]*-/) next
+144:      if (line ~ /^(ISC|Bridge)-[A-Za-z0-9_.-]+:[[:space:]]*RETIR[ÉE]/) next
+152:# Chemins candidats : backticks et chemins nus avec une extension connue.
+155:  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+239:          if (line !~ /^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*(ISC|Bridge)-/) next
+366:print_list_text() {
+402:  if [ "$json" -eq 1 ]; then print_list_json "$isa"; else print_list_text; fi
+406:  local isa="" feature="" format=text
+555:            if (NF < isc_col || NF < tool_col) next
+556:            if ($isc_col != id) next
+
+$ grep -rn "jsonl" opencode/ --include=*.sh --include=*.md | head -40
+opencode/isa-features.sh:155:  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+opencode/tests/isa-features-test.sh:199:# --- 10f. chemins .jsonl et délimiteurs <...> ---
+opencode/tests/isa-features-test.sh:200:cat > "$T/jsonl-isa.md" <<'EOF'
+opencode/tests/isa-features-test.sh:205:- [ ] ISC-1: sonde `<probes.jsonl>` et `data/events.jsonl`
+opencode/tests/isa-features-test.sh:209:files=$(bash "$S" files "$T/jsonl-isa.md" --feature F1)
+opencode/tests/isa-features-test.sh:210:printf '%s\n' "$files" | grep -qx 'probes.jsonl' && ok "10f .jsonl entre <> extrait" || ko "10f [$files]"
+opencode/tests/isa-features-test.sh:211:printf '%s\n' "$files" | grep -qx 'data/events.jsonl' && ok "10g .jsonl avec chemin extrait" || ko "10g [$files]"
+opencode/tests/isa-features-test.sh:212:printf '%s\n' "$files" | grep -qx 'probes.json' && ko "10h .jsonl tronqué en .json" || ok "10h pas de troncature .json"
+opencode/tests/verify-mech-checks-test.sh:333:# Une preuve `.jsonl` présente ne doit pas être tronquée en `.json` absent ; les
+opencode/tests/verify-mech-checks-test.sh:338:printf '{"k":2}\n' > "$repo11/data/events.jsonl"
+opencode/tests/verify-mech-checks-test.sh:353:- [ ] ISC-1: un. [preuve: data/events.jsonl]
+opencode/tests/verify-mech-checks-test.sh:367:  && ok "16b .jsonl présent ne produit pas de .json absent" || ko "16b .jsonl tronqué en .json"
+opencode/tests/verify-mech-checks-test.sh:371:  && ko "16d .jsonl signalé à tort comme .json absent" || ok "16d aucun faux absent .json"
+
+$ ls -la /home/runner/work/lifeos-ci/lifeos/ 2>/dev/null; find /home/runner/work/lifeos-ci/lifeos -maxdepth 3 -name "*verify-mech*" 2>/dev/null | head -20
+(no output)
+
+$ git log --all --oneline --grep="jsonl" | head -20; echo ===; git log --all --oneline --grep="borne" -i | head -20
+4c90e8c8 fix(verify): hash F6 non vide + injecter verify-test-cmd
+===
+76da6371 prompts: fix BUGS.md Driver F3, scope ISC-75 Rider F1, borne 5s ISC-84 Rider F2
+
+$ ls -la /home/runner/work/lifeos-ci/ 2>/dev/null; echo ===; git log --oneline origin/fix/mech-check-ext-boundary -8
+total 12
+drwxr-xr-x 3 runner runner 4096 Dec 21 13:37 .
+drwxr-xr-x 6 runner runner 4096 Dec 21 13:37 ..
+drwxr-xr-x 5 runner runner 4096 Dec 21 13:37 lifeos-ci
+===
+bee675f3 fix(agent-run): activer Flutter 3.44.9 pour task et build (#117)
+c9b1346b fix(verify-raw-tests): resolve Python/uv subprojects generically with symlink hardening (#116)
+8b6b7fbb fix(runner): install pinned uv generically for Python/uv target repos (#115)
+b9c6df1b fix(verify-gate): generic test-cmd validation, feature fingerprint, and timeout budgets (#114)
+63ecceff fix(human-tick): écrire .isa-stamp-key avant le tick + garde-fou ISATool verify avant commit (#112)
+5ea7f740 Merge pull request #110 from LordThiouk/fix/verify-raw-tests-gate
+794cfdbd fix(verify): ne pas BLOQUER la progression flutter +0:
+a6f7393c fix(verify): flutter count>0 et message empty-hash générique
+
