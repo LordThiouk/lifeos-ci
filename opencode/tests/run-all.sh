@@ -8,6 +8,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
 TESTS=(
   agent-run-concurrency-test.sh
+  agent-run-flutter-test.sh
   agent-autostop-test.sh
   agent-run-livelog-test.sh
   agent-run-preflight-test.sh
