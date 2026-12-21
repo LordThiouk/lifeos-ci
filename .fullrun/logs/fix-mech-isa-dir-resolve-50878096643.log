@@ -1,0 +1,307 @@
+
+> build · deepseek-v4.1-flash-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+
+$ sed -n '260,340p' opencode/verify-mech-checks.sh
+else
+    goldens_status=SKIP; goldens_detail="aucun dossier test/goldens"
+  fi
+else
+  goldens_status=SKIP; goldens_detail="non applicable"
+fi
+add "- Goldens : **$goldens_status**${goldens_detail:+ — $goldens_detail}"
+
+# ── Preuves : existence + ancrage au SHA ─────────────────────────────────────
+ev_status=PASS ev_missing=0 ev_unanchored=0 ev_total=0
+if [ -n "$feature" ]; then
+  ev_paths=$("$script_dir/isa-features.sh" evidence "$isa" --feature "$feature" 2>/dev/null || true)
+  ev_text=$("$script_dir/isa-features.sh" extract "$isa" --feature "$feature" 2>/dev/null || true)
+else
+  # shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+  ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)' 2>/dev/null | sed -E 's/[^A-Za-z0-9_]$//' | sort -u || true)
+  ev_text=$(cat "$isa")
+fi
+declare -a ev_notes=()
+ev_hit=""
+# Index des fichiers versionnés (HEAD), pour la résolution des noms sans chemin.
+ev_all_files=$(git -C "$repo" ls-tree -r --name-only HEAD 2>/dev/null || true)
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  ev_total=$((ev_total + 1))
+  case "$p" in
+    */*)
+      # Chemin complet fourni : vérification exacte, inchangée.
+      if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
+        if ev_hit=$(extra_find_path "$p"); then
+          ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
+        else
+          ev_missing=$((ev_missing + 1))
+          critical=1
+          ev_notes+=("absent : $p")
+        fi
+      fi
+      ;;
+    *)
+      # Nom de fichier sans chemin : recherche par basename dans l'arbre HEAD.
+      ev_matches=$(printf '%s\n' "$ev_all_files" | awk -F/ -v f="$p" '{n=split($0,a,"/"); if (a[n]==f) print}')
+      ev_nmatch=0
+      [ -n "$ev_matches" ] && ev_nmatch=$(printf '%s\n' "$ev_matches" | grep -c .)
+      if [ "$ev_nmatch" -eq 1 ]; then
+        ev_notes+=("résolu : $p -> $ev_matches")
+      elif [ "$ev_nmatch" -eq 0 ]; then
+        if ev_hit=$(extra_find_path "$p"); then
+          ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
+        else
+          ev_missing=$((ev_missing + 1))
+          critical=1
+          ev_notes+=("absent : $p (aucune correspondance dans l'arbre)")
+        fi
+      else
+        ev_missing=$((ev_missing + 1))
+        critical=1
+        ev_notes+=("ambigu : $p -> $(printf '%s' "$ev_matches" | tr '\n' ',' | sed -E 's/,$//;s/,/, /g')")
+      fi
+      ;;
+  esac
+done <<< "$ev_paths"
+
+# SHA cités : backtickés (7–40 hex) ou précédés de SHA/commit.
+# shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+while IFS= read -r sha; do
+  [ -n "$sha" ] || continue
+  sha=${sha//\`/}
+  sha=${sha#SHA}; sha=${sha#sha}; sha=${sha#commit}; sha=${sha#Commit}
+  sha=${sha#:}; sha=${sha# }
+  [ -n "$sha" ] || continue
+  if git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null \
+     && git -C "$repo" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+    :
+  elif ev_hit=$(extra_anchor_sha "$sha"); then
+    ev_notes+=("SHA $sha ancré dans le dépôt annexe $ev_hit")
+  else
+    ev_unanchored=$((ev_unanchored + 1))
+    critical=1
+  fi
+done < <(printf '%s\n' "$ev_text" | grep -oE '`[0-9a-f]{7,40}`|(SHA|sha|commit|Commit)[ :]+[0-9a-f]{7,40}' 2>/dev/null || true)
+
+$ pwd && git status && git branch --show-current && ls
+/home/runner/work/lifeos-ci/lifeos-ci/target
+On branch fix/mech-check-isa-dir-resolve
+Your branch is up to date with 'origin/fix/mech-check-isa-dir-resolve'.
+
+nothing to commit, working tree clean
+fix/mech-check-isa-dir-resolve
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+REVIEW.md
+TESTS-DIAG.md
+docs
+models.txt
+opencode
+prompts
+targets
+
+$ sed -n '1,120p' opencode/verify-mech-checks.sh
+#!/usr/bin/env bash
+# Contrôles mécaniques d'une feature, sans modèle, avant opencode.
+#
+#   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
+#       [--base main] --out <rapport.md> [--json <rapport.json>]
+#       [--work-dir <dir>] [--allow-fail] [--no-copy] [--extra-repo <dir>]...
+#
+# Lance, sur une copie du dépôt (jamais dans la cible) :
+#   - les tests (Flutter 3.44.8 ou PHPUnit/php -l selon le dépôt) ;
+#   - l'analyse statique ;
+#   - les goldens existants (relancés, jamais régénérés) ;
+#   - l'existence et l'ancrage des preuves au SHA ;
+#   - le scan de secrets (gitleaks).
+# --extra-repo (répétable) : dépôt annexe (extra_repos du run) où chercher une
+# preuve introuvable dans la cible (fichier absent, SHA absent ou non ancré).
+# Le rapport est injecté dans le prompt comme fait établi. Code 1 si un
+# contrôle critique échoue (sauf --allow-fail), pour ne pas dépenser de quota.
+set -euo pipefail
+
+PROG=${0##*/}
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1
+declare -a extra_repos=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo) repo=${2-}; shift 2 ;;
+    --isa) isa=${2-}; shift 2 ;;
+    --feature) feature=${2-}; shift 2 ;;
+    --base) base=${2-}; shift 2 ;;
+    --out) out=${2-}; shift 2 ;;
+    --json) json_out=${2-}; shift 2 ;;
+    --work-dir) work=${2-}; shift 2 ;;
+    --allow-fail) allow_fail=1; shift ;;
+    --no-copy) copy=0; shift ;;
+    --extra-repo) extra_repos+=("${2-}"); shift 2 ;;
+    -h|--help) usage ;;
+    *) die "option inconnue : $1" ;;
+  esac
+done
+[ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
+[ -n "$isa" ] && [ -f "$isa" ] || die "--isa requis"
+[ -n "$out" ] || die "--out requis"
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+# shellcheck disable=SC2329 # appelée par trap
+cleanup() {
+  rm -rf "$tmp"
+  if [ -n "${owned_work:-}" ] && [ -d "${owned_work:-}" ]; then rm -rf "$owned_work"; fi
+}
+trap cleanup EXIT
+
+critical=0
+declare -a lines=()
+add() { lines+=("$1"); }
+
+# ── Copie de travail (lecture seule sur la cible) ────────────────────────────
+if [ "$copy" -eq 1 ]; then
+  if [ -z "$work" ]; then
+    work=$(mktemp -d "$tmp/work.XXXXXX")
+    owned_work=$work
+  fi
+  cp -a "$repo/." "$work/" 2>/dev/null || true
+  rm -rf "$work/.git"
+else
+  work=$repo
+fi
+
+kind=unknown
+if [ -f "$work/pubspec.yaml" ]; then
+  kind=flutter
+elif [ -f "$work/composer.json" ] || [ -f "$work/artisan" ]; then
+  kind=php
+fi
+
+run_check() {
+  # run_check <nom> <répertoire> <commande...> : exécute, écrit la sortie, retourne le code.
+  local name=$1 dir=$2
+  shift 2
+  local log="$tmp/${name}.log" start end rc=0
+  start=$(date +%s)
+  ( cd "$dir" && timeout 900 "$@" ) >"$log" 2>&1 || rc=$?
+  end=$(date +%s)
+  printf '%s|%s|%s|%s\n' "$name" "$rc" "$((end - start))" "$log"
+  return 0
+}
+
+# ── Dépôts annexes : recherche d'une preuve absente de la cible ─────────────
+# Seuls les dépôts git existants sont retenus ; lecture seule (git -C ... lecture).
+declare -a extras=()
+for e in "${extra_repos[@]}"; do
+  [ -n "$e" ] && git -C "$e" rev-parse --git-dir >/dev/null 2>&1 && extras+=("$e")
+done
+
+# extra_find_path <chemin|nom> : affiche "<dépôt>:<chemin>" de la première correspondance
+extra_find_path() {
+  local p=$1 e m
+  for e in "${extras[@]}"; do
+    case "$p" in
+      */*)
+        if git -C "$e" cat-file -e "HEAD:$p" 2>/dev/null; then
+          printf '%s:%s\n' "$(basename "$e")" "$p"; return 0
+        fi ;;
+      *)
+        m=$(git -C "$e" ls-tree -r --name-only HEAD 2>/dev/null \
+          | awk -F/ -v f="$p" '{if ($NF==f) {print; exit}}')
+        if [ -n "$m" ]; then printf '%s:%s\n' "$(basename "$e")" "$m"; return 0; fi ;;
+    esac
+  done
+  return 1
+}
+
+# extra_anchor_sha <sha> : affiche le dépôt où le commit existe et est ancré (ancêtre de HEAD
+# ou contenu dans une branche distante origin/*)
+extra_anchor_sha() {
+
+$ sed -n '180,250p' opencode/tests/verify-mech-checks-test.sh
+jq -e '.static.detail | contains("non bloquant")' "$T/flutter-lint-report.json" >/dev/null \
+  && ok "8e détail JSON mentionne les non-bloquants" || ko "8e détail JSON"
+
+# --- 9. Flutter : une vraie erreur reste bloquante même avec --no-fatal-* ---
+cat > "$T/bin/flutter" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FLUTTER_LOG:?}"
+case "$*" in
+  *"analyze "*)
+    printf '  error • erreur réelle • lib/main.dart:3:3 • undefined_identifier\n'
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/flutter"
+FLUTTER_LOG="$T/flutter-err.log" FLUTTER_BIN="$T/bin/flutter" GITLEAKS_BIN=/bin/true \
+  bash "$M" --repo "$repo6" --isa "$T/flutter-lint.md" --feature F0 --base main \
+  --out "$T/flutter-err-report.md" --json "$T/flutter-err-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "9a --allow-fail -> code 0"
+jq -e '.static.status=="FAIL"' "$T/flutter-err-report.json" >/dev/null \
+  && ok "9b une vraie erreur reste FAIL malgré --no-fatal-infos/--no-fatal-warnings" || ko "9b static devrait rester FAIL"
+
+# --- 10. Preuves : nom de fichier sans chemin, une seule correspondance -> PASS ---
+repo7="$T/basename-unique"; mkdir -p "$repo7/lib/core/route"
+mkrepo "$repo7"
+printf 'void main() {}\n' > "$repo7/lib/core/route/route.dart"
+mkisa "$T/basename-unique.md" "route.dart"
+git -C "$repo7" add -A && git -C "$repo7" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo7" --isa "$T/basename-unique.md" --feature F0 \
+  --base main --out "$T/basename-unique-report.md" --json "$T/basename-unique-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "10a nom unique -> code 0"
+jq -e '.evidence.status=="PASS" and .evidence.missing==0' "$T/basename-unique-report.json" >/dev/null \
+  && ok "10b nom de fichier sans chemin résolu -> PASS" || ko "10b preuve basename unique"
+grep -q 'résolu : route.dart -> lib/core/route/route.dart' "$T/basename-unique-report.md" \
+  && ok "10c chemin résolu noté dans le rapport" || ko "10c note de résolution absente"
+
+# --- 11. Preuves : nom de fichier sans chemin, plusieurs correspondances -> FAIL ---
+repo8="$T/basename-ambiguous"; mkdir -p "$repo8/lib/a" "$repo8/lib/b"
+mkrepo "$repo8"
+printf 'name: test\n' > "$repo8/pubspec.yaml"
+printf 'void main() {}\n' > "$repo8/lib/a/util.dart"
+printf 'void main() {}\n' > "$repo8/lib/b/util.dart"
+mkisa "$T/basename-ambiguous.md" "util.dart"
+git -C "$repo8" add -A && git -C "$repo8" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo8" --isa "$T/basename-ambiguous.md" --feature F0 \
+  --base main --out "$T/basename-ambiguous-report.md" --json "$T/basename-ambiguous-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "11a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/basename-ambiguous-report.json" >/dev/null \
+  && ok "11b nom ambigu -> FAIL" || ko "11b preuve ambiguë"
+grep -q 'ambigu : util.dart' "$T/basename-ambiguous-report.md" \
+  && ok "11c ambiguïté notée dans le rapport" || ko "11c note d'ambiguïté absente"
+
+# --- 12. Preuves : nom de fichier sans chemin, aucune correspondance -> FAIL ---
+repo9="$T/basename-absent"; mkdir -p "$repo9/lib"
+mkrepo "$repo9"
+printf 'name: test\n' > "$repo9/pubspec.yaml"
+printf 'void main() {}\n' > "$repo9/lib/main.dart"
+mkisa "$T/basename-absent.md" "introuvable.dart"
+git -C "$repo9" add -A && git -C "$repo9" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo9" --isa "$T/basename-absent.md" --feature F0 \
+  --base main --out "$T/basename-absent-report.md" --json "$T/basename-absent-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "12a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/basename-absent-report.json" >/dev/null \
+  && ok "12b nom absent -> FAIL" || ko "12b preuve absente"
+grep -q 'absent : introuvable.dart (aucune correspondance' "$T/basename-absent-report.md" \
+  && ok "12c absence notée dans le rapport" || ko "12c note d'absence manquante"
+
+# --- 13. Preuves : chemin complet fourni mais fichier absent à cet emplacement exact
+#         (même si le même nom de base existe ailleurs) -> FAIL, pas de repli basename ---
+repo10="$T/exactpath-strict"; mkdir -p "$repo10/lib/core/route"
+
