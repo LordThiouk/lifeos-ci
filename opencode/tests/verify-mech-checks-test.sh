@@ -329,5 +329,70 @@ eq "$rc" "1" "15a introuvable partout -> code 1"
 jq -e '.evidence.status=="FAIL" and .evidence.missing==1 and .evidence.unanchored==1' "$T/multi-missing-r.json" >/dev/null \
   && ok "15b fichier absent et SHA inconnu restent des FAIL" || ko "15b"
 
+# --- 16. Preuves (mode global, sans --feature) : borne de fin d'extension ---
+# Une preuve `.jsonl` présente ne doit pas être tronquée en `.json` absent ; les
+# extensions plus longues (`.tsx` vs `.ts`, `.jsx` vs `.js`) restent reconnues.
+repo11="$T/global-ext"; mkdir -p "$repo11/data" "$repo11/app" "$repo11/web"
+mkrepo "$repo11"
+printf '{"k":1}\n' > "$repo11/data/report.json"
+printf '{"k":2}\n' > "$repo11/data/events.jsonl"
+printf 'print("ok")\n' > "$repo11/app/main.py"
+printf 'export const x = 1;\n' > "$repo11/web/comp.ts"
+printf 'export const y = 2;\n' > "$repo11/web/view.tsx"
+git -C "$repo11" add -A && git -C "$repo11" commit -qm init
+cat > "$T/global-ext.md" <<EOF
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: data/events.jsonl]
+- [ ] ISC-2: deux. [preuve: data/report.json]
+- [ ] ISC-3: trois. [preuve: app/main.py]
+- [ ] ISC-4: quatre. [preuve: web/comp.ts]
+- [ ] ISC-5: cinq. [preuve: web/view.tsx]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo11" --isa "$T/global-ext.md" \
+  --base main --out "$T/global-ext-report.md" --json "$T/global-ext-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "16a mode global, extensions bornées -> code 0"
+jq -e '.evidence.status=="PASS" and .evidence.missing==0' "$T/global-ext-report.json" >/dev/null \
+  && ok "16b .jsonl présent ne produit pas de .json absent" || ko "16b .jsonl tronqué en .json"
+jq -e '.evidence.total==4' "$T/global-ext-report.json" >/dev/null \
+  && ok "16c seuls .json/.py/.ts/.tsx réels sont extraits (4 fichiers)" || ko "16c total preuves inattendu"
+grep -q 'data/events.json (aucune correspondance\|data/events.json$' "$T/global-ext-report.md" \
+  && ko "16d .jsonl signalé à tort comme .json absent" || ok "16d aucun faux absent .json"
+
+# --- 17. Preuves (mode global) : un vrai .json absent reste signalé FAIL ---
+cat > "$T/global-missing.md" <<EOF
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: data/report.json]
+- [ ] ISC-2: deux. [preuve: data/ghost.json]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo11" --isa "$T/global-missing.md" \
+  --base main --out "$T/global-missing-report.md" --json "$T/global-missing-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "17a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing==1' "$T/global-missing-report.json" >/dev/null \
+  && ok "17b vrai .json absent -> FAIL (missing 1)" || ko "17b vrai absent non signalé"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
