@@ -1957,3 +1957,412 @@ index 764c9f2e..8ca28282 100755
  echo "résumé : $pass ok, $fail ko"
  [ "$fail" -eq 0 ]
 
+$ sed -n '1,120p' opencode/tests/verify-mech-checks-test.sh
+#!/usr/bin/env bash
+# Tests de opencode/verify-mech-checks.sh : tests/analyse/goldens/preuves/
+# secrets sur une copie, sans jamais modifier la cible ni régénérer un golden.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+M="$HERE/../verify-mech-checks.sh"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+pass=0; fail=0
+ok() { echo "ok $1"; pass=$((pass + 1)); }
+ko() { echo "ko $1"; fail=$((fail + 1)); }
+eq() { [ "$1" = "$2" ] && ok "$3" || ko "$3 (attendu [$2], obtenu [$1])"; }
+
+mkisa() { # $1=chemin $2=chemin de preuve
+  cat > "$1" <<EOF
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: $2]
+- [ ] ISC-2: deux. [preuve: $2]
+- [ ] ISC-3: trois. [preuve: $2]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+}
+
+mkrepo() { # $1=dir
+  git -C "$1" init -q
+  git -C "$1" config user.email t@t.t
+  git -C "$1" config user.name t
+  git -C "$1" checkout -q -b main
+}
+
+# --- 1. dépôt PHP sain : tests + analyse + preuve PASS, goldens SKIP ---
+repo="$T/php"; mkdir -p "$repo/app"
+mkrepo "$repo"
+printf '{"name":"test"}\n' > "$repo/composer.json"
+printf '<?php\necho "ok";\n' > "$repo/app/Foo.php"
+mkisa "$T/php.md" "app/Foo.php"
+git -C "$repo" add -A && git -C "$repo" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo" --isa "$T/php.md" --feature F0 \
+  --base main --out "$T/php-report.md" --json "$T/php-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "1a dépôt PHP sain -> code 0"
+jq -e '.tests.status=="PASS" and .static.status=="PASS" and .goldens.status=="SKIP"' "$T/php-report.json" >/dev/null \
+  && ok "1b tests/analyse PASS, goldens SKIP" || ko "1b statuts PHP"
+jq -e '.evidence.status=="PASS" and .evidence.total==1 and .evidence.missing==0' "$T/php-report.json" >/dev/null \
+  && ok "1c preuve existante et ancrée" || ko "1c preuve"
+jq -e '.secrets.status=="PASS"' "$T/php-report.json" >/dev/null \
+  && ok "1d secrets PASS" || ko "1d secrets"
+grep -q 'Aucun golden' "$T/php-report.md" && ok "1e rapport interdit la régénération" || ko "1e rapport"
+
+# --- 2. erreur de syntaxe PHP -> tests et analyse FAIL ---
+repo2="$T/php-bad"; mkdir -p "$repo2/app"
+mkrepo "$repo2"
+printf '{"name":"test"}\n' > "$repo2/composer.json"
+printf '<?php\nfunction x( {\n' > "$repo2/app/Bad.php"
+mkisa "$T/bad.md" "app/Bad.php"
+git -C "$repo2" add -A && git -C "$repo2" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo2" --isa "$T/bad.md" --feature F0 \
+  --base main --out "$T/bad-report.md" --json "$T/bad-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "2a --allow-fail -> code 0"
+jq -e '.tests.status=="FAIL" and .static.status=="FAIL"' "$T/bad-report.json" >/dev/null \
+  && ok "2b syntaxe invalide -> tests/analyse FAIL" || ko "2b statuts bad PHP"
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo2" --isa "$T/bad.md" --feature F0 \
+  --base main --out "$T/bad2.md" >/dev/null 2>&1; rc=$?
+eq "$rc" "1" "2c sans --allow-fail -> code 1"
+
+# --- 3. preuve absente -> FAIL et code 1 ---
+repo3="$T/php-missing"; mkdir -p "$repo3/app"
+mkrepo "$repo3"
+printf '{"name":"test"}\n' > "$repo3/composer.json"
+printf '<?php\necho "ok";\n' > "$repo3/app/Foo.php"
+mkisa "$T/missing.md" "app/Missing.php"
+git -C "$repo3" add -A && git -C "$repo3" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo3" --isa "$T/missing.md" --feature F0 \
+  --base main --out "$T/missing-report.md" --json "$T/missing-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "3a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/missing-report.json" >/dev/null \
+  && ok "3b preuve absente -> FAIL" || ko "3b preuve absente"
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo3" --isa "$T/missing.md" --feature F0 \
+  --base main --out "$T/missing2.md" >/dev/null 2>&1; rc=$?
+eq "$rc" "1" "3c sans --allow-fail -> code 1"
+
+# --- 4. Flutter : goldens relancés sans --update-goldens ---
+repo4="$T/flutter"; mkdir -p "$repo4/test/goldens" "$repo4/lib"
+mkrepo "$repo4"
+printf 'name: test\n' > "$repo4/pubspec.yaml"
+printf 'void main() {}\n' > "$repo4/lib/main.dart"
+printf 'png\n' > "$repo4/test/goldens/foo.png"
+mkisa "$T/flutter.md" "test/goldens/foo.png"
+git -C "$repo4" add -A && git -C "$repo4" commit -qm init
+mkdir -p "$T/bin"
+cat > "$T/bin/flutter" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FLUTTER_LOG:?}"
+exit 0
+EOF
+chmod +x "$T/bin/flutter"
+FLUTTER_LOG="$T/flutter.log" FLUTTER_BIN="$T/bin/flutter" GITLEAKS_BIN=/bin/true \
+  bash "$M" --repo "$repo4" --isa "$T/flutter.md" --feature F0 --base main \
+  --out "$T/flutter-report.md" --json "$T/flutter-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "4a Flutter sain -> code 0"
+jq -e '.tests.status=="PASS" and .static.status=="PASS" and .goldens.status=="PASS"' "$T/flutter-report.json" >/dev/null \
+  && ok "4b tests/analyse/goldens PASS" || ko "4b statuts Flutter"
+grep -q 'test test/goldens' "$T/flutter.log" && ok "4c goldens relancés" || ko "4c goldens non relancés"
+grep -q -- '--update-goldens' "$T/flutter.log" && ko "4d --update-goldens interdit" || ok "4d aucun --update-goldens"
+
+# --- 5. secret détecté -> FAIL et rouge sans --allow-fail ---
+GITLEAKS_BIN=/bin/false bash "$M" --repo "$repo" --isa "$T/php.md" --feature F0 \
+  --base main --out "$T/secret.md" --json "$T/secret.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "5a --allow-fail -> code 0"
+jq -e '.secrets.status=="FAIL"' "$T/secret.json" >/dev/null && ok "5b secret -> FAIL" || ko "5b secret"
+GITLEAKS_BIN=/bin/false bash "$M" --repo "$repo" --isa "$T/php.md" --feature F0 \
+
+$ sed -n '120,340p' opencode/tests/verify-mech-checks-test.sh
+GITLEAKS_BIN=/bin/false bash "$M" --repo "$repo" --isa "$T/php.md" --feature F0 \
+  --base main --out "$T/secret2.md" >/dev/null 2>&1; rc=$?
+eq "$rc" "1" "5c sans --allow-fail -> code 1"
+
+# --- 6. type inconnu -> SKIP, pas de FAIL implicite ---
+repo5="$T/unknown"; mkdir -p "$repo5"
+mkrepo "$repo5"
+printf 'hello\n' > "$repo5/README.md"
+mkisa "$T/unknown.md" "README.md"
+git -C "$repo5" add -A && git -C "$repo5" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo5" --isa "$T/unknown.md" --feature F0 \
+  --base main --out "$T/unknown-report.md" --json "$T/unknown-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "6a type inconnu -> code 0"
+jq -e '.tests.status=="SKIP" and .static.status=="SKIP" and .goldens.status=="SKIP"' "$T/unknown-report.json" >/dev/null \
+  && ok "6b type inconnu -> SKIP" || ko "6b statuts inconnus"
+
+# --- 7. la cible n'est pas modifiée (copie de travail) ---
+before=$(git -C "$repo" status --porcelain)
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo" --isa "$T/php.md" --feature F0 \
+  --base main --out "$T/nocopy.md" --no-copy >/dev/null
+after=$(git -C "$repo" status --porcelain)
+eq "$after" "$before" "7a --no-copy ne modifie pas la cible"
+before=$(git -C "$repo" status --porcelain)
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo" --isa "$T/php.md" --feature F0 \
+  --base main --out "$T/copy.md" >/dev/null
+after=$(git -C "$repo" status --porcelain)
+eq "$after" "$before" "7b la copie ne modifie pas la cible"
+
+# --- 8. Flutter : info/warning non bloquants (--no-fatal-infos --no-fatal-warnings) ---
+repo6="$T/flutter-lint"; mkdir -p "$repo6/lib"
+mkrepo "$repo6"
+printf 'name: test\n' > "$repo6/pubspec.yaml"
+printf 'void main() {}\n' > "$repo6/lib/main.dart"
+mkisa "$T/flutter-lint.md" "lib/main.dart"
+git -C "$repo6" add -A && git -C "$repo6" commit -qm init
+cat > "$T/bin/flutter" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FLUTTER_LOG:?}"
+case "$*" in
+  *"analyze "*)
+    printf '   info • un détail sans gravité • lib/main.dart:1:1 • unnecessary_import\n'
+    printf 'warning • un avertissement non bloquant • lib/main.dart:2:2 • dead_code\n'
+    printf '2 issues found.\n'
+    exit 0
+    ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/flutter"
+FLUTTER_LOG="$T/flutter-lint.log" FLUTTER_BIN="$T/bin/flutter" GITLEAKS_BIN=/bin/true \
+  bash "$M" --repo "$repo6" --isa "$T/flutter-lint.md" --feature F0 --base main \
+  --out "$T/flutter-lint-report.md" --json "$T/flutter-lint-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "8a Flutter avec infos/warnings seuls -> code 0"
+jq -e '.static.status=="PASS"' "$T/flutter-lint-report.json" >/dev/null \
+  && ok "8b analyse statique reste PASS (rien de fatal)" || ko "8b static non PASS"
+grep -q -- '--no-fatal-infos' "$T/flutter-lint.log" && grep -q -- '--no-fatal-warnings' "$T/flutter-lint.log" \
+  && ok "8c flutter analyze appelé avec --no-fatal-infos --no-fatal-warnings" \
+  || ko "8c flags --no-fatal-* absents de l'appel"
+grep -q 'un détail sans gravité' "$T/flutter-lint-report.md" && grep -q 'un avertissement non bloquant' "$T/flutter-lint-report.md" \
+  && ok "8d infos/warnings listés dans le rapport" || ko "8d infos/warnings absents du rapport"
+jq -e '.static.detail | contains("non bloquant")' "$T/flutter-lint-report.json" >/dev/null \
+  && ok "8e détail JSON mentionne les non-bloquants" || ko "8e détail JSON"
+
+# --- 9. Flutter : une vraie erreur reste bloquante même avec --no-fatal-* ---
+cat > "$T/bin/flutter" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FLUTTER_LOG:?}"
+case "$*" in
+  *"analyze "*)
+    printf '  error • erreur réelle • lib/main.dart:3:3 • undefined_identifier\n'
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/flutter"
+FLUTTER_LOG="$T/flutter-err.log" FLUTTER_BIN="$T/bin/flutter" GITLEAKS_BIN=/bin/true \
+  bash "$M" --repo "$repo6" --isa "$T/flutter-lint.md" --feature F0 --base main \
+  --out "$T/flutter-err-report.md" --json "$T/flutter-err-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "9a --allow-fail -> code 0"
+jq -e '.static.status=="FAIL"' "$T/flutter-err-report.json" >/dev/null \
+  && ok "9b une vraie erreur reste FAIL malgré --no-fatal-infos/--no-fatal-warnings" || ko "9b static devrait rester FAIL"
+
+# --- 10. Preuves : nom de fichier sans chemin, une seule correspondance -> PASS ---
+repo7="$T/basename-unique"; mkdir -p "$repo7/lib/core/route"
+mkrepo "$repo7"
+printf 'void main() {}\n' > "$repo7/lib/core/route/route.dart"
+mkisa "$T/basename-unique.md" "route.dart"
+git -C "$repo7" add -A && git -C "$repo7" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo7" --isa "$T/basename-unique.md" --feature F0 \
+  --base main --out "$T/basename-unique-report.md" --json "$T/basename-unique-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "10a nom unique -> code 0"
+jq -e '.evidence.status=="PASS" and .evidence.missing==0' "$T/basename-unique-report.json" >/dev/null \
+  && ok "10b nom de fichier sans chemin résolu -> PASS" || ko "10b preuve basename unique"
+grep -q 'résolu : route.dart -> lib/core/route/route.dart' "$T/basename-unique-report.md" \
+  && ok "10c chemin résolu noté dans le rapport" || ko "10c note de résolution absente"
+
+# --- 11. Preuves : nom de fichier sans chemin, plusieurs correspondances -> FAIL ---
+repo8="$T/basename-ambiguous"; mkdir -p "$repo8/lib/a" "$repo8/lib/b"
+mkrepo "$repo8"
+printf 'name: test\n' > "$repo8/pubspec.yaml"
+printf 'void main() {}\n' > "$repo8/lib/a/util.dart"
+printf 'void main() {}\n' > "$repo8/lib/b/util.dart"
+mkisa "$T/basename-ambiguous.md" "util.dart"
+git -C "$repo8" add -A && git -C "$repo8" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo8" --isa "$T/basename-ambiguous.md" --feature F0 \
+  --base main --out "$T/basename-ambiguous-report.md" --json "$T/basename-ambiguous-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "11a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/basename-ambiguous-report.json" >/dev/null \
+  && ok "11b nom ambigu -> FAIL" || ko "11b preuve ambiguë"
+grep -q 'ambigu : util.dart' "$T/basename-ambiguous-report.md" \
+  && ok "11c ambiguïté notée dans le rapport" || ko "11c note d'ambiguïté absente"
+
+# --- 12. Preuves : nom de fichier sans chemin, aucune correspondance -> FAIL ---
+repo9="$T/basename-absent"; mkdir -p "$repo9/lib"
+mkrepo "$repo9"
+printf 'name: test\n' > "$repo9/pubspec.yaml"
+printf 'void main() {}\n' > "$repo9/lib/main.dart"
+mkisa "$T/basename-absent.md" "introuvable.dart"
+git -C "$repo9" add -A && git -C "$repo9" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo9" --isa "$T/basename-absent.md" --feature F0 \
+  --base main --out "$T/basename-absent-report.md" --json "$T/basename-absent-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "12a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/basename-absent-report.json" >/dev/null \
+  && ok "12b nom absent -> FAIL" || ko "12b preuve absente"
+grep -q 'absent : introuvable.dart (aucune correspondance' "$T/basename-absent-report.md" \
+  && ok "12c absence notée dans le rapport" || ko "12c note d'absence manquante"
+
+# --- 13. Preuves : chemin complet fourni mais fichier absent à cet emplacement exact
+#         (même si le même nom de base existe ailleurs) -> FAIL, pas de repli basename ---
+repo10="$T/exactpath-strict"; mkdir -p "$repo10/lib/core/route"
+mkrepo "$repo10"
+printf 'name: test\n' > "$repo10/pubspec.yaml"
+printf 'void main() {}\n' > "$repo10/lib/core/route/route.dart"
+mkisa "$T/exactpath-strict.md" "lib/other/route.dart"
+git -C "$repo10" add -A && git -C "$repo10" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo10" --isa "$T/exactpath-strict.md" --feature F0 \
+  --base main --out "$T/exactpath-strict-report.md" --json "$T/exactpath-strict-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "13a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/exactpath-strict-report.json" >/dev/null \
+  && ok "13b chemin exact absent -> FAIL (pas de repli basename)" || ko "13b chemin exact devrait rester strict"
+
+# --- 14. Preuves : fichier et SHA introuvables dans la cible, trouvés dans un dépôt annexe ---
+tgt="$T/multi-target"; mkdir -p "$tgt"; mkrepo "$tgt"
+printf 'backend\n' > "$tgt/README.md"
+git -C "$tgt" add -A && git -C "$tgt" commit -qm init
+origin="$T/multi-origin.git"; git init -q --bare -b main "$origin"
+src="$T/multi-src"; mkdir -p "$src/android" "$src/lib/core/route"; mkrepo "$src"
+printf 'org.gradle.jvmargs=-Xmx4g\n' > "$src/android/gradle.properties"
+printf 'void main() {}\n' > "$src/lib/core/route/route.dart"
+git -C "$src" add -A && git -C "$src" commit -qm base
+git -C "$src" remote add origin "$origin" && git -C "$src" push -q origin main
+git -C "$src" checkout -q -b integration/x
+printf 'x\n' > "$src/lib/feature.dart"
+git -C "$src" add -A && git -C "$src" commit -qm feature
+feat_sha=$(git -C "$src" rev-parse --short HEAD)
+git -C "$src" push -q origin integration/x
+extra="$T/multi-extra"; git clone -q "$origin" "$extra"
+cat > "$T/multi.md" <<EOF
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: lib/core/route/route.dart]
+- [ ] ISC-2: deux. [preuve: gradle.properties]
+- [ ] ISC-3: trois. tests verts au SHA $feat_sha [preuve: README.md]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$tgt" --isa "$T/multi.md" --feature F0 \
+  --base main --out "$T/multi-no-extra.md" --json "$T/multi-no-extra.json" --allow-fail >/dev/null
+jq -e '.evidence.status=="FAIL" and .evidence.missing==2 and .evidence.unanchored==1' "$T/multi-no-extra.json" >/dev/null \
+  && ok "14a sans --extra-repo : 2 fichiers absents + 1 SHA non ancré -> FAIL" || ko "14a sans extra devrait échouer"
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$tgt" --isa "$T/multi.md" --feature F0 \
+  --base main --out "$T/multi-extra.md" --json "$T/multi-extra.json" --extra-repo "$extra" >/dev/null; rc=$?
+eq "$rc" "0" "14b avec --extra-repo -> code 0"
+jq -e '.evidence.status=="PASS" and .evidence.missing==0 and .evidence.unanchored==0' "$T/multi-extra.json" >/dev/null \
+  && ok "14c preuves trouvées dans le dépôt annexe (chemin, nom seul, SHA d'une branche distante)" || ko "14c extra"
+grep -q 'résolu dans dépôt annexe : lib/core/route/route.dart -> multi-extra:lib/core/route/route.dart' "$T/multi-extra.md" \
+  && ok "14d rapport nomme le dépôt annexe" || ko "14d rapport"
+
+# --- 15. Preuves : absente aussi des dépôts annexes -> FAIL ---
+cat > "$T/multi-missing.md" <<EOF
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: lib/nope/missing.dart]
+- [ ] ISC-2: deux. au SHA deadbee1 [preuve: README.md]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$tgt" --isa "$T/multi-missing.md" --feature F0 \
+  --base main --out "$T/multi-missing-r.md" --json "$T/multi-missing-r.json" --extra-repo "$extra" --extra-repo "$T/inexistant" >/dev/null; rc=$?
+eq "$rc" "1" "15a introuvable partout -> code 1"
+jq -e '.evidence.status=="FAIL" and .evidence.missing==1 and .evidence.unanchored==1' "$T/multi-missing-r.json" >/dev/null \
+  && ok "15b fichier absent et SHA inconnu restent des FAIL" || ko "15b"
+
+# --- 16. Preuves (mode global, sans --feature) : borne de fin d'extension ---
+# Une preuve `.jsonl` présente ne doit pas être tronquée en `.json` absent ; les
+# extensions plus longues (`.tsx` vs `.ts`, `.jsx` vs `.js`) restent reconnues.
+repo11="$T/global-ext"; mkdir -p "$repo11/data" "$repo11/app" "$repo11/web"
+mkrepo "$repo11"
+printf '{"k":1}\n' > "$repo11/data/report.json"
+printf '{"k":2}\n' > "$repo11/data/events.jsonl"
+printf 'print("ok")\n' > "$repo11/app/main.py"
+printf 'export const x = 1;\n' > "$repo11/web/comp.ts"
+
+$ sed -n '275p' opencode/verify-mech-checks.sh > /tmp/line275.txt; cat /tmp/line275.txt
+ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)' 2>/dev/null | sed -E 's/[^A-Za-z0-9_]$//' | sort -u || true)
+
+$ cat > /tmp/t.sh <<'OUTER'
+line=$(sed -n '275p' /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-mech-checks.sh)
+regex=${line#*grep -oE '}
+regex=${regex%%'*}
+printf 'REGEX=[%s]\n' "$regex"
+cat > /tmp/in.txt <<'EOF'
+voir data/events.jsonl et data/report.json
+preuve: web/view.tsx done
+preuve: a.tsx b.jsx c.md d.jsonl
+preuve: solo.json tail
+preuve: x.json5 y.jsonl z.md5
+preuve: lib/a/b.py end
+preuve: f.png f.png, g.jpg h.txt
+EOF
+grep -iE 'preuve|evidence' /tmp/in.txt | grep -oE "$regex" | sed -E 's/[^A-Za-z0-9_]$//' | sort -u
+OUTER
+bash /tmp/t.sh
+REGEX=[  ev_paths=$(grep -iE 'preuve|evidence' "$isa" 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)' 2>/dev/null | sed -E 's/[^A-Za-z0-9_]$//' | sort -u || true)]
+
+$ cat > /tmp/t2.sh <<'OUTER'
+regex='([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)'
+cat > /tmp/in.txt <<'EOF'
+voir data/events.jsonl et data/report.json
+preuve: web/view.tsx done
+preuve: a.tsx b.jsx c.md d.jsonl
+preuve: solo.json tail
+preuve: x.json5 y.jsonl z.md5
+preuve: lib/a/b.py end
+preuve: f.png f.png, g.jpg h.txt
+EOF
+echo "--- grep -oE outputs (raw) ---"
+grep -iE 'preuve|evidence' /tmp/in.txt | grep -oE "$regex"
+echo "--- after sed strip ---"
+grep -iE 'preuve|evidence' /tmp/in.txt | grep -oE "$regex" | sed -E 's/[^A-Za-z0-9_]$//' | sort -u
+OUTER
+bash /tmp/t2.sh
+--- grep -oE outputs (raw) ---
+web/view.tsx 
+a.tsx 
+b.jsx 
+c.md 
+solo.json 
+lib/a/b.py 
+f.png 
+f.png,
+g.jpg 
+--- after sed strip ---
+a.tsx
+b.jsx
+c.md
+f.png
+g.jpg
+lib/a/b.py
+solo.json
+web/view.tsx
+
+$ printf 'voir data/events.jsonl et data/report.json\n' | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)'; echo "rc=$?"; printf 'data/report.json\n' | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)'
+data/report.json
+rc=0
+data/report.json
+
