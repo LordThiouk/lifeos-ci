@@ -296,7 +296,30 @@ while IFS= read -r p; do
       fi
       ;;
     *)
-      # Nom de fichier sans chemin : recherche par basename dans l'arbre HEAD.
+      # Nom de fichier sans chemin : d'abord le dossier de l'ISA, puis tout l'arbre HEAD.
+      ev_local=""
+      ev_isa_dir=$(cd "$(dirname "$isa")" 2>/dev/null && pwd -P) || ev_isa_dir=""
+      ev_repo_dir=$(cd "$repo" 2>/dev/null && pwd -P) || ev_repo_dir=""
+      if [ -n "$ev_isa_dir" ] && [ -n "$ev_repo_dir" ]; then
+        case "$ev_isa_dir/" in
+          "$ev_repo_dir"/*)
+            ev_isa_rel=${ev_isa_dir#"$ev_repo_dir"}
+            ev_isa_rel=${ev_isa_rel#/}
+            if [ -n "$ev_isa_rel" ]; then
+              ev_candidate="$ev_isa_rel/$p"
+            else
+              ev_candidate="$p"
+            fi
+            if git -C "$repo" cat-file -e "HEAD:$ev_candidate" 2>/dev/null; then
+              ev_local=$ev_candidate
+            fi
+            ;;
+        esac
+      fi
+      if [ -n "$ev_local" ]; then
+        ev_notes+=("résolu (dossier ISA) : $p -> $ev_local")
+        continue
+      fi
       ev_matches=$(printf '%s\n' "$ev_all_files" | awk -F/ -v f="$p" '{n=split($0,a,"/"); if (a[n]==f) print}')
       ev_nmatch=0
       [ -n "$ev_matches" ] && ev_nmatch=$(printf '%s\n' "$ev_matches" | grep -c .)
