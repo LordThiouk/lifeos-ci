@@ -4231,3 +4231,45 @@ ok 17a --allow-fail -> code 0
 ok 17b vrai .json absent -> FAIL (missing 1)
 résumé : 52 ok, 0 ko
 
+$ echo "data/events.jsonl" | grep -iE 'preuve|evidence' 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)' 2>/dev/null
+(no output)
+
+Let me test the current regex behavior more specifically with the `.jsonl` case:
+$ echo "data/events.jsonl" | grep -iE 'preuve|evidence' 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null
+(no output)
+
+$ echo " preuve: data/events.jsonl" | grep -iE 'preuve|evidence' 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null
+data/events.json
+
+$ echo " preuve: data/report.json" | grep -iE 'preuve|evidence' 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null
+data/report.json
+
+$ echo " preuve: data/events.jsonl" | grep -iE 'preuve|evidence' 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)' 2>/dev/null
+(no output)
+
+→ Read opencode/verify-mech-checks.sh [offset=278, limit=80]
+Let me look at more of the script to understand the full flow:
+
+$ echo "preuve: data/events.jsonl
+preuve: data/report.json
+preuve: app/main.py
+preuve: web/comp.ts
+preuve: web/view.tsx" | grep -iE 'preuve|evidence' 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)([^A-Za-z0-9_]|$)' 2>/dev/null | sed -E 's/[^A-Za-z0-9_]$//' | sort -u
+app/main.py
+data/report.json
+web/comp.ts
+web/view.tsx
+
+$ echo "preuve: data/events.jsonl
+preuve: data/report.json
+preuve: app/main.py
+preuve: web/comp.ts
+preuve: web/view.tsx" | grep -iE 'preuve|evidence' 2>/dev/null | grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' 2>/dev/null | sort -u
+app/main.py
+data/events.json
+data/report.json
+web/comp.ts
+web/view.tsx
+
+Let me test the full pipeline that the script uses:
+Now I understand the issue and the fix. The current regex already has the boundary `([^A-Za-z0-9_]|$)` which correctly prevents `.jsonl` from being truncated to `.json`. Let me run the full test suite to verify everything passes:
