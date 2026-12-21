@@ -2559,3 +2559,441 @@ Let me explore the relevant files in the repository.
 → Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh
 → Read opencode/tests/verify-mech-checks-test.sh
 → Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/tests/run-all.sh
+
+← Edit /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh
+@@ -295,10 +295,38 @@
+     fi
+   fi
+   ;;
+ *)
++  # Priorité : fichier juste à côté de l'ISA avant recherche globale par basename
++  isa_rel=""
++  if [ -n "$isa" ]; then
++    if [[ "$isa" == /* ]]; then
++      if [[ "$isa" == "$repo/"* ]]; then
++        isa_rel="${isa#"$repo"/}"
++      elif [[ "$isa" == "$repo"* ]] && [ "$isa" != "$repo" ]; then
++        isa_rel="${isa#"$repo"}"
++      fi
++    else
++      isa_rel="$isa"
++    fi
++  fi
++  isa_parent=""
++  if [ -n "$isa_rel" ]; then
++    isa_parent=$(dirname "$isa_rel")
++    isa_parent="${isa_parent#./}"
++    [ "$isa_parent" = "." ] && isa_parent=""
++  fi
++  candidate=""
++  if [ -n "$isa_parent" ]; then
++    candidate="$isa_parent/$p"
++  else
++    candidate="$p"
++  fi
++  if [ -n "$candidate" ] && git -C "$repo" cat-file -e "HEAD:$candidate" 2>/dev/null; then
++    ev_notes+=("résolu : $p -> $candidate (fichier voisin de l'ISA)")
++    continue
++  fi
+   # Nom de fichier sans chemin : recherche par basename dans l'arbre HEAD.
+-  ev_matches=$(printf '%s\n' "$ev_all_files" | awk -F/ -v f="$p" '{n=split($0,a,"/"); if (a[n]==f) print}')
+   ev_nmatch=0
+   [ -n "$ev_matches" ] && ev_nmatch=$(printf '%s\n' "$ev_matches" | grep -c .)
+   if [ "$ev_nmatch" -eq 1 ]; then
+     ev_notes+=("résolu : $p -> $ev_matches")
+
+
+Now I have a clear understanding of the issue and the codebase. Let me implement the fix step by step.
+
+**Problem**: In `opencode/verify-mech-checks.sh`, when resolving short filenames (without path) in the `*)` block (lines 298-318), the script only searches by basename across the entire HEAD tree. If the same filename exists in multiple directories, it's marked as "ambiguous" even when the file is right next to the ISA file.
+
+**Fix needed**: Before the global basename search, check if the short name exists as a file right next to the ISA (at `$(dirname "$isa")/$p`), and if so, resolve it to that file without ambiguity.
+
+Let me first modify the script:
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh [offset=295, limit=45]
+Let me verify the edit was applied correctly:
+Good, the script edit looks correct. Now let me add the two new tests to the test file. Let me re-read the end of the test file to find where to add them:
+→ Read opencode/tests/verify-mech-checks-test.sh [offset=410]
+
+← Edit opencode/tests/verify-mech-checks-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-mech-checks-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-mech-checks-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-mech-checks-test.sh
+@@ -425,6 +425,37 @@
+   && ok "19b nom absent du dossier de l'ISA et ambigu -> FAIL" || ko "19b preuve ambiguë hors dossier ISA"
+ grep -q 'ambigu : helper.dart' "$T/isa-dir-other-ambiguous-report.md" \
+   && ok "19c ambiguïté notée dans le rapport" || ko "19c note d'ambiguïté absente"
+ 
++# --- 20. Preuves : nom court présent dans le dossier de l'ISA ET ailleurs -> PASS avec priorité ISA ---
++repo20="$T/isa-dir-present-elsewhere"; mkdir -p "$repo20/specs/sub" "$repo20/lib/other"
++mkrepo "$repo20"
++printf 'void main() {}\n' > "$repo20/specs/sub/sibling.dart"
++printf 'void main() {}\n' > "$repo20/lib/other/sibling.dart"
++mkisa "$repo20/specs/sub/feature.md" "sibling.dart"
++git -C "$repo20" add -A && git -C "$repo20" commit -qm init
++GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo20" --isa "$repo20/specs/sub/feature.md" --feature F0 \
++  --base main --out "$T/isa-dir-present-elsewhere-report.md" --json "$T/isa-dir-present-elsewhere-report.json" >/dev/null; rc=$?
++eq "$rc" "0" "20a code 0"
++jq -e '.evidence.status=="PASS" and .evidence.missing==0' "$T/isa-dir-present-elsewhere-report.json" >/dev/null \
++  && ok "20b PASS missing==0" || ko "20b preuve PASS"
++grep -q 'ambigu : sibling.dart' "$T/isa-dir-present-elsewhere-report.md" && ko "20c pas d'ambiguïté signalée" || ok "20c pas d'ambiguïté"
++grep -q 'résolu : sibling.dart -> specs/sub/sibling.dart' "$T/isa-dir-present-elsewhere-report.md" \
++  && ok "20d note résolution vers dossier ISA" || ko "20d note résolution absente"
++
++# --- 21. Preuves : nom court absent du dossier de l'ISA mais présent ailleurs deux fois -> ambigu ---
++repo21="$T/isa-dir-absent-other-ambiguous"; mkdir -p "$repo21/specs/sub" "$repo21/lib/a" "$repo21/lib/b"
++mkrepo "$repo21"
++printf 'void main() {}\n' > "$repo21/lib/a/helper.dart"
++printf 'void main() {}\n' > "$repo21/lib/b/helper.dart"
++mkisa "$repo21/specs/sub/feature.md" "other.dart"
++git -C "$repo21" add -A && git -C "$repo21" commit -qm init
++GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo21" --isa "$repo21/specs/sub/feature.md" --feature F0 \
++  --base main --out "$T/isa-dir-absent-other-ambiguous-report.md" --json "$T/isa-dir-absent-other-ambiguous-report.json" --allow-fail >/dev/null; rc=$?
++eq "$rc" "0" "21a --allow-fail -> code 0"
++jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/isa-dir-absent-other-ambiguous-report.json" >/dev/null \
++  && ok "21b FAIL missing>=1" || ko "21b preuve FAIL"
++grep -q 'ambigu : other.dart' "$T/isa-dir-absent-other-ambiguous-report.md" \
++  && ok "21c ambiguïté notée dans le rapport" || ko "21c note d'ambiguïté absente"
++
+ echo "résumé : $pass ok, $fail ko"
+ [ "$fail" -eq 0 ]
+
+
+Now I'll add the two new tests after test 19:
+Now let me run the tests to verify everything works:
+$ bash /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-mech-checks-test.sh 2>&1
+ok 1a dépôt PHP sain -> code 0
+ok 1b tests/analyse PASS, goldens SKIP
+ok 1c preuve existante et ancrée
+ok 1d secrets PASS
+ok 1e rapport interdit la régénération
+ok 2a --allow-fail -> code 0
+ok 2b syntaxe invalide -> tests/analyse FAIL
+ok 2c sans --allow-fail -> code 1
+ok 3a --allow-fail -> code 0
+ok 3b preuve absente -> FAIL
+ok 3c sans --allow-fail -> code 1
+ok 4a Flutter sain -> code 0
+ok 4b tests/analyse/goldens PASS
+ok 4c goldens relancés
+ok 4d aucun --update-goldens
+ok 5a --allow-fail -> code 0
+ok 5b secret -> FAIL
+ok 5c sans --allow-fail -> code 1
+ok 6a type inconnu -> code 0
+ok 6b type inconnu -> SKIP
+ok 7a --no-copy ne modifie pas la cible
+ok 7b la copie ne modifie pas la cible
+ok 8a Flutter avec infos/warnings seuls -> code 0
+ok 8b analyse statique reste PASS (rien de fatal)
+ok 8c flutter analyze appelé avec --no-fatal-infos --no-fatal-warnings
+ok 8d infos/warnings listés dans le rapport
+ok 8e détail JSON mentionne les non-bloquants
+ok 9a --allow-fail -> code 0
+ok 9b une vraie erreur reste FAIL malgré --no-fatal-infos/--no-fatal-warnings
+ok 10a nom unique -> code 0
+ok 10b nom de fichier sans chemin résolu -> PASS
+ok 10c chemin résolu noté dans le rapport
+ok 11a --allow-fail -> code 0
+ok 11b nom ambigu -> FAIL
+ok 11c ambiguïté notée dans le rapport
+ok 12a --allow-fail -> code 0
+ok 12b nom absent -> FAIL
+ok 12c absence notée dans le rapport
+ok 13a --allow-fail -> code 0
+ok 13b chemin exact absent -> FAIL (pas de repli basename)
+ok 14a sans --extra-repo : 2 fichiers absents + 1 SHA non ancré -> FAIL
+ok 14b avec --extra-repo -> code 0
+ok 14c preuves trouvées dans le dépôt annexe (chemin, nom seul, SHA d'une branche distante)
+ok 14d rapport nomme le dépôt annexe
+ok 15a introuvable partout -> code 1
+ok 15b fichier absent et SHA inconnu restent des FAIL
+ok 16a mode global, extensions bornées -> code 0
+ok 16b .jsonl présent ne produit pas de .json absent
+ok 16c seuls .json/.py/.ts/.tsx réels sont extraits (4 fichiers)
+ok 16d aucun faux absent .json
+ok 17a --allow-fail -> code 0
+ok 17b vrai .json absent -> FAIL (missing 1)
+ok 18a nom présent près de l'ISA -> code 0
+ok 18b nom résolu dans le dossier de l'ISA -> PASS
+ok 18c pas d'ambiguïté quand le voisin de l'ISA existe
+ok 18d note de résolution vers le dossier de l'ISA
+ok 19a --allow-fail -> code 0
+ok 19b nom absent du dossier de l'ISA et ambigu -> FAIL
+ok 19c ambiguïté notée dans le rapport
+ok 20a code 0
+ok 20b PASS missing==0
+ok 20c pas d'ambiguïté
+ko 20d note résolution absente
+ok 21a --allow-fail -> code 0
+ok 21b FAIL missing>=1
+ko 21c note d'ambiguïté absente
+résumé : 64 ok, 2 ko
+
+$ cat /tmp/oc/isa-dir-present-elsewhere-report.md 2>/dev/null || cat /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/isa-dir-present-elsewhere-report.md 2>/dev/null || echo "not found"
+not found
+
+I have 2 test failures. Let me check the actual report content to understand the mismatch:
+$ find /tmp -name "isa-dir-present-elsewhere-report.md" 2>/dev/null | head -5
+(no output)
+
+$ echo "T=$T"; ls -la "$T/" 2>/dev/null | head -20
+T=
+total 3145816
+drwxr-xr-x   20 root root       4096 Dec 21 19:11 .
+drwxr-xr-x   20 root root       4096 Dec 21 19:11 ..
+lrwxrwxrwx    1 root root          7 Apr 20  2026 bin -> usr/bin
+drwxr-xr-x    5 root root       4096 Dec 14 21:12 boot
+drwxr-xr-x   20 root root       4120 Dec 21 19:11 dev
+drwxr-xr-x  138 root root      12288 Dec 21 19:15 etc
+drwxr-xr-x+   5 root root       4096 Dec 14 22:17 home
+drwxr-xr-x    6 root root       4096 Dec 14 21:54 imagegeneration
+lrwxrwxrwx    1 root root          7 Apr 20  2026 lib -> usr/lib
+lrwxrwxrwx    1 root root          9 Dec 14 21:20 lib32 -> usr/lib32
+lrwxrwxrwx    1 root root          9 Apr 20  2026 lib64 -> usr/lib64
+drwx------    2 root root      16384 Dec  7 06:11 lost+found
+drwxr-xr-x    2 root root       4096 Dec  7 06:07 media
+drwxr-xr-x    2 root root       4096 Dec  7 06:07 mnt
+drwxr-xr-x+  20 root root       4096 Dec 21 19:15 opt
+dr-xr-xr-x  198 root root          0 Dec 21 19:10 proc
+drwx------   16 root root       4096 Dec 14 21:53 root
+drwxr-xr-x   38 root root       1080 Dec 21 19:14 run
+lrwxrwxrwx    1 root root          8 Apr 20  2026 sbin -> usr/sbin
+
+$ # Run test 20 specifically and capture the report
+repo20="/tmp/test20-repo"; mkdir -p "$repo20/specs/sub" "$repo20/lib/other"
+git -C "$repo20" init -q && git -C "$repo20" config user.email t@t.t && git -C "$repo20" config user.name t
+printf 'void main() {}\n' > "$repo20/specs/sub/sibling.dart"
+printf 'void main() {}\n' > "$repo20/lib/other/sibling.dart"
+
+cat > "$repo20/feature.md" <<'EOF'
+---
+task: test
+--
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: sibling.dart]
+- [ ] ISC-2: deux. [preuve: sibling.dart]
+- [ ] ISC-3: trois. [preuve: sibling.dart]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+
+git -C "$repo20" add -A && git -C "$repo20" commit -qm init
+
+# Run the script
+bash /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh --repo "$repo20" --isa "$repo20/feature.md" --feature F0 --base main --out /tmp/test20-report.md --json /tmp/test20-report.json 2>&1
+
+echo "--- MARKDOWN REPORT ---"
+cat /tmp/test20-report.md
+echo "--- JSON REPORT ---"
+cat /tmp/test20-report.json
+/home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh: line 330: ev_matches: unbound variable
+--- MARKDOWN REPORT ---
+--- JSON REPORT ---
+cat: /tmp/test20-report.md: No such file or directory
+cat: /tmp/test20-report.json: No such file or directory
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh [offset=328, limit=20]
+There's an unbound variable error. Let me check the script around that line:
+Let me debug the issue:
+
+$ # Run a debug test
+repo20="/tmp/test20-debug"; mkdir -p "$repo20/specs/sub" "$repo20/lib/other"
+git -C "$repo20" init -q && git -C "$repo20" config user.email t@t.t && git -C "$repo20" config user.name t
+printf 'void main() {}\n' > "$repo20/specs/sub/sibling.dart"
+printf 'void main() {}\n' > "$repo20/lib/other/sibling.dart"
+
+cat > "$repo20/feature.md" <<'EOF'
+---
+task: test
+--
+
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: sibling.dart]
+- [ ] ISC-2: deux. [preuve: sibling.dart]
+- [ ] ISC-3: trois. [preuve: sibling.dart]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+
+git -C "$repo20" add -A && git -C "$repo20" commit -qm init
+
+# Test the git cat-file command
+echo "Testing cat-file for specs/sub/sibling.dart:"
+git -C "$repo20" cat-file -e "HEAD:specs/sub/sibling.dart" 2>&1
+echo "Exit code: $?"
+
+echo ""
+echo "Testing cat-file for lib/other/sibling.dart:"
+git -C "$repo20" cat-file -e "HEAD:lib/other/sibling.dart" 2>&1
+echo "Exit code: $?"
+
+echo ""
+echo "Testing ls-tree for basename:"
+git -C "$repo20" ls-tree -r --name-only HEAD 2>&1
+Testing cat-file for specs/sub/sibling.dart:
+Exit code: 0
+
+Testing cat-file for lib/other/sibling.dart:
+Exit code: 0
+
+Testing ls-tree for basename:
+feature.md
+lib/other/sibling.dart
+specs/sub/sibling.dart
+
+$ # Run the script with debug
+repo20="/tmp/test20-debug"; export repo="$repo20"
+isa="$repo20/feature.md"
+feature="F0"
+base="main"
+out="/tmp/test20-debug-report.md"
+json_out="/tmp/test20-debug-report.json"
+
+# Run with bash -x to see what happens
+bash -x /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh --repo "$repo20" --isa "$isa" --feature "$feature" --base "$base" --out "$out" --json "$json_out" 2>&1 | head -80
++ set -euo pipefail
++ PROG=verify-mech-checks.sh
++ repo=
++ isa=
++ feature=
++ base=main
++ out=
++ json_out=
++ work=
++ allow_fail=0
++ copy=1
++ extra_repos=()
++ declare -a extra_repos
++ '[' 12 -gt 0 ']'
++ case "$1" in
++ repo=/tmp/test20-debug
++ shift 2
++ '[' 10 -gt 0 ']'
++ case "$1" in
++ isa=/tmp/test20-debug/feature.md
++ shift 2
++ '[' 8 -gt 0 ']'
++ case "$1" in
++ feature=F0
++ shift 2
++ '[' 6 -gt 0 ']'
++ case "$1" in
++ base=main
++ shift 2
++ '[' 4 -gt 0 ']'
++ case "$1" in
++ out=/tmp/test20-debug-report.md
++ shift 2
++ '[' 2 -gt 0 ']'
++ case "$1" in
++ json_out=/tmp/test20-debug-report.json
++ shift 2
++ '[' 0 -gt 0 ']'
++ '[' -n /tmp/test20-debug ']'
++ '[' -d /tmp/test20-debug ']'
++ '[' -n /tmp/test20-debug/feature.md ']'
++ '[' -f /tmp/test20-debug/feature.md ']'
++ '[' -n /tmp/test20-debug-report.md ']'
++++ dirname /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh
+++ cd /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode
+++ pwd
++ script_dir=/home/runner/work/lifeos-ci/lifeos-ci/ci/opencode
+++ mktemp -d
++ tmp=/home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF
++ trap cleanup EXIT
++ critical=0
++ lines=()
++ declare -a lines
++ '[' 1 -eq 1 ']'
++ '[' -z '' ']'
+++ mktemp -d /home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF/work.XXXXXX
++ work=/home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF/work.AlMRlK
++ owned_work=/home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF/work.AlMRlK
++ cp -a /tmp/test20-debug/. /home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF/work.AlMRlK/
++ rm -rf /home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF/work.AlMRlK/.git
++ kind=unknown
++ '[' -f /home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF/work.AlMRlK/pubspec.yaml ']'
++ '[' -f /home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF/work.AlMRlK/composer.json ']'
++ '[' -f /home/runner/work/_temp/oc-agent/tmp.xQrzupnMdF/work.AlMRlK/artisan ']'
++ extras=()
++ declare -a extras
++ files=
++ '[' -n F0 ']'
+++ /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/isa-features.sh files /tmp/test20-debug/feature.md --feature F0
++ files=sibling.dart
++ tests_status=SKIP
++ tests_detail=
++ case "$kind" in
++ tests_status=SKIP
++ tests_detail='type de dépôt non reconnu (ni pubspec.yaml ni composer.json)'
++ add '- Tests : **SKIP** — type de dépôt non reconnu (ni pubspec.yaml ni composer.json)'
++ lines+=("$1")
++ static_status=SKIP
++ static_detail=
++ case "$kind" in
+
+$ bash -x /home/runner/work/lifeos-ci/lifeos-ci/ci/opencode/verify-mech-checks.sh --repo "$repo20" --isa "$isa" --feature "$feature" --base "$base" --out "$out" --json "$json_out" 2>&1 | tail -80
++ set -euo pipefail
++ PROG=verify-mech-checks.sh
++ repo=
++ isa=
++ feature=
++ base=main
++ out=
++ json_out=
++ work=
++ allow_fail=0
++ copy=1
++ extra_repos=()
++ declare -a extra_repos
++ '[' 12 -gt 0 ']'
++ case "$1" in
++ repo=
++ shift 2
++ '[' 10 -gt 0 ']'
++ case "$1" in
++ isa=
++ shift 2
++ '[' 8 -gt 0 ']'
++ case "$1" in
++ feature=
++ shift 2
++ '[' 6 -gt 0 ']'
++ case "$1" in
++ base=
++ shift 2
++ '[' 4 -gt 0 ']'
++ case "$1" in
++ out=
++ shift 2
++ '[' 2 -gt 0 ']'
++ case "$1" in
++ json_out=
++ shift 2
++ '[' 0 -gt 0 ']'
++ '[' -n '' ']'
++ die '--repo requis'
++ printf '%s: %s\n' verify-mech-checks.sh '--repo requis'
+verify-mech-checks.sh: --repo requis
++ exit 2
+
