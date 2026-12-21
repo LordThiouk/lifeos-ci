@@ -1986,3 +1986,119 @@ ok 19b nom absent du dossier de l'ISA et ambigu -> FAIL
 ok 19c ambiguïté notée dans le rapport
 résumé : 59 ok, 0 ko
 
+$ git show --stat HEAD | head -20; echo ----; git reflog -8; echo ----; git status --short --branch
+commit 91e879e2ef1f791ff959ad498f96f3e7aa3cba14
+Author: Nix <nix@galass.local>
+Date:   Mon Dec 21 19:17:09 2026 +0000
+
+    wip(autosave): arbre de travail
+
+ opencode/tests/verify-mech-checks-test.sh | 32 +++++++++++++++++++++++++++++++
+ opencode/verify-mech-checks.sh            | 25 +++++++++++++++++++++++-
+ 2 files changed, 56 insertions(+), 1 deletion(-)
+----
+91e879e2 HEAD@{0}: commit: wip(autosave): arbre de travail
+a828787e HEAD@{1}: checkout: moving from master to fix/mech-check-isa-dir-resolve
+----
+## fix/mech-check-isa-dir-resolve...origin/fix/mech-check-isa-dir-resolve [ahead 1]
+
+$ ls /home/runner/work/lifeos-ci/ 2>/dev/null; ls /home/runner/work/ 2>/dev/null
+lifeos-ci
+_PipelineMapping
+_actions
+_temp
+lifeos-ci
+
+La suite `verify-mech-checks-test.sh` passe (59 ok, 0 ko), y compris les nouveaux tests 18/19. Je vérifie l'historique du dépôt et l'état du commit local.
+$ grep -rn "verify-mech-checks.sh --repo" --include="*.sh" --include="*.md" --include="*.yml" --include="*.yaml" /home/runner/work/lifeos-ci/lifeos-ci/target --exclude-dir=.git | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-mech-checks.sh:4:#   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
+
+$ grep -rn "verify-mech-checks" /home/runner/work/lifeos-ci/lifeos-ci/target/.github -r | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1022:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+
+Je cherche comment le script est invoqué en pratique (`--isa` relatif ou absolu) pour valider la normalisation des chemins.
+$ grep -rn "verify-mech-checks" /home/runner/work/lifeos-ci/lifeos-ci/target/opencode --include="*.sh" -l | head; echo ----; grep -rn -- "--isa " /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/agent-run* 2>/dev/null | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-workflow-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-mech-checks-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-mech-checks.sh
+----
+
+$ grep -rn "verify-mech-checks.sh" /home/runner/work/lifeos-ci/lifeos-ci/target --exclude-dir=.git -l | head -30
+/home/runner/work/lifeos-ci/lifeos-ci/target/README.md
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-workflow-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/verify-mech-checks-test.sh
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/verify-mech-checks.sh
+
+$ grep -n "verify-mech-checks" -B5 -A15 /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml | head -80
+1017-          IFS=',' read -r -a extra_names <<< "${IN_EXTRA:-}"
+1018-          for r in "${extra_names[@]}"; do
+1019-            r=${r// /}
+1020-            [ -n "$r" ] && [ -d "extra/$r/.git" ] && args+=(--extra-repo "extra/$r")
+1021-          done
+1022:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+1023-
+1024-      - name: Injecter les contrôles mécaniques dans le prompt
+1025-        if: inputs.read_only_target
+1026-        run: |
+1027-          set -euo pipefail
+1028-          [ -s "$RUNNER_TEMP/oc/mech.md" ] || { echo "::error::rapport mécanique absent"; exit 1; }
+1029-          {
+1030-            printf '\n\n## Contrôles mécaniques (faits établis, sans modèle)\n\n'
+1031-            cat "$RUNNER_TEMP/oc/mech.md"
+1032-            printf '\nJSON :\n```json\n'
+1033-            cat "$RUNNER_TEMP/oc/mech.json"
+1034-            printf '\n```\n'
+1035-          } >> "$RUNNER_TEMP/oc/prompt.md"
+1036-
+1037-      - name: Installer ffmpeg
+
+$ grep -n "verify-mech-checks" -B10 -A10 /home/runner/work/lifeos-ci/lifeos-ci/target/README.md | head -80
+45-Les trois briques verify (`fr-verify-forge-audit`, `fr-verify-silas`,
+46-`fr-verify-code-review`) acceptent `feature` (`F2`, `F2.1`, `F2+F2.1`). Un run
+47-ne relit que les ISC, fichiers et preuves de cette feature ; le défaut de
+48-timeout est 15 min et le modèle de départ est
+49-`opencode/deepseek-v4.1-flash-free` (repli automatique sur `models.txt`).
+50-
+51-Outils (bash, sans modèle) :
+52-
+53-- `opencode/isa-features.sh` : découpe `## Features`, fusionne les features de
+54-  moins de 3 ISC, filtre par diff et calcule le hash des fichiers.
+55:- `opencode/verify-mech-checks.sh` : tests (Flutter 3.44.8 / PHP), analyse
+56-  statique, goldens relancés sans `--update-goldens`, preuves au SHA, gitleaks.
+57-  Exécuté sur une copie, avant opencode ; le rapport est injecté dans le prompt.
+58-- `opencode/verify-verdict.sh` : cache `(ISA, feature, rôle, hash)` et
+59-  assemblage par ISA (`assemble`). Seul un PASS au même hash est réutilisé.
+60-- `opencode/verify-status-gate.sh` : quota/timeout/vide/erreur = rouge ; un run
+61-  n'est vert que si `task_done.md` commence par un verdict explicite.
+62-
+63-Les verify sont en **lecture seule sur la cible** : aucun push de la branche de
+64-fonctionnalité, aucun wip/livelog. L'état est poussé uniquement sur
+65-`verify/<isa-slug>` (`verdicts/<isa>/<feature>/<role>.json`). L'assemblage
+
+$ grep -rn -- '"--isa"' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/*.yml | head -10
+(no output)
+
+$ grep -rn -- '--isa' /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/ | head -20
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:509:              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:918:          args=(--isa "$GITHUB_WORKSPACE/target/$IN_ISA" --start-step "$eff_step")
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:948:              --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1012:          args=(--repo target --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --base "$base"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1667:            --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1867:            if ! HOME="$key_home" bun "$sb" --isa "$dir/$IN_ISA" --step 4; then
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml:1912:            out=$(HOME="$key_home" LIFEOS_CARRY_TS="$carry_ts" bun "$sv" --isa "$dir/$IN_ISA" --step "$plan_step") || {
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:203:            --isa "target/$IN_ISA" --run-id "$run_id" --features "$IN_FEATURES" --json)
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:214:              --isa "target/$IN_ISA" --feature "$feature" --run-id "$run_id")
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:244:              --isa "target/$IN_ISA" --run-id "$run_id" --features "$IN_FEATURES" \
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:424:            --run-id "$IN_RUN" --isa "target/$IN_ISA" --no-push 2>&1)
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:501:            --isa "target/$IN_ISA" --json | tee /tmp/isc-plan.json
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-build-parallel.yml:503:            --repo-dir target --isa-rel "$IN_ISA"
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:225:            --isa "target/$IN_ISA" --features "$IN_FEATURES" --json)
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:347:              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" \
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:368:            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:388:            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:397:            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-max-parallel.yml:403:              --cache-dir "$cache" --isa "target/$IN_ISA" --feature "$feat" --repo target)
+/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/fr-sign-verify.yml:139:            v=$(bash "$T/verify-verdict.sh" get --cache-dir cache --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+
