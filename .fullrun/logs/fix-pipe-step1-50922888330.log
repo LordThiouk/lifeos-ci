@@ -5252,3 +5252,270 @@ index f3ad117d..a72ddef5 100755
 → Read .github/workflows/fr-completeness-pre.yml
 → Read opencode/tests/ensure-completeness-pre-test.sh
 → Read .github/workflows/isa-pipeline.yml
+Un travail pré-existant est présent dans l'arbre — je le vérifie avant de le valider, corriger et commiter.
+
+$ ls -la ../lifeos/LIFEOS/TOOLS/FullRunCarry.ts ../lifeos/LIFEOS/TOOLS/CheckCompleteness.ts 2>&1; ls -l opencode/ensure-completeness-pre.sh opencode/tests/ensure-completeness-pre-test.sh opencode/sign-completeness-pre.mjs; grep -rn "rewrite carry\|déjà à jour (étape\|sign-completeness-pre\|completeness_pre" opencode/tests/ .github/workflows/_agent-run.yml .github/workflows/fr-plan-vera.yml .github/workflows/fr-plan-serena.yml 2>/dev/null | head -n 200
+-r--r--r-- 1 runner runner  7520 Dec 21 23:14 ../lifeos/LIFEOS/TOOLS/CheckCompleteness.ts
+-r--r--r-- 1 runner runner 46757 Dec 21 23:14 ../lifeos/LIFEOS/TOOLS/FullRunCarry.ts
+-rwxr-xr-x 1 runner runner 2592 Dec 21 23:17 opencode/ensure-completeness-pre.sh
+-rw-r--r-- 1 runner runner 3893 Dec 21 23:17 opencode/sign-completeness-pre.mjs
+-rw-r--r-- 1 runner runner 7990 Dec 21 23:18 opencode/tests/ensure-completeness-pre-test.sh
+opencode/tests/ensure-completeness-pre-test.sh:182:grep -F -q 'sign-completeness-pre.mjs' "$root/opencode/ensure-completeness-pre.sh" \
+opencode/tests/ensure-completeness-pre-test.sh:183:  || fail "ensure-completeness-pre sans sign-completeness-pre.mjs"
+opencode/tests/ensure-completeness-pre-test.sh:184:grep -F -q 'déjà ancrée' "$root/opencode/sign-completeness-pre.mjs" \
+opencode/tests/ensure-completeness-pre-test.sh:185:  || fail "sign-completeness-pre sans garde d'idempotence"
+opencode/tests/ensure-completeness-pre-test.sh:186:ok "wiring _agent-run → ensure-completeness-pre → sign-completeness-pre"
+opencode/tests/upstream-fullrun/stop-after-step-test.sh:34:completeness_pre Algorithm
+opencode/tests/upstream-fullrun/start-step-test.sh:23:grep -E '\^\(scaffold\|completeness_pre\|vera\|serena\|build\|verify\|max\|close\|\[0-7\]\)\$' "$WF" | grep -q deploy && ko "deploy accepté par la garde" || ok "workflow : deploy n'est pas une valeur acceptée"
+.github/workflows/_agent-run.yml:1884:          # Voie plan rewrite carry si scope_fp change (input sign_vera_carry,
+.github/workflows/_agent-run.yml:1886:          # completeness_pre (étape 1) / sign_carry_step build (étape 4) :
+.github/workflows/_agent-run.yml:1903:            command -v bun >/dev/null 2>&1 || { echo "::error::bun absent : rewrite carry plan impossible"; return 1; }
+.github/workflows/_agent-run.yml:1905:              echo "::error::ISA_STAMP_KEY absente : rewrite carry plan impossible, run en échec"
+.github/workflows/_agent-run.yml:1911:            # Étape 1 (completeness_pre) : toujours évaluée/signée AVANT l'étape plan.
+.github/workflows/_agent-run.yml:1913:            # puis sign-completeness-pre.mjs) ; no-op si l'étape 1 est déjà ancrée.
+.github/workflows/_agent-run.yml:1925:                  echo "::error::completeness_pre (étape 1) non signée : ${cout:-échec}"
+.github/workflows/_agent-run.yml:1934:              echo "::error::rewrite carry plan (étape $plan_step / ${IN_AGENT}) échoué : $out"
+.github/workflows/_agent-run.yml:1939:              echo "::error::rewrite carry plan (étape $plan_step / ${IN_AGENT}) non ok : $out"
+.github/workflows/_agent-run.yml:1948:                commit --no-verify -q -m "fullrun(${IN_JOB}): signature carry ${IN_AGENT} (completeness_pre+scope_fp) [skip ci]"
+.github/workflows/_agent-run.yml:1951:              echo "Carry ${IN_AGENT} déjà à jour (étapes 1 + $plan_step) : $carry_rel"
+.github/workflows/_agent-run.yml:1983:              sign_vera_carry_step "$dir" || fail "$r : signature carry plan (completeness_pre/scope_fp) échouée"
+.github/workflows/fr-plan-vera.yml:153:      # Voie rewrite carry étape 2 (vera) si scope_fp change (input → _agent-run sign_vera_carry_step).
+.github/workflows/fr-plan-serena.yml:155:      # Voie rewrite carry étape 3 si scope_fp change (même input que Vera → _agent-run).
+
+→ Read .github/workflows/_agent-run.yml [offset=1860, limit=160]
+
+$ grep -n "proveStart\|FullRunCarry\|TOOLS_DIR=\|sign_vera_carry\|SIGN_VERA_CARRY" .github/workflows/_agent-run.yml | head -n 120; echo ===; grep -n "proveStart\|loadVerified\|exportCarry\|buildSignGuard" ../lifeos/LIFEOS/TOOLS/FullRunCarry.ts | head -n 80
+69:      sign_vera_carry:
+187:      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
+588:              printf -- '- N'\''affaiblis pas buildGuard / proveStart / buildSignGuardError. Si un test échoue : task_done fail, pas de tick.\n'
+927:          # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+932:          # verify/max est signé en progress_fp=feature-scoped. Sans --feature, proveStart redescend
+1815:          # FullRunCarry.ts dans lifeos) par le WORKFLOW lui-même après un build réussi (fr-build-*,
+1884:          # Voie plan rewrite carry si scope_fp change (input sign_vera_carry,
+1888:          sign_vera_carry_step() {
+1890:            [ "${SIGN_VERA_CARRY:-}" = true ] || return 0
+1901:            local carry_ts="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunCarry.ts"
+1902:            [ -f "$carry_ts" ] || { echo "::warning::FullRunCarry.ts absent de lifeos/ : carry plan non réécrit (lifeos_ref trop ancien ?)"; return 0; }
+1983:              sign_vera_carry_step "$dir" || fail "$r : signature carry plan (completeness_pre/scope_fp) échouée"
+===
+13:// close), chacun ancré sur le SHA du commit où l'étape a passé et sur l'empreinte de l'ISA. `proveStart`
+63:   *  l'étape. Permet à `proveStart` de ne comparer, pour un verify de feature, que les critères DE CETTE feature :
+180: *  de comparer, pour une feature donnée, seulement les critères qu'elle contient (voir `proveStart`). */
+474: * Même formulation que le refus de `proveStart` (« garde du build : … »). `null` = signature autorisée.
+476:export function buildSignGuardError(isaPath: string): string | null {
+487:export function exportCarry(
+524:  // Refus de signer l'étape 4 (build) si la porte verify la refuserait aussitôt (même garde que proveStart t>4) :
+526:  if (out["4"] && buildSignGuardError(isaPath)) return false;
+598:function loadVerified(isaPath: string): Loaded {
+647: *  verify ISA-level (sans featureId) redescend toujours au build ; seule la comparaison par ISC de `proveStart`
+718:  const L = loadVerified(isaPath);
+724:  const L = loadVerified(isaPath);
+775:export function proveStart(
+788:  const L = loadVerified(isaPath);
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts [offset=460, limit=180]
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/FullRunCarry.ts [offset=770, limit=110]
+
+$ grep -n "sign_vera_carry\|uses:\|_agent-run\|in_agent\|agent:" .github/workflows/fr-plan-vera.yml .github/workflows/fr-plan-serena.yml | head -n 80; echo ===; grep -rn "sign-completeness-pre" opencode/tests/ | head -n 80; echo ===; ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts && head -n 40 opencode/tests/run-all.sh
+.github/workflows/fr-plan-vera.yml:138:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-plan-vera.yml:140:      agent: vera
+.github/workflows/fr-plan-vera.yml:153:      # Voie rewrite carry étape 2 (vera) si scope_fp change (input → _agent-run sign_vera_carry_step).
+.github/workflows/fr-plan-vera.yml:154:      sign_vera_carry: true
+.github/workflows/fr-plan-vera.yml:160:    uses: ./.github/workflows/_next.yml
+.github/workflows/fr-plan-vera.yml:162:      agent: vera
+.github/workflows/fr-plan-serena.yml:138:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-plan-serena.yml:140:      agent: serena
+.github/workflows/fr-plan-serena.yml:141:      target_agent: Architect
+.github/workflows/fr-plan-serena.yml:155:      # Voie rewrite carry étape 3 si scope_fp change (même input que Vera → _agent-run).
+.github/workflows/fr-plan-serena.yml:156:      sign_vera_carry: true
+.github/workflows/fr-plan-serena.yml:162:    uses: ./.github/workflows/_next.yml
+.github/workflows/fr-plan-serena.yml:164:      agent: serena
+===
+opencode/tests/ensure-completeness-pre-test.sh:182:grep -F -q 'sign-completeness-pre.mjs' "$root/opencode/ensure-completeness-pre.sh" \
+opencode/tests/ensure-completeness-pre-test.sh:183:  || fail "ensure-completeness-pre sans sign-completeness-pre.mjs"
+opencode/tests/ensure-completeness-pre-test.sh:184:grep -F -q 'déjà ancrée' "$root/opencode/sign-completeness-pre.mjs" \
+opencode/tests/ensure-completeness-pre-test.sh:185:  || fail "sign-completeness-pre sans garde d'idempotence"
+opencode/tests/ensure-completeness-pre-test.sh:186:ok "wiring _agent-run → ensure-completeness-pre → sign-completeness-pre"
+===
+/home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-concurrency-test.sh
+  agent-run-flutter-test.sh
+  agent-autostop-test.sh
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-build-reanchor-test.sh
+  agent-run-wippush-test.sh
+  agent-run-silence-test.sh
+  silence-watch-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  isa-features-test.sh
+  build-parallel-plan-test.sh
+  build-parallel-e2e-harness-test.sh
+  human-tick-pr-test.sh
+  isa-pipeline-concurrency-test.sh
+  isa-pipeline-advance-test.sh
+  isa-pipeline-wake-test.sh
+
+→ Read /home/runner/work/lifeos-ci/lifeos-ci/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts
+
+$ grep -n "TOOLS_DIR" .github/workflows/_agent-run.yml | head -n 30; stat -c '%a %n' opencode/tests/sign-vera-carry-test.sh opencode/sign-vera-carry.mjs opencode/tests/run-all.sh
+155:  TOOLS_DIR: /opt/lifeos-ci-tools
+216:          T="$TOOLS_DIR"
+317:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+321:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+326:          out=$(bash "$TOOLS_DIR/targets/allowed-repos.sh" validate "$TARGET_REPO" "$IN_EXTRA") \
+329:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+331:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+419:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+505:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+508:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+512:            if bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" >/dev/null 2>&1; then
+613:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+617:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+625:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+654:              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+683:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+798:            bash "$TOOLS_DIR/opencode/install-hook-profile.sh" "$GITHUB_WORKSPACE/lifeos" "$oc_cfg" \
+870:            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+871:              "$TOOLS_DIR/opencode/config/opencode.json" \
+942:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+1022:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+1176:            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+1204:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+1283:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+1294:            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+1304:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+1314:              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+1343:                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+1353:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1409:                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+755 opencode/tests/sign-vera-carry-test.sh
+755 opencode/sign-vera-carry.mjs
+755 opencode/tests/run-all.sh
+
+$ grep -rln "sign_vera_carry_step\|sign-vera-carry\|SIGN_VERA_CARRY" opencode/tests/ | head; grep -rn "sign_vera_carry_step" opencode/tests/ | head -n 40
+opencode/tests/ensure-completeness-pre-test.sh
+opencode/tests/sign-vera-carry-test.sh
+opencode/tests/run-all.sh
+opencode/tests/sign-vera-carry-test.sh:226:rg -q 'sign_vera_carry_step' "$wf" || fail "_agent-run sans sign_vera_carry_step"
+
+→ Read .github/workflows/_agent-run.yml [offset=200, limit=40]
+Vérification terminée : le principe est bon, mais je durcis deux points (échec de signature silencieux dans `ensure-…`, et absence du script qui ne doit pas être un simple warning).
+
+← Edit opencode/ensure-completeness-pre.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/ensure-completeness-pre.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/ensure-completeness-pre.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/ensure-completeness-pre.sh
+@@ -63,8 +63,15 @@
+   exit 1
+ fi
+ echo "CheckCompleteness : pass"
+ 
++set +e
+ out=$(LIFEOS_CARRY_TS="$carry_ts" bun "$sign" --isa "$isa")
+-echo "$out"
++rc=$?
++set -e
++[ -n "$out" ] && echo "$out"
++if [ "$rc" -ne 0 ]; then
++  echo "::error::signature étape 1 (completeness_pre) échouée (exit $rc)" >&2
++  exit 1
++fi
+ printf '%s' "$out" | grep -q '"ok":true' \
+   || { echo "::error::signature étape 1 (completeness_pre) échouée" >&2; exit 1; }
+
+
+← Edit .github/workflows/isa-pipeline.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml
+@@ -238,8 +238,15 @@
+         echo "route P4 : next_step=$next max_parallel=$IN_MAX timeout=$IN_TIMEOUT features=${features:-∅} dry=$dry (0 LLM, 0 model)"
+ 
+ # --- Briques réelles (uses: uniquement ; aucun fork) ---
+ 
++# Étape 1 (completeness_pre) : pas de job séparé ici — la brique vera la
++# garantit avant de signer l'étape 2 (sign_vera_carry_step, _agent-run.yml →
++# opencode/ensure-completeness-pre.sh → CheckCompleteness détermincré puis
++# sign-completeness-pre.mjs, même logique que fr-completeness-pre.yml).
++# Étapes 1+2 sont committées ensemble sur la branche cible, donc le chaînage
++# automatique vers serena (préflight étapes 1 ET 2) passe même sur ISA neuve
++# ou carry non vérifiable. CheckCompleteness en échec → vera en échec, pas de chaînage.
+ isa-vera:
+   needs: route
+   if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.next_step == 'vera' && needs.route.outputs.dry_run != 'true' }}
+   uses: ./.github/workflows/fr-plan-vera.yml
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1926,9 +1926,10 @@
+       return 1
+     }
+   echo "$cout"
+ else
+-  echo "::warning::ensure-completeness-pre.sh absent de TOOLS_DIR : étape 1 non garantie"
++  echo "::error::ensure-completeness-pre.sh absent de TOOLS_DIR : étape 1 non garantie, signature plan refusée"
++  return 1
+ fi
+ local out
+ out=$(HOME="$key_home" LIFEOS_CARRY_TS="$carry_ts" bun "$sv" --isa "$dir/$IN_ISA" --step "$plan_step") || {
+   echo "::error::rewrite carry plan (étape $plan_step / ${IN_AGENT}) échoué : $out"
+
+
+← Edit .github/workflows/isa-pipeline.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/isa-pipeline.yml
+@@ -240,9 +240,9 @@
+ # --- Briques réelles (uses: uniquement ; aucun fork) ---
+ 
+ # Étape 1 (completeness_pre) : pas de job séparé ici — la brique vera la
+ # garantit avant de signer l'étape 2 (sign_vera_carry_step, _agent-run.yml →
+-# opencode/ensure-completeness-pre.sh → CheckCompleteness détermincré puis
++# opencode/ensure-completeness-pre.sh → CheckCompleteness déterministe puis
+ # sign-completeness-pre.mjs, même logique que fr-completeness-pre.yml).
+ # Étapes 1+2 sont committées ensemble sur la branche cible, donc le chaînage
+ # automatique vers serena (préflight étapes 1 ET 2) passe même sur ISA neuve
+ # ou carry non vérifiable. CheckCompleteness en échec → vera en échec, pas de chaînage.
+
+
+$ chmod +x opencode/tests/ensure-completeness-pre-test.sh opencode/ensure-completeness-pre.sh && python3 -c "import yaml,sys; yaml.safe_load(open('.github/workflows/isa-pipeline.yml')); yaml.safe_load(open('.github/workflows/_agent-run.yml')); print('yaml ok')" 2>&1; bash -n opencode/ensure-completeness-pre.sh && bash -n opencode/tests/ensure-completeness-pre-test.sh && echo "bash -n ok"
+yaml ok
+bash -n ok
+
+Je lance la suite complète une seule fois.
+
+> build · nemotron-3.5-lightning-free
+
+→ Read /home/runner/work/_temp/oc/prompt.md
+• Explore lifeos-ci repo structure Explore Agent
