@@ -394,5 +394,37 @@ eq "$rc" "0" "17a --allow-fail -> code 0"
 jq -e '.evidence.status=="FAIL" and .evidence.missing==1' "$T/global-missing-report.json" >/dev/null \
   && ok "17b vrai .json absent -> FAIL (missing 1)" || ko "17b vrai absent non signalé"
 
+# --- 18. Preuves : nom court présent à côté de l'ISA et ailleurs -> dossier de l'ISA prioritaire ---
+repo12="$T/isa-dir-priority"; mkdir -p "$repo12/specs/sub" "$repo12/lib/other"
+mkrepo "$repo12"
+printf 'void main() {}\n' > "$repo12/specs/sub/sibling.dart"
+printf 'void main() {}\n' > "$repo12/lib/other/sibling.dart"
+mkisa "$repo12/specs/sub/feature.md" "sibling.dart"
+git -C "$repo12" add -A && git -C "$repo12" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo12" --isa "$repo12/specs/sub/feature.md" --feature F0 \
+  --base main --out "$T/isa-dir-priority-report.md" --json "$T/isa-dir-priority-report.json" >/dev/null; rc=$?
+eq "$rc" "0" "18a nom présent près de l'ISA -> code 0"
+jq -e '.evidence.status=="PASS" and .evidence.missing==0' "$T/isa-dir-priority-report.json" >/dev/null \
+  && ok "18b nom résolu dans le dossier de l'ISA -> PASS" || ko "18b preuve voisine de l'ISA"
+grep -q 'ambigu : sibling.dart' "$T/isa-dir-priority-report.md" \
+  && ko "18c ambiguïté signalée à tort" || ok "18c pas d'ambiguïté quand le voisin de l'ISA existe"
+grep -q 'résolu.*: sibling.dart -> specs/sub/sibling.dart' "$T/isa-dir-priority-report.md" \
+  && ok "18d note de résolution vers le dossier de l'ISA" || ko "18d note de résolution absente"
+
+# --- 19. Preuves : nom absent du dossier de l'ISA mais présent ailleurs deux fois -> ambigu ---
+repo13="$T/isa-dir-other-ambiguous"; mkdir -p "$repo13/specs/sub" "$repo13/lib/a" "$repo13/lib/b"
+mkrepo "$repo13"
+printf 'void main() {}\n' > "$repo13/lib/a/helper.dart"
+printf 'void main() {}\n' > "$repo13/lib/b/helper.dart"
+mkisa "$repo13/specs/sub/feature.md" "helper.dart"
+git -C "$repo13" add -A && git -C "$repo13" commit -qm init
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo13" --isa "$repo13/specs/sub/feature.md" --feature F0 \
+  --base main --out "$T/isa-dir-other-ambiguous-report.md" --json "$T/isa-dir-other-ambiguous-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "19a --allow-fail -> code 0"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/isa-dir-other-ambiguous-report.json" >/dev/null \
+  && ok "19b nom absent du dossier de l'ISA et ambigu -> FAIL" || ko "19b preuve ambiguë hors dossier ISA"
+grep -q 'ambigu : helper.dart' "$T/isa-dir-other-ambiguous-report.md" \
+  && ok "19c ambiguïté notée dans le rapport" || ko "19c note d'ambiguïté absente"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
