@@ -5551,3 +5551,753 @@ Options:
       --no-replay     disable mini session history replay on resume and after resize       [boolean]
       --replay-limit  cap visible mini replay to the newest N messages                      [number]
 
+$ ls -d lifeos 2>/dev/null || true; grep -rn "Vera\|Architect\|Serena" opencode/config/opencode.json opencode/merge-agents.sh .github/workflows/fr-plan-*.yml | head -40; ls .github/workflows/fr-plan-vera.yml
+opencode/config/opencode.json:72:    "Architect": {
+opencode/config/opencode.json:78:      "prompt": "{file:{env:HOME}/.claude/agents/Architect.md}"
+.github/workflows/fr-plan-serena.yml:4:# Premier agent FullRun : Plan / Serena. Puis enchaînement _next.yml si status == ok.
+.github/workflows/fr-plan-serena.yml:141:      target_agent: Architect
+.github/workflows/fr-plan-serena.yml:155:      # Voie rewrite carry étape 3 si scope_fp change (même input que Vera → _agent-run).
+.github/workflows/fr-plan-vera.yml:1:name: FullRun Plan / Vera (lifeos-ci)
+.github/workflows/fr-plan-vera.yml:2:run-name: FullRun Vera ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+.github/workflows/fr-plan-vera.yml:4:# Premier agent FullRun : Plan / Vera. Puis enchaînement _next.yml si status == ok.
+.github/workflows/fr-plan-vera.yml
+
+$ sed -n '650,720p' .github/workflows/_agent-run.yml; grep -n "gitleaks" .github/workflows/_agent-run.yml | head -30
+|| { echo "::error::ISA introuvable à la base figée : $base:$IN_ISA"; exit 1; }
+            cmds_tmp="$RUNNER_TEMP/oc/verify-test-cmds.$$.tmp"
+            : > "$cmds_tmp"
+            if [ -n "$IN_FEATURE" ]; then
+              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+                "$isa_base" --feature "$IN_FEATURE" \
+                --repo "$GITHUB_WORKSPACE/target" 2>/dev/null || true)
+              if [ -n "$test_cmds" ]; then
+                printf '%s\n' "$test_cmds" > "$cmds_tmp"
+              fi
+            fi
+            sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
+            rm -f "$isa_base" "$cmds_tmp"
+          fi
+          # Reprise : checkpoint versionné sur la branche (copie figée, comme opencode-fullrun).
+          if [ -s "target/.fullrun/${IN_JOB}_checkpoint.json" ] \
+            && [ ! -L "target/.fullrun" ] \
+            && [ ! -L "target/.fullrun/${IN_JOB}_checkpoint.json" ]; then
+            { echo; bash /opt/fullrun-tools/checkpoint.sh resume-text --job "$IN_JOB" --repo "$GITHUB_WORKSPACE/target" | head -c 6000; } >> "$pfile" || true
+          fi
+
+      - name: Installer opencode et gitleaks
+        run: |
+          set -euo pipefail
+          npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" >/dev/null 2>&1
+          v=$(opencode --version | awk '{print $NF}')
+          [ "$v" = "$OPENCODE_VERSION" ] || { echo "::error::opencode $v au lieu de $OPENCODE_VERSION"; exit 1; }
+          f="$RUNNER_TEMP/gitleaks.tgz"
+          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${f}" | sha256sum -c - >/dev/null
+          mkdir -p "$RUNNER_TEMP/gl" && tar -xzf "$f" -C "$RUNNER_TEMP/gl" gitleaks
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+          # Copie figée utilisée par la porte post-opencode (jamais le PATH de l'agent).
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+          # Copie figée pour le démon du journal en direct (/opt/fullrun-tools, même modèle
+          # que opencode-fullrun.yml).
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /opt/fullrun-tools/gitleaks
+          gitleaks version
+
+      # Chiffrement des instantanés du journal en direct quand gitleaks trouve encore
+      # un secret après masquage (leaklog.sh). Facultatif : sans age, livelog ne pousse
+      # que les instantanés en clair, jamais un secret.
+      - name: Installer age (journal en direct chiffré)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/age.tgz"
+          curl -sSfL -o "$f" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $f" | sha256sum -c --quiet
+          tar -xzf "$f" -C "$RUNNER_TEMP" age/age age/age-keygen
+          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+          age --version
+
+      - name: Installer bun (FullRun + ISATool pour task)
+        # Bun aussi pour agent=task : ISATool tick/verify (ex. D2).
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # Détection générique de uv : fichiers de projet Python/uv dans la cible
+      # (racine ou sous-dossier, hors .git/.venv/node_modules) ou commandes de
+      # test extraites et scellées.
+      - name: Détecter uv (cible/verify)
+        id: detect_uv
+        run: |
+          set -euo pipefail
+          used=false
+          if [ -d target ]; then
+            uv_files=$(find target \
+              \( -type d \( -name .git -o -name .venv -o -name node_modules \) -prune \) -o \
+252:          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+671:      - name: Installer opencode et gitleaks
+677:          f="$RUNNER_TEMP/gitleaks.tgz"
+678:          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+680:          mkdir -p "$RUNNER_TEMP/gl" && tar -xzf "$f" -C "$RUNNER_TEMP/gl" gitleaks
+681:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+683:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+686:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /opt/fullrun-tools/gitleaks
+687:          gitleaks version
+689:      # Chiffrement des instantanés du journal en direct quand gitleaks trouve encore
+1080:          [ -x "$T/livelog.sh" ] && [ -x "$T/gitleaks" ] \
+1085:          if git -C target cat-file -e "HEAD:.gitleaks.toml" 2>/dev/null; then
+1086:            git -C target show "HEAD:.gitleaks.toml" | sudo tee "$T/gitleaks.toml" >/dev/null
+1087:            sudo chmod 0644 "$T/gitleaks.toml"
+1088:            gcfg="$T/gitleaks.toml"
+1098:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+1128:          [ -x "$T/wippush.sh" ] && [ -x "$T/gitleaks" ] \
+1129:            || { echo "::warning::wippush/gitleaks absents : pas de push périodique"; exit 0; }
+1133:          gcfg=""; [ -f "$T/gitleaks.toml" ] && gcfg="$T/gitleaks.toml"
+1140:            WIP_BASE_SHA="$BASE_SHA" WIP_GITLEAKS="$T/gitleaks" WIP_GL_CONFIG="$gcfg" \
+1154:          echo "- Push wip : branche \`$IN_BRANCH\` toutes les 15 min (autosave + gitleaks)" >> "$GITHUB_STEP_SUMMARY"
+1631:      # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
+1695:      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+1794:            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+
+$ grep -rn "Architect\|permission.*edit\|edit.*deny\|opencode.json" opencode/tests | head -60
+opencode/tests/http-timeout-silence-test.sh:10:src="$here/config/opencode.json"
+opencode/tests/http-timeout-silence-test.sh:27:assert timeout == 120000, "opencode.json: timeout HTTP != 120000 (%r)" % (timeout,)
+opencode/tests/http-timeout-silence-test.sh:28:print("OK   opencode.json: provider.opencode.options.timeout = 120000")
+opencode/tests/http-timeout-silence-test.sh:36:assert m, "_agent-run.yml: bloc CFG opencode.json introuvable"
+opencode/tests/http-timeout-silence-test.sh:45:assert '"$TOOLS_DIR/opencode/config/opencode.json"' in raw, \
+opencode/tests/agents-load-test.sh:14:src="$here/config/opencode.json"
+opencode/tests/agents-load-test.sh:37:agents=(Silas Forge Engineer Designer Architect Anvil Max code-reviewer Vera Serena)
+opencode/tests/upstream-fullrun/stop-after-step-test.sh:4:# (vera -> Algorithm, serena -> Architect, build -> Designer/Aditi/Engineer/Forge/Anvil,
+opencode/tests/upstream-fullrun/stop-after-step-test.sh:37:3 Architect
+opencode/tests/upstream-fullrun/stop-after-step-test.sh:38:serena Architect
+opencode/tests/upstream-fullrun/stop-after-step-test.sh:108:check_eff Architect "stop_after_step=serena" OC_STOP_AFTER_STEP=serena
+opencode/tests/upstream-fullrun/stop-after-step-test.sh:142:prompt_test oui "stop_after_step=serena" Architect OC_STOP_AFTER_STEP=serena
+opencode/tests/upstream-fullrun/agent-idle-test.sh:113:python3 - "$HERE/../../config/opencode.json" <<'PY' && ok "opencode.json : provider.opencode.options.timeout = 120000 (120 s)" || ko "opencode.json : timeout fournisseur != 120000"
+
+$ sed -n '1,140p' opencode/tests/agents-load-test.sh
+#!/usr/bin/env bash
+# Vérifie la fusion du bloc "agent" dans la config opencode du runner, le mode
+# primary des agents FullRun, l'alias Forge, et l'échec clair sur un agent
+# inconnu ou une fiche absente.
+#   opencode/tests/agents-load-test.sh
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+tmp=$(mktemp -d) || exit 1
+trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+
+command -v jq >/dev/null 2>&1 || ko "jq requis pour ce test"
+src="$here/config/opencode.json"
+merge="$here/merge-agents.sh"
+check="$here/check-agent.sh"
+[ -f "$src" ] || ko "config source introuvable : $src"
+[ -f "$merge" ] || ko "merge-agents.sh introuvable"
+[ -f "$check" ] || ko "check-agent.sh introuvable"
+
+# Config CI minimale : ses clés (permissions, mcp, ...) doivent survivre.
+cat > "$tmp/ci.json" <<'JSON'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "share": "disabled",
+  "mcp": {},
+  "permission": {
+    "doom_loop": "deny",
+    "bash": {"*": "allow", "git push*": "deny", "gh *": "deny"}
+  }
+}
+JSON
+# Copie intacte : sert à simuler la config d'un run task (aucune fusion .agent).
+cp "$tmp/ci.json" "$tmp/ci-base.json"
+
+agents=(Silas Forge Engineer Designer Architect Anvil Max code-reviewer Vera Serena)
+bash "$merge" "$src" "$tmp/ci.json" "${agents[@]}" > "$tmp/merge.out" 2>&1 \
+  || ko "merge-agents.sh a échoué : $(cat "$tmp/merge.out")"
+
+# --- 1. bloc agent fusionné, agents FullRun en mode primary -----------------
+for a in "${agents[@]}"; do
+  mode=$(jq -r --arg a "$a" '.agent[$a].mode // ""' "$tmp/ci.json")
+  [ "$mode" = primary ] || ko "agent $a absent ou mode != primary (mode=$mode)"
+done
+ok "bloc agent fusionné, ${#agents[@]} agents FullRun en mode primary"
+
+# --- 2. Forge présent en alias de ForgeContext, fiche Forge.md --------------
+forge_prompt=$(jq -r '.agent.Forge.prompt // ""' "$tmp/ci.json")
+[ "$forge_prompt" = '{file:{env:HOME}/.claude/agents/Forge.md}' ] \
+  || ko "prompt Forge inattendu : $forge_prompt"
+[ "$(jq -r '.agent.Forge.mode' "$tmp/ci.json")" = primary ] \
+  || ko "Forge n'est pas en mode primary"
+ok "Forge présent (alias ForgeContext, fiche Forge.md, mode primary)"
+
+# --- 3. permissions et clés CI intactes (la fusion ne touche que .agent) ----
+[ "$(jq -r '.permission.doom_loop' "$tmp/ci.json")" = deny ] \
+  || ko "permission doom_loop modifiée"
+[ "$(jq -r '.permission.bash["git push*"]' "$tmp/ci.json")" = deny ] \
+  || ko "permission git push modifiée"
+[ "$(jq -r '.permission.bash["gh *"]' "$tmp/ci.json")" = deny ] \
+  || ko "permission gh modifiée"
+[ "$(jq -c '.mcp' "$tmp/ci.json")" = '{}' ] || ko "clé mcp modifiée"
+[ "$(jq -r '.autoupdate' "$tmp/ci.json")" = false ] || ko "clé autoupdate modifiée"
+ok "permissions et clés CI conservées (seul .agent est fusionné)"
+
+# --- 4. fiches présentes : agent/fiche/mode acceptés ------------------------
+mkdir -p "$tmp/agents"
+for a in "${agents[@]}"; do
+  printf -- '---\nname: %s\n---\n' "$a" > "$tmp/agents/$a.md"
+done
+for a in "${agents[@]}"; do
+  out=$(bash "$check" "$tmp/ci.json" "$tmp/agents" "$a" 2>&1) \
+    || ko "check-agent.sh refuse $a : $out"
+  printf '%s\n' "$out" | grep -qx "Agent FullRun : $a" \
+    || ko "log check-agent incomplet pour $a : $out"
+  printf '%s\n' "$out" | grep -qx "Mode : primary" \
+    || ko "mode non affiché pour $a : $out"
+done
+ok "check-agent.sh accepte les agents FullRun et affiche agent/fiche/mode"
+
+# --- 5. agent inconnu : échec clair ----------------------------------------
+rc=0
+out=$(bash "$check" "$tmp/ci.json" "$tmp/agents" Nope 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || ko "agent inconnu accepté"
+printf '%s\n' "$out" | grep -q "::error::agent 'Nope' absent" \
+  || ko "message d'erreur agent inconnu absent : $out"
+ok "agent inconnu refusé (exit $rc, ::error::)"
+
+# --- 6. fiche absente : échec clair ----------------------------------------
+rm -f "$tmp/agents/Forge.md"
+rc=0
+out=$(bash "$check" "$tmp/ci.json" "$tmp/agents" Forge 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || ko "agent sans fiche accepté"
+printf '%s\n' "$out" | grep -q "::error::fiche absente" \
+  || ko "message d'erreur fiche absente absent : $out"
+ok "fiche absente refusée (exit $rc, ::error::)"
+
+# --- 7. workflow : fusion .agent réservée aux runs FullRun -----------------
+# La régression B1 venait d'une fusion exécutée aussi pour agent: task, alors
+# que les fiches ~/.claude/agents et le prompt Nix ne sont préparés que pour
+# les FullRun. Le garde-fou doit rester dans le workflow.
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+python3 - "$wf" <<'PY' || ko "workflow : fusion .agent non réservée aux runs FullRun"
+import sys
+import yaml
+
+y = yaml.safe_load(open(sys.argv[1]))
+steps = y["jobs"]["run"]["steps"]
+
+def step(needle):
+    for s in steps:
+        if needle in s.get("name", ""):
+            return s
+    raise AssertionError("step introuvable : %s" % needle)
+
+prep = step("Préparer le socle ISA")
+assert "task" in str(prep.get("if", "")), \
+    "le socle ISA (fiches, prompt Nix) doit rester réservé aux FullRun"
+
+cfg = step("Configurer opencode et git")
+run = cfg["run"]
+guard = 'if [ "${IN_AGENT:-}" != task ]; then'
+merge = 'merge-agents.sh'
+assert merge in run, "merge-agents.sh absent de la config opencode"
+assert guard in run, "garde-fou task absent autour de la fusion"
+assert run.index(guard) < run.index(merge), "fusion .agent avant le garde-fou task"
+assert run.rindex("fi") > run.index(merge), "garde-fou task non refermé après la fusion"
+print("OK   workflow : fusion .agent conditionnée à IN_AGENT != task")
+PY
+
+# --- 8. chemin task : aucune référence de fichier à charger ----------------
+# Un run task ne fusionne pas le bloc .agent (garde-fou vérifié ci-dessus) :
+# sa config ne contient donc aucune référence {file:...} vers des fiches ou le
+# prompt Nix absents.
+cp "$tmp/ci-base.json" "$tmp/task.json"
+[ -z "$(jq -r '.agent // empty' "$tmp/task.json")" ] \
+  || ko "un run task ne doit pas embarquer de bloc .agent"
+task_refs=$(jq -r '.. | strings | select(startswith("{file:"))' "$tmp/task.json")
+
+$ sed -n '80,180p' .github/workflows/fr-max-parallel.yml; echo ===; sed -n '80,200p' .github/workflows/fr-verify-parallel.yml; echo ===; grep -nE "agent|target_agent|matrix" .github/workflows/fr-build-parallel.yml | head -80
+type: boolean
+        required: false
+        default: true
+  workflow_call:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: string
+        required: true
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin de l'ISA sur la branche cible"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      features:
+        description: "Liste features (F1,F2,F3). Vide = découverte isa-features (groupes)."
+        type: string
+        required: false
+        default: ""
+      max_parallel:
+        description: "Nombre max de Max feature simultanés (défaut 3)"
+        type: string
+        required: false
+        default: "3"
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max opencode par Max feature (défaut 28)"
+        type: string
+        required: false
+        default: "28"
+      global_timeout_minutes:
+        description: "Durée max Max global court (défaut 10)"
+        type: string
+        required: false
+        default: "10"
+      global_prompt_path:
+        description: "Prompt Max global (vide = même que prompt_path)"
+        type: string
+        required: false
+        default: ""
+      retry_blocked:
+        description: "Si true, dispatch fr-fullrun start_phase=build pour chaque Max feature BLOCK"
+        type: boolean
+        required: false
+        default: true
+      run_global:
+        description: "Si true, lance Max global quand tous Max feature PASS"
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      status:
+        description: "ok si plan+collect ont réussi (pour fr-fullrun gate)"
+        value: ${{ jobs.collect.outputs.status }}
+      head_sha:
+        description: "SHA figé de la grille"
+        value: ${{ jobs.plan.outputs.head_sha }}
+      pr_number:
+        description: "Numéro de la PR produit"
+        value: ${{ jobs.plan.outputs.pr_number }}
+      blocked_features:
+        description: "Features Max BLOCK (espace-séparées)"
+        value: ${{ jobs.collect.outputs.blocked_features }}
+      all_pass:
+        description: "true si tous Max feature PASS"
+        value: ${{ jobs.collect.outputs.all_pass }}
+      global_status:
+        description: "ok|skipped|fail du Max global"
+        value: ${{ jobs.global_gate.outputs.global_status }}
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  plan:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      features: ${{ steps.build.outputs.features }}
+      preflight_feature: ${{ steps.build.outputs.preflight_feature }}
+      head_sha: ${{ steps.build.outputs.head_sha }}
+      pr_number: ${{ steps.build.outputs.pr_number }}
+===
+        required: false
+        default: true
+      sign_pass:
+        description: "Si true, appelle fr-sign-verify pour chaque feature PASS (3/3)"
+        type: boolean
+        required: false
+        default: true
+  workflow_call:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: string
+        required: true
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin de l'ISA sur la branche cible"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      features:
+        description: "Liste features (F1,F2,F3). Vide = découverte isa-features (groupes)."
+        type: string
+        required: false
+        default: ""
+      max_parallel:
+        description: "Nombre max de jobs verify simultanés (défaut 3)"
+        type: string
+        required: false
+        default: "3"
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max opencode par cellule (défaut 28)"
+        type: string
+        required: false
+        default: "28"
+      verify_raw_timeout_minutes:
+        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+        type: string
+        required: false
+        default: "15"
+      silence_seconds:
+        description: "Seuil de silence watchdog opencode par cellule (défaut 360)"
+        type: string
+        required: false
+        default: "360"
+      timeout_margin_minutes:
+        description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
+        type: string
+        required: false
+        default: "5"
+      retry_blocked:
+        description: "Si true, dispatch fr-fullrun start_phase=build pour chaque feature BLOCK"
+        type: boolean
+        required: false
+        default: true
+      sign_pass:
+        description: "Si true, appelle fr-sign-verify pour chaque feature PASS (3/3)"
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      status:
+        description: "ok si plan+collect ont réussi (pour fr-fullrun gate)"
+        value: ${{ jobs.collect.outputs.status }}
+      head_sha:
+        description: "SHA figé de la grille"
+        value: ${{ jobs.plan.outputs.head_sha }}
+      pr_number:
+        description: "Numéro de la PR produit"
+        value: ${{ jobs.plan.outputs.pr_number }}
+      blocked_features:
+        description: "Features BLOCK (espace-séparées)"
+        value: ${{ jobs.collect.outputs.blocked_features }}
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  plan:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      features: ${{ steps.build.outputs.features }}
+      head_sha: ${{ steps.build.outputs.head_sha }}
+      pr_number: ${{ steps.build.outputs.pr_number }}
+      max_parallel: ${{ steps.build.outputs.max_parallel }}
+      product_repo: ${{ steps.build.outputs.product_repo }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURES: ${{ inputs.features }}
+      IN_MAX: ${{ inputs.max_parallel }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Valider et figer SHA + PR produit
+        id: build
+        run: |
+===
+59:        description: "Durée max opencode par agent build (défaut 28)"
+202:          plan=$(bash tools/opencode/build-parallel-plan.sh matrix \
+243:            mat=$(bash tools/opencode/build-parallel-plan.sh wave-matrix \
+246:            empty=$(printf '%s' "$mat" | jq -r 'if (.matrix|length)==0 then "true" else "false" end')
+250:              echo "wave${w}=$(printf '%s' "$mat" | jq -c '.matrix')" >> "$GITHUB_OUTPUT"
+265:      matrix:
+270:      branch: ${{ matrix.build_branch }}
+273:      feature: ${{ matrix.feature }}
+274:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+285:      matrix:
+290:      branch: ${{ matrix.build_branch }}
+293:      feature: ${{ matrix.feature }}
+294:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+305:      matrix:
+310:      branch: ${{ matrix.build_branch }}
+313:      feature: ${{ matrix.feature }}
+314:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+325:      matrix:
+330:      branch: ${{ matrix.build_branch }}
+333:      feature: ${{ matrix.feature }}
+334:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+345:      matrix:
+350:      branch: ${{ matrix.build_branch }}
+353:      feature: ${{ matrix.feature }}
+354:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+365:      matrix:
+370:      branch: ${{ matrix.build_branch }}
+373:      feature: ${{ matrix.feature }}
+374:      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+
+$ grep -rn "_agent-run.yml" .github/workflows/*.yml | head -40; grep -rn "agent:" .github/workflows/*.yml | grep -vE "fr-|description|matrix" | head -40; sed -n '160,230p' .github/workflows/fr-max-parallel.yml
+.github/workflows/fr-build-aditi-ui.yml:170:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-anvil.yml:170:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-engineer.yml:168:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-feature.yml:59:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-feature.yml:82:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-feature.yml:105:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-feature.yml:128:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-build-forge-code.yml:170:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-close-max.yml:170:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-completeness-pre.yml:6:# cible. Aucun modèle opencode. Ne remplace pas _agent-run.yml (inchangé).
+.github/workflows/fr-max-parallel.yml:254:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-plan-serena.yml:138:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-plan-vera.yml:138:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-sign-verify.yml:7:# autre workflow n'écrit l'étape 5 (voir _agent-run.yml sign_carry_step : build uniquement).
+.github/workflows/fr-sign-verify.yml:14:# slug que _agent-run.yml) ; le lifeos cloné doit alors savoir résoudre les ISC de chaque feature du groupe.
+.github/workflows/fr-verify-code-review.yml:150:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-verify-forge-audit.yml:150:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-verify-parallel.yml:246:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/fr-verify-silas.yml:150:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/isa-human-tick.yml:317:          # Clé d'empreinte isa_stamp sur disque (comme _agent-run.yml) : sans ce fichier, ISATool crée une clé éphémère.
+.github/workflows/isa-pipeline.yml:243:  # garantit avant de signer l'étape 2 (sign_vera_carry_step, _agent-run.yml →
+.github/workflows/pipeline.yml:5:# Chaque étape appelle le workflow réutilisable _agent-run.yml.
+.github/workflows/pipeline.yml:48:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/task.yml:71:    uses: ./.github/workflows/_agent-run.yml
+.github/workflows/task.yml:84:    # ISA_STAMP_KEY via inherit → étape « Clé d'empreinte ISA » de _agent-run.yml
+.github/workflows/_agent-run.yml:8:      agent:
+.github/workflows/_agent-run.yml:114:      target_agent: {type: string, required: false, default: ""}
+.github/workflows/_next.yml:11:      agent:
+.github/workflows/opencode-fullrun.yml:38:      target_agent:
+.github/workflows/pipeline.yml:50:      agent: task
+.github/workflows/task.yml:73:      agent: task
+        value: ${{ jobs.collect.outputs.all_pass }}
+      global_status:
+        description: "ok|skipped|fail du Max global"
+        value: ${{ jobs.global_gate.outputs.global_status }}
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  plan:
+    if: github.actor == 'LordThiouk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      features: ${{ steps.build.outputs.features }}
+      preflight_feature: ${{ steps.build.outputs.preflight_feature }}
+      head_sha: ${{ steps.build.outputs.head_sha }}
+      pr_number: ${{ steps.build.outputs.pr_number }}
+      max_parallel: ${{ steps.build.outputs.max_parallel }}
+      product_repo: ${{ steps.build.outputs.product_repo }}
+      global_prompt: ${{ steps.build.outputs.global_prompt }}
+    env:
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURES: ${{ inputs.features }}
+      IN_MAX: ${{ inputs.max_parallel }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_GLOBAL_PROMPT: ${{ inputs.global_prompt_path }}
+      CI_TOKEN: ${{ secrets.CI_TOKEN }}
+      GH_TOKEN: ${{ secrets.CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+
+      - name: Valider et figer SHA + PR produit
+        id: build
+        run: |
+          set -euo pipefail
+          case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
+          printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
+          printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
+          max="$IN_MAX"
+          [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=3
+          [ "$max" -le 16 ] || max=16
+          global_prompt="$IN_GLOBAL_PROMPT"
+          [ -n "$global_prompt" ] || global_prompt="$IN_PROMPT"
+
+          auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
+          g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
+          [ -f "target/$IN_ISA" ] || { echo "::error::ISA absente : $IN_ISA"; exit 1; }
+          head_sha=$(git -C target rev-parse HEAD)
+
+          product_repo="LordThiouk/${TARGET_REPO}"
+          pr=$(bash tools/opencode/pr-review-comment.sh find-pr \
+            --repo "$product_repo" --head "$IN_BRANCH")
+
+          plan=$(bash tools/opencode/max-parallel-plan.sh matrix \
+            --isa "target/$IN_ISA" --features "$IN_FEATURES" --json)
+          matrix=$(printf '%s' "$plan" | jq -c '.matrix')
+          features=$(printf '%s' "$plan" | jq -r '.features | join(",")')
+          # Max global : feature="" (prompt ISA entière) mais préflight doit passer
+          # --feature F1+F2… (carry verify feature-scoped). Sinon porte build codes 2,3.
+          preflight_feature=$(printf '%s' "$features" | tr ',' '+')
+
+$ grep -n "agent" opencode/max-parallel-plan.sh opencode/verify-parallel-plan.sh opencode/build-parallel-plan.sh | head -60
+opencode/max-parallel-plan.sh:6:#     → JSON {matrix:[{feature,agent,target_agent,job_suffix}], features:[...]}
+opencode/max-parallel-plan.sh:7:#       ou lignes feature<TAB>agent<TAB>target_agent
+opencode/max-parallel-plan.sh:29:# Branches d'état Max/feature : max/<isa>/<feature> (via _agent-run agent=max).
+opencode/max-parallel-plan.sh:139:      printf '{"feature":"%s","agent":"max","target_agent":"Max","job_suffix":"%s-max"}' \
+opencode/verify-parallel-plan.sh:6:#     → lignes feature<TAB>agent<TAB>target_agent<TAB>role_label
+opencode/verify-parallel-plan.sh:22:# Branches d'état : verify/<isa>/<feature>/<agent> (réemploi noms existants).
+opencode/verify-parallel-plan.sh:33:# agent | target_agent | role_label (affichage commentaires)
+opencode/verify-parallel-plan.sh:135:      while IFS=$'\t' read -r agent target label; do
+opencode/verify-parallel-plan.sh:136:        [ -n "$agent" ] || continue
+opencode/verify-parallel-plan.sh:139:        printf '{"feature":"%s","agent":"%s","target_agent":"%s","role_label":"%s","job_suffix":"%s-%s"}' \
+opencode/verify-parallel-plan.sh:140:          "$(json_escape "$f")" "$(json_escape "$agent")" \
+opencode/verify-parallel-plan.sh:142:          "$(json_escape "$(slug_job_token "$f")")" "$(json_escape "$(slug_job_token "$agent")")"
+opencode/verify-parallel-plan.sh:150:    while IFS=$'\t' read -r agent target label; do
+opencode/verify-parallel-plan.sh:151:      [ -n "$agent" ] || continue
+opencode/verify-parallel-plan.sh:152:      printf '%s\t%s\t%s\t%s\n' "$f" "$agent" "$target" "$label"
+opencode/verify-parallel-plan.sh:157:role_agents() {
+opencode/verify-parallel-plan.sh:177:  for role in $(role_agents); do
+opencode/build-parallel-plan.sh:7:#       matrix cellules : feature, agent, target_agent, build_branch, wave, job_suffix
+opencode/build-parallel-plan.sh:18:#   opencode/build-parallel-plan.sh agents [--json]
+opencode/build-parallel-plan.sh:19:#     → les 4 agents build FullRun (aditi-ui, engineer, anvil, forge-code)
+opencode/build-parallel-plan.sh:70:cmd_agents() {
+opencode/build-parallel-plan.sh:75:      *) die "agents : option inconnue : $1" ;;
+opencode/build-parallel-plan.sh:80:    local first=1 agent target
+opencode/build-parallel-plan.sh:81:    while IFS=$'\t' read -r agent target; do
+opencode/build-parallel-plan.sh:82:      [ -n "$agent" ] || continue
+opencode/build-parallel-plan.sh:85:      printf '{"agent":"%s","target_agent":"%s"}' \
+opencode/build-parallel-plan.sh:86:        "$(json_escape "$agent")" "$(json_escape "$target")"
+opencode/build-parallel-plan.sh:148:  local feature agent target branch fslug aslug
+opencode/build-parallel-plan.sh:155:      while IFS=$'\t' read -r agent target; do
+opencode/build-parallel-plan.sh:156:        [ -n "$agent" ] || continue
+opencode/build-parallel-plan.sh:159:        aslug=$(slug_token "$agent")
+opencode/build-parallel-plan.sh:162:        printf '{"feature":"%s","agent":"%s","target_agent":"%s","build_branch":"%s","wave":%s,"job_suffix":"%s-%s"}' \
+opencode/build-parallel-plan.sh:163:          "$(json_escape "$feature")" "$(json_escape "$agent")" \
+opencode/build-parallel-plan.sh:208:    # Une cellule par feature (agents enchaînés dans fr-build-feature.yml).
+opencode/build-parallel-plan.sh:269:    agents) cmd_agents "$@" ;;
+
+← Write opencode/internal-logs.sh
+Wrote file successfully.
+
+← Edit opencode/internal-logs.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
+@@ -65,9 +65,9 @@
+            fi | sort -z)
+ fi
+ 
+ local f base target
+-local -a archived_files=()
++local -a archived_files=() archived_paths=()
+ for f in "${files[@]}"; do
+   [ -n "$f" ] || continue
+   n=$((n + 1))
+   base=$(safe_name "$(basename -- "$f")")
+@@ -77,8 +77,9 @@
+        bash "$redact" "$f" "$target" 2>/dev/null; then
+     if [ -s "$target" ]; then
+       archived=$((archived + 1))
+       archived_files+=("$(basename -- "$target")")
++      archived_paths+=("$target")
+     else
+       rm -f "$target"
+     fi
+   else
+@@ -98,16 +99,16 @@
+     printf '\n--- extrait synthétique (erreurs/avertissements/timeout/statuts) ---\n'
+     local found=0 line
+     while IFS= read -r line; do
+       [ -n "$line" ] || continue
+-      if printf '%s' "$line" | grep -qiE '(^|[^A-Za-z0-9_])(error|fatal|warn(ing)?|timeout|timed out|status|fail(ed|ure)?|quota|429|rate.?limit|exception|panic|abort)([^A-Za-z0-9_]|$)'; then
+-        printf '  %s\n' "$line"
+-        found=$((found + 1))
+-      fi
+-    done < <(cat "$dest"/* 2>/dev/null | tr -d '\r' | tail -n "$((excerpt_lines * 8))" | tail -n "$excerpt_lines")
++      printf '  %s\n' "$line"
++      found=$((found + 1))
++    done < <(cat "${archived_paths[@]}" 2>/dev/null | tr -d '\r' \
++               | grep -iE '(^|[^A-Za-z0-9_])(error|fatal|warn(ing)?|timeout|timed out|status|fail(ed|ure)?|quota|429|rate.?limit|exception|panic|abort)([^A-Za-z0-9_]|$)' \
++               | tail -n "$excerpt_lines")
+     [ "$found" -gt 0 ] || printf '  (aucune ligne correspondante)\n'
+     printf '\n--- dernières lignes ---\n'
+-    cat "$dest"/* 2>/dev/null | tr -d '\r' | tail -n 20 | sed 's/^/  /'
++    cat "${archived_paths[@]}" 2>/dev/null | tr -d '\r' | tail -n 20 | sed 's/^/  /'
+   fi
+ } > "$raw_summary" 2>/dev/null
+ 
+ if ! OC_ISA_KEY_FILE="$key" OC_LOG_MAX="$max_bytes" \
+
+
+← Edit opencode/internal-logs.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
+@@ -52,8 +52,9 @@
+ safe_label=$(safe_name "$label")
+ [ -n "$safe_label" ] || safe_label=attempt
+ dest="$out/$safe_label"
+ mkdir -p "$dest" || { il_error "collect : dossier de sortie inaccessible : $out"; return 3; }
++find "$dest" -maxdepth 1 -type f -name '*.log' -delete 2>/dev/null || true
+ 
+ local -a files=()
+ if [ -n "$dir" ] && [ -d "$dir" ]; then
+   while IFS= read -r -d '' f; do
+
+
+← Edit opencode/internal-logs.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
+@@ -176,9 +176,9 @@
+ fi
+ 
+ local w
+ w=$(mktemp -d "${TMPDIR:-/tmp}/internal-logs.XXXXXX") || { il_warn "push : dossier temporaire impossible"; return 3; }
+-trap 'rm -rf "$w"' RETURN
++trap 'rm -rf "$w"' EXIT
+ local scan="$w/archive"
+ mkdir -p "$scan"
+ cp -a "$archive"/. "$scan"/ 2>/dev/null || true
+ find "$scan" -type l -delete 2>/dev/null || true
+
+
