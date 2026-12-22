@@ -1908,6 +1908,28 @@ jobs:
             local key_home="$RUNNER_TEMP/plan-carry-sign"
             mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
             ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+            # Étape 1 (completeness_pre) : toujours évaluée/signée AVANT l'étape plan.
+            # Même logique que fr-completeness-pre.yml (CheckCompleteness déterministe
+            # puis sign-completeness-pre.mjs) ; no-op si l'étape 1 est déjà ancrée.
+            # Sans cela, une ISA neuve (ou un carry non vérifiable) ne portait que
+            # l'étape 2 et le préflight de serena (étapes 1 ET 2) échouait (code=2).
+            local ensure="${TOOLS_DIR}/opencode/ensure-completeness-pre.sh"
+            if [ -f "$ensure" ]; then
+              local check_ts="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts"
+              [ -f "$check_ts" ] || { echo "::error::CheckCompleteness.ts absent de lifeos/ : étape 1 non évaluable"; return 1; }
+              local cout
+              cout=$(HOME="$key_home" bash "$ensure" \
+                --isa "$dir/$IN_ISA" \
+                --check-ts "$check_ts" \
+                --carry-ts "$carry_ts") || {
+                  echo "::error::completeness_pre (étape 1) non signée : ${cout:-échec}"
+                  return 1
+                }
+              echo "$cout"
+            else
+              echo "::error::ensure-completeness-pre.sh absent de TOOLS_DIR : étape 1 non garantie, signature plan refusée"
+              return 1
+            fi
             local out
             out=$(HOME="$key_home" LIFEOS_CARRY_TS="$carry_ts" bun "$sv" --isa "$dir/$IN_ISA" --step "$plan_step") || {
               echo "::error::rewrite carry plan (étape $plan_step / ${IN_AGENT}) échoué : $out"
@@ -1924,10 +1946,10 @@ jobs:
               gclean -C "$dir" add -- "$carry_rel"
               gclean -C "$dir" -c user.name="Papa Diop" \
                 -c user.email="76528706+LordThiouk@users.noreply.github.com" \
-                commit --no-verify -q -m "fullrun(${IN_JOB}): rewrite carry ${IN_AGENT} scope_fp [skip ci]"
-              echo "Carry ${IN_AGENT} réécrit (étape $plan_step, scope_fp) : $carry_rel"
+                commit --no-verify -q -m "fullrun(${IN_JOB}): signature carry ${IN_AGENT} (completeness_pre+scope_fp) [skip ci]"
+              echo "Carry ${IN_AGENT} signé (étapes 1 + $plan_step) : $carry_rel"
             else
-              echo "Carry ${IN_AGENT} déjà à jour (étape $plan_step, scope_fp) : $carry_rel"
+              echo "Carry ${IN_AGENT} déjà à jour (étapes 1 + $plan_step) : $carry_rel"
             fi
           }
 
@@ -1959,7 +1981,7 @@ jobs:
               echo "$r : skip_sign_carry — carry non signé (merge-back / sign-post-merge)"
             else
               sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
-              sign_vera_carry_step "$dir" || fail "$r : rewrite carry plan (scope_fp) échouée"
+              sign_vera_carry_step "$dir" || fail "$r : signature carry plan (completeness_pre/scope_fp) échouée"
             fi
             h=$(gclean -C "$dir" rev-parse HEAD)
             head_sha="$h"

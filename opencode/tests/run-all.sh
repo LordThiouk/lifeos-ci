@@ -50,6 +50,7 @@ TESTS=(
   verify-workflow-test.sh
   reject-cache-hit-test.sh
   sign-vera-carry-test.sh
+  ensure-completeness-pre-test.sh
   verify-parallel-plan-test.sh
   max-parallel-plan-test.sh
   isa-pipeline-router-test.sh

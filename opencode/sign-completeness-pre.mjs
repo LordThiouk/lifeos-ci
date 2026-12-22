@@ -70,6 +70,26 @@ if (sha === null) {
 }
 
 const prevSteps = readAllSignedSteps(args.isa) ?? {};
+const prev = prevSteps["1"];
+const prevFp = prev ? (prev.scope_fp ?? prev.fp) : undefined;
+const prevOk =
+  prev &&
+  (prev.status === "pass" || prev.status === "skipped") &&
+  prevFp === fp;
+
+if (prevOk) {
+  console.log(
+    JSON.stringify({
+      ok: true,
+      wrote: false,
+      step: 1,
+      sha,
+      reason: "carry étape 1 déjà ancrée sur scope_fp courant",
+    }),
+  );
+  process.exit(0);
+}
+
 const merged = {};
 for (const [id, r] of Object.entries(prevSteps)) {
   merged[id] = {
