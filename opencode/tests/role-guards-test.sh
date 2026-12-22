@@ -90,7 +90,13 @@ check_ko() {
     && { echo "FAIL 3 combinaison incohérente acceptée : $*"; fail=1; }
 }
 check_ok task "" "" ""
-check_ok vera "" "" ""
+check_ko vera "" "" ""
+check_ko vera "" plan 2
+check_ko silas "" verify 5
+check_ko max "" verify 6
+check_ko inconnu Foo "" ""
+check_ko inconnu "" "" ""
+check_ok vera Vera plan 2
 check_ok vera Algorithm plan 2
 check_ok serena Architect plan serena
 check_ok aditi-ui Designer build 4
@@ -166,7 +172,7 @@ assert s["agent"] == "serena" and s["target_agent"] == "Architect"
 assert s["chain_phase"] == "plan" and s["stop_after_step"] == "serena"
 assert s["sign_vera_carry"] is True
 v = wf("fr-plan-vera.yml")["jobs"]["run"]["with"]
-assert v["agent"] == "vera" and v.get("target_agent", "") in ("", "Algorithm", "Vera")
+assert v["agent"] == "vera" and v.get("target_agent") == "Algorithm", "Vera sans sous-agent dédié (target_agent Algorithm obligatoire)"
 for name, agent in (("fr-verify-parallel.yml", "code-review"), ("fr-max-parallel.yml", "max")):
     jobs = wf(name)["jobs"]
     assert any(isinstance(j, dict) and isinstance(j.get("with"), dict)

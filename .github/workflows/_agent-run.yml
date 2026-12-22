@@ -1231,6 +1231,22 @@ jobs:
               "$agent_home/.claude/agents" \
               "$TARGET_AGENT"
           fi
+          # Agents génériques interdits pour mener l'étape : agent par défaut de la config de
+          # référence et de la config éphémère, plus l'agent intégré "build". Jamais le
+          # sous-agent dédié lui-même. Sert à la porte de sous-agents après chaque tentative.
+          forbid_agents=""
+          if [ -n "$TARGET_AGENT" ]; then
+            forbid_agents=$(
+              { jq -r '.default_agent // empty' "$TOOLS_DIR/opencode/config/opencode.json" 2>/dev/null
+                jq -r '.default_agent // empty' "$RUNNER_TEMP/oc/opencode.json" 2>/dev/null
+                echo build
+              } | awk -v t="$TARGET_AGENT" 'NF && $0 != t && !seen[$0]++' | paste -sd, -)
+            # Défense en profondeur : même si --agent était perdu, l'agent par défaut du run
+            # est le sous-agent dédié, jamais l'agent principal générique.
+            oc_da_tmp="$RUNNER_TEMP/oc/opencode.json.da.$$"
+            jq --arg a "$TARGET_AGENT" '.default_agent = $a' "$RUNNER_TEMP/oc/opencode.json" > "$oc_da_tmp"
+            mv "$oc_da_tmp" "$RUNNER_TEMP/oc/opencode.json"
+          fi
           hf_env=()
           if [ -n "${HF_TOKEN:-}" ]; then
             hf_env+=(HF_TOKEN="$HF_TOKEN" HUGGING_FACE_HUB_TOKEN="$HF_TOKEN")
@@ -1352,6 +1368,8 @@ jobs:
             : > "$log"
             rm -f "$pid_file" "$silence_flag" "$autostop_flag"
             touch "$marker"
+            since_ms=$(( $(date +%s) * 1000 ))
+            trace_dir="$agent_tmp/trace/$attempt_label"
             set +e
             # Watchdog silence en parallèle : kill + flag si le journal stagne.
             bash "$TOOLS_DIR/opencode/silence-watch.sh" \
@@ -1375,6 +1393,20 @@ jobs:
               --idle "$AUTOSTOP_IDLE" \
               --poll "$AUTOSTOP_POLL" &
             autostop_pid=$!
+            # Suivi en direct des sous-agents (sessions enfants, outils) : lignes masquées,
+            # affichées dans le step et ajoutées au journal en direct (livelog).
+            subagent_pid=""
+            if [ -n "$TARGET_AGENT" ]; then
+              bash "$TOOLS_DIR/opencode/subagent-watch.sh" \
+                --home "$agent_home" \
+                --live-log "$live_log" \
+                --redact "$TOOLS_DIR/opencode/redact-log.sh" \
+                --key-file "$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                --since-ms "$since_ms" \
+                --poll "${OC_SUBAGENT_POLL:-20}" \
+                --state-dir "$agent_tmp" &
+              subagent_pid=$!
+            fi
             # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
             # évite bash -c '…$1…' (SC2016 actionlint).
             (cd target && env -i \
@@ -1395,6 +1427,10 @@ jobs:
             wait "$watch_pid" 2>/dev/null || true
             kill "$autostop_pid" 2>/dev/null || true
             wait "$autostop_pid" 2>/dev/null || true
+            if [ -n "${subagent_pid:-}" ]; then
+              kill "$subagent_pid" 2>/dev/null || true
+              wait "$subagent_pid" 2>/dev/null || true
+            fi
             set -e
             # Fin de l'agent : opencode a été coupé après un task_done.md valide.
             # Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
@@ -1415,10 +1451,17 @@ jobs:
             elif [ "$rc" -ne 0 ]; then
               collect_reason="error"
             fi
+            # Sessions opencode (agent principal ET sous-agents enfants) : exportées à CHAQUE
+            # fin de tentative, y compris silence/quota/timeout/erreur ; le brut passe ensuite
+            # par la collecte (masquage redact-log.sh + gitleaks au push).
+            python3 -I "$TOOLS_DIR/opencode/agent-trace.py" export \
+              --home "$agent_home" --out "$trace_dir" --since-ms "$since_ms" \
+              --expect "${TARGET_AGENT:-}" --forbid "${forbid_agents:-}" >/dev/null 2>&1 \
+              || echo "::warning::export des sessions opencode impossible sur $m"
             collect_rc=0
             OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
               bash "$TOOLS_DIR/opencode/internal-logs.sh" collect \
-                --dir "$logdir" --since "$marker" --out "$internal_root" \
+                --dir "$logdir" --dir "$trace_dir" --since "$marker" --out "$internal_root" \
                 --label "$attempt_label" \
                 --redact "$TOOLS_DIR/opencode/redact-log.sh" \
                 --key-file "$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
@@ -1509,6 +1552,33 @@ jobs:
               status="vide"
             else
               status="erreur"
+            fi
+            # Porte de sous-agents (fail-closed) : l'étape doit avoir été menée par son sous-agent
+            # dédié (session racine = TARGET_AGENT) et par aucun agent générique par défaut.
+            # Sans preuve dans la base de sessions opencode, le run est refusé : pas de verdict,
+            # pas de capture de task_done, pas de bascule sur un autre modèle.
+            if [ "$status" = "ok" ] && [ -n "${TARGET_AGENT:-}" ]; then
+              gate_rc=0
+              python3 -I "$TOOLS_DIR/opencode/agent-trace.py" gate \
+                --meta "$trace_dir/agents.json" --expect "$TARGET_AGENT" \
+                --forbid "${forbid_agents:-}" > "$agent_tmp/agent-gate.txt" 2>&1 || gate_rc=$?
+              cat "$agent_tmp/agent-gate.txt"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                { echo "### Sous-agents exécutants (étape ${STOP_AFTER_STEP:-?} · ${TARGET_AGENT})"
+                  echo '```'
+                  head -c 3000 "$agent_tmp/agent-gate.txt"
+                  echo '```'
+                } >> "$GITHUB_STEP_SUMMARY" || true
+              fi
+              if [ -s "$trace_dir/agents.json" ]; then
+                sudo install -o root -g root -m 0644 "$trace_dir/agents.json" "$STATE_DIR/agents.json" || true
+              fi
+              if [ "$gate_rc" -ne 0 ]; then
+                status="erreur"
+                echo "::error::porte de sous-agents : refus (l'étape n'est pas prouvée menée par ${TARGET_AGENT})"
+                show_internal "$attempt_label" "porte-sous-agents"
+                break
+              fi
             fi
             if [ "$status" != "ok" ]; then
               show_internal "$attempt_label" "$status"

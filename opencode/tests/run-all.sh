@@ -27,6 +27,7 @@ TESTS=(
   internals-test.sh
   internal-logs-test.sh
   role-guards-test.sh
+  agent-trace-test.sh
   lifeos-chain-test.sh
   lifeos-guard-test.sh
   memcap-livelog-test.sh

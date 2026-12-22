@@ -2,7 +2,7 @@
 # Journaux internes d'opencode : collecte bornée, masquage, archivage et push génériques.
 # Utilisé par _agent-run.yml pour TOUTES les tentatives et TOUS les agents.
 #
-#   internal-logs.sh collect --dir DIR --since FILE --out DIR --label LABEL \
+#   internal-logs.sh collect --dir DIR [--dir DIR2 ...] --since FILE --out DIR --label LABEL \
 #       --redact SCRIPT [--key-file FILE] [--max-bytes N] [--excerpt-lines N] [--reason R] [--print]
 #   internal-logs.sh show --file SUMMARY [--lines N]
 #   internal-logs.sh push --archive DIR --repo NOM --job JOB --run RUN \
@@ -25,11 +25,12 @@ safe_name() {
 }
 
 cmd_collect() {
-  local dir="" since="" out="" label="" redact="" key="/dev/null"
+  local -a dirs=()
+  local since="" out="" label="" redact="" key="/dev/null"
   local max_bytes="${OC_LOG_MAX:-5242880}" excerpt_lines=80 reason="attempt" do_print=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --dir) dir="${2-}"; shift 2 ;;
+      --dir) dirs+=("${2-}"); shift 2 ;;
       --since) since="${2-}"; shift 2 ;;
       --out) out="${2-}"; shift 2 ;;
       --label) label="${2-}"; shift 2 ;;
@@ -56,7 +57,11 @@ cmd_collect() {
   find "$dest" -maxdepth 1 -type f -name '*.log' -delete 2>/dev/null || true
 
   local -a files=()
-  if [ -n "$dir" ] && [ -d "$dir" ]; then
+  # Plusieurs dossiers possibles : journaux opencode ET export des sessions
+  # (agent principal + sous-agents enfants, voir agent-trace.py).
+  local dir
+  for dir in "${dirs[@]+"${dirs[@]}"}"; do
+    [ -n "$dir" ] && [ -d "$dir" ] || continue
     while IFS= read -r -d '' f; do
       [ -f "$f" ] && files+=("$f")
     done < <(if [ -n "$since" ] && [ -f "$since" ]; then
@@ -64,7 +69,7 @@ cmd_collect() {
              else
                find "$dir" -type f -print0 2>/dev/null
              fi | sort -z)
-  fi
+  done
 
   local f base target
   local -a archived_files=() archived_paths=()
@@ -97,6 +102,15 @@ cmd_collect() {
     else
       printf 'fichiers archivés (%d) :\n' "$archived"
       printf '%s\n' "${archived_files[@]}" | sed 's/^/  - /'
+      local tf
+      for tf in "${archived_paths[@]}"; do
+        case "$tf" in
+          *agents.table.log)
+            printf '\n--- sous-agents (sessions principale et enfants) ---\n'
+            head -n 60 "$tf" | sed 's/^/  /'
+            ;;
+        esac
+      done
       printf '\n--- extrait synthétique (erreurs/avertissements/timeout/statuts) ---\n'
       local found=0 line
       while IFS= read -r line; do
