@@ -101,19 +101,21 @@ while kill -0 "$pid" 2>/dev/null; do
   fi
   : > "$flag"
 
-  # Couper uniquement le PID surveillé, ses enfants et son groupe de processus.
+  # Couper uniquement le PID surveillé, ses enfants et son groupe de processus
+  # (jamais le groupe courant du watchdog lui-même).
+  self_pgid=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' \t' || true)
   pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' \t' || true)
+  group_kill=0
+  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ] && [ "$pgid" != "$self_pgid" ]; then
+    group_kill=1
+  fi
   pkill -TERM -P "$pid" 2>/dev/null || true
   kill -TERM "$pid" 2>/dev/null || true
-  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ]; then
-    kill -TERM -- "-$pgid" 2>/dev/null || true
-  fi
+  [ "$group_kill" -eq 0 ] || kill -TERM -- "-$pgid" 2>/dev/null || true
   sleep 2
   pkill -KILL -P "$pid" 2>/dev/null || true
   kill -KILL "$pid" 2>/dev/null || true
-  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ]; then
-    kill -KILL -- "-$pgid" 2>/dev/null || true
-  fi
+  [ "$group_kill" -eq 0 ] || kill -KILL -- "-$pgid" 2>/dev/null || true
   exit 0
 done
 
