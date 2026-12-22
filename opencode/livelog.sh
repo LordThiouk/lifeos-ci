@@ -65,7 +65,7 @@ mkdir -p "$LIVE_STATE" || exit 3
 g() {
   env -i PATH="${PATH}" HOME="$LIVE_STATE" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
     GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false GIT_DIR="$REPO" \
-    GIT_AUTHOR_NAME=Nix GIT_AUTHOR_EMAIL=nix@galass.local GIT_COMMITTER_NAME=Nix GIT_COMMITTER_EMAIL=nix@galass.local \
+    GIT_AUTHOR_NAME=Nix GIT_AUTHOR_EMAIL=ci@lifeos.local GIT_COMMITTER_NAME=Nix GIT_COMMITTER_EMAIL=ci@lifeos.local \
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
     git "$@" 2>/dev/null
 }

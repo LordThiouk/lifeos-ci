@@ -38,4 +38,20 @@ oc=$(grep -n 'name: opencode run' "$yml" | head -1 | cut -d: -f1)
 [ "$chk" -lt "$oc" ] || ko "contrôle command -v ffmpeg doit précéder opencode run ($chk >= $oc)"
 ok "ffmpeg/ffprobe installés et vérifiés avant opencode run"
 
+# _agent-run.yml : l'étape apt a un plafond (timeout-minutes) et une sortie diagnostiquable.
+agent_yml="$here/.github/workflows/_agent-run.yml"
+[ -f "$agent_yml" ] || ko "_agent-run.yml absent"
+python3 - "$agent_yml" <<'PY' || ko "étape « Installer ffmpeg » de _agent-run.yml : plafond/options apt incorrects"
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["run"]["steps"]
+st = [s for s in steps if s.get("name") == "Installer ffmpeg"]
+assert len(st) == 1, "étape unique attendue"
+st = st[0]
+assert st.get("timeout-minutes") == 10, "timeout-minutes: 10 requis"
+run = st["run"]
+assert "-qq" not in run, "pas de -qq (sortie à garder)"
+assert "Acquire::http::Timeout=30" in run and "Acquire::Retries=2" in run, "options réseau apt requises"
+PY
+ok "_agent-run.yml : Installer ffmpeg borné (10 min), délais apt, sortie non muette"
+
 echo "PASS ffmpeg-install : pin, secours apt, contrôle avant opencode"

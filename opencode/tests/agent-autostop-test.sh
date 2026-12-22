@@ -120,12 +120,9 @@ cleanup() {
 trap cleanup EXIT
 
 # --- 1. Agent factice qui finit (task_done.md valide) puis reste bloqué ---------
-(
-  printf '%s\n' "$BASHPID" > "$T/agent1.pid"
   printf '{"status":"pass"}\nrapport factice\n' > "$T/task_done1.md"
   printf 'travail terminé\n' >> "$T/agent1.log"
-  sleep 300
-) &
+setsid bash -c 'printf "%s\n" "$$" > "$1/agent1.pid"; exec sleep 300' _ "$T" &
 fake1=$!
 for _ in $(seq 1 50); do [ -s "$T/agent1.pid" ] && break; sleep 0.1; done
 start=$(date +%s)
@@ -215,11 +212,8 @@ printf 'contenu\n' > "$repo4/fichier.txt"
 git -C "$repo4" add -A
 git -C "$repo4" commit -q -m "feat: travail de l'agent"
 commit_before=$(git -C "$repo4" rev-parse HEAD)
-(
-  printf '%s\n' "$BASHPID" > "$T/agent4.pid"
   printf '{"status":"pass"}\nrapport factice (écriture)\n' > "$T/task_done4.md"
-  sleep 300
-) &
+setsid bash -c 'printf "%s\n" "$$" > "$1/agent4.pid"; exec sleep 300' _ "$T" &
 fake4=$!
 for _ in $(seq 1 50); do [ -s "$T/agent4.pid" ] && break; sleep 0.1; done
 set +e
@@ -252,11 +246,8 @@ printf 'etat initial\n' > "$repo5/fichier.txt"
 git -C "$repo5" add -A
 git -C "$repo5" commit -q -m "etat initial (verify = lecture seule)"
 commit_ref=$(git -C "$repo5" rev-parse HEAD)
-(
-  printf '%s\n' "$BASHPID" > "$T/agent5.pid"
   printf '{"status":"pass"}\nverdict verify factice\n' > "$T/task_done5.md"
-  sleep 300
-) &
+setsid bash -c 'printf "%s\n" "$$" > "$1/agent5.pid"; exec sleep 300' _ "$T" &
 fake5=$!
 for _ in $(seq 1 50); do [ -s "$T/agent5.pid" ] && break; sleep 0.1; done
 set +e
@@ -275,5 +266,35 @@ fake5=""
 [ -f "$T/stop5.flag" ] || ko "type lecture seule : flag d'arrêt absent"
 [ "$(git -C "$repo5" rev-parse HEAD)" = "$commit_ref" ] || ko "type lecture seule : un commit a eu lieu (verify doit rester en lecture seule)"
 ok "type lecture seule (verify) : arrêt fiable, aucune écriture dans le dépôt cible"
+
+# --- 6. Isolation : un AUTRE processus `opencode run` (autre tentative, test, agent
+#        voisin) ne doit JAMAIS être tué par le déclenchement d'autostop-watch.sh. --
+# Le motif est construit en deux morceaux pour ne pas apparaître dans cette ligne.
+oc_a="opencode"; oc_b="run"
+printf '{"status":"pass"}\nrapport factice\n' > "$T/task_done6.md"
+setsid bash -c 'printf "%s\n" "$$" > "$1/agent6.pid"; exec sleep 300' _ "$T" &
+fake6=$!
+setsid bash -c 'exec -a "$1" sleep 300' _ "$oc_a $oc_b --model etranger" </dev/null >/dev/null 2>&1 &
+foreign=$!
+for _ in $(seq 1 50); do [ -s "$T/agent6.pid" ] && break; sleep 0.1; done
+sleep 1
+set +e
+timeout 30 bash "$watch" \
+  --task-done "$T/task_done6.md" \
+  --pid-file "$T/agent6.pid" \
+  --flag "$T/stop6.flag" \
+  --log "$T/agent6.log" \
+  --grace 2 --idle 2 --poll 1
+wrc=$?
+set -e
+[ "$wrc" -eq 0 ] || ko "isolation : autostop-watch a échoué (rc=$wrc)"
+[ -f "$T/stop6.flag" ] || ko "isolation : flag d'arrêt absent"
+! kill -0 "$fake6" 2>/dev/null || ko "isolation : l'agent surveillé aurait dû être coupé"
+pgrep -f "$oc_a $oc_b --model etranger" >/dev/null 2>&1 \
+  || ko "isolation : un processus opencode run étranger a été tué par autostop-watch"
+pkill -KILL -f "$oc_a $oc_b --model etranger" 2>/dev/null || true
+kill -KILL "$foreign" 2>/dev/null || true
+wait "$fake6" 2>/dev/null || true
+ok "isolation : un opencode run étranger survit à l'arrêt automatique (aucun pkill global)"
 
 echo "PASS agent-autostop : arrêt automatique fiable, timeout préservé, écriture/verify couverts"

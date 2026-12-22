@@ -292,7 +292,7 @@ save_group() { # $1 = carry|code ; $2 = message
     return 0
   fi
   lit "${paths[@]}"
-  if as_git -c user.name=Nix -c user.email=nix@galass.local commit -q --no-verify -m "$msg" -- "${LP[@]}" >/dev/null 2>&1; then
+  if as_git -c user.name=Nix -c user.email=ci@lifeos.local commit -q --no-verify -m "$msg" -- "${LP[@]}" >/dev/null 2>&1; then
     echo "autosave : $msg ($(as_git rev-parse --short HEAD 2>/dev/null)), ${#paths[@]} fichier(s)"
   else
     as_git reset -q -- "${LP[@]}" >/dev/null 2>&1 || true
