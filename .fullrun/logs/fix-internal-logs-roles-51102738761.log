@@ -6301,3 +6301,1029 @@ Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
  find "$scan" -type l -delete 2>/dev/null || true
 
 
+$ sed -n '25,75p' opencode/verify-parallel-plan.sh; sed -n '157,185p' opencode/verify-parallel-plan.sh
+PROG=${0##*/}
+HERE=$(cd "$(dirname "$0")" && pwd)
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+# agent | target_agent | role_label (affichage commentaires)
+ROLES=$'code-review\tcode-reviewer\tcode-reviewer\nsilas\tSilas\tSilas\nforge-audit\tForge\tForge\n'
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+
+normalize_feature_token() {
+  local f=${1-}
+  f=${f^^}
+  f=${f//[[:space:]]/}
+  printf '%s' "$f" | grep -Eq '^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$' \
+    || die "feature invalide : $1"
+  printf '%s\n' "$f"
+}
+
+# job_name GHA : ^[A-Za-z0-9._-]{1,64}$ — le « + » des groupes F1+F2 est interdit.
+slug_job_token() {
+  printf '%s' "${1-}" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//; s/__*/_/g'
+}
+
+parse_features_arg() {
+  local raw=${1-}
+  raw=${raw//,/ }
+  local t
+  for t in $raw; do
+    [ -n "$t" ] || continue
+    normalize_feature_token "$t"
+  done
+}
+
+# Features atomiques (sans fusion <3 ISC) depuis ## Features.
+list_atomic_features() {
+  local isa=$1
+  [ -f "$isa" ] || die "ISA introuvable : $isa"
+  awk '
+    BEGIN { inf = 0 }
+role_agents() {
+  printf '%s\n' "code-review" "silas" "forge-audit"
+}
+
+cmd_feature_verdict() {
+  local cache="" isa="" feature="" repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --feature) feature=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      *) die "feature-verdict : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$repo" ] \
+    || die "feature-verdict : arguments manquants"
+  feature=$(normalize_feature_token "$feature")
+  local hash role v
+  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+  for role in $(role_agents); do
+    v=$("$HERE/verify-verdict.sh" get \
+      --cache-dir "$cache" --isa "$isa" --feature "$feature" \
+      --role "$role" --files-hash "$hash" 2>/dev/null || true)
+    [ "$v" = PASS ] || { printf 'BLOCK\n'; return 0; }
+  done
+  printf 'PASS\n'
+}
+
+$ sed -n '30,95p' opencode/build-parallel-plan.sh
+HERE=$(cd "$(dirname "$0")" && pwd)
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
+usage() {
+  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+json_escape() {
+  local s=${1-}
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+
+normalize_feature_token() {
+  local f=${1-}
+  f=${f^^}
+  f=${f//[[:space:]]/}
+  printf '%s' "$f" | grep -Eq '^F[0-9]+(\.[0-9]+)?(\+F[0-9]+(\.[0-9]+)?)*$' \
+    || die "feature invalide : $1"
+  printf '%s\n' "$f"
+}
+
+slug_token() {
+  printf '%s' "${1-}" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//; s/__*/_/g'
+}
+
+isa_slug_of() {
+  local isa=$1
+  local base
+  base=$(basename "$isa" .md)
+  slug_token "$base"
+}
+
+# Agents build FullRun (ordre merge-back / signature inchangé vs fr-fullrun).
+AGENTS_TSV=$'aditi-ui\tDesigner\nengineer\tEngineer\nanvil\tAnvil\nforge-code\tForge'
+
+cmd_agents() {
+  local json=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      *) die "agents : option inconnue : $1" ;;
+    esac
+  done
+  if [ "$json" -eq 1 ]; then
+    printf '['
+    local first=1 agent target
+    while IFS=$'\t' read -r agent target; do
+      [ -n "$agent" ] || continue
+      [ "$first" -eq 1 ] || printf ','
+      first=0
+      printf '{"agent":"%s","target_agent":"%s"}' \
+        "$(json_escape "$agent")" "$(json_escape "$target")"
+    done <<< "$AGENTS_TSV"
+    printf ']\n'
+    return 0
+  fi
+  printf '%s\n' "$AGENTS_TSV"
+}
+
+build_branch_name() {
+  local isa=$1 feature=$2 run_id=$3
+
+← Write opencode/role-guard.sh
+Wrote file successfully.
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -235,8 +235,9 @@
+   ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+   ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+   ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+   ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
++  ci/opencode/internal-logs.sh ci/opencode/role-guard.sh \
+   ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+   ci/opencode/bench-capped \
+   ci/targets/allowed-repos.sh "$FT/"
+ sudo install -o root -g root -m 0644 \
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -328,8 +328,11 @@
+   || fail "target_repo ou extra_repos invalide"
+ norm=$(printf '%s\n' "$out" | sed -n 's/^extra=//p')
+ bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+   || fail "garde-fou lifeos_write"
++bash "$TOOLS_DIR/opencode/role-guard.sh" step \
++  "$IN_AGENT" "${TARGET_AGENT:-}" "${CHAIN_PHASE:-}" "${STOP_AFTER_STEP:-}" \
++  || fail "garde-fou de rôle : agent/étape incohérents"
+ bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+   || fail "models.txt invalide"
+ # Output immuable (géré par Actions) : plus de GITHUB_ENV réutilisé après opencode.
+ echo "extra_norm=$norm" >> "$GITHUB_OUTPUT"
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -896,8 +896,29 @@
+     "$TOOLS_DIR/opencode/config/opencode.json" \
+     "$RUNNER_TEMP/oc/opencode.json" \
+     "${fullrun_agents[@]}"
+ fi
++# Rôles plan (Vera/Serena) : l'agent opencode ne peut éditer que l'ISA et
++# les documents/plans ; le code produit revient à l'étape build. Le
++# workflow refait le contrôle sur les changements réels avant push.
++case "${IN_AGENT:-}" in
++  serena|vera)
++    command -v jq >/dev/null 2>&1 \
++      || { echo "::error::jq requis pour le garde-fou de rôle ${IN_AGENT}"; exit 1; }
++    oc_tmp="$RUNNER_TEMP/oc/opencode.json.role.$$"
++    jq '.permission.edit = {
++          "*": "deny",
++          "**/ISA.md": "allow",
++          "**/*.md": "allow",
++          "**/*.markdown": "allow",
++          "**/*.txt": "allow",
++          "docs/**": "allow",
++          "prompts/**": "allow",
++          "**/MEMORY/**": "allow"
++        }' "$RUNNER_TEMP/oc/opencode.json" > "$oc_tmp"
++    mv "$oc_tmp" "$RUNNER_TEMP/oc/opencode.json"
++    ;;
++esac
+ git -C target config user.name "Papa Diop"
+ git -C target config user.email "76528706+LordThiouk@users.noreply.github.com"
+ IFS=',' read -r -a repos <<< "$EXTRA_NORM"
+ for r in "${repos[@]}"; do
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1165,8 +1165,10 @@
+   WIP_BASE_SHA="$BASE_SHA" WIP_GITLEAKS="$T/gitleaks" WIP_GL_CONFIG="$gcfg" \
+   WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+   WIP_ISA_PATH="${IN_ISA:-}" WIP_ISA_SCOPED=1 \
+   WIP_AUTOSAVE_DENY="$T/autosave-deny.txt" \
++  WIP_ROLE="$IN_AGENT" WIP_ROLE_GUARD="$T/role-guard.sh" \
++  WIP_ISA_PATH="${IN_ISA:-}" \
+   IN_WIP_PUSH_MIN=15 \
+   setsid -f nice -n 0 "$T/wippush.sh" daemon > "$RUNNER_TEMP/wip.out" 2>&1 &
+ ok=0
+ for _ in 1 2 3 4 5 6 7 8 9 10; do
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1279,8 +1279,9 @@
+ if [ -n "$TARGET_AGENT" ]; then
+   agent_env+=(FULLRUN_TARGET_AGENT="$TARGET_AGENT")
+ fi
+ logdir="$agent_home/.local/share/opencode/log"
++mkdir -p "$logdir" "$agent_tmp/internal-logs"
+ # Journal en direct : le démon lit ce fichier stable (tee), pas les journaux
+ # par modèle dont le nom n'est connu qu'à l'exécution.
+ live_log="$RUNNER_TEMP/oc/opencode.log"
+ mkdir -p "$RUNNER_TEMP/oc"
+
+
+$ sed -n '1290,1485p' .github/workflows/_agent-run.yml
+OC_START=$(date +%s)
+          export OC_LOG="$live_log" TARGET_DIR="$GITHUB_WORKSPACE/target" OC_START
+          export OC_PROGRESS_INTERVAL=120
+          [ -n "${LIVE_BRANCH:-}" ] && export OC_LIVE_BRANCH="$LIVE_BRANCH"
+          [ -n "${IN_ISA:-}" ] && export OC_ISA_PATH="$GITHUB_WORKSPACE/target/$IN_ISA"
+          /opt/fullrun-tools/progress.sh start || true
+          /opt/fullrun-tools/progress.sh loop & progress_mon=$!
+          status="erreur"
+          used=""
+          # Silence sans sortie → bascule (défaut 360 s, au-dessus du timeout HTTP
+          # court de 120 s + retries). Ne pas brûler le plafond entier sur un modèle
+          # muet (quota free qui se tait sans erreur).
+          # Quota / erreur / unavailable : on enchaîne TOUTE la liste models.txt
+          # tant qu'il reste du temps.
+          SILENCE_SEC="${OC_SILENCE_SEC:-360}"
+          SILENCE_POLL="${OC_SILENCE_POLL:-15}"
+          SILENCE_GRACE="${OC_SILENCE_GRACE:-30}"
+          # Arrêt automatique : task_done.md valide puis courte grâce (30-60 s) pour
+          # finir l'écriture et le commit, ou inactivité après ce signal.
+          AUTOSTOP_GRACE="${OC_AUTOSTOP_GRACE:-45}"
+          AUTOSTOP_IDLE="${OC_AUTOSTOP_IDLE:-45}"
+          AUTOSTOP_POLL="${OC_AUTOSTOP_POLL:-5}"
+          rc=""
+          for m in "${models[@]}"; do
+            used="$m"
+            now=$(date +%s)
+            remaining=$(( deadline - now ))
+            if [ "$remaining" -lt 60 ]; then
+              status="timeout"
+              echo "Temps restant insuffisant ($remaining s) : arrêt avant $m"
+              break
+            fi
+            log="$agent_tmp/run-${m##*/}.log"
+            marker="$agent_tmp/attempt.start"
+            pid_file="$agent_tmp/oc.pid"
+            silence_flag="$agent_tmp/silence.flag"
+            autostop_flag="$agent_tmp/autostop.flag"
+            : > "$agent_tmp/oc-tail"
+            : > "$log"
+            rm -f "$pid_file" "$silence_flag" "$autostop_flag"
+            touch "$marker"
+            set +e
+            # Watchdog silence en parallèle : kill + flag si le journal stagne.
+            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+              --log "$log" \
+              --pid-file "$pid_file" \
+              --flag "$silence_flag" \
+              --live-log "$live_log" \
+              --sec "$SILENCE_SEC" \
+              --poll "$SILENCE_POLL" \
+              --grace "$SILENCE_GRACE" &
+            watch_pid=$!
+            # Arrêt automatique : coupe opencode dès que task_done.md est valide
+            # (+ courte grâce), au lieu d'attendre le plafond.
+            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+              --task-done /tmp/task_done.md \
+              --pid-file "$pid_file" \
+              --flag "$autostop_flag" \
+              --log "$log" \
+              --live-log "$live_log" \
+              --grace "$AUTOSTOP_GRACE" \
+              --idle "$AUTOSTOP_IDLE" \
+              --poll "$AUTOSTOP_POLL" &
+            autostop_pid=$!
+            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+            # évite bash -c '…$1…' (SC2016 actionlint).
+            (cd target && env -i \
+              PATH="/usr/local/bin:/usr/bin:/bin" \
+              HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
+              CHAIN_PHASE="$CHAIN_PHASE" \
+              "${agent_env[@]}" \
+              "${hf_env[@]}" \
+              "${proxy_env[@]}" \
+              OPENCODE_CONFIG="$RUNNER_TEMP/oc/opencode.json" \
+              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+              opencode run --model "$m" \
+              "${agent_args[@]}" \
+              "Lis $RUNNER_TEMP/oc/prompt.md et exécute-le complètement.") 2>&1 | \
+              tee -a "$live_log" > "$log"
+            rc=${PIPESTATUS[0]}
+            kill "$watch_pid" 2>/dev/null || true
+            wait "$watch_pid" 2>/dev/null || true
+            kill "$autostop_pid" 2>/dev/null || true
+            wait "$autostop_pid" 2>/dev/null || true
+            set -e
+            # Fin de l'agent : opencode a été coupé après un task_done.md valide.
+            # Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
+            autostop_hit=0
+            if [ -f "$autostop_flag" ]; then
+              autostop_hit=1
+              status="ok"
+              echo "Fin de l'agent (task_done.md valide) : opencode arrêté proprement sur $m"
+            fi
+            # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
+            if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
+              status="timeout"
+              echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+              continue
+            fi
+            # Conserve une trace masquée : le brut reste dans RUNNER_TEMP (agent),
+            # la copie root-owned est publiée plus bas pour le statut.
+            if [ -s "$log" ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+                tail -n 200 "$agent_tmp/redacted.log" > "$agent_tmp/oc-tail"
+              else
+                echo "::warning::redaction du journal opencode impossible"
+              fi
+            fi
+            # Arrêt automatique : pas de lecture quota/rc sur un process coupé par
+            # le signal de fin ; on garde status=ok et on va au commit/push.
+            if [ "$autostop_hit" -eq 0 ]; then
+            qrc=0
+            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+              --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
+            if [ "$qrc" -eq 10 ]; then
+              echo "Quota atteint sur $m : bascule vers le modèle suivant"
+              status="quota"
+              continue
+            fi
+            if [ "$qrc" -eq 20 ]; then
+              status="quota"
+              echo "Quota atteint sur $m : plus aucun modèle dans models.txt"
+              break
+            fi
+            if [ "$qrc" -ne 0 ]; then
+              status="erreur"
+              echo "quota.sh next a échoué (qrc=$qrc) : arrêt"
+              break
+            fi
+            if [ "$rc" -eq 124 ]; then
+              status="timeout"
+              break
+            fi
+            if [ "$rc" -ne 0 ]; then
+              # Erreur fournisseur (unavailable, IP/geo, etc.) : enchaîner la liste.
+              status="erreur"
+              echo "opencode a échoué sur $m (rc=$rc) : bascule vers le modèle suivant"
+              continue
+            fi
+            fi
+            new_commits=0
+            while IFS=$'\t' read -r r dir base; do
+              [ -n "$r" ] || continue
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C "$dir" rev-list --count "$base..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+            done < "$STATE_DIR/bases"
+            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+              c=$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+              new_commits=$((new_commits + c))
+              if [ -n "$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                    -C lifeos status --porcelain 2>/dev/null)" ]; then
+                new_commits=$((new_commits + 1))
+              fi
+            fi
+            if [ "$new_commits" -gt 0 ] || [ -f /tmp/task_done.md ]; then
+              status="ok"
+            elif [ ! -s "$log" ]; then
+              status="vide"
+            else
+              status="erreur"
+            fi
+            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+            # ne survit pas à la fin du job). On ne persiste que le fichier redacté, sous
+            # contrôle root ; la porte de statut ne lit que sa 1re ligne JSON stricte.
+            if [ -f /tmp/task_done.md ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+              fi
+            fi
+            break
+          done
+          # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
+          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          case "$status" in
+            ok) stop_prog=ok ;;
+            timeout) stop_prog=plafond ;;
+            *) stop_prog=erreur ;;
+          esac
+          kill "$progress_mon" 2>/dev/null || true
+          wait "$progress_mon" 2>/dev/null || true
+          /opt/fullrun-tools/progress.sh once fin "$stop_prog" || true
+          if [ -s "$agent_tmp/oc-tail" ]; then
+            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+          else
+            sudo rm -f "$STATE_DIR/oc-tail"
+          fi
+          res="$RUNNER_TEMP/oc-result.$$"
+          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+          rm -f "$res"
+          echo "opencode : status=$status model=$used rc=${rc:-}"
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1309,8 +1309,24 @@
+ AUTOSTOP_GRACE="${OC_AUTOSTOP_GRACE:-45}"
+ AUTOSTOP_IDLE="${OC_AUTOSTOP_IDLE:-45}"
+ AUTOSTOP_POLL="${OC_AUTOSTOP_POLL:-5}"
+ rc=""
++attempt_idx=0
++internal_root="$agent_tmp/internal-logs"
++show_internal() {
++  local label="$1" reason="$2" sum="$internal_root/$1/summary.log"
++  [ -s "$sum" ] || return 0
++  echo "::group::Journaux internes opencode (masqués) — $label ($reason)"
++  head -n 200 "$sum" || true
++  echo "::endgroup::"
++  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
++    { echo "### Journaux internes opencode ($label, $reason)"
++      echo '```'
++      head -c 4000 "$sum"
++      echo '```'
++    } >> "$GITHUB_STEP_SUMMARY" || true
++  fi
++}
+ for m in "${models[@]}"; do
+   used="$m"
+   now=$(date +%s)
+   remaining=$(( deadline - now ))
+@@ -1318,8 +1334,11 @@
+     status="timeout"
+     echo "Temps restant insuffisant ($remaining s) : arrêt avant $m"
+     break
+   fi
++  attempt_idx=$((attempt_idx + 1))
++  attempt_label=$(printf '%02d-%s' "$attempt_idx" "$m" \
++    | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+   log="$agent_tmp/run-${m##*/}.log"
+   marker="$agent_tmp/attempt.start"
+   pid_file="$agent_tmp/oc.pid"
+   silence_flag="$agent_tmp/silence.flag"
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1380,9 +1380,9 @@
+   "${hf_env[@]}" \
+   "${proxy_env[@]}" \
+   OPENCODE_CONFIG="$RUNNER_TEMP/oc/opencode.json" \
+   bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+-  opencode run --model "$m" \
++  opencode run --log-level DEBUG --model "$m" \
+   "${agent_args[@]}" \
+   "Lis $RUNNER_TEMP/oc/prompt.md et exécute-le complètement.") 2>&1 | \
+   tee -a "$live_log" > "$log"
+ rc=${PIPESTATUS[0]}
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1398,11 +1398,41 @@
+   autostop_hit=1
+   status="ok"
+   echo "Fin de l'agent (task_done.md valide) : opencode arrêté proprement sur $m"
+ fi
++# Journaux internes opencode : collectés à CHAQUE fin de tentative
++# (succès, silence, quota, erreur, timeout), masqués, archivés sous
++# contrôle root puis exposés par l'étape push sur fullrun-logs/*.
++collect_reason="success"
++if [ -f "$silence_flag" ]; then
++  collect_reason="silence"
++elif [ "$rc" -eq 124 ]; then
++  collect_reason="timeout"
++elif [ "$rc" -ne 0 ]; then
++  collect_reason="error"
++fi
++collect_rc=0
++OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
++  bash "$TOOLS_DIR/opencode/internal-logs.sh" collect \
++    --dir "$logdir" --since "$marker" --out "$internal_root" \
++    --label "$attempt_label" \
++    --redact "$TOOLS_DIR/opencode/redact-log.sh" \
++    --key-file "$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
++    --reason "$collect_reason" >/dev/null 2>&1 || collect_rc=$?
++if [ "$collect_rc" -ne 0 ]; then
++  echo "::warning::collecte des journaux internes opencode impossible sur $m (code $collect_rc)"
++fi
++if [ -d "$internal_root/$attempt_label" ]; then
++  sudo install -d -o root -g root -m 0700 "$STATE_DIR/internal-logs" || true
++  sudo rm -rf "$STATE_DIR/internal-logs/$attempt_label" || true
++  sudo cp -a "$internal_root/$attempt_label" "$STATE_DIR/internal-logs/$attempt_label" || true
++  sudo chown -R root:root "$STATE_DIR/internal-logs/$attempt_label" 2>/dev/null || true
++  sudo chmod -R go-w "$STATE_DIR/internal-logs/$attempt_label" 2>/dev/null || true
++fi
+ # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
+ if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
+   status="timeout"
++  show_internal "$attempt_label" "silence"
+   echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+   continue
+ fi
+ # Conserve une trace masquée : le brut reste dans RUNNER_TEMP (agent),
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1453,27 +1453,32 @@
+   --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
+ if [ "$qrc" -eq 10 ]; then
+   echo "Quota atteint sur $m : bascule vers le modèle suivant"
+   status="quota"
++  show_internal "$attempt_label" "quota"
+   continue
+ fi
+ if [ "$qrc" -eq 20 ]; then
+   status="quota"
++  show_internal "$attempt_label" "quota"
+   echo "Quota atteint sur $m : plus aucun modèle dans models.txt"
+   break
+ fi
+ if [ "$qrc" -ne 0 ]; then
+   status="erreur"
++  show_internal "$attempt_label" "erreur"
+   echo "quota.sh next a échoué (qrc=$qrc) : arrêt"
+   break
+ fi
+ if [ "$rc" -eq 124 ]; then
+   status="timeout"
++  show_internal "$attempt_label" "timeout"
+   break
+ fi
+ if [ "$rc" -ne 0 ]; then
+   # Erreur fournisseur (unavailable, IP/geo, etc.) : enchaîner la liste.
+   status="erreur"
++  show_internal "$attempt_label" "erreur"
+   echo "opencode a échoué sur $m (rc=$rc) : bascule vers le modèle suivant"
+   continue
+ fi
+ fi
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1504,8 +1504,11 @@
+   status="vide"
+ else
+   status="erreur"
+ fi
++if [ "$status" != "ok" ]; then
++  show_internal "$attempt_label" "$status"
++fi
+ # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+ # ne survit pas à la fin du job). On ne persiste que le fichier redacté, sous
+ # contrôle root ; la porte de statut ne lit que sa 1re ligne JSON stricte.
+ if [ -f /tmp/task_done.md ]; then
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1786,8 +1786,9 @@
+   EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+   READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+   OC_STATUS: ${{ steps.oc.outputs.status }}
+   ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
++  RUN_ID: ${{ github.run_id }}
+   GIT_CONFIG_GLOBAL: /dev/null
+   GIT_CONFIG_NOSYSTEM: "1"
+ run: |
+   set -euo pipefail
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1901,8 +1901,28 @@
+     "$refspec" >/dev/null
+   echo "Push OK : $r@$branch (${h:0:7})"
+ }
+ 
++push_internal_logs() {
++  sudo test -d "$STATE_DIR/internal-logs" || return 0
++  local il_dir="$work/internal-logs" glcfg="" ilrc=0
++  sudo cp -a "$STATE_DIR/internal-logs" "$il_dir" || return 0
++  sudo chown -R "$(id -u):$(id -g)" "$il_dir" || return 0
++  [ -s /opt/fullrun-tools/gitleaks.toml ] && glcfg=/opt/fullrun-tools/gitleaks.toml
++  if printf '%s\n' "$CI_TOKEN" | bash "$TOOLS_DIR/opencode/internal-logs.sh" push \
++       --archive "$il_dir" --repo "$TARGET_REPO" --job "$IN_JOB" --run "$RUN_ID" \
++       --token-stdin --gitleaks "$TOOLS_DIR/opencode/gitleaks" \
++       ${glcfg:+--gitleaks-config "$glcfg"}; then
++    echo "- Journaux internes opencode : branche \`fullrun-logs/${IN_JOB}-${RUN_ID}-internal\`" \
++      >> "$GITHUB_STEP_SUMMARY" || true
++  else
++    ilrc=$?
++    echo "::warning::journaux internes opencode non archivés sur fullrun-logs/* (code $ilrc)"
++  fi
++  return 0
++}
++push_internal_logs
++
+ pr_for() {
+   local r="$1" branch="$2" existing base_branch
+   command -v gh >/dev/null 2>&1 || return 0
+   existing=$(gh pr list --repo "LordThiouk/$r" --head "$branch" \
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -2101,8 +2101,18 @@
+ if [ "$READ_ONLY_TARGET" = true ]; then
+   echo "$r : verify en lecture seule, aucun push de la branche cible"
+   continue
+ fi
++# Rôles plan (Vera/Serena) : aucun commit/push de code produit. Seuls
++# l'ISA et les fichiers de plan/doc sont autorisés ; le reste échoue
++# fail-closed avant le commit du travail partiel et le push.
++case "${IN_AGENT:-}" in
++  serena|vera)
++    bash "$TOOLS_DIR/opencode/role-guard.sh" worktree \
++      --role "$IN_AGENT" --repo "$dir" --base "$base" --isa "${IN_ISA:-}" \
++      || fail "$r : garde-fou de rôle ${IN_AGENT} — modifications hors ISA/plan/doc refusées, aucun commit/push"
++    ;;
++esac
+ wip_commit "$r" "$dir" "$IN_BRANCH"
+ # Lot B : sur build/<isa>/<feature>-<run_id>, pas de signature ni PR mid-flight
+ # (signature + commentaires uniquement après merge-back sur la branche PR produit).
+ if [ "${SKIP_SIGN_CARRY:-}" = true ]; then
+
+
+← Edit opencode/wippush.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/wippush.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/wippush.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/wippush.sh
+@@ -197,8 +197,22 @@
+     && base="$WIP_BASE_SHA"
+ fi
+ # Branche revenue au dernier point connu (ou aucun commit du run) : pas de push inutile.
+ if [ -n "$base" ] && [ "$base" = "$head" ]; then rm -rf "$w"; return 0; fi
++# Rôles plan (Vera/Serena) : le push périodique ne doit jamais emporter de code
++# produit hors ISA/plan/doc (garde-fou identique au push final).
++if [ -n "${WIP_ROLE:-}" ] && [ -x "${WIP_ROLE_GUARD:-}" ]; then
++  case "$WIP_ROLE" in
++    serena|vera)
++      gbase="${WIP_BASE_SHA:-}"
++      [[ "$gbase" =~ ^[0-9a-f]{40}$ ]] || gbase="$base"
++      if [ -n "$gbase" ] && ! timeout -k 5 "$CTL_TMO" bash "$WIP_ROLE_GUARD" worktree \
++           --role "$WIP_ROLE" --repo "$WIP_REPO" --base "$gbase" --isa "${WIP_ISA_PATH:-}" >/dev/null 2>&1; then
++        rm -rf "$w"; say "wip non poussé : garde-fou de rôle ${WIP_ROLE} (modifications hors ISA/plan/doc)"; return 0
++      fi
++      ;;
++  esac
++fi
+ range="$head"
+ [ -n "$base" ] && range="$base..$head"
+ # Secrets : gitleaks figé, config et ignores pris au SHA de départ.
+ cfg=(); [ -n "${WIP_GL_CONFIG:-}" ] && [ -s "$WIP_GL_CONFIG" ] && cfg=(--config "$WIP_GL_CONFIG")
+
+
+← Edit opencode/config/opencode.json
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/config/opencode.json
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/config/opencode.json
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/config/opencode.json
+@@ -72,9 +72,18 @@
+ "Architect": {
+   "description": "Elite system design specialist with PhD-level distributed systems knowledge and Fortune 10 architecture experience. Creates constitutional principles, feature specs, and implementation plans using strategic analysis.",
+   "mode": "subagent",
+   "permission": {
+-    "edit": "deny"
++    "edit": {
++      "*": "deny",
++      "**/ISA.md": "allow",
++      "**/*.md": "allow",
++      "**/*.markdown": "allow",
++      "**/*.txt": "allow",
++      "docs/**": "allow",
++      "prompts/**": "allow",
++      "**/MEMORY/**": "allow"
++    }
+   },
+   "prompt": "{file:{env:HOME}/.claude/agents/Architect.md}"
+ },
+ "Artist": {
+
+
+← Write opencode/tests/internal-logs-test.sh
+Wrote file successfully.
+
+← Write opencode/tests/role-guards-test.sh
+Wrote file successfully.
+
+← Edit opencode/tests/role-guards-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
+@@ -103,9 +103,9 @@
+ check_ok max Max verify 6
+ check_ko serena Architect build 4
+ check_ko serena Engineer plan serena
+ check_ko vera Architect plan 2
+-check_ok vera "" build 4 2>/dev/null || true
++check_ko vera "" build 4
+ check_ko engineer Designer build 4
+ check_ko code-review Silas verify 5
+ check_ko max Max plan 6
+ ok "step : chaque étape n'accepte que ses sous-agents dédiés"
+
+
+← Edit opencode/tests/role-guards-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
+@@ -155,13 +155,13 @@
+   || { echo "FAIL 4 waveform sans role-guard"; fail=1; }
+ ok "wippush : garde-fou de rôle aussi sur les pushes périodiques"
+ 
+ # Workflows FullRun : cibles cohérentes.
+-python3 - <<'PY' || exit 1
+-import yaml
+-base = "opencode/../.github/workflows/"
++python3 - "$here/../.github/workflows" <<'PY' || exit 1
++import sys, os, yaml
++base = sys.argv[1]
+ def wf(name):
+-    return yaml.safe_load(open(base + name))
++    return yaml.safe_load(open(os.path.join(base, name)))
+ s = wf("fr-plan-serena.yml")["jobs"]["run"]["with"]
+ assert s["agent"] == "serena" and s["target_agent"] == "Architect"
+ assert s["chain_phase"] == "plan" and s["stop_after_step"] == "serena"
+ assert s["sign_vera_carry"] is True
+
+
+← Edit opencode/tests/run-all.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+@@ -24,8 +24,10 @@
+ critical-state-isolation-test.sh
+ critical-frozen-tools-test.sh
+ critical-git-isolation-test.sh
+ internals-test.sh
++internal-logs-test.sh
++role-guards-test.sh
+ lifeos-chain-test.sh
+ lifeos-guard-test.sh
+ memcap-livelog-test.sh
+ memcap-test.sh
+
+
+$ chmod +x opencode/internal-logs.sh opencode/role-guard.sh opencode/tests/internal-logs-test.sh opencode/tests/role-guards-test.sh && bash -n opencode/internal-logs.sh && bash -n opencode/role-guard.sh && bash -n opencode/tests/internal-logs-test.sh && bash -n opencode/tests/role-guards-test.sh && echo syntax-ok
+opencode/internal-logs.sh: line 209: syntax error near unexpected token `('
+opencode/internal-logs.sh: line 209: `  local g() {'
+
+$ sed -n '195,245p' opencode/internal-logs.sh
+timeout -k 5 120 "$gitleaks" dir "${glargs[@]}" --no-banner --redact \
+      --exit-code 1 --report-path "$w/gitleaks.json" "$scan" >/dev/null 2>&1 || grc=$?
+    if [ "$grc" -ne 0 ]; then
+      il_error "internal-logs : contrôle anti-secrets en échec (code $grc), archivage refusé"
+      return 5
+    fi
+  fi
+
+  local dest="$w/repo"
+  mkdir -p "$dest"
+  local rel=".fullrun/logs/${job}-${run_id}/internal"
+  mkdir -p "$dest/$rel"
+  cp -a "$scan"/. "$dest/$rel"/ 2>/dev/null || true
+
+  local g() {
+    env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$w" \
+      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+      GIT_AUTHOR_NAME=Nix GIT_AUTHOR_EMAIL=nix@galass.local \
+      GIT_COMMITTER_NAME=Nix GIT_COMMITTER_EMAIL=nix@galass.local \
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+      git -C "$dest" "$@"
+  }
+  g init -q || { il_warn "push : initialisation git impossible"; return 3; }
+  g add -A -- "$rel" || { il_warn "push : ajout des fichiers impossible"; return 3; }
+  g commit --no-verify -q -m "chore(ci): journaux internes opencode ${job} (${run_id}) — branche à supprimer après lecture" \
+    || { il_warn "push : commit impossible"; return 3; }
+
+  local auth="" i
+  [ -n "${TOKEN:-}" ] && auth=$(printf 'x-access-token:[REDACTED]' "$TOKEN" | base64 -w0)
+  for i in 1 2; do
+    local rc=0
+    if [ -n "$auth" ]; then
+      timeout -k 5 60 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$w" \
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false \
+        GIT_CONFIG_COUNT=2 \
+        GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+        GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+        git -C "$dest" push --no-verify --porcelain "$remote" "HEAD:refs/heads/$branch" >/dev/null 2>&1 || rc=$?
+    else
+      timeout -k 5 60 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$w" \
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false \
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+        git -C "$dest" push --no-verify --porcelain "$remote" "HEAD:refs/heads/$branch" >/dev/null 2>&1 || rc=$?
+    fi
+    if [ "$rc" -eq 0 ]; then
+      echo "internal-logs: archivés sur $branch ($(find "$scan" -type f 2>/dev/null | wc -l | tr -d ' ') fichier(s))"
+      return 0
+    fi
+  done
+  il_warn "push : envoi des journaux internes impossible sur $branch"
+  return 6
+
+← Edit opencode/internal-logs.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/internal-logs.sh
+@@ -205,9 +205,9 @@
+ local rel=".fullrun/logs/${job}-${run_id}/internal"
+ mkdir -p "$dest/$rel"
+ cp -a "$scan"/. "$dest/$rel"/ 2>/dev/null || true
+ 
+-local g() {
++g() {
+   env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$w" \
+     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+     GIT_AUTHOR_NAME=Nix GIT_AUTHOR_EMAIL=nix@galass.local \
+     GIT_COMMITTER_NAME=Nix GIT_COMMITTER_EMAIL=nix@galass.local \
+
+
+$ bash -n opencode/internal-logs.sh && bash -n opencode/role-guard.sh && bash -n opencode/tests/internal-logs-test.sh && bash -n opencode/tests/role-guards-test.sh && echo syntax-ok
+syntax-ok
+
+$ bash opencode/tests/internal-logs-test.sh; echo "rc=$?"; bash opencode/tests/role-guards-test.sh; echo "rc=$?"
+OK   collecte + masquage + résumé par tentative (fichier antérieur exclu)
+OK   dossier de journaux internes absent toléré
+OK   push des journaux internes masqués sur fullrun-logs/*
+OK   refus gitleaks et branche hors fullrun-logs/*
+OK   _agent-run.yml : capture/masquage/archive/push branchés pour tous les agents
+PASS internal-logs : tests journaux internes opencode
+rc=0
+OK   allowed-path : ISA/plan/doc seulement, code produit refusé
+OK   garde-fou worktree/commits : code produit refusé pour Serena et Vera
+OK   step : chaque étape n'accepte que ses sous-agents dédiés
+OK   workflow : rôle validé, permissions plan restreintes, guard avant commit/push
+OK   wippush : garde-fou de rôle aussi sur les pushes périodiques
+Traceback (most recent call last):
+  File "<stdin>", line 13, in <module>
+AssertionError: fr-verify-parallel.yml : read_only_target absent
+rc=1
+
+$ sed -n '235,270p' .github/workflows/fr-verify-parallel.yml; sed -n '245,275p' .github/workflows/fr-max-parallel.yml
+printf 'product_repo=%s\n' "$product_repo"
+          } >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: plan
+    if: github.actor == 'LordThiouk' && needs.plan.result == 'success'
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: ${{ matrix.agent }}
+      target_agent: ${{ matrix.target_agent }}
+      stop_after_step: "5"
+      chain_phase: verify
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ""
+      lifeos_write: false
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      read_only_target: true
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      verify_raw_timeout_minutes: ${{ inputs.verify_raw_timeout_minutes }}
+      silence_seconds: ${{ inputs.silence_seconds }}
+      timeout_margin_minutes: ${{ inputs.timeout_margin_minutes }}
+      no_cache: true
+      reject_cache_hit: true
+    secrets: inherit
+
+  collect:
+
+  max_feature:
+    needs: plan
+    if: github.actor == 'LordThiouk' && needs.plan.result == 'success'
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: ${{ matrix.agent }}
+      target_agent: ${{ matrix.target_agent }}
+      stop_after_step: "6"
+      chain_phase: verify
+      start_step: max
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ""
+      lifeos_write: false
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      feature: ${{ matrix.feature }}
+      read_only_target: true
+      job_name: ${{ format('{0}-{1}', inputs.job_name, matrix.job_suffix) }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      no_cache: true
+      reject_cache_hit: true
+    secrets: inherit
+
+← Edit opencode/tests/role-guards-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/role-guards-test.sh
+@@ -168,9 +168,10 @@
+ v = wf("fr-plan-vera.yml")["jobs"]["run"]["with"]
+ assert v["agent"] == "vera" and v.get("target_agent", "") in ("", "Algorithm", "Vera")
+ for name, agent in (("fr-verify-parallel.yml", "code-review"), ("fr-max-parallel.yml", "max")):
+     jobs = wf(name)["jobs"]
+-    assert any(j.get("read_only_target") is True for j in jobs.values() if isinstance(j, dict)), \
++    assert any(isinstance(j, dict) and isinstance(j.get("with"), dict)
++               and j["with"].get("read_only_target") is True for j in jobs.values()), \
+         name + " : read_only_target absent"
+ print("OK   workflows : Serena/Architect, Vera, verify/max en lecture seule")
+ PY
+ 
+
+
+$ bash opencode/tests/role-guards-test.sh; echo "rc=$?"
+OK   allowed-path : ISA/plan/doc seulement, code produit refusé
+OK   garde-fou worktree/commits : code produit refusé pour Serena et Vera
+OK   step : chaque étape n'accepte que ses sous-agents dédiés
+OK   workflow : rôle validé, permissions plan restreintes, guard avant commit/push
+OK   wippush : garde-fou de rôle aussi sur les pushes périodiques
+OK   workflows : Serena/Architect, Vera, verify/max en lecture seule
+PASS role-guards : garde-fous de rôle par étape
+rc=0
+
+
+> build · subq-savant-1.4-free
+
