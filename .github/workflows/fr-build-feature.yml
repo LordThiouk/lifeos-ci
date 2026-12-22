@@ -43,6 +43,11 @@ on:
         type: boolean
         required: false
         default: false
+      has_ui:
+        description: "false = l'ISA déclare 0 claim UI : aditi-ui (Designer) est sauté. Défaut true (comportement historique)."
+        type: string
+        required: false
+        default: "true"
     outputs:
       status:
         description: "ok si les 4 agents ont réussi"
@@ -55,7 +60,7 @@ permissions:
 
 jobs:
   aditi_ui:
-    if: github.actor == 'LordThiouk'
+    if: ${{ inputs.has_ui != 'false' && github.actor == 'LordThiouk' }}
     uses: ./.github/workflows/_agent-run.yml
     with:
       agent: aditi-ui
@@ -78,7 +83,7 @@ jobs:
 
   engineer:
     needs: aditi_ui
-    if: ${{ !cancelled() && needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok' && github.actor == 'LordThiouk' }}
+    if: ${{ !cancelled() && ((needs.aditi_ui.result == 'success' && needs.aditi_ui.outputs.status == 'ok') || (inputs.has_ui == 'false' && needs.aditi_ui.result == 'skipped')) && github.actor == 'LordThiouk' }}
     uses: ./.github/workflows/_agent-run.yml
     with:
       agent: engineer
