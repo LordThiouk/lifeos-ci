@@ -3,7 +3,7 @@
 # Utilisé par _agent-run.yml pour TOUTES les tentatives et TOUS les agents.
 #
 #   internal-logs.sh collect --dir DIR --since FILE --out DIR --label LABEL \
-#       --redact SCRIPT [--key-file FILE] [--max-bytes N] [--excerpt-lines N] [--reason R [--print]
+#       --redact SCRIPT [--key-file FILE] [--max-bytes N] [--excerpt-lines N] [--reason R] [--print]
 #   internal-logs.sh show --file SUMMARY [--lines N]
 #   internal-logs.sh push --archive DIR --repo NOM --job JOB --run RUN \
 #       [--remote URL] [--token-stdin] [--gitleaks BIN] [--gitleaks-config CFG] [--branch BR]
@@ -219,9 +219,9 @@ cmd_push() {
   g commit --no-verify -q -m "chore(ci): journaux internes opencode ${job} (${run_id}) — branche à supprimer après lecture" \
     || { il_warn "push : commit impossible"; return 3; }
 
-  local auth="" i
+  local auth=""
   [ -n "${TOKEN:-}" ] && auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-  for i in 1 2; do
+  for _ in 1 2; do
     local rc=0
     if [ -n "$auth" ]; then
       timeout -k 5 60 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$w" \
