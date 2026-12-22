@@ -198,6 +198,20 @@ once() {
   fi
   # Branche revenue au dernier point connu (ou aucun commit du run) : pas de push inutile.
   if [ -n "$base" ] && [ "$base" = "$head" ]; then rm -rf "$w"; return 0; fi
+  # Rôles plan (Vera/Serena) : le push périodique ne doit jamais emporter de code
+  # produit hors ISA/plan/doc (garde-fou identique au push final).
+  if [ -n "${WIP_ROLE:-}" ] && [ -x "${WIP_ROLE_GUARD:-}" ]; then
+    case "$WIP_ROLE" in
+      serena|vera)
+        gbase="${WIP_BASE_SHA:-}"
+        [[ "$gbase" =~ ^[0-9a-f]{40}$ ]] || gbase="$base"
+        if [ -n "$gbase" ] && ! timeout -k 5 "$CTL_TMO" bash "$WIP_ROLE_GUARD" worktree \
+             --role "$WIP_ROLE" --repo "$WIP_REPO" --base "$gbase" --isa "${WIP_ISA_PATH:-}" >/dev/null 2>&1; then
+          rm -rf "$w"; say "wip non poussé : garde-fou de rôle ${WIP_ROLE} (modifications hors ISA/plan/doc)"; return 0
+        fi
+        ;;
+    esac
+  fi
   range="$head"
   [ -n "$base" ] && range="$base..$head"
   # Secrets : gitleaks figé, config et ignores pris au SHA de départ.
