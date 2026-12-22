@@ -189,9 +189,10 @@ cmd_push() {
     remote="https://github.com/LordThiouk/${repo}.git"
   fi
 
-  local w
+  # `w` reste global : le trap EXIT s'exécute après le retour de la fonction, quand une
+  # variable `local` n'existe plus (« w: unbound variable » sous set -u, dossier non effacé).
   w=$(mktemp -d "${TMPDIR:-/tmp}/internal-logs.XXXXXX") || { il_warn "push : dossier temporaire impossible"; return 3; }
-  trap 'rm -rf "$w"' EXIT
+  trap 'rm -rf "${w:-}"' EXIT
   local scan="$w/archive"
   mkdir -p "$scan"
   cp -a "$archive"/. "$scan"/ 2>/dev/null || true

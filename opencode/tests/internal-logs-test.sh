@@ -68,6 +68,8 @@ rc=0
 out=$(bash "$script" push --archive "$T/out" --repo target --job job1 --run 42 \
   --remote "$T/remote.git" --gitleaks /bin/true 2>&1) || rc=$?
 [ "$rc" -eq 0 ] || { echo "FAIL 3 push rc=$rc : $out"; fail=1; }
+# Régression : le trap EXIT ne doit pas lire une variable locale disparue.
+case "$out" in *"unbound variable"*) echo "FAIL 3 trap EXIT : variable non définie : $out"; fail=1 ;; esac
 br="fullrun-logs/job1-42-internal"
 git --git-dir="$T/remote.git" rev-parse -q --verify "refs/heads/$br" >/dev/null \
   || { echo "FAIL 3 branche $br absente"; fail=1; }
