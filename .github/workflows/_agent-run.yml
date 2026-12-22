@@ -864,6 +864,20 @@ jobs:
             }
           }
           CFG
+          # Timeout HTTP court (120 s) : la valeur de la config de référence fait
+          # foi. On la re-fusionne dans la config générée (jq), au lieu de ne
+          # compter que sur le heredoc ci-dessus ; échec fermé si elle dérive.
+          # Sans jq (runner minimal), le heredoc ci-dessus garde la même valeur.
+          if command -v jq >/dev/null 2>&1; then
+            oc_tmo=$(jq -r '.provider.opencode.options.timeout // empty' \
+              "$TOOLS_DIR/opencode/config/opencode.json")
+            [ "$oc_tmo" = "120000" ] \
+              || { echo "::error::timeout HTTP opencode de référence != 120000 ($oc_tmo)"; exit 1; }
+            oc_tmp="$RUNNER_TEMP/oc/opencode.json.tmp.$$"
+            jq --argjson tmo "$oc_tmo" '.provider.opencode.options.timeout = $tmo' \
+              "$RUNNER_TEMP/oc/opencode.json" > "$oc_tmp"
+            mv "$oc_tmp" "$RUNNER_TEMP/oc/opencode.json"
+          fi
           # Le bloc "agent" vient de la config opencode de référence (Silas,
           # Engineer, ForgeContext, ...), jamais de la config éphémère ci-dessus.
           # Seul ".agent" est remplacé : les permissions CI restent inchangées.

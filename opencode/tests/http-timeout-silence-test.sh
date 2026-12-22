@@ -38,6 +38,12 @@ generated = json.loads(textwrap.dedent(m.group(1)))
 gsrc = generated.get("provider", {}).get("opencode", {}).get("options", {}).get("timeout")
 assert gsrc == 120000, "_agent-run.yml: timeout HTTP généré != 120000 (%r)" % (gsrc,)
 assert "merge-agents.sh" in raw, "_agent-run.yml: fusion .agent absente"
+# Le timeout HTTP généré ne dépend pas que du heredoc : il est re-fusionné
+# depuis la config de référence figée (provider.opencode.options.timeout).
+assert ".provider.opencode.options.timeout = $tmo" in raw, \
+    "_agent-run.yml: re-fusion jq du timeout HTTP depuis la référence absente"
+assert '"$TOOLS_DIR/opencode/config/opencode.json"' in raw, \
+    "_agent-run.yml: lecture de la config de référence absente"
 print("OK   _agent-run.yml: config générée valide, timeout HTTP = 120000")
 
 sw = open(sw_path).read()
