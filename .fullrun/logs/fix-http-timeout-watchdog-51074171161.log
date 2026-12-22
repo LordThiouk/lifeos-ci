@@ -4255,3 +4255,518 @@ $ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '760,860p' .github/w
                 "sudo *": "deny",
                 "*sudo *": "deny",
 
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '860,960p' .github/workflows/_agent-run.yml
+"*sudo *": "deny",
+                "*git remote*": "deny",
+                "*http.extraheader*": "deny"
+              }
+            }
+          }
+          CFG
+          # Le bloc "agent" vient de la config opencode de référence (Silas,
+          # Engineer, ForgeContext, ...), jamais de la config éphémère ci-dessus.
+          # Seul ".agent" est remplacé : les permissions CI restent inchangées.
+          # Agents FullRun (TARGET_AGENT des fr-* + alias Vera/Serena) : mode
+          # "primary" forcé ; les entrées absentes sont créées depuis leur fiche.
+          # Un run task n'a ni fiches ~/.claude/agents ni prompt Nix (préparés
+          # seulement pour les FullRun) : fusionner le bloc .agent de référence
+          # ferait échouer opencode au chargement (bad file reference).
+          if [ "${IN_AGENT:-}" != task ]; then
+            fullrun_agents=(Silas Forge Engineer Designer Architect Anvil Max code-reviewer Vera Serena)
+            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+              "$TOOLS_DIR/opencode/config/opencode.json" \
+              "$RUNNER_TEMP/oc/opencode.json" \
+              "${fullrun_agents[@]}"
+          fi
+          git -C target config user.name "Papa Diop"
+          git -C target config user.email "76528706+LordThiouk@users.noreply.github.com"
+          IFS=',' read -r -a repos <<< "$EXTRA_NORM"
+          for r in "${repos[@]}"; do
+            [ -n "$r" ] || continue
+            [ -d "extra/$r/.git" ] || continue
+            git -C "extra/$r" config user.name "Papa Diop"
+            git -C "extra/$r" config user.email "76528706+LordThiouk@users.noreply.github.com"
+          done
+          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ]; then
+            git -C lifeos config user.name "Papa Diop"
+            git -C lifeos config user.email "76528706+LordThiouk@users.noreply.github.com"
+          fi
+
+      # Préflight du lien (lecture seule) : AVANT ffmpeg/livelog/opencode. Évite de brûler
+      # 20–90 min quand la porte ne démarrera pas comme le brick le suppose (incident
+      # 22 nov. 2026 / opencode-fullrun). start_step effectif = start_step explicite, sinon chain_phase (build|verify|close).
+      # Codes : 0 ok ; 2/3/4/5/64 → stop avant opencode ; CLI absent/panne → annotation, porte jugera.
+      - name: Préflight du lien (porte de départ, agent imposé)
+        id: preflight
+        if: env.IN_ISA != '' && (env.CHAIN_PHASE != '' || env.STOP_AFTER_STEP != '' || env.TARGET_AGENT != '')
+        shell: bash
+        # ISA_STAMP_KEY dans l'ENV du process : FullRunBuildGuard.humanTickExempt lit
+        # humanKeyFromEnv() (process.env seulement, pas le fichier sur disque). Sans cela,
+        # une claim [scope:human] déjà cochée (HT) compte « 1 sans [@sha] » et Max/verify
+        # redescendent à build après human-tick (lot D antenly#97).
+        env:
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+        run: |
+          set -euo pipefail
+          set +x
+          agent_home="$RUNNER_TEMP/oc-agent/home"
+          pf="$agent_home/.claude/LIFEOS/TOOLS/FullRunPreflight.ts"
+          if [ ! -f "$pf" ]; then
+            echo "::error::PRÉFLIGHT NON ÉVALUÉ : lifeos_ref sans FullRunPreflight.ts, la porte de départ n'est pas prédite"
+            { echo "### Préflight du lien"; echo "**NON ÉVALUÉ** : lifeos_ref sans FullRunPreflight.ts."; } >> "$GITHUB_STEP_SUMMARY" || true
+            exit 0
+          fi
+          eff_step="${START_STEP:-${CHAIN_PHASE:-$STOP_AFTER_STEP}}"
+          if [ -z "$eff_step" ]; then
+            echo "::warning::préflight : ni chain_phase ni stop_after_step — contrôle sauté"
+            exit 0
+          fi
+          args=(--isa "$GITHUB_WORKSPACE/target/$IN_ISA" --start-step "$eff_step")
+          if [ -n "${TARGET_AGENT:-}" ]; then
+            args+=(--next "$TARGET_AGENT")
+          fi
+          if [ -n "${CHAIN_PHASE:-}" ]; then
+            args+=(--chain-phase "$CHAIN_PHASE")
+          fi
+          # Décisions Papa (2026-12-02), point A.2 : un verify scopé à une feature (IN_FEATURE, déjà
+          # reçu par ce workflow — voir verify-par-feature, PR #54) ne doit comparer que les ISC DE
+          # CETTE feature (FullRunCarry.proveStart + progress_by_id, lifeos). Sans --feature ici, la
+          # CLI l'ignorait silencieusement : cocher une ISC hors de la feature redescendait quand même
+          # un verify déjà signé.
+          #
+          # Max global (lot D / isa-pipeline) : feature="" pour le prompt ISA entière, mais le carry
+          # verify/max est signé en progress_fp=feature-scoped. Sans --feature, proveStart redescend
+          # à build (codes 2,3) alors que Max/feature (même start_step) passe. PREFLIGHT_FEATURE
+          # (ex. F1+F2) porte uniquement le préflight — n'affaiblit ni buildGuard ni signatures.
+          #
+          # Fail-closed (revue R1 #99) : si feature="" + PREFLIGHT_FEATURE, la porte
+          # max-global-preflight-gate vérifie couverture complète Features + 0 claim auto/human
+          # ouverte sur l'ISA entière (sinon --feature masquerait F3 / ANTI / human).
+          pf_feature="${PREFLIGHT_FEATURE:-}"
+          [ -n "$pf_feature" ] || pf_feature="${IN_FEATURE:-}"
+          if [ -z "${IN_FEATURE:-}" ] && [ -n "${PREFLIGHT_FEATURE:-}" ]; then
+            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+            if [ ! -f "$gate" ]; then
+              echo "::error::max-global-preflight-gate.sh absent — refus fail-closed (ne pas lancer Max global sans porte)"
+              exit 1
+            fi
+            bash "$gate" check \
+              --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --preflight-feature "$PREFLIGHT_FEATURE" \
+              || { echo "::error::porte Max global : preflight_feature insuffisant ou claims ISA non closes"; exit 1; }
+          fi
+          if [ -n "$pf_feature" ]; then
+            args+=(--feature "$pf_feature")
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '960,1045p' .github/workflows/_agent-run.yml
+args+=(--feature "$pf_feature")
+          fi
+          rc=0
+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+            echo "::add-mask::$ISA_STAMP_KEY"
+          fi
+          HOME="$agent_home" \
+            bun "$pf" "${args[@]}" >"$RUNNER_TEMP/preflight.json" 2>"$RUNNER_TEMP/preflight.err" || rc=$?
+          { echo "### Préflight du lien (code $rc)"; echo '```'; cat "$RUNNER_TEMP/preflight.err"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          cat "$RUNNER_TEMP/preflight.err" || true
+          case "$rc" in
+            0) ;;
+            2|3|4|5)
+              echo "::error::préflight code $rc : la porte ne démarrera pas comme ce brick le suppose ; corriger et relancer, aucune minute opencode dépensée"
+              exit 1 ;;
+            64)
+              echo "::error::préflight code 64 : entrée invalide (ISA, start_step ou chain_phase)"
+              exit 1 ;;
+            *)
+              echo "::error::PRÉFLIGHT EN PANNE (code $rc) : contrôle non effectué ; la porte jugera seule"
+              { echo ""; echo "**PRÉFLIGHT EN PANNE (code $rc).**"; } >> "$GITHUB_STEP_SUMMARY" || true ;;
+          esac
+
+      # Contrôles mécaniques sans modèle : exécutés sur une copie, avant opencode.
+      - name: Détecter le type de dépôt
+        id: detect
+        run: |
+          set -euo pipefail
+          if [ -f target/pubspec.yaml ]; then
+            printf 'flutter=true\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'flutter=false\n' >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f target/composer.json ] || [ -f target/artisan ]; then
+            printf 'php=true\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'php=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Installer Flutter 3.44.9
+        if: steps.detect.outputs.flutter == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.9'
+          channel: stable
+          cache: true
+
+      - name: Contrôles mécaniques (sans modèle)
+        if: inputs.read_only_target
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oc"
+          base=""
+          for b in origin/main origin/master; do
+            if git -C target rev-parse --verify --quiet "$b^{commit}" >/dev/null 2>&1; then
+              base="$b"; break
+            fi
+          done
+          [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
+          args=(--repo target --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --base "$base"
+                --out "$RUNNER_TEMP/oc/mech.md" --json "$RUNNER_TEMP/oc/mech.json")
+          if [ -n "$IN_FEATURE" ]; then
+            args+=(--feature "$IN_FEATURE")
+          fi
+          IFS=',' read -r -a extra_names <<< "${IN_EXTRA:-}"
+          for r in "${extra_names[@]}"; do
+            r=${r// /}
+            [ -n "$r" ] && [ -d "extra/$r/.git" ] && args+=(--extra-repo "extra/$r")
+          done
+          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+
+      - name: Injecter les contrôles mécaniques dans le prompt
+        if: inputs.read_only_target
+        run: |
+          set -euo pipefail
+          [ -s "$RUNNER_TEMP/oc/mech.md" ] || { echo "::error::rapport mécanique absent"; exit 1; }
+          {
+            printf '\n\n## Contrôles mécaniques (faits établis, sans modèle)\n\n'
+            cat "$RUNNER_TEMP/oc/mech.md"
+            printf '\nJSON :\n```json\n'
+            cat "$RUNNER_TEMP/oc/mech.json"
+            printf '\n```\n'
+          } >> "$RUNNER_TEMP/oc/prompt.md"
+
+      - name: Installer ffmpeg
+        run: |
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,220p' opencode/merge-agents.sh
+#!/usr/bin/env bash
+# Fusionne le bloc "agent" de la config opencode de référence dans la config
+# éphémère du runner. Les autres clés (dont "permission") ne sont pas touchées :
+# les permissions CI priment.
+#   merge-agents.sh <config-source> <config-destination> [agent...]
+# Chaque agent listé est forcé en "mode": "primary" (créé depuis sa fiche
+# ~/.claude/agents/<Nom>.md s'il manque). "Forge" est ajouté en alias de
+# ForgeContext, avec la fiche Forge.md.
+set -euo pipefail
+
+src=${1:-}
+dest=${2:-}
+[ -n "$src" ] && [ -n "$dest" ] \
+  || { echo "usage: merge-agents.sh <config-source> <config-destination> [agent...]" >&2; exit 2; }
+[ -f "$src" ] || { echo "config source introuvable : $src" >&2; exit 1; }
+[ -f "$dest" ] || { echo "config destination introuvable : $dest" >&2; exit 1; }
+shift 2
+command -v jq >/dev/null 2>&1 || { echo "jq est requis" >&2; exit 1; }
+
+agents=$(jq -c '.agent // {}' "$src") \
+  || { echo "bloc agent illisible dans $src" >&2; exit 1; }
+
+tmp=$(mktemp "${dest}.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+jq -n --slurpfile base "$dest" --argjson ref "$agents" --args '
+  ($ARGS.positional) as $targets
+  | $base[0]
+  | .agent = (
+      $ref
+      | if has("Forge") then .
+        else .Forge = ((.ForgeContext // {}) + {
+          description: "Forge — alias de ForgeContext (fiche Forge.md)",
+          mode: "primary",
+          prompt: "{file:{env:HOME}/.claude/agents/Forge.md}"
+        })
+        end
+      | with_entries(
+          .key as $k
+          | if ($targets | index($k)) != null
+            then .value.mode = "primary"
+            else .
+            end
+        )
+      | reduce $targets[] as $t (.;
+          if has($t) then .
+          else .[$t] = {
+            description: ($t + " — agent FullRun"),
+            mode: "primary",
+            prompt: ("{file:{env:HOME}/.claude/agents/" + $t + ".md}")
+          }
+          end
+        )
+    )
+' "$@" > "$tmp"
+
+mv "$tmp" "$dest"
+trap - EXIT
+echo "Agents fusionnés dans $dest : $(jq -r '.agent | keys | join(", ")' "$dest")"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && sed -n '1,220p' opencode/tests/merge-agents-test.sh
+sed: can't read opencode/tests/merge-agents-test.sh: No such file or directory
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "2400000\|timeout" opencode/config/opencode.json
+185:        "timeout": 120000
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && grep -n "2400000\|timeout" .github/workflows/_agent-run.yml | head -40
+88:      timeout_minutes:
+93:      verify_raw_timeout_minutes:
+94:        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+103:      timeout_margin_minutes:
+104:        description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
+133:        description: "ok, quota, timeout, vide ou erreur"
+163:    timeout-minutes: 110
+191:      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+192:      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+194:      IN_TIMEOUT_MARGIN_MIN: ${{ inputs.timeout_margin_minutes }}
+298:            || fail "timeout_minutes doit être entre 10 et 90"
+300:            || fail "verify_raw_timeout_minutes doit être entre 1 et 110 (timeout du job)"
+305:            || fail "timeout_margin_minutes doit être entre 0 et timeout_minutes-1"
+842:                  "timeout": 120000
+1100:      # Push périodique wip + autosave (comme opencode-fullrun) : un timeout ne perd plus les commits.
+1163:        # Le plafond interne (timeout_minutes - 5) expire AVANT ce timeout-minutes :
+1166:        timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
+1222:          # Marge configurable (défaut 5 min) sous le timeout-minutes du step : le
+1223:          # kill vient de `timeout`, pas de GitHub, ce qui laisse le temps du commit
+1257:          # Silence sans sortie → bascule (défaut 360 s, au-dessus du timeout HTTP
+1276:              status="timeout"
+1312:            # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
+1334:            # Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
+1343:              status="timeout"
+1379:              status="timeout"
+1427:            timeout) stop_prog=plafond ;;
+1457:              ok|quota|timeout|vide|erreur) status="$s" ;;
+1551:      # Porte quota du verify : quota/timeout/vide/erreur = rouge. Un run n'est
+1585:            --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
+2132:        timeout-minutes: 3
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git show --name-only --stat HEAD
+commit a51da56b9b153de8bac90db6af2320b79f7720c6
+Author: Nix <nix@galass.local>
+Date:   Tue Dec 22 13:53:17 2026 +0000
+
+    wip(autosave): arbre de travail
+
+.github/workflows/_agent-run.yml
+.github/workflows/fr-verify-parallel.yml
+opencode/config/opencode.json
+opencode/silence-watch.sh
+opencode/tests/agent-run-silence-test.sh
+opencode/tests/upstream-fullrun/agent-idle-test.sh
+opencode/tests/verify-workflow-test.sh
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git show --unified=5 -- .github/workflows/_agent-run.yml opencode/config/opencode.json opencode/silence-watch.sh opencode/tests/agent-run-silence-test.sh opencode/tests/verify-workflow-test.sh
+commit a51da56b9b153de8bac90db6af2320b79f7720c6
+Author: Nix <nix@galass.local>
+Date:   Tue Dec 22 13:53:17 2026 +0000
+
+    wip(autosave): arbre de travail
+
+diff --git a/.github/workflows/_agent-run.yml b/.github/workflows/_agent-run.yml
+index 58504c86..4c3aaa04 100644
+--- a/.github/workflows/_agent-run.yml
++++ b/.github/workflows/_agent-run.yml
+@@ -94,14 +94,14 @@ on:
+         description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+         required: false
+         type: string
+         default: "15"
+       silence_seconds:
+-        description: "Seuil de silence watchdog opencode en secondes (défaut 180)"
++        description: "Seuil de silence watchdog opencode en secondes (défaut 360)"
+         required: false
+         type: string
+-        default: "180"
++        default: "360"
+       timeout_margin_minutes:
+         description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
+         required: false
+         type: string
+         default: "5"
+@@ -834,10 +834,17 @@ jobs:
+           cat > "$RUNNER_TEMP/oc/opencode.json" <<'CFG'
+           {
+             "$schema": "https://opencode.ai/config.json",
+             "autoupdate": false,
+             "share": "disabled",
++            "provider": {
++              "opencode": {
++                "options": {
++                  "timeout": 120000
++                }
++              }
++            },
+             "mcp": {},
+             "permission": {
+               "doom_loop": "deny",
+               "read": { "*": "allow" },
+               "edit": { "*": "allow" },
+@@ -1245,15 +1252,16 @@ jobs:
+           [ -n "${IN_ISA:-}" ] && export OC_ISA_PATH="$GITHUB_WORKSPACE/target/$IN_ISA"
+           /opt/fullrun-tools/progress.sh start || true
+           /opt/fullrun-tools/progress.sh loop & progress_mon=$!
+           status="erreur"
+           used=""
+-          # Silence sans sortie → bascule (défaut 180 s). Ne pas brûler le plafond
+-          # entier sur un modèle muet (quota free qui se tait sans erreur).
++          # Silence sans sortie → bascule (défaut 360 s, au-dessus du timeout HTTP
++          # court de 120 s + retries). Ne pas brûler le plafond entier sur un modèle
++          # muet (quota free qui se tait sans erreur).
+           # Quota / erreur / unavailable : on enchaîne TOUTE la liste models.txt
+           # tant qu'il reste du temps.
+-          SILENCE_SEC="${OC_SILENCE_SEC:-180}"
++          SILENCE_SEC="${OC_SILENCE_SEC:-360}"
+           SILENCE_POLL="${OC_SILENCE_POLL:-15}"
+           SILENCE_GRACE="${OC_SILENCE_GRACE:-30}"
+           # Arrêt automatique : task_done.md valide puis courte grâce (30-60 s) pour
+           # finir l'écriture et le commit, ou inactivité après ce signal.
+           AUTOSTOP_GRACE="${OC_AUTOSTOP_GRACE:-45}"
+diff --git a/opencode/config/opencode.json b/opencode/config/opencode.json
+index 6188b225..93589cee 100644
+--- a/opencode/config/opencode.json
++++ b/opencode/config/opencode.json
+@@ -180,11 +180,11 @@
+   },
+   "small_model": "{env:OC_MODEL_MAIN}",
+   "provider": {
+     "opencode": {
+       "options": {
+-        "timeout": 2400000
++        "timeout": 120000
+       }
+     }
+   },
+   "autoupdate": false,
+   "share": "disabled"
+diff --git a/opencode/silence-watch.sh b/opencode/silence-watch.sh
+index 7cd2eff8..c1a04bba 100755
+--- a/opencode/silence-watch.sh
++++ b/opencode/silence-watch.sh
+@@ -13,11 +13,11 @@ set -euo pipefail
+ 
+ log=""
+ pid_file=""
+ flag=""
+ live_log=""
+-sec=180
++sec=360
+ poll=15
+ grace=30
+ 
+ while [ $# -gt 0 ]; do
+   case "$1" in
+@@ -99,16 +99,22 @@ while kill -0 "$pid" 2>/dev/null; do
+   if [ -n "$live_log" ]; then
+     printf '%s\n' "$msg" >> "$live_log" || true
+   fi
+   : > "$flag"
+ 
+-  # Couper timeout + enfants, puis filet opencode run.
++  # Couper uniquement le PID surveillé, ses enfants et son groupe de processus.
++  pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' \t' || true)
+   pkill -TERM -P "$pid" 2>/dev/null || true
+   kill -TERM "$pid" 2>/dev/null || true
++  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ]; then
++    kill -TERM -- "-$pgid" 2>/dev/null || true
++  fi
+   sleep 2
+   pkill -KILL -P "$pid" 2>/dev/null || true
+   kill -KILL "$pid" 2>/dev/null || true
+-  pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
++  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ]; then
++    kill -KILL -- "-$pgid" 2>/dev/null || true
++  fi
+   exit 0
+ done
+ 
+ exit 0
+diff --git a/opencode/tests/agent-run-silence-test.sh b/opencode/tests/agent-run-silence-test.sh
+index f2f79098..535feb78 100755
+--- a/opencode/tests/agent-run-silence-test.sh
++++ b/opencode/tests/agent-run-silence-test.sh
+@@ -19,11 +19,11 @@ steps = y["jobs"]["run"]["steps"]
+ oc = next(s for s in steps if "Exécuter opencode" in s.get("name", ""))
+ run = oc.get("run", "")
+ 
+ for needle in (
+     'silence-watch.sh',
+-    'OC_SILENCE_SEC:-180',
++    'OC_SILENCE_SEC:-360',
+     'silence.flag',
+     'Silence ${SILENCE_SEC}s sans sortie',
+     'bascule vers le modèle suivant',
+     'oc-wrap.sh',
+     'OPENCODE_HTTPS_PROXY',
+diff --git a/opencode/tests/verify-workflow-test.sh b/opencode/tests/verify-workflow-test.sh
+index 31453997..ad53600d 100755
+--- a/opencode/tests/verify-workflow-test.sh
++++ b/opencode/tests/verify-workflow-test.sh
+@@ -97,11 +97,11 @@ assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt, \
+     "commandes générées depuis l'ISA à la base figée"
+ assert "0444" in prompt, "fichier de commandes scellé en 0444 root"
+ 
+ # Entrées configurables (défauts rétrocompatibles)
+ for key, default in (("verify_raw_timeout_minutes", "15"),
+-                     ("silence_seconds", "180"),
++                     ("silence_seconds", "360"),
+                      ("timeout_margin_minutes", "5")):
+     assert str(inputs[key]["default"]) == default, "défaut %s != %s" % (key, default)
+ assert "IN_VERIFY_RAW_TIMEOUT_MIN" in raw
+ oc_env = steps[i_oc].get("env", {}) or {}
+ assert "OC_SILENCE_SEC" in oc_env, "silence watchdog non configurable"
+@@ -184,11 +184,11 @@ for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code
+ vp = yaml.safe_load(open(wf + "/fr-verify-parallel.yml"))
+ von = vp[True]
+ for section in ("workflow_dispatch", "workflow_call"):
+     ins = von[section]["inputs"]
+     assert str(ins["verify_raw_timeout_minutes"]["default"]) == "15"
+-    assert str(ins["silence_seconds"]["default"]) == "180"
++    assert str(ins["silence_seconds"]["default"]) == "360"
+     assert str(ins["timeout_margin_minutes"]["default"]) == "5"
+ vwith = vp["jobs"]["verify"]["with"]
+ assert vwith["verify_raw_timeout_minutes"] == "${{ inputs.verify_raw_timeout_minutes }}"
+ assert vwith["silence_seconds"] == "${{ inputs.silence_seconds }}"
+ assert vwith["timeout_margin_minutes"] == "${{ inputs.timeout_margin_minutes }}"
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/http-timeout-silence-test.sh
+OK   opencode.json: provider.opencode.options.timeout = 120000
+OK   _agent-run.yml: config générée valide, timeout HTTP = 120000
+OK   silence-watch.sh: défaut 360 s, sans pkill global opencode run
+PASS http-timeout-silence
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/agent-run-silence-test.sh
+OK   silence-watch + proxy + chaîne models branchés dans Exécuter opencode
+OK   models.txt catalogue free (11 modèles)
+OK   run-fullrun.sh admet big-pickle dans la chaîne de secours
+PASS agent-run-silence : garde-fou silence + catalogue free + proxy
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/verify-workflow-test.sh
+OK   verify par feature branché : feature, mécanique, cache verify/*, quota, rôles et _next
+PASS verify-workflow-test : workflows verify par feature
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && bash opencode/tests/silence-watch-test.sh
+Silence 5s sans nouvelle sortie (journal=7 o) : coupure opencode pid=113118
+OK   silence-watch coupe un processus muet en <40s (elapsed=8s)
+PASS silence-watch
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git add opencode/silence-watch.sh opencode/tests/http-timeout-silence-test.sh opencode/tests/run-all.sh && git --no-pager diff --cached --stat
+opencode/silence-watch.sh                   | 16 +++++----
+ opencode/tests/http-timeout-silence-test.sh | 50 +++++++++++++++++++++++++++++
+ opencode/tests/run-all.sh                   |  1 +
+ 3 files changed, 60 insertions(+), 7 deletions(-)
+
+$ cd /home/runner/work/lifeos-ci/lifeos-ci/target && git commit -m "$(cat <<'EOF'
+fix(watchdog): durcir silence-watch et couvrir timeout HTTP court
+
+Co-authored-by: Claude Opus 4.6 <noreply@anthropic.com>
+EOF
+)"
+[fix/http-timeout-silence-watchdog 882dac1b] fix(watchdog): durcir silence-watch et couvrir timeout HTTP court
+ 3 files changed, 60 insertions(+), 7 deletions(-)
+ create mode 100755 opencode/tests/http-timeout-silence-test.sh
+
