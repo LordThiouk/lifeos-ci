@@ -7,7 +7,9 @@
 #   role-guard.sh worktree --role <serena|vera> --repo DIR --base SHA [--isa REL]
 #
 # Règles :
-#  - une étape n'est menée que par les sous-agents dédiés (mapping FullRunPipeline) ;
+#  - une étape n'est menée que par les sous-agents dédiés (mapping FullRunPipeline) :
+#    target_agent est OBLIGATOIRE pour tout agent d'étape (sauf `task`), jamais de
+#    repli sur l'agent principal par défaut ;
 #  - Serena/Vera (plan) ne peuvent modifier que l'ISA et les fichiers de plan/doc
 #    (Markdown/texte) : jamais de code produit (src/, tests/, scripts, configs…).
 set -euo pipefail
@@ -35,7 +37,7 @@ rg_cmd_step() {
       case "$stop" in ''|3|serena) ;; *) rg_bad "Serena n'appartient qu'à l'étape 3" || return 1 ;; esac
       ;;
     vera)
-      case "$target" in ''|Algorithm|Vera) ;; *) rg_bad "Vera doit être menée par Algorithm/Vera" || return 1 ;; esac
+      case "$target" in Algorithm|Vera) ;; *) rg_bad "Vera doit être menée par Algorithm/Vera (target_agent obligatoire)" || return 1 ;; esac
       case "$phase" in ''|plan) ;; *) rg_bad "Vera n'appartient qu'à la phase plan" || return 1 ;; esac
       case "$stop" in ''|2|vera) ;; *) rg_bad "Vera n'appartient qu'à l'étape 2" || return 1 ;; esac
       ;;
@@ -68,8 +70,10 @@ rg_cmd_step() {
       case "$stop" in 6|7) ;; *) rg_bad "max hors étape 6/7" || return 1 ;; esac
       ;;
     *)
-      # Agent générique libre : aucune contrainte de mapping ici (les garde-fous
-      # de fichier ne s'appliquent qu'aux rôles plan).
+      # Fail-closed : un agent d'étape inconnu n'a pas de sous-agent dédié prouvable,
+      # donc c'est l'agent principal par défaut qui ferait le travail. Seul `task`
+      # (agent libre, traité plus haut) est exempté.
+      rg_bad "agent d'étape inconnu : aucun sous-agent dédié défini" || return 1
       ;;
   esac
   return 0
