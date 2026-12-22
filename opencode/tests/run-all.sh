@@ -16,6 +16,7 @@ TESTS=(
   agent-run-wippush-test.sh
   agent-run-silence-test.sh
   silence-watch-test.sh
+  http-timeout-silence-test.sh
   agents-load-test.sh
   allowed-repos-test.sh
   allowed-repos-lifeos-test.sh

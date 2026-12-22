@@ -96,10 +96,10 @@ on:
         type: string
         default: "15"
       silence_seconds:
-        description: "Seuil de silence watchdog opencode en secondes (défaut 180)"
+        description: "Seuil de silence watchdog opencode en secondes (défaut 360)"
         required: false
         type: string
-        default: "180"
+        default: "360"
       timeout_margin_minutes:
         description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
         required: false
@@ -836,6 +836,13 @@ jobs:
             "$schema": "https://opencode.ai/config.json",
             "autoupdate": false,
             "share": "disabled",
+            "provider": {
+              "opencode": {
+                "options": {
+                  "timeout": 120000
+                }
+              }
+            },
             "mcp": {},
             "permission": {
               "doom_loop": "deny",
@@ -857,6 +864,20 @@ jobs:
             }
           }
           CFG
+          # Timeout HTTP court (120 s) : la valeur de la config de référence fait
+          # foi. On la re-fusionne dans la config générée (jq), au lieu de ne
+          # compter que sur le heredoc ci-dessus ; échec fermé si elle dérive.
+          # Sans jq (runner minimal), le heredoc ci-dessus garde la même valeur.
+          if command -v jq >/dev/null 2>&1; then
+            oc_tmo=$(jq -r '.provider.opencode.options.timeout // empty' \
+              "$TOOLS_DIR/opencode/config/opencode.json")
+            [ "$oc_tmo" = "120000" ] \
+              || { echo "::error::timeout HTTP opencode de référence != 120000 ($oc_tmo)"; exit 1; }
+            oc_tmp="$RUNNER_TEMP/oc/opencode.json.tmp.$$"
+            jq --argjson tmo "$oc_tmo" '.provider.opencode.options.timeout = $tmo' \
+              "$RUNNER_TEMP/oc/opencode.json" > "$oc_tmp"
+            mv "$oc_tmp" "$RUNNER_TEMP/oc/opencode.json"
+          fi
           # Le bloc "agent" vient de la config opencode de référence (Silas,
           # Engineer, ForgeContext, ...), jamais de la config éphémère ci-dessus.
           # Seul ".agent" est remplacé : les permissions CI restent inchangées.
@@ -1247,11 +1268,12 @@ jobs:
           /opt/fullrun-tools/progress.sh loop & progress_mon=$!
           status="erreur"
           used=""
-          # Silence sans sortie → bascule (défaut 180 s). Ne pas brûler le plafond
-          # entier sur un modèle muet (quota free qui se tait sans erreur).
+          # Silence sans sortie → bascule (défaut 360 s, au-dessus du timeout HTTP
+          # court de 120 s + retries). Ne pas brûler le plafond entier sur un modèle
+          # muet (quota free qui se tait sans erreur).
           # Quota / erreur / unavailable : on enchaîne TOUTE la liste models.txt
           # tant qu'il reste du temps.
-          SILENCE_SEC="${OC_SILENCE_SEC:-180}"
+          SILENCE_SEC="${OC_SILENCE_SEC:-360}"
           SILENCE_POLL="${OC_SILENCE_POLL:-15}"
           SILENCE_GRACE="${OC_SILENCE_GRACE:-30}"
           # Arrêt automatique : task_done.md valide puis courte grâce (30-60 s) pour
