@@ -212,6 +212,27 @@ bash "$ADV" may-auto-escalate --to close-prep >/dev/null \
   || ko "cas3 : successor verify→max inchangé"
 ok "cas3 : sans features comportement inchangé"
 
+# 3b) corpus HF : transmis tel quel si renseigné, absent du dispatch sinon (comportement inchangé)
+out=$(bash "$ADV" dispatch \
+  --repo LordThiouk/lifeos-ci --ref r --target-repo demo-repo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j \
+  --next-step verify-parallel --hf-corpus lists/corpus.txt --corpus-repo own/ds --dry-run)
+echo "$out" | grep -q 'hf_corpus=lists/corpus.txt' || ko "corpus : hf_corpus non transmis : $out"
+echo "$out" | grep -q 'corpus_repo=own/ds' || ko "corpus : corpus_repo non transmis : $out"
+out=$(bash "$ADV" dispatch \
+  --repo LordThiouk/lifeos-ci --ref r --target-repo demo-repo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j --next-step verify-parallel --dry-run)
+! echo "$out" | grep -qE 'hf_corpus=|corpus_repo=' || ko "corpus : arguments présents sans corpus : $out"
+if bash "$ADV" dispatch --repo LordThiouk/lifeos-ci --ref r --target-repo demo-repo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j --hf-corpus '../x' --dry-run >/dev/null 2>&1; then
+  ko "corpus : hf_corpus avec .. accepté"
+fi
+if bash "$ADV" dispatch --repo LordThiouk/lifeos-ci --ref r --target-repo demo-repo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j --corpus-repo 'bad repo' --dry-run >/dev/null 2>&1; then
+  ko "corpus : corpus_repo invalide accepté"
+fi
+ok "corpus HF : transmis si renseigné, absent sinon, entrées invalides refusées"
+
 # 4) features invalide → arrêt explicite fail-closed
 if bash "$ADV" normalize-features --features "F0,not-a-feature" >/dev/null 2>&1; then
   ko "cas4 : token invalide doit échouer"
