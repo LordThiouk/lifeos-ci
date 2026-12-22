@@ -188,7 +188,7 @@ checkout() {
     [ "$(git -C "$dir" rev-parse --abbrev-ref HEAD)" = "$IN_BRANCH" ] \
       || fail "checkout hors de la branche de fonctionnalité"
     git -C "$dir" config user.name "Nix"
-    git -C "$dir" config user.email "nix@galass.local"
+    git -C "$dir" config user.email "ci@lifeos.local"
     printf '#!/bin/sh\necho "push interdit pendant le run opencode" >&2\nexit 1\n' > "$dir/.git/hooks/pre-push"
     chmod +x "$dir/.git/hooks/pre-push"
     if [ -x "$here/merge-signed-carry.sh" ]; then

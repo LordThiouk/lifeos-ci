@@ -104,13 +104,22 @@ stop_agent() { # $1 = raison
   fi
   : > "$flag"
 
-  # Couper timeout + enfants, puis filet opencode run.
+  # Couper UNIQUEMENT le PID surveillé, ses enfants directs et son groupe de
+  # processus (jamais le groupe courant du watchdog). Aucun pkill global par motif :
+  # un autre `opencode run` (autre tentative, test) ne doit jamais être touché.
+  local self_pgid pgid group_kill=0
+  self_pgid=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' \t' || true)
+  pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' \t' || true)
+  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ] && [ "$pgid" != "$self_pgid" ]; then
+    group_kill=1
+  fi
   pkill -TERM -P "$pid" 2>/dev/null || true
   kill -TERM "$pid" 2>/dev/null || true
+  [ "$group_kill" -eq 0 ] || kill -TERM -- "-$pgid" 2>/dev/null || true
   sleep 2
   pkill -KILL -P "$pid" 2>/dev/null || true
   kill -KILL "$pid" 2>/dev/null || true
-  pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+  [ "$group_kill" -eq 0 ] || kill -KILL -- "-$pgid" 2>/dev/null || true
   exit 0
 }
 

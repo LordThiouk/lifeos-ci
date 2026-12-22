@@ -21,7 +21,11 @@ for a in "$@"; do
   prev="$a"
 done
 if [ -n "$out" ]; then
-  printf 'fake response body %s\n' "$code" > "$out"
+  if [ -n "${FAKE_BODY_FILE:-}" ] && [ -f "$FAKE_BODY_FILE" ]; then
+    cat "$FAKE_BODY_FILE" > "$out"
+  else
+    printf 'fake response body %s\n' "$code" > "$out"
+  fi
 fi
 printf '%s' "$code"
 if [ "$code" = "000" ]; then
@@ -93,5 +97,34 @@ for code in 401 500 000; do
   check_absent "$code" "Authorization"
   check_absent "$code" "X-Automation-Key"
 done
+
+# 400 simulé : extrait du corps (1 ligne, <= 300 caractères) et secrets masqués.
+# Les faux secrets sont assemblés à l'exécution pour ne pas figurer en clair dans le dépôt.
+tok1="gh""p_$(printf 'A%.0s' $(seq 1 30))"
+tok2="github""_pat_$(printf 'B%.0s' $(seq 1 30))"
+jwt="ey""JhbGciOiJIUzI1NiJ9.ey""JzdWIiOiIxMjM0NTYifQ.abcdefghijklmnop"
+{
+  printf '{"error":"bad request","detail":"Bearer %s",\n' "abcdef0123456789ABCDEF.zzzz"
+  printf ' "key":"%s","token":"%s","t2":"%s","jwt":"%s",\n' "$secret" "$tok1" "$tok2" "$jwt"
+  printf ' "mail":"someone@example.org","ip":"203.0.113.42","url":"https://hooks.example.net/path?x=1",\n'
+  printf ' "api_key":"plainsecretvalue99",\n'
+  printf ' "pad":"%s"}\n' "$(printf 'z%.0s' $(seq 1 600))"
+} > "$tmp/body400.json"
+FAKE_BODY_FILE="$tmp/body400.json" run_case 400
+check_contains 400 "notify: HTTP 400"
+check_contains 400 "notify: corps (300 car. max, masqué) : "
+check_contains 400 "bad request"
+for leak in "$secret" "$tok1" "$tok2" "$jwt" "abcdef0123456789ABCDEF" "someone@example.org" \
+            "203.0.113.42" "hooks.example.net" "plainsecretvalue99"; do
+  check_absent 400 "$leak"
+done
+body_line=$(grep -F "notify: corps" "$tmp/out-400")
+[ "$(printf '%s\n' "$body_line" | wc -l)" -eq 1 ] || { echo "FAIL HTTP 400 : corps sur plusieurs lignes" >&2; exit 1; }
+payload="${body_line#*: corps (300 car. max, masqué) : }"
+[ "${#payload}" -le 300 ] || { echo "FAIL HTTP 400 : extrait > 300 caractères (${#payload})" >&2; exit 1; }
+pass=$((pass + 1))
+# 200 : jamais d'extrait de corps.
+FAKE_BODY_FILE="$tmp/body400.json" run_case 200
+check_absent 200 "notify: corps"
 
 echo "PASS notify-test : $pass cas"

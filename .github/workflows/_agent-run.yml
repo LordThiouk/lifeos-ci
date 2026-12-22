@@ -1081,9 +1081,14 @@ jobs:
           } >> "$RUNNER_TEMP/oc/prompt.md"
 
       - name: Installer ffmpeg
+        # Plafond d'étape : un miroir apt qui se fige ne doit jamais bloquer le job
+        # (le timeout de l'agent ne couvre que l'étape opencode). Sortie non muette
+        # (pas de -qq) et délais réseau bornés pour garder un diagnostic.
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          apt_opts=(-o Acquire::http::Timeout=30 -o Acquire::Retries=2)
+          sudo apt-get "${apt_opts[@]}" update && sudo apt-get "${apt_opts[@]}" install -y ffmpeg
           ffmpeg -version | head -1
 
       # Journal en direct : démon root ; mini FullRun = intervalle 2 min (fullrun reste 10).
