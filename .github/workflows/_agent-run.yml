@@ -96,10 +96,10 @@ on:
         type: string
         default: "15"
       silence_seconds:
-        description: "Seuil de silence watchdog opencode en secondes (défaut 180)"
+        description: "Seuil de silence watchdog opencode en secondes (défaut 360)"
         required: false
         type: string
-        default: "180"
+        default: "360"
       timeout_margin_minutes:
         description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
         required: false
@@ -836,6 +836,13 @@ jobs:
             "$schema": "https://opencode.ai/config.json",
             "autoupdate": false,
             "share": "disabled",
+            "provider": {
+              "opencode": {
+                "options": {
+                  "timeout": 120000
+                }
+              }
+            },
             "mcp": {},
             "permission": {
               "doom_loop": "deny",
@@ -1247,11 +1254,12 @@ jobs:
           /opt/fullrun-tools/progress.sh loop & progress_mon=$!
           status="erreur"
           used=""
-          # Silence sans sortie → bascule (défaut 180 s). Ne pas brûler le plafond
-          # entier sur un modèle muet (quota free qui se tait sans erreur).
+          # Silence sans sortie → bascule (défaut 360 s, au-dessus du timeout HTTP
+          # court de 120 s + retries). Ne pas brûler le plafond entier sur un modèle
+          # muet (quota free qui se tait sans erreur).
           # Quota / erreur / unavailable : on enchaîne TOUTE la liste models.txt
           # tant qu'il reste du temps.
-          SILENCE_SEC="${OC_SILENCE_SEC:-180}"
+          SILENCE_SEC="${OC_SILENCE_SEC:-360}"
           SILENCE_POLL="${OC_SILENCE_POLL:-15}"
           SILENCE_GRACE="${OC_SILENCE_GRACE:-30}"
           # Arrêt automatique : task_done.md valide puis courte grâce (30-60 s) pour

@@ -21,7 +21,7 @@ run = oc.get("run", "")
 
 for needle in (
     'silence-watch.sh',
-    'OC_SILENCE_SEC:-180',
+    'OC_SILENCE_SEC:-360',
     'silence.flag',
     'Silence ${SILENCE_SEC}s sans sortie',
     'bascule vers le modèle suivant',

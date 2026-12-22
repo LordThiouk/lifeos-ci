@@ -109,10 +109,9 @@ for bad in "Forge=721" "Forge=999" "Forge=0" "Forge=000" "Forge=40,Forge=50" "Fo
   guard "$bad" && ko "garde workflow : « $bad » accepté à tort" || ok "garde workflow : « $bad » refusé"
 done
 
-# 7. Timeout fournisseur opencode (par requête complète) : 40 min, comme le délai de Forge ; l'ancien 5 min coupait
-#    les audits Forge/Max avec « The operation timed out ».
-python3 - "$HERE/../../config/opencode.json" <<'PY' && ok "opencode.json : provider.opencode.options.timeout = 2400000 (40 min)" || ko "opencode.json : timeout fournisseur != 2400000"
+# 7. Timeout HTTP court opencode : 120 s pour réveiller une requête LLM figée avant le watchdog silence.
+python3 - "$HERE/../../config/opencode.json" <<'PY' && ok "opencode.json : provider.opencode.options.timeout = 120000 (120 s)" || ko "opencode.json : timeout fournisseur != 120000"
 import json, sys
-sys.exit(0 if json.load(open(sys.argv[1]))['provider']['opencode']['options']['timeout'] == 2400000 else 1)
+sys.exit(0 if json.load(open(sys.argv[1]))['provider']['opencode']['options']['timeout'] == 120000 else 1)
 PY
 exit $fail

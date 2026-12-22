@@ -15,7 +15,7 @@ log=""
 pid_file=""
 flag=""
 live_log=""
-sec=180
+sec=360
 poll=15
 grace=30
 
@@ -101,13 +101,19 @@ while kill -0 "$pid" 2>/dev/null; do
   fi
   : > "$flag"
 
-  # Couper timeout + enfants, puis filet opencode run.
+  # Couper uniquement le PID surveillé, ses enfants et son groupe de processus.
+  pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' \t' || true)
   pkill -TERM -P "$pid" 2>/dev/null || true
   kill -TERM "$pid" 2>/dev/null || true
+  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ]; then
+    kill -TERM -- "-$pgid" 2>/dev/null || true
+  fi
   sleep 2
   pkill -KILL -P "$pid" 2>/dev/null || true
   kill -KILL "$pid" 2>/dev/null || true
-  pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ]; then
+    kill -KILL -- "-$pgid" 2>/dev/null || true
+  fi
   exit 0
 done
 

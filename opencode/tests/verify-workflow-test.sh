@@ -99,7 +99,7 @@ assert "0444" in prompt, "fichier de commandes scellé en 0444 root"
 
 # Entrées configurables (défauts rétrocompatibles)
 for key, default in (("verify_raw_timeout_minutes", "15"),
-                     ("silence_seconds", "180"),
+                     ("silence_seconds", "360"),
                      ("timeout_margin_minutes", "5")):
     assert str(inputs[key]["default"]) == default, "défaut %s != %s" % (key, default)
 assert "IN_VERIFY_RAW_TIMEOUT_MIN" in raw
@@ -186,7 +186,7 @@ von = vp[True]
 for section in ("workflow_dispatch", "workflow_call"):
     ins = von[section]["inputs"]
     assert str(ins["verify_raw_timeout_minutes"]["default"]) == "15"
-    assert str(ins["silence_seconds"]["default"]) == "180"
+    assert str(ins["silence_seconds"]["default"]) == "360"
     assert str(ins["timeout_margin_minutes"]["default"]) == "5"
 vwith = vp["jobs"]["verify"]["with"]
 assert vwith["verify_raw_timeout_minutes"] == "${{ inputs.verify_raw_timeout_minutes }}"
