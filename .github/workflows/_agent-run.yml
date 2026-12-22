@@ -114,6 +114,21 @@ on:
       target_agent: {type: string, required: false, default: ""}
       chain_phase: {type: string, required: false, default: ""}
       start_step: {type: string, required: false, default: ""}
+      hf_corpus:
+        description: "Optionnel : chemin relatif, sur la branche cible, d'un fichier listant (un par ligne) des chemins d'un dataset HF privé à télécharger AVANT l'agent. Vide = rien."
+        required: false
+        type: string
+        default: ""
+      corpus_repo:
+        description: "Dataset HF privé « propriétaire/nom » (requis si hf_corpus est renseigné)"
+        required: false
+        type: string
+        default: ""
+      expose_hf_token:
+        description: "Expose HF_TOKEN à l'environnement de l'agent. Défaut false : le jeton ne sert qu'à l'étape de téléchargement pré-agent."
+        required: false
+        type: boolean
+        default: false
     secrets:
       CI_TOKEN:
         required: true
@@ -207,9 +222,8 @@ jobs:
 
       # C1 : on fige une copie root-owned des outils de confiance AVANT opencode.
       # L'agent peut éditer ci/ ; les étapes post-opencode n'exécutent plus rien de ci/.
-      # Modèle repris de galass-ci/.github/workflows/opencode-fullrun.yml (step
-      # « Outils de contrôle figés (root, avant opencode) », lignes 756-830) et de
-      # antenly-ci/.github/workflows/opencode-fullrun.yml (même step).
+      # Modèle repris du step « Outils de contrôle figés (root, avant opencode) » du
+      # workflow opencode-fullrun.yml historique.
       - name: Outils de confiance figés (root, avant opencode)
         run: |
           set -euo pipefail
@@ -226,7 +240,7 @@ jobs:
           sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
           # Journal en direct : copie root dans /opt/fullrun-tools, même modèle que
           # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
-          # TARGET_REPO du run) et non de opencode/ (liste Galass historique).
+          # TARGET_REPO du run) et non de opencode/ (liste historique).
           FT=/opt/fullrun-tools; FL=/opt/fullrun-live
           sudo install -d -o root -g root -m 0755 "$FT" "$FL"
           # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
@@ -338,6 +352,18 @@ jobs:
           echo "extra_norm=$norm" >> "$GITHUB_OUTPUT"
           echo "model_norm=$model_norm" >> "$GITHUB_OUTPUT"
           echo "Entrées valides : $TARGET_REPO@$IN_BRANCH (extra=${norm:-aucun}, lifeos_write=$LIFEOS_WRITE)"
+
+      # Corpus HF : échec précoce (avant tout checkout) si le dataset ou le jeton manque.
+      # Aucune valeur de secret n'est affichée ; le réseau n'est pas touché ici.
+      - name: Corpus HF, valider les entrées (échec précoce)
+        if: ${{ inputs.hf_corpus != '' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CORPUS_REPO: ${{ inputs.corpus_repo }}
+          HF_CORPUS_LIST: ${{ inputs.hf_corpus }}
+        run: |
+          set +x
+          bash "$TOOLS_DIR/opencode/hf-corpus.sh" check
 
       - name: Checkout du dépôt cible
         uses: actions/checkout@v4
@@ -571,7 +597,7 @@ jobs:
               done
             fi
             # Duplication volontaire de la consigne « Exécution directe » de
-            # opencode/ci-preamble.md (lu tel quel par opencode-fullrun.yml/antenly,
+            # opencode/ci-preamble.md (lu tel quel par opencode-fullrun.yml,
             # pas ici : ses variables $OC_REPORT/$OC_MODEL_MAX/... ne correspondent
             # pas au contrat de ce workflow). Toute modification de cette consigne
             # doit être répercutée dans les deux fichiers.
@@ -751,6 +777,26 @@ jobs:
           v=$(/usr/local/bin/uv --version | awk '{print $2}')
           [ "$v" = "$UV_VERSION" ] || { echo "::error::uv $v au lieu de $UV_VERSION"; exit 1; }
           /usr/local/bin/uv --version
+
+      # Corpus HF privé (hf_corpus + corpus_repo) : téléchargé AVANT opencode, dans $RUNNER_TEMP.
+      # Le jeton ne vit que dans l'environnement de cette étape (jamais dans GITHUB_ENV, jamais
+      # dans un fichier, jamais dans l'environnement de l'agent sauf expose_hf_token). Les logs
+      # sont publics : seuls le nombre de fichiers et la taille totale sont affichés.
+      - name: Corpus HF privé (téléchargé hors d'opencode)
+        id: corpus
+        if: ${{ inputs.hf_corpus != '' && steps.verdictcache.outputs.cached != 'true' }}
+        timeout-minutes: 45
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CORPUS_REPO: ${{ inputs.corpus_repo }}
+          HF_CORPUS_LIST: ${{ inputs.hf_corpus }}
+          HF_HUB_DISABLE_TELEMETRY: "1"
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          set +x
+          dest="$RUNNER_TEMP/corpus"
+          bash "$TOOLS_DIR/opencode/hf-corpus.sh" fetch "$GITHUB_WORKSPACE/target" "$HF_CORPUS_LIST" "$dest"
+          echo "dir=$dest" >> "$GITHUB_OUTPUT"
 
       - name: Préparer le socle ISA inscriptible (agents FullRun)
         if: ${{ inputs.agent != 'task' }}
@@ -943,7 +989,7 @@ jobs:
         # ISA_STAMP_KEY dans l'ENV du process : FullRunBuildGuard.humanTickExempt lit
         # humanKeyFromEnv() (process.env seulement, pas le fichier sur disque). Sans cela,
         # une claim [scope:human] déjà cochée (HT) compte « 1 sans [@sha] » et Max/verify
-        # redescendent à build après human-tick (lot D antenly#97).
+        # redescendent à build après human-tick (lot D).
         env:
           ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
         run: |
@@ -1211,7 +1257,10 @@ jobs:
         # le commit du travail partiel et le push s'exécutent encore.
         timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
         env:
-          HF_TOKEN: ${{ (inputs.target_repo == 'antenly' || inputs.target_repo == 'antenly-ci') && secrets.HF_TOKEN || '' }}
+          # Jeton HF : absent de l'environnement de l'agent par défaut (expose_hf_token=false).
+          HF_TOKEN: ${{ inputs.expose_hf_token && secrets.HF_TOKEN || '' }}
+          # Chemin (non secret) du corpus téléchargé avant l'agent ; vide sans hf_corpus.
+          CORPUS_DIR: ${{ steps.corpus.outputs.dir }}
           # Proxy optionnel (http(s):// ou socks5://) pour joindre opencode.ai si l'IP
           # du runner / du poste est géo-bloquée. Ne multiplie pas le quota free.
           OPENCODE_HTTPS_PROXY: ${{ secrets.OPENCODE_HTTPS_PROXY }}
@@ -1250,6 +1299,10 @@ jobs:
           hf_env=()
           if [ -n "${HF_TOKEN:-}" ]; then
             hf_env+=(HF_TOKEN="$HF_TOKEN" HUGGING_FACE_HUB_TOKEN="$HF_TOKEN")
+          fi
+          corpus_env=()
+          if [ -n "${CORPUS_DIR:-}" ]; then
+            corpus_env+=(CORPUS_DIR="$CORPUS_DIR")
           fi
           proxy_env=()
           if [ -n "${OPENCODE_HTTPS_PROXY:-}" ]; then
@@ -1415,6 +1468,7 @@ jobs:
               CHAIN_PHASE="$CHAIN_PHASE" \
               "${agent_env[@]}" \
               "${hf_env[@]}" \
+              "${corpus_env[@]}" \
               "${proxy_env[@]}" \
               OPENCODE_CONFIG="$RUNNER_TEMP/oc/opencode.json" \
               bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
@@ -1632,8 +1686,8 @@ jobs:
             esac
           fi
           # Verdict read-only (étape verify du pipeline FullRun : code-reviewer, Silas,
-          # Forge audit — prompts/galass/f6-verify-fullrun.md — et étape close/Max, qui
-          # suit le même protocole, ex. prompts/galass/max-driver-ms-fullrun.md). Un
+          # Forge audit — prompts/<projet>/<verify>-fullrun.md — et étape close/Max, qui
+          # suit le même protocole, ex. prompts/<projet>/<max>-fullrun.md). Un
           # statut harnais "ok" (commit ou task_done.md présent) ne veut pas dire PASS :
           # on lit la 1re ligne JSON stricte de task_done.md, jamais le corps, jamais un
           # repli silencieux.
@@ -1748,6 +1802,9 @@ jobs:
               || env.TARGET_AGENT == 'Forge'
               || env.TARGET_AGENT == 'Silas')
           && !cancelled()
+        env:
+          # Corpus HF téléchargé avant l'agent : rejoué par les probes réelles de verify.
+          CORPUS_DIR: ${{ steps.corpus.outputs.dir }}
         run: |
           set -euo pipefail
           raw="$RUNNER_TEMP/oc/raw-tests.log"
@@ -2033,7 +2090,7 @@ jobs:
               echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
               return 1
             }
-            # Garde du build AVANT signature (incident 2 déc. 2026, lot Galass) : FullRunSignBuild.ts signe
+            # Garde du build AVANT signature (incident 2 déc. 2026) : FullRunSignBuild.ts signe
             # l'étape 4 "pass" sans jamais relire buildGuard (FullRunBuildGuard.ts). Un build-noop qui ne
             # touche pas l'ISA (cas normal, agent sans mandat d'écrire dedans) signe alors un carry qui
             # ROUVRE faussement verify : le prochain FullRunPreflight (t>4) relit buildGuard tout seul et

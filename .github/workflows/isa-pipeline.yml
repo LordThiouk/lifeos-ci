@@ -9,21 +9,20 @@ run-name: isa-pipe → ${{ inputs.target_repo }}@${{ inputs.branch }}
 on:
   workflow_dispatch:
     inputs:
+      hf_corpus:
+        description: "Optionnel : chemin relatif, sur la branche cible, d'un fichier listant des chemins d'un dataset HF privé à télécharger avant l'agent (probes réelles build/verify/max). Vide = rien."
+        type: string
+        required: false
+        default: ""
+      corpus_repo:
+        description: "Dataset HF privé « propriétaire/nom » (requis si hf_corpus est renseigné)"
+        type: string
+        required: false
+        default: ""
       target_repo:
-        description: "Dépôt produit (liste blanche)"
-        type: choice
+        description: "Dépôt cible « propriétaire/dépôt » sans le propriétaire (validé par la liste blanche targets/allowed-repos.sh dans _agent-run)"
+        type: string
         required: true
-        default: antenly
-        options:
-          - antenly
-          - antenly-ci
-          - galass-ci
-          - Galass_Rider
-          - Galass_Driver
-          - Galass_backend
-          - galass-emu-actions-pub
-          - lifeos
-          - lifeos-ci
       branch:
         description: "Branche produit (jamais main/master)"
         type: string
@@ -79,6 +78,16 @@ on:
         default: false
   workflow_call:
     inputs:
+      hf_corpus:
+        description: "Optionnel : chemin relatif, sur la branche cible, d'un fichier listant des chemins d'un dataset HF privé à télécharger avant l'agent (probes réelles build/verify/max). Vide = rien."
+        type: string
+        required: false
+        default: ""
+      corpus_repo:
+        description: "Dataset HF privé « propriétaire/nom » (requis si hf_corpus est renseigné)"
+        type: string
+        required: false
+        default: ""
       target_repo:
         type: string
         required: true
@@ -280,6 +289,8 @@ jobs:
     uses: ./.github/workflows/fr-build-parallel.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       branch: ${{ inputs.branch }}
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ needs.route.outputs.prompt_path }}
@@ -295,6 +306,8 @@ jobs:
     uses: ./.github/workflows/fr-verify-parallel.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       branch: ${{ inputs.branch }}
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ needs.route.outputs.prompt_path }}
@@ -313,6 +326,8 @@ jobs:
     uses: ./.github/workflows/fr-max-parallel.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       branch: ${{ inputs.branch }}
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ needs.route.outputs.prompt_path }}
@@ -727,6 +742,8 @@ jobs:
           IN_TIMEOUT: ${{ inputs.timeout_minutes }}
           IN_PROMPT: ${{ needs.route.outputs.prompt_path }}
           IN_FEATURES: ${{ needs.route.outputs.features }}
+          IN_HF_CORPUS: ${{ inputs.hf_corpus }}
+          IN_CORPUS_REPO: ${{ inputs.corpus_repo }}
           IN_DRY: ${{ needs.route.outputs.dry_run }}
         run: |
           ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
@@ -774,6 +791,13 @@ jobs:
           )
           if [ -n "${IN_PR:-}" ]; then
             dispatch_args+=(--pr-number "$IN_PR")
+          fi
+          # Corpus HF privé : le lien suivant le reçoit à l'identique (vide = rien n'est transmis).
+          if [ -n "${IN_HF_CORPUS:-}" ]; then
+            dispatch_args+=(--hf-corpus "$IN_HF_CORPUS")
+          fi
+          if [ -n "${IN_CORPUS_REPO:-}" ]; then
+            dispatch_args+=(--corpus-repo "$IN_CORPUS_REPO")
           fi
           # Propager exactement le périmètre features du run parent (vide = ISA entière).
           if [ -n "${IN_FEATURES:-}" ]; then

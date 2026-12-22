@@ -10,7 +10,7 @@
 #     --repo OWNER/NAME --ref REF \
 #     --target-repo R --branch B --isa-path I --job-name J \
 #     [--pr-number N] [--max-parallel N] [--timeout-minutes N] \
-#     [--next-step N] [--step-status S] [--prompt-path P] \
+#     [--next-step N] [--step-status S] [--prompt-path P] [--hf-corpus F] [--corpus-repo R] \
 #     [--features CSV] [--dry-run]
 #
 # Règles :
@@ -274,7 +274,7 @@ cmd_may_auto_escalate() {
 cmd_dispatch() {
   local repo="" ref="" target="" branch="" isa="" job="" pr=""
   local max_parallel=$DEFAULT_MAX_PARALLEL timeout_min=$DEFAULT_TIMEOUT_MINUTES
-  local next_step="" step_status="" prompt_path="" features=""
+  local next_step="" step_status="" prompt_path="" features="" hf_corpus="" corpus_repo=""
   local dry=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -290,6 +290,8 @@ cmd_dispatch() {
       --next-step) next_step=${2-}; shift 2 ;;
       --step-status) step_status=${2-}; shift 2 ;;
       --prompt-path) prompt_path=${2-}; shift 2 ;;
+      --hf-corpus) hf_corpus=${2-}; shift 2 ;;
+      --corpus-repo) corpus_repo=${2-}; shift 2 ;;
       --features) features=${2-}; shift 2 ;;
       --dry-run) dry=1; shift ;;
       -h|--help) usage ;;
@@ -339,6 +341,17 @@ cmd_dispatch() {
   fi
   if [ -n "$features_norm" ]; then
     args+=(-f "features=$features_norm")
+  fi
+  # Corpus HF privé : propagé tel quel au lien suivant (sinon les probes réelles de l'étape
+  # suivante perdraient le corpus). Vide = entrées absentes du dispatch, comportement inchangé.
+  if [ -n "$hf_corpus" ]; then
+    [[ "$hf_corpus" =~ ^[A-Za-z0-9._/-]+$ && "$hf_corpus" != /* && "$hf_corpus" != *..* ]] \
+      || die "dispatch : hf_corpus invalide"
+    args+=(-f "hf_corpus=$hf_corpus")
+  fi
+  if [ -n "$corpus_repo" ]; then
+    [[ "$corpus_repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "dispatch : corpus_repo invalide"
+    args+=(-f "corpus_repo=$corpus_repo")
   fi
 
   if [ "$dry" -eq 1 ]; then

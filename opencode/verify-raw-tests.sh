@@ -387,6 +387,10 @@ cmd_run() {
       TMPDIR="$sandbox"
       LANG=C.UTF-8
     )
+    # Corpus téléchargé avant l'agent (chemin non secret) : visible des probes réelles de verify.
+    if [ -n "${CORPUS_DIR:-}" ] && [ -d "$CORPUS_DIR" ]; then
+      env_args+=("CORPUS_DIR=$CORPUS_DIR")
+    fi
     local explicit_status=0 explicit_proj="" explicit_real=""
     if [ "$cmd_uses_uv" -eq 1 ]; then
       explicit_proj=$(uv_resolve_explicit_project "$dir_abs" "$cmd") || explicit_status=$?
