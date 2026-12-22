@@ -209,8 +209,8 @@ cmd_push() {
   g() {
     env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$w" \
       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-      GIT_AUTHOR_NAME=Nix GIT_AUTHOR_EMAIL=nix@galass.local \
-      GIT_COMMITTER_NAME=Nix GIT_COMMITTER_EMAIL=nix@galass.local \
+      GIT_AUTHOR_NAME=Nix GIT_AUTHOR_EMAIL=ci@lifeos.local \
+      GIT_COMMITTER_NAME=Nix GIT_COMMITTER_EMAIL=ci@lifeos.local \
       GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
       git -C "$dest" "$@"
   }
