@@ -4055,3 +4055,471 @@ be01a2dd feat(isa-pipeline): corpus HF privé générique (build, verify, max) +
 3d6f631e fix(internal-logs): trap EXIT sur variable globale (w: unbound variable) (#126)
 main
 
+→ Read opencode/lifeos-guard.sh
+
+$ sed -n '120,175p' opencode/tests/verify-workflow-test.sh; echo ===; sed -n '60,110p' opencode/tests/agent-autostop-test.sh
+assert i_detect_uv < i_install_uv < i_oc, "uv doit être détecté et installé avant opencode"
+detect_uv = steps[i_detect_uv].get("run", "")
+for needle in ("uv.lock", "pyproject.toml", "verify-test-cmds.txt", "used="):
+    assert needle in detect_uv, "détection uv incomplète : %r" % needle
+assert str(steps[i_install_uv].get("if", "")) == "steps.detect_uv.outputs.used == 'true'"
+install_uv = steps[i_install_uv].get("run", "")
+for needle in ("UV_VERSION", "UV_SHA256", "sha256sum -c",
+               "astral-sh/uv/releases/download", "/usr/local/bin/uv"):
+    assert needle in install_uv, "installation uv incomplète : %r" % needle
+for key in ("UV_VERSION", "UV_SHA256"):
+    assert key in y["env"], "version/sha256 uv non épinglés : %r" % key
+
+oc = steps[i_oc]
+assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
+
+cache = steps[i_cache].get("run", "")
+for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md",
+               "verify-raw-tests.sh", "empty-hash"):
+    assert needle in cache, "cache incomplet : %r" % needle
+
+persist = steps[i_persist].get("run", "")
+for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash",
+               "verify-raw-tests.sh", "empty-hash", "raw-gate.txt", "verdict=BLOCK", "::error::",
+               "raw_tests_role", "code-review", "Forge", "Silas"):
+    assert needle in persist, "persistance incomplète : %r" % needle
+for label, src in (("cache", cache), ("persist", persist)):
+    assert '--repo "$GITHUB_WORKSPACE/target"' in src, "%s: --repo doit être absolu" % label
+    assert "--repo target" not in src, "%s: --repo relatif encore présent" % label
+
+push = steps[i_push].get("run", "")
+assert "READ_ONLY_TARGET" in push, "push ne respecte pas read_only_target"
+assert 'HEAD:refs/heads/$state_branch' in push, "état verify non poussé sur sa branche"
+assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+assert 'verify/$slug' in push or 'verify/' in push
+
+for name in ("Journal en direct", "Push périodique des wip"):
+    st = steps[idx(name)]
+    assert "read_only_target" in str(st.get("if", "")), "%s doit être désactivé en lecture seule" % name
+
+n = yaml.safe_load(open(next_path))
+ni = n[True]["workflow_call"]["inputs"]
+assert "feature" in ni and "read_only_target" in ni
+nrun = n["jobs"]["next"]["steps"][0]["run"]
+for needle in ("IN_FEATURE", "READ_ONLY_TARGET", "declares_feature", "declares_readonly",
+               '-f feature="$IN_FEATURE"', '-F read_only_target="$READ_ONLY_TARGET"'):
+    assert needle in nrun, "_next ne propage pas %r" % needle
+
+for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code-review.yml"):
+    p = wf + "/" + name
+    w = yaml.safe_load(open(p))
+    on = w[True]
+    for section in ("workflow_dispatch", "workflow_call"):
+        ins = on[section]["inputs"]
+        assert "feature" in ins, "%s/%s sans feature" % (name, section)
+        assert ins["timeout_minutes"]["default"] == "15", "%s/%s timeout != 15" % (name, section)
+        assert ins["model"]["default"] == "opencode/deepseek-v4.1-flash-free", "%s/%s modèle != deepseek" % (name, section)
+===
+assert i_autostop < i_quota, "le contrôle autostop doit précéder quota.sh next"
+assert "timeout) stop_prog=plafond" in oc, "le comportement timeout doit rester inchangé"
+assert 'if [ "$rc" -eq 124 ]' in oc, "le chemin timeout rc=124 doit rester présent"
+
+freeze = steps[idx("Outils de confiance figés")].get("run", "")
+assert "autostop-watch.sh" in freeze, "autostop-watch.sh doit être figé hors de portée de l'agent"
+
+prompt = steps[idx("Préparer le prompt")].get("run", "")
+for needle in ("Exécution directe", "tout de suite", "arrête-toi immédiatement"):
+    assert needle in prompt, "préambule workflow sans consigne directe : %r" % needle
+assert 'if [ "${CHAIN_PHASE:-}" = build ]; then' in prompt, \
+    "préambule build : re-ancrage conditionné à CHAIN_PHASE=build"
+assert "ISATool.ts tick --evidence" in prompt, \
+    "préambule build : ISATool tick --evidence obligatoire après tests rejoués"
+
+# Un seul step opencode, partagé par tous les rôles (task/build/fix/close/verify) :
+# l'arrêt auto s'applique donc identiquement, quel que soit chain_phase/target_agent.
+assert len([n for n in names if n.startswith("Exécuter opencode")]) == 1, \
+    "un seul step opencode attendu : l'arrêt auto doit s'appliquer à tous les rôles"
+
+push_step = steps[i_push]
+assert push_step.get("if", "") == "always() && !cancelled()", \
+    "le push/verdict doit s'exécuter même si l'arrêt auto a coupé opencode avant"
+push = push_step.get("run", "")
+# Écriture (build/fix/task/close) : wip_commit (filet de sécurité si l'arrêt a coupé
+# avant un commit propre) précède toujours push_branch.
+i_wip = push.index('wip_commit "$r" "$dir" "$IN_BRANCH"')
+i_pushbranch = push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+assert i_wip < i_pushbranch, \
+    "wip_commit (filet de sécurité post-arrêt) doit précéder push_branch"
+# Lecture seule (verify) : la garde read_only_target doit sauter (continue)
+# wip_commit/push_branch, pas les exécuter — rien n'est jamais poussé sur la
+# branche de l'ISA, arrêt auto ou non.
+i_readonly_guard = push.index('if [ "$READ_ONLY_TARGET" = true ]')
+assert i_readonly_guard < i_wip, \
+    "la garde read_only_target doit précéder wip_commit/push_branch (verify = aucun push)"
+guard_block = push[i_readonly_guard:i_wip]
+assert "continue" in guard_block, \
+    "read_only_target doit sauter wip_commit/push_branch (continue), jamais les exécuter"
+
+pre = open(preamble, encoding="utf-8").read()
+for needle in ("Exécution directe", "tout de suite", "Ne relis pas", "/tmp/task_done.md"):
+    assert needle in pre, "préambule commun sans consigne directe : %r" % needle
+
+src = open(watch, encoding="utf-8").read()
+for needle in ("task_done_valid", "json.loads", 'data.get("status")', "stop_agent"):
+    assert needle in src, "autostop-watch.sh incomplet : %r" % needle
+
+print("OK   autostop branché, status ok, étapes de fin après l'arrêt, préambule direct")
+PY
+
+→ Read opencode/tests/critical-frozen-tools-test.sh
+→ Read opencode/tests/critical-git-isolation-test.sh
+
+$ grep -n "rebase\|merge-base --is-ancestor\|refs/heads" .github/workflows/opencode-fullrun.yml | head -50
+1321:               && "${G[@]}" fetch -q --no-tags "$L/live.bundle" "+refs/heads/live:refs/fullrun-live/tip" >/dev/null 2>&1 \
+1374:          git merge-base --is-ancestor "$BASE_SHA" HEAD || fail_check historique "historique réécrit depuis le SHA de départ : push refusé"
+1438:               && "${G[@]}" update-ref "refs/heads/$LOGB" "$log_sha"; then
+1466:              && git -C "$S" fetch -q --no-tags "file://$ANTENLY_DIR" "+refs/heads/$1:refs/heads/$1" >/dev/null 2>&1 \
+1467:              && [ "$(git -C "$S" rev-parse "refs/heads/$1")" = "$2" ]
+1487:          if [ -n "$wip_tip" ] && git merge-base --is-ancestor "$wip_tip" HEAD 2>/dev/null; then
+1490:          src=0; scan "$IN_BRANCH" "$(git rev-parse HEAD)" "$scan_base..refs/heads/$IN_BRANCH" || src=$?
+1500:            rng="refs/heads/$LOGB"; [ -n "$live_tip" ] && rng="$live_tip..refs/heads/$LOGB"
+1503:              git update-ref -d "refs/heads/$LOGB" 2>/dev/null || true
+1681:              "file://$ANTENLY_DIR" "+refs/heads/$1:refs/heads/$1" >/dev/null 2>&1 \
+1682:              && [ "$(git -C "$B" rev-parse "refs/heads/$1")" = "$2" ]
+1694:              "$1:refs/heads/$2" >/dev/null 2>&1
+
+$ grep -n "rebase" .github/workflows/*.yml opencode/*.sh | head -40
+.github/workflows/_agent-run.yml:1938:          # Conserve le travail partiel de l'agent avant toute rebase : sans commit,
+.github/workflows/_agent-run.yml:1939:          # `git rebase` refuse un arbre non propre (« cannot rebase: You have unstaged
+.github/workflows/_agent-run.yml:1988:            # on rebase les commits de l'agent dessus pour rester en fast-forward.
+.github/workflows/_agent-run.yml:2002:              if ! gclean -C "$dir" rebase "origin/$branch" >/dev/null; then
+.github/workflows/_agent-run.yml:2003:                gclean -C "$dir" rebase --abort >/dev/null 2>&1 || true
+.github/workflows/_agent-run.yml:2004:                fail "$r : rebase sur origin/$branch impossible (conflit), push annulé"
+.github/workflows/_agent-run.yml:2289:              # l'agent) : pas de rebase possible. On retente tout le cycle
+opencode/autosave.sh:21:#  - aucun passage si l'agent tient l'index (index.lock), si une fusion/un rebase est en cours, ou si la
+opencode/autosave.sh:58:for m in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+
+→ Read .github/workflows/opencode-fullrun.yml [offset=1340, limit=180]
+→ Read .github/workflows/opencode-fullrun.yml [offset=1290, limit=55]
+
+$ sed -n '1520,1720p' .github/workflows/opencode-fullrun.yml
+cat "$f" >> "$meta"
+          done
+          if [ -s "$meta" ]; then
+            if OC_ISA_KEY_FILE="$K" "$T/redact-log.sh" "$meta" "$OC_WORK/meta.redacted" \
+               && mf=$("$T/leaklog.sh" "$OC_WORK/meta.redacted" - "internals" "$RUN_ID" "$ART" \
+                        "internes" "$RUN_URL" "$IN_BRANCH" "$BASE_SHA"); then
+              echo "meta_artifact=$(basename "$mf")" >> "$GITHUB_OUTPUT"
+              echo "- Journaux internes (hooks/opencode) : artefact chiffré \`$(basename "$mf")\`" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::chiffrement des journaux internes impossible : artefact non publié"
+            fi
+          else
+            echo "- Journaux internes : aucun fichier collecté" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -f "$meta" "$OC_WORK/meta.redacted"
+          # Rejoue le validateur de fin depuis la copie figée : le moniteur le fait en boucle, on le
+          # refait ici, hors de portée d'opencode. Un échec ne bloque ni le rapport ni le push, il
+          # rend le statut final en échec (la vraie barrière du run).
+          # c:verify4 (incident annotation-build-solo3, run 45089775991, 2026-11-23) : OC_DONE_VERIFY
+          # en mode fichier fait relire done_check.sh CHAQUE ligne dans un sous-shell isolé (une par
+          # `bash -c`) — une variable locale affectée sur une ligne (`isa=...`) ne survit JAMAIS
+          # jusqu'à la ligne suivante. L'ancienne version affectait `isa` en ligne 2 puis la relisait
+          # en lignes 3-4 : `isa` y était toujours vide, donc `[ -f "$isa" ] || exit 1` échouait à
+          # CHAQUE run, même quand l'ISA existait réellement.
+          # Revue 2 (PR #40, M3) : un premier correctif faisait relire ${OC_ISA_PATH:-} par CHAQUE
+          # ligne au moment de son exécution — cela suffit (OC_ISA_PATH est un env du JOB, l.167,
+          # donc hérité par chaque sous-shell forké), mais ça fait reposer la preuve sur l'héritage
+          # d'env à travers N sous-shells plutôt que sur ce script lui-même. Plus robuste : résoudre
+          # OC_ISA_PATH UNE SEULE FOIS ici (ce process a le vrai env du job), avec une garde nommée
+          # si isa_path était attendue (IN_ISA_PATH_EXPECTED, déclaré dans l'env de CE step ci-dessus,
+          # calculé par GitHub, pas par ce shell) mais se résout vide — puis GRAVER cette valeur,
+          # littérale, dans chaque ligne générée. Les lignes du validateur ne dépendent plus
+          # d'AUCUNE variable d'environnement survivant aux sous-shells : elles portent leur propre
+          # chemin en dur, échappé par printf %q.
+          # Revue 2 (v2, M3) : la garde NE DOIT PAS faire `exit 1` ici — le contrat de ce step (cf.
+          # commentaire plus haut) dit qu'un échec du validateur ne bloque ni le rapport, ni le
+          # journal, ni le push ; seul le statut final du run doit en pâtir, via le step « Statut
+          # final » plus bas. La garde mémorise donc l'échec dans `isa_path_guard_failed` (comme
+          # `dc_out` mémorise déjà le reste) et ce step continue normalement jusqu'à son terme.
+          # BEGIN done-verify-outcome (exercé tel quel par opencode/tests/done-check-test.sh via
+          # extraction entre ces deux marqueurs — ne renommer ni déplacer ni l'un ni l'autre ; englobe
+          # la garde ET son branchement vers dc_out, pour que la revue 3 (jamais d'exit au milieu du
+          # step) soit vérifiable sur le bloc réel plutôt que sur une copie)
+          # BEGIN isa-path-guard (sous-extraction, mêmes règles ; a besoin de $OC_ISA_PATH et
+          # $IN_ISA_PATH_EXPECTED ; ne doit JAMAIS appeler exit)
+          isa_path_input="${OC_ISA_PATH:-}"
+          isa_path_guard_failed=""
+          if [ "${IN_ISA_PATH_EXPECTED:-}" = true ] && [ -z "$isa_path_input" ]; then
+            isa_path_guard_failed=1
+            echo "::warning::isa_path fourni en entrée (chaîné ou non) mais OC_ISA_PATH se résout vide au moment du contrôle de fin : validateur refusé (g:isa-path, revue 2) — rapport, journal et push continuent normalement, seul le statut final du validateur en pâtit"
+          fi
+          # END isa-path-guard
+          if [ -n "$isa_path_guard_failed" ]; then
+            dc_out="done_check=ko raison=g:isa-path"
+          else
+            # BEGIN done-verify-generator (sous-extraction, mêmes règles ; a besoin de $OC_WORK et
+            # $isa_path_input dans l'environnement appelant — fourni par isa-path-guard ci-dessus quand
+            # ce bloc tourne dans le step réel, ou par le harness de test quand il est extrait seul)
+            vf="$OC_WORK/done-verify.sh"
+            {
+              printf '[ -z %q ] || [ -f %q ] || exit 1\n' "$isa_path_input" "$isa_path_input"
+              printf 'if [ -n %q ] && [ -f LIFEOS/TOOLS/IsaFrontier.ts ]; then bun LIFEOS/TOOLS/IsaFrontier.ts validate %q; fi\n' "$isa_path_input" "$isa_path_input"
+              printf 'if [ -n %q ] && [ -f LIFEOS/TOOLS/CheckCompleteness.ts ]; then bun LIFEOS/TOOLS/CheckCompleteness.ts %q; fi\n' "$isa_path_input" "$isa_path_input"
+              printf 'if [ -n %q ] && [ -f LIFEOS/TOOLS/ISATool.ts ]; then bun LIFEOS/TOOLS/ISATool.ts verify %q; fi\n' "$isa_path_input" "$isa_path_input"
+            } >"$vf"
+            # END done-verify-generator
+            dc_out=$(. "$T/done-check-call.sh"; OC_DONE_VERIFY="$vf" OC_DONE_REPO="$ANTENLY_DIR" OC_ISA="${OC_ISA_PATH:-}" \
+                     OC_MAX_SUBAGENT=Max OC_DONE_AGENTS="${OC_DONE_AGENTS_EFFECTIVE:-${IN_DONE_AGENTS:-Max}}" \
+                     OC_DONE_AGENTS_ANY="${OC_DONE_AGENTS_ANY:-}" \
+                     fullrun_done_check "$T/done_check.sh" 2>/dev/null | head -n1) || true
+            rm -f "$vf"
+          fi
+          # END done-verify-outcome
+          case "$dc_out" in
+            "done_check=ok")
+              echo "done=ok" >>"$GITHUB_OUTPUT"
+              echo "- Validateur de fin : ok" >>"$GITHUB_STEP_SUMMARY" ;;
+            done_check=ko\ raison=*)
+              dr="${dc_out#done_check=ko raison=}"
+              echo "done=ko" >>"$GITHUB_OUTPUT"
+              echo "done_reason=$dr" >>"$GITHUB_OUTPUT"
+              echo "- Validateur de fin : **échec** ($dr)" >>"$GITHUB_STEP_SUMMARY"
+              echo "::warning::validateur de fin : $dr" ;;
+            *)
+              echo "done=ko" >>"$GITHUB_OUTPUT"
+              echo "done_reason=script" >>"$GITHUB_OUTPUT"
+              echo "::warning::validateur de fin : sortie inattendue" ;;
+          esac
+          {
+            echo "commits=$(git rev-list --count "$BASE_SHA..HEAD")"
+            echo "head=$(git rev-parse HEAD)"
+            echo "log_sha=$log_sha"
+            echo "wip_pushed=$wip_tip"
+            echo "isc=$isc"
+          } >> "$GITHUB_OUTPUT"
+          lb=""; [ -n "$log_sha" ] && lb=" → branche \`$LOGB\` (antenly, à supprimer après lecture)"
+          echo "- Journal opencode privé : ${log_state}${lb}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Contrôles OK : $(git rev-list --count "$BASE_SHA..HEAD") commit(s) à pousser ; journal ${log_state}"
+
+      # Seul l'archive chiffrée sort du runner : le journal en clair ne quitte jamais la machine.
+      # Publier même quand le step de contrôle a échoué (c'est justement le cas qui la produit).
+      - name: Publier le journal chiffré (artefact 7 jours)
+        if: always() && steps.check.outputs.artifact != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.check.outputs.artifact }}
+          path: ${{ runner.temp }}/fullrun-artifact/${{ steps.check.outputs.artifact }}
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Publier les journaux internes chiffrés (artefact 7 jours)
+        if: always() && steps.check.outputs.meta_artifact != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.check.outputs.meta_artifact }}
+          path: ${{ runner.temp }}/fullrun-artifact/${{ steps.check.outputs.meta_artifact }}
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Push sur la branche de fonctionnalité (jamais main, jamais force) et journal à part
+        id: push
+        if: always() && steps.check.outcome == 'success'
+        env:
+          PUSH_TOKEN: ${{ secrets.ANTENLY_PUSH_TOKEN }}
+          HEAD_SHA: ${{ steps.check.outputs.head }}
+          WIP_PUSHED: ${{ steps.check.outputs.wip_pushed }}
+          LOG_SHA: ${{ steps.check.outputs.log_sha }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_JOB: ${{ inputs.job_name }}
+          RUN_ID: ${{ github.run_id }}
+          ANTENLY_DIR: ${{ github.workspace }}/antenly
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+        run: |
+          set +x
+          export PATH=/usr/bin:/bin
+          # Liste blanche figée hors du cwd : le push ne source jamais le checkout ci/.
+          T=/opt/fullrun-tools
+          # shellcheck disable=SC1091
+          . "$T/allowed-repos.sh"
+          # Mêmes règles que la garde d'entrée, revérifiées ici (la valeur vient de l'entrée, pas de $GITHUB_ENV).
+          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || { echo "::error::branche invalide : push refusé"; exit 1; }
+          case "${IN_BRANCH,,}" in
+            main|master|head|refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*) echo "::error::branche interdite : push refusé"; exit 1 ;;
+          esac
+          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] || { echo "::error::job ou run invalide : push refusé"; exit 1; }
+          LOGB="fullrun-logs/${IN_JOB}-${RUN_ID}"
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::SHA contrôlé absent : push refusé"; exit 1; }
+          [ -n "${PUSH_TOKEN:-}" ] || { echo "::error::secret ANTENLY_PUSH_TOKEN absent (acte Papa requis)"; exit 1; }
+          # Push depuis un dépôt nu neuf : ni .git/config ni ~/.gitconfig (écrits par l'IA) ne s'appliquent.
+          B="$RUNNER_TEMP/push.git"; rm -rf "$B"
+          env -u PUSH_TOKEN git init -q --bare "$B"
+          # copie <branche> <sha contrôlé>
+          copie() {
+            env -u PUSH_TOKEN git -C "$B" -c protocol.file.allow=always fetch -q --no-tags \
+              "file://$ANTENLY_DIR" "+refs/heads/$1:refs/heads/$1" >/dev/null 2>&1 \
+              && [ "$(git -C "$B" rev-parse "refs/heads/$1")" = "$2" ]
+          }
+          auth=$(printf 'x-access-token:[REDACTED]' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          # pousse <sha> <branche> : en-tête passé par l'environnement de git seul (pas en argument
+          # visible dans ps), env vidé des proxys / GIT_* qu'opencode aurait pu poser ; jamais de force.
+          pousse() {
+            env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+              GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              /usr/bin/git -C "$B" push --no-verify --porcelain "https://github.com/LordThiouk/antenly.git" \
+              "$1:refs/heads/$2" >/dev/null 2>&1
+          }
+          work=0
+          if [[ "${WIP_PUSHED:-}" =~ ^[0-9a-f]{40}$ ]] && [ "$WIP_PUSHED" = "$HEAD_SHA" ]; then
+            work=1; echo "Déjà poussé par le démon wip : antenly@$IN_BRANCH → ${HEAD_SHA:0:7} (pas de double push)"
+          elif ! copie "$IN_BRANCH" "$HEAD_SHA"; then
+            echo "::error::la branche a bougé après les contrôles, ou copie locale impossible : push refusé"
+          elif pousse "$HEAD_SHA" "$IN_BRANCH"; then
+            work=1; echo "Push OK : antenly@$IN_BRANCH → ${HEAD_SHA:0:7}"
+          else
+            echo "::error::push refusé (branche avancée ailleurs, ou jeton sans droit) : rien n'a été forcé"
+          fi
+          # Journal : branche dédiée. Créée par les instantanés en direct, le journal de fin s'y pose
+          # par-dessus (avance rapide) ; si elle a bougé autrement, refus (jamais de force).
+          logp=""
+          if [[ "$LOG_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            if copie "$LOGB" "$LOG_SHA" && pousse "$LOG_SHA" "$LOGB"; then
+              logp="$LOGB"; echo "Journal privé poussé : antenly@$LOGB"
+              echo "- Journal poussé sur la branche \`$LOGB\` d'antenly (à supprimer après lecture)" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::journal non poussé sur $LOGB (le travail n'est pas concerné)"
+            fi
+          fi
+          echo "log_branch=$logp" >> "$GITHUB_OUTPUT"
+          [ "$work" = 1 ] || exit 1
+
+      # PR en brouillon, jamais fusionnée : seulement quand le run s'est arrêté « terminé » et que
+
+$ sed -n '1,120p' .github/workflows/_agent-run.yml
+name: Agent run (lifeos-ci)
+
+# Workflow réutilisable : toute la logique commune d'un run opencode lifeos-ci.
+# Appelé par task.yml (agent: task) et par les workflows fr-*.yml (agents FullRun).
+on:
+  workflow_call:
+    inputs:
+      agent:
+        description: "Agent logique (task, vera, serena, ...)"
+        required: true
+        type: string
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        required: true
+        type: string
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces"
+        required: false
+        type: string
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture (branche + PR) vers LordThiouk/lifeos"
+        required: false
+        type: boolean
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        required: true
+        type: string
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        required: true
+        type: string
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        required: false
+        type: string
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        required: false
+        type: string
+        default: ""
+      preflight_feature:
+        description: "Feature pour FullRunPreflight seulement (Max global : F1+F2 alors que feature='' pour le prompt ISA entière). Vide = même valeur que feature."
+        required: false
+        type: string
+        default: ""
+      read_only_target:
+        description: "Lecture seule : aucun push de la branche cible ; état verify/* ou max/<isa>/<feature>"
+        required: false
+        type: boolean
+        default: false
+      no_cache:
+        description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+        required: false
+        type: boolean
+        default: false
+      reject_cache_hit:
+        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+        required: false
+        type: boolean
+        default: false
+      skip_sign_carry:
+        description: "Build parallèle (lot B) : ne pas signer le carry mid-flight (signature après merge-back)"
+        required: false
+        type: boolean
+        default: false
+      sign_vera_carry:
+        description: "Vera/Serena : réécrire fullrun-carry étape 2 (vera) ou 3 (serena) si scope_fp périmé/absent (après PASS, 0 modèle)"
+        required: false
+        type: boolean
+        default: false
+      skip_pr:
+        description: "Build parallèle (lot B) : ne pas créer de PR draft sur build/*"
+        required: false
+        type: boolean
+        default: false
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        required: true
+        type: string
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence (lecture seule si lifeos_write=false)"
+        required: false
+        type: string
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        required: false
+        type: string
+        default: "45"
+      verify_raw_timeout_minutes:
+        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+        required: false
+        type: string
+        default: "15"
+      silence_seconds:
+        description: "Seuil de silence watchdog opencode en secondes (défaut 360)"
+        required: false
+        type: string
+        default: "360"
+      timeout_margin_minutes:
+        description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
+        required: false
+        type: string
+        default: "5"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        required: false
+        type: string
+        default: ""
+      stop_after_step: {type: string, required: false, default: ""}
+      target_agent: {type: string, required: false, default: ""}
+      chain_phase: {type: string, required: false, default: ""}
+      start_step: {type: string, required: false, default: ""}
+      hf_corpus:
+        description: "Optionnel : chemin relatif, sur la branche cible, d'un fichier listant (un par ligne) des chemins d'un dataset HF privé à télécharger AVANT l'agent. Vide = rien."
+        required: false
+        type: string
+
+→ Read .github/workflows/_agent-run.yml [offset=225, limit=75]
