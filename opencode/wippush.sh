@@ -244,6 +244,9 @@ once() {
   fi
   if push "$B" "$head"; then
     printf '%s\n' "$head" > "$PUSHED.tmp" 2>/dev/null && mv -f "$PUSHED.tmp" "$PUSHED" 2>/dev/null || true
+    # Journal des SHA poussés : preuve d'origine (dans l'état du démon, jamais un message
+    # de commit) pour la réconciliation du push final après réécriture d'historique.
+    printf '%s\n' "$head" >> "$PUSHED.log" 2>/dev/null || true
     rm -rf "$w"
     say "wip poussé ${head:0:7}"
   else

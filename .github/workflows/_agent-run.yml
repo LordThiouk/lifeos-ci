@@ -1976,62 +1976,39 @@ jobs:
               | awk 'NR==1{print $1}'
           }
 
+          # Réconciliation et push d'une branche après le run. Toute la logique vit dans
+          # opencode/push-branch.sh (testable hors CI) : avance rapide, rebase, fusion de
+          # conservation quand un conflit ne vient que des sauvegardes de CE run (SHA de
+          # l'état du démon, jamais un message de commit), sinon branche de secours après
+          # les mêmes contrôles. Jamais de force-push.
           push_branch() {
             local r="$1" dir="$2" base="$3" branch="$4" refspec="${5:-HEAD:refs/heads/$4}"
-            local h b
+            local state="" key="" backup="rescue/${IN_JOB}-${RUN_ID}" rc=0
             [ -d "$dir/.git" ] || fail "$r : dépôt absent"
             [ "$(gclean -C "$dir" rev-parse --abbrev-ref HEAD)" = "$branch" ] \
               || fail "$r : branche $branch modifiée par l'agent"
             wip_commit "$r" "$dir" "$branch"
-            h=$(gclean -C "$dir" rev-parse HEAD)
-            # Resynchronisation juste avant le push : si la branche distante existe,
-            # on rebase les commits de l'agent dessus pour rester en fast-forward.
-            if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-                 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-                 GIT_CONFIG_COUNT=1 \
-                 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-                 GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-                 git -C "$dir" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-              env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-                GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-                GIT_CONFIG_COUNT=1 \
-                GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-                git -C "$dir" fetch --no-tags origin "$branch" >/dev/null \
-                || fail "$r : fetch origin $branch impossible"
-              if ! gclean -C "$dir" rebase "origin/$branch" >/dev/null; then
-                gclean -C "$dir" rebase --abort >/dev/null 2>&1 || true
-                fail "$r : rebase sur origin/$branch impossible (conflit), push annulé"
-              fi
-              h=$(gclean -C "$dir" rev-parse HEAD)
+            if [ "$r" = "$TARGET_REPO" ]; then state=/opt/fullrun-wip; fi
+            if [ -n "${ISA_STAMP_KEY:-}" ]; then
+              key="$work/isa.key"
+              ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key" )
             fi
-            gclean -C "$dir" merge-base --is-ancestor "$base" "$h" \
-              || fail "$r : historique réécrit depuis le SHA de départ"
-            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
-              "$LIFEOS_WRITE" "LordThiouk/$r" "$branch"
-            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
-              --log-opts="$base..$h" --no-banner --redact >/dev/null
-            b="$work/$(printf '%s' "$r" | tr -c 'A-Za-z0-9._-' '_').git"
-            git init -q --bare "$b"
-            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-              GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-              GIT_CONFIG_COUNT=1 \
-              GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
-              git -C "$b" fetch -q --no-tags \
-              "file://$(cd "$dir" && pwd)" "+refs/heads/$branch:refs/heads/$branch" >/dev/null
-            [ "$(git -C "$b" rev-parse "refs/heads/$branch")" = "$h" ] \
-              || fail "$r : copie locale incohérente"
-            git -C "$b" symbolic-ref HEAD "refs/heads/$branch"
-            env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-              GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-              GIT_CONFIG_COUNT=2 \
-              GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
-              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
-              GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
-              git -C "$b" push --no-verify --porcelain \
-              "https://github.com/LordThiouk/$r.git" \
-              "$refspec" >/dev/null
-            echo "Push OK : $r@$branch (${h:0:7})"
+            GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              bash "$TOOLS_DIR/opencode/push-branch.sh" \
+                --repo "$dir" --branch "$branch" --base "$base" \
+                --remote "https://github.com/LordThiouk/$r.git" --refspec "$refspec" \
+                --backup-branch "$backup" --repo-name "$r" --lifeos-write "$LIFEOS_WRITE" \
+                --guard "$TOOLS_DIR/opencode/lifeos-guard.sh" \
+                --gitleaks "$TOOLS_DIR/opencode/gitleaks" \
+                ${state:+--state-dir "$state"} ${key:+--isa-key-file "$key"} || rc=$?
+            case "$rc" in
+              0) ;;
+              10) fail "$r : conflit avec des commits étrangers sur $branch ; commits de l'agent conservés sur la branche de secours $backup" ;;
+              11) fail "$r : conflit avec des commits étrangers sur $branch et contrôle en échec : aucun push, branche de secours comprise" ;;
+              *) fail "$r : push de $branch impossible (code $rc), rien n'a été forcé" ;;
+            esac
           }
 
           push_internal_logs() {

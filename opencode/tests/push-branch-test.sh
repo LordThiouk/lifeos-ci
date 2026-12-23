@@ -73,7 +73,7 @@ rewrite_agent() { # $1 = 2e ligne, $2 = message : l'agent réécrit son historiq
 pb() {
   rc=0
   bash "$PB" --repo "$work" --branch feat/test --base "$base" --remote "file://$remote" \
-    --state-dir "$state" --job testjob --run 42 --repo-name testrepo \
+    --state-dir "$state" --backup-branch "$backup" --repo-name testrepo \
     --guard "$guard" --gitleaks "$gl" "$@" > "$out" 2>&1 || rc=$?
 }
 
