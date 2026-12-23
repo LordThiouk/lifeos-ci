@@ -1750,3 +1750,533 @@ For more information:
 rc=1
 ---
 
+$ strings /usr/bin/shellcheck | grep -n -A6 -B2 "SC2337" | head -40; echo ---; ls /usr/share/doc/shellcheck 2>/dev/null; dpkg -L shellcheck 2>/dev/null | head -30
+---
+changelog.Debian.gz
+copyright
+/.
+/usr
+/usr/bin
+/usr/bin/shellcheck
+/usr/share
+/usr/share/doc
+/usr/share/doc/shellcheck
+/usr/share/doc/shellcheck/changelog.Debian.gz
+/usr/share/doc/shellcheck/copyright
+/usr/share/man
+/usr/share/man/man1
+/usr/share/man/man1/shellcheck.1.gz
+
+% WebFetch https://www.shellcheck.net/wiki/SC2337
+
+$ grep -n "grep -q\|set -uo\|PASS push-branch\|^#  \|^# ---" opencode/tests/push-branch-test.sh | head -40
+4:#  1. avance rapide simple ;
+5:#  2. rebase propre (le commit distant reste ancêtre, aucune fusion) ;
+6:#  3. sauvegarde automatique poussée puis `reset --soft` et nouveaux commits sur les mêmes lignes :
+7:#     arbre final de l'agent intact, tous ses commits présents à distance, aucun force-push ;
+8:#  4. même chose avec `commit --amend` ;
+9:#  5. commit étranger en conflit : rien d'écrasé, branche de secours créée, code de sortie non nul ;
+10:#  6. commit étranger dont le message imite `wip(autosave)` : traité comme étranger ;
+11:#  7. secret détecté : aucun push, secours compris ;
+12:#  8. clé ISA dans les commits : secours bloqué aussi.
+13:#   opencode/tests/push-branch-test.sh
+14:set -uo pipefail
+82:# --- 1. avance rapide simple -------------------------------------------------------------------
+91:# --- 2. rebase propre : le commit distant reste ancêtre, aucune fusion --------------------------
+99:git -C "$remote" log --format=%s "$rt" | grep -qx "agent: autre zone" || ko "2. commit de l'agent absent du distant"
+103:# --- 3. reset --soft après une sauvegarde poussée : rien de perdu, pas de force -----------------
+117:git -C "$remote" log --format=%s | grep -qx "wip(autosave): arbre de travail" || ko "3. sauvegarde invisible"
+120:# --- 4. commit --amend après une sauvegarde poussée : même garantie ----------------------------
+139:# --- 5. commit étranger en conflit : secours, rien d'écrasé, code non nul ----------------------
+154:# --- 6. message imité : la preuve vient de l'état du démon, jamais du message ------------------
+168:# --- 7. secret dans les commits de l'agent : aucun push, secours compris -----------------------
+180:grep -qaF -- "$sec" "$out" && ko "7. valeur du secret dans la sortie"
+184:# --- 8. clé ISA dans les commits : le secours est bloqué aussi ---------------------------------
+197:grep -qaF -- "$key" "$out" && ko "8. clé ISA dans la sortie"
+200:echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA"
+
+$ python3 - <<'PY'
+from pathlib import Path
+p = Path('opencode/tests/push-branch-test.sh')
+s = p.read_text()
+s = s.replace('''#  7. secret détecté : aucun push, secours compris ;
+#  8. clé ISA dans les commits : secours bloqué aussi.
+''', '''#  7. secret détecté : aucun push, secours compris ;
+#  8. clé ISA dans les commits : secours bloqué aussi ;
+#  9. sauvegarde poussée puis retirée par l'agent (rebase propre possible) : pas de rebase,
+#     arbre final de l'agent poussé tel quel, sauvegarde conservée comme ancêtre ;
+# 10. sauvegarde de ce run ET commit étranger sur un autre fichier, tous deux seulement sur le
+#     distant : rebase, commit étranger conservé.
+''')
+s = s.replace('''git -C "$remote" log --format=%s "$rt" | grep -qx "agent: autre zone" || ko "2. commit de l'agent absent du distant"''', '''grep -qx "agent: autre zone" < <(git -C "$remote" log --format=%s "$rt") || ko "2. commit de l'agent absent du distant"''')
+s = s.replace('''git -C "$remote" log --format=%s | grep -qx "wip(autosave): arbre de travail" || ko "3. sauvegarde invisible"''', '''grep -qx "wip(autosave): arbre de travail" < <(git -C "$remote" log --format=%s) || ko "3. sauvegarde invisible"''')
+s = s.replace('''
+echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA"
+''', '''
+# --- 9. sauvegarde retirée par l'agent : le rebase serait propre, l'arbre de l'agent fait foi -----
+setup retrait
+commit_line "ligne 2 agent v1" "agent: c1"
+autosave_push
+a1=$(git -C "$work" rev-parse HEAD)
+git -C "$work" reset -q --soft "$base"
+git -C "$work" rm -q wip.txt
+printf 'ligne 1\\nligne 2 agent v2\\nligne 3\\n' > "$work/f.txt"
+git -C "$work" add f.txt
+git -C "$work" commit -qm "agent: c2"
+c2=$(git -C "$work" rev-parse HEAD)
+tree2=$(git -C "$work" rev-parse 'HEAD^{tree}')
+git -C "$work" cat-file -e "$c2:wip.txt" 2>/dev/null && ko "9. wip.txt encore présent dans l'arbre de l'agent"
+copy="$d/copie"
+git clone -q --no-hardlinks "$work" "$copy"
+git -C "$copy" config user.name Test; git -C "$copy" config user.email test@example.invalid
+git -C "$copy" config commit.gpgsign false
+git -C "$copy" fetch -q "$remote" "+refs/heads/feat/test:refs/remotes/orig/feat/test"
+git -C "$copy" rebase -q refs/remotes/orig/feat/test || ko "9. le rebase aurait dû être propre (scénario invalide)"
+git -C "$copy" cat-file -e "HEAD:wip.txt" 2>/dev/null || ko "9. le rebase propre aurait dû réintroduire wip.txt (scénario invalide)"
+pb
+[ "$rc" -eq 0 ] || ko "9. code $rc : $(cat "$out")"
+rt=$(remote_tip)
+[ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "9. l'arbre poussé diffère de celui de l'agent"
+git -C "$remote" cat-file -e "$rt:wip.txt" 2>/dev/null && ko "9. wip.txt réintroduit à distance"
+git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "9. commit de l'agent absent sous son SHA d'origine"
+git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "9. la sauvegarde du run n'est plus ancêtre du distant"
+ok "9. sauvegarde retirée : pas de rebase, arbre de l'agent poussé tel quel, sauvegarde ancêtre"
+
+# --- 10. sauvegarde du run ET commit étranger sur un autre fichier, seulement sur le distant ----
+setup mixte
+autosave_push
+a1=$(git -C "$work" rev-parse HEAD)
+f1=$(other_push g.txt "étranger" "distant: autre fichier")
+git -C "$work" reset -q --soft "$base"
+git -C "$work" rm -q wip.txt
+printf 'ligne 1\\nligne 2 agent v2\\nligne 3\\n' > "$work/f.txt"
+git -C "$work" add f.txt
+git -C "$work" commit -qm "agent: c2"
+pb
+[ "$rc" -eq 0 ] || ko "10. code $rc : $(cat "$out")"
+rt=$(remote_tip)
+git -C "$remote" merge-base --is-ancestor "$f1" "$rt" || ko "10. commit étranger perdu"
+git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "10. sauvegarde du run perdue"
+git -C "$remote" cat-file -e "$rt:g.txt" 2>/dev/null || ko "10. fichier du commit étranger absent"
+grep -qx "agent: c2" < <(git -C "$remote" log --format=%s "$rt") || ko "10. commit de l'agent absent du distant"
+ok "10. sauvegarde et commit étranger : rebase, commit étranger conservé"
+
+echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA, sauvegarde retirée, sauvegarde et étranger"
+''')
+p.write_text(s)
+PY
+bash -n opencode/tests/push-branch-test.sh && echo syntax-ok
+syntax-ok
+
+$ bash opencode/tests/push-branch-test.sh > /tmp/case9_before.txt 2>&1; rc=$?; echo "rc=$rc"; cat /tmp/case9_before.txt
+rc=1
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+error: the following file has changes staged in the index:
+    wip.txt
+(use --cached to keep the file, or -f to force removal)
+FAIL 9. wip.txt encore présent dans l'arbre de l'agent
+
+$ python3 - <<'PY'
+from pathlib import Path
+p = Path('opencode/tests/push-branch-test.sh')
+s = p.read_text().replace('git -C "$work" rm -q wip.txt', 'git -C "$work" rm -q -f wip.txt')
+p.write_text(s)
+PY
+bash -n opencode/tests/push-branch-test.sh && bash opencode/tests/push-branch-test.sh > /tmp/case9_before.txt 2>&1; rc=$?; echo "rc=$rc"; cat /tmp/case9_before.txt
+rc=1
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+Auto-merging f.txt
+CONFLICT (content): Merge conflict in f.txt
+error: could not apply 3bfa5ee... agent: c2
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+hint: Disable this message with "git config set advice.mergeConflict false"
+Could not apply 3bfa5ee... # agent: c2
+FAIL 9. le rebase aurait dû être propre (scénario invalide)
+
+$ python3 - <<'PY'
+from pathlib import Path
+p = Path('opencode/tests/push-branch-test.sh')
+s = p.read_text()
+s = s.replace('''setup retrait
+commit_line "ligne 2 agent v1" "agent: c1"
+autosave_push''', '''setup retrait
+autosave_push''')
+p.write_text(s)
+PY
+bash -n opencode/tests/push-branch-test.sh && bash opencode/tests/push-branch-test.sh > /tmp/case9_before.txt 2>&1; rc=$?; echo "rc=$rc"; cat /tmp/case9_before.txt
+rc=1
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+FAIL 9. l'arbre poussé diffère de celui de l'agent
+
+$ grep -n "" opencode/push-branch.sh | sed -n '1,35p;150,235p'
+1:#!/usr/bin/env bash
+2:# Réconciliation d'une branche d'agent avec son distant avant push, puis push (jamais de force).
+3:#
+4:#   push-branch.sh --repo DIR --branch BR --base SHA --remote URL --backup-branch BR2 [options]
+5:#
+6:# Cas :
+7:#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;
+8:#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de
+9:#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent
+10:#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste
+11:#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;
+12:#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une
+13:#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la
+14:#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de
+15:#    départ, clé ISA), et la commande sort en échec en nommant cette branche.
+16:#
+17:# Options :
+18:#   --repo DIR            dépôt de travail
+19:#   --branch BR           branche de travail (déjà courante dans le dépôt)
+20:#   --base SHA            SHA de départ du run (ancêtre attendu de HEAD)
+21:#   --remote URL          distant (jamais un jeton dans l'URL)
+22:#   --backup-branch BR2   branche de secours (nom du job et identifiant du run dedans)
+23:#   --refspec R           défaut HEAD:refs/heads/<branche>
+24:#   --state-dir DIR       état du démon wip (pushed, pushed.log) : preuve d'origine
+25:#   --repo-name NOM       défaut : nom du dossier du dépôt (garde de destination)
+26:#   --lifeos-write BOOL   défaut false
+27:#   --guard CHEMIN        lifeos-guard.sh (garde de destination)
+28:#   --gitleaks CHEMIN     binaire gitleaks
+29:#   --gl-config FICHIER   config gitleaks optionnelle
+30:#   --gl-ignore DIR       ignores gitleaks optionnels
+31:#   --isa-key-file F      clé ISA à ne jamais retrouver dans les commits
+32:#   --ctl-timeout SEC     borne des contrôles (défaut 180)
+33:#
+34:# Codes de sortie : 0 push fait ; 1 contrôle ou push refusé ; 10 conflit étranger et
+35:# secours poussé ; 11 secours bloqué par un contrôle ; 12 push du secours refusé.
+150:      gitq log -p --binary --no-ext-diff --no-textconv --format= "$base..$h" > "$work/run.diff" 2>/dev/null \
+151:        || { rm -f "$work/run.diff"; err "contrôle de clé ISA incomplet : rien n'est poussé"; return 1; }
+152:      if grep -qiF -- "$key" "$work/run.diff" 2>/dev/null; then
+153:        rm -f "$work/run.diff"
+154:        err "la clé ISA apparaît dans les commits : rien n'est poussé"
+155:        return 1
+156:      fi
+157:      rm -f "$work/run.diff"
+158:    fi
+159:  fi
+160:  return 0
+161:}
+162:
+163:# --- Push depuis une copie nue : aucune config ni hook du dépôt de l'agent --------------------
+164:push_refspec() { # $1 = refspec
+165:  local b="$work/repo.git" h
+166:  h=$(gitq rev-parse HEAD) || return 1
+167:  rm -rf "$b"
+168:  git init -q --bare "$b" || return 1
+169:  net_git -C "$b" -c protocol.file.allow=always fetch -q --no-tags "file://$repo_abs" \
+170:    "+refs/heads/$branch:refs/heads/$branch" || return 1
+171:  [ "$(git -C "$b" rev-parse -q --verify "refs/heads/$branch")" = "$h" ] || return 1
+172:  git -C "$b" symbolic-ref HEAD "refs/heads/$branch" || return 1
+173:  net_git -C "$b" push --no-verify --porcelain "$remote" "$1"
+174:}
+175:
+176:# --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du
+177:#     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.
+178:from_run() { # $1 = référence distante
+179:  local f c
+180:  local -a rec=()
+181:  [ -n "$state_dir" ] && [ -d "$state_dir" ] || return 1
+182:  for f in "$state_dir/pushed" "$state_dir/pushed.log"; do
+183:    [ -r "$f" ] || continue
+184:    while IFS= read -r c; do
+185:      c=$(printf '%s' "$c" | tr -dc '0-9a-fA-F' | tr 'A-F' 'a-f')
+186:      [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+187:      gitq cat-file -e "$c^{commit}" 2>/dev/null && rec+=("^$c")
+188:    done < "$f"
+189:  done
+190:  [ "${#rec[@]}" -gt 0 ] || return 1
+191:  c=$(gitq rev-list "$1" "^HEAD" "${rec[@]}" 2>/dev/null) || return 1
+192:  [ -z "$c" ]
+193:}
+194:
+195:# --- Branche de secours : mêmes contrôles, puis push, puis échec nommé -------------------------
+196:backup_push() {
+197:  local h
+198:  h=$(gitq rev-parse HEAD) || { err "HEAD illisible"; return 12; }
+199:  log "conflit avec des commits étrangers sur $branch : rien n'est écrasé"
+200:  if ! range_checks "$h" "$backup"; then
+201:    err "contrôle en échec : la branche de secours $backup n'est pas poussée non plus"
+202:    return 11
+203:  fi
+204:  if ! push_refspec "HEAD:refs/heads/$backup"; then
+205:    err "push de secours refusé sur $backup (branche existante ou droit insuffisant)"
+206:    return 12
+207:  fi
+208:  log "commits de l'agent poussés sur la branche de secours $backup (${h:0:7})"
+209:  return 10
+210:}
+211:
+212:# --- Principal -------------------------------------------------------------------------------
+213:repo_abs=$(cd "$repo" && pwd -P) || { err "dépôt illisible"; exit 1; }
+214:[ "$(gitq symbolic-ref -q --short HEAD 2>/dev/null || true)" = "$branch" ] \
+215:  || { err "branche courante différente de $branch : rien n'est poussé"; exit 1; }
+216:gitq rev-parse -q --verify HEAD >/dev/null || { err "HEAD introuvable"; exit 1; }
+217:
+218:remote_sha=$(net_git ls-remote --heads "$remote" "refs/heads/$branch" 2>/dev/null | awk 'NR==1{print $1}')
+219:if [ -n "$remote_sha" ]; then
+220:  net_git -C "$repo" fetch -q --no-tags "$remote" "+refs/heads/$branch:refs/push-branch/remote" \
+221:    || { err "fetch de $branch impossible : rien n'est poussé"; exit 1; }
+222:  gitq rev-parse -q --verify refs/push-branch/remote >/dev/null \
+223:    || { err "référence distante illisible : rien n'est poussé"; exit 1; }
+224:  if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
+225:    log "distant déjà contenu dans HEAD : avance rapide"
+226:  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
+227:    log "rebase sur le distant réussi"
+228:  else
+229:    gitq rebase --abort >/dev/null 2>&1 || true
+230:    if from_run refs/push-branch/remote; then
+231:      if gitq -c user.name="Papa Diop" \
+232:              -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+233:              merge -s ours --no-edit \
+234:              -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
+235:              refs/push-branch/remote >/dev/null 2>&1; then
+
+$ sed -n '224,270p' opencode/push-branch.sh
+if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
+    log "distant déjà contenu dans HEAD : avance rapide"
+  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
+    log "rebase sur le distant réussi"
+  else
+    gitq rebase --abort >/dev/null 2>&1 || true
+    if from_run refs/push-branch/remote; then
+      if gitq -c user.name="Papa Diop" \
+              -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+              merge -s ours --no-edit \
+              -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
+              refs/push-branch/remote >/dev/null 2>&1; then
+        log "conflit limité aux sauvegardes du run : arbre de l'agent conservé, historique distant gardé"
+      else
+        gitq merge --abort >/dev/null 2>&1 || true
+        log "fusion de conservation impossible : passage par la branche de secours"
+        backup_push
+        exit $?
+      fi
+    else
+      backup_push
+      exit $?
+    fi
+  fi
+fi
+
+h=$(gitq rev-parse HEAD) || { err "HEAD illisible"; exit 1; }
+range_checks "$h" "$branch" || exit 1
+if ! push_refspec "$refspec"; then
+  err "push refusé (branche avancée ailleurs ou droit insuffisant), rien n'a été forcé"
+  exit 1
+fi
+log "push OK : $branch (${h:0:7})"
+exit 0
+
+$ python3 - <<'PY'
+from pathlib import Path
+p = Path('opencode/push-branch.sh')
+s = p.read_text()
+old_header = '''# Cas :
+#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;
+#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de
+#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent
+#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste
+#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;
+#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une
+#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la
+#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de
+#    départ, clé ISA), et la commande sort en échec en nommant cette branche.
+'''
+new_header = '''# Cas :
+#  - la branche distante est un ancêtre de HEAD : avance rapide, rien ne change ;
+#  - sinon, l'origine est décidée AVANT tout rebase : si TOUS les commits présents seulement
+#    à distance sont connus du démon de sauvegarde de CE run (SHA notés dans son état, jamais
+#    un message de commit qu'un agent peut imiter), l'arbre final de l'agent fait foi, que le
+#    rebase puisse réussir ou non : pas de rebase, fusion `-s ours` du distant dans HEAD —
+#    l'historique sauvegardé reste visible —, arbre vérifié identique à celui de l'agent
+#    (refus sinon), puis push en avance rapide ;
+#  - sinon (au moins un commit étranger présent seulement à distance, ou état du démon absent,
+#    vide ou illisible : l'origine n'est pas prouvée) : rebase sur le distant ; s'il réussit
+#    on le garde, sinon rien n'est écrasé et les commits de l'agent partent sur une branche
+#    de secours après les MÊMES contrôles que le push normal (gitleaks sur la plage complète,
+#    garde de destination, main/master interdits, ancêtre du SHA de départ, clé ISA), et la
+#    commande sort en échec en nommant cette branche.
+'''
+assert old_header in s
+s = s.replace(old_header, new_header)
+
+old_comment = '''# --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du
+#     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.
+'''
+new_comment = '''# --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du
+#     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.
+#     Décidée avant tout rebase : l'arbre de l'agent fait foi dès que l'origine est prouvée.
+'''
+assert old_comment in s
+s = s.replace(old_comment, new_comment)
+
+old_main = '''  if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
+    log "distant déjà contenu dans HEAD : avance rapide"
+  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
+    log "rebase sur le distant réussi"
+  else
+    gitq rebase --abort >/dev/null 2>&1 || true
+    if from_run refs/push-branch/remote; then
+      if gitq -c user.name="Papa Diop" \\
+              -c user.email="76528706+LordThiouk@users.noreply.github.com" \\
+              merge -s ours --no-edit \\
+              -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \\
+              refs/push-branch/remote >/dev/null 2>&1; then
+        log "conflit limité aux sauvegardes du run : arbre de l'agent conservé, historique distant gardé"
+      else
+        gitq merge --abort >/dev/null 2>&1 || true
+        log "fusion de conservation impossible : passage par la branche de secours"
+        backup_push
+        exit $?
+      fi
+    else
+      backup_push
+      exit $?
+    fi
+  fi
+'''
+new_main = '''  if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
+    log "distant déjà contenu dans HEAD : avance rapide"
+  elif from_run refs/push-branch/remote; then
+    agent_head=$(gitq rev-parse HEAD) || { err "HEAD illisible"; exit 1; }
+    agent_tree=$(gitq rev-parse 'HEAD^{tree}') || { err "arbre de HEAD illisible"; exit 1; }
+    if gitq -c user.name="Papa Diop" \\
+            -c user.email="76528706+LordThiouk@users.noreply.github.com" \\
+            merge -s ours --no-edit \\
+            -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \\
+            refs/push-branch/remote >/dev/null 2>&1; then
+      merged_tree=$(gitq rev-parse 'HEAD^{tree}' 2>/dev/null || true)
+      if [ "$merged_tree" != "$agent_tree" ]; then
+        gitq reset --hard "$agent_head" >/dev/null 2>&1 || true
+        err "l'arbre de l'agent n'est pas conservé après la fusion : rien n'est poussé"
+        exit 1
+      fi
+      log "distant composé uniquement des sauvegardes du run : pas de rebase, arbre de l'agent conservé, historique distant gardé"
+    else
+      gitq merge --abort >/dev/null 2>&1 || true
+      log "fusion de conservation impossible : passage par la branche de secours"
+      backup_push
+      exit $?
+    fi
+  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
+    log "rebase sur le distant réussi"
+  else
+    gitq rebase --abort >/dev/null 2>&1 || true
+    backup_push
+    exit $?
+  fi
+'''
+assert old_main in s
+s = s.replace(old_main, new_main)
+p.write_text(s)
+PY
+bash -n opencode/push-branch.sh && echo syntax-ok
+syntax-ok
+
+$ bash opencode/tests/push-branch-test.sh > /tmp/case9_after.txt 2>&1; rc=$?; echo "rc=$rc"; cat /tmp/case9_after.txt
+rc=0
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+OK   9. sauvegarde retirée : pas de rebase, arbre de l'agent poussé tel quel, sauvegarde ancêtre
+OK   10. sauvegarde et commit étranger : rebase, commit étranger conservé
+PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA, sauvegarde retirée, sauvegarde et étranger
+
+$ shellcheck -x opencode/push-branch.sh opencode/tests/push-branch-test.sh; echo "shellcheck rc=$?"; echo ---; grep -n "| grep -q" opencode/tests/push-branch-test.sh || echo "no pipe-to-grep-q"; echo ---; sed -n '1,60p' opencode/tests/run-all.sh
+shellcheck rc=0
+---
+no pipe-to-grep-q
+---
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-concurrency-test.sh
+  hf-corpus-test.sh
+  agent-run-flutter-test.sh
+  agent-autostop-test.sh
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-build-reanchor-test.sh
+  agent-run-wippush-test.sh
+  agent-run-silence-test.sh
+  silence-watch-test.sh
+  http-timeout-silence-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  push-branch-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  internal-logs-test.sh
+  role-guards-test.sh
+  agent-trace-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  isa-features-test.sh
+  build-parallel-plan-test.sh
+  isa-ui-scope-test.sh
+  build-parallel-e2e-harness-test.sh
+  human-tick-pr-test.sh
+  isa-pipeline-concurrency-test.sh
+  isa-pipeline-advance-test.sh
+  isa-pipeline-wake-test.sh
+  isa-pipeline-prompt-guard-test.sh
+  isa-pipeline-timeout-test.sh
+  isa-pipeline-bricks-test.sh
+  isa-pipeline-close-prep-test.sh
+  isa-pipeline-stop-test.sh
+  verify-verdict-test.sh
+  verify-status-gate-test.sh
+  verify-raw-tests-test.sh
+  verify-mech-checks-test.sh
+  verify-workflow-test.sh
+  reject-cache-hit-test.sh
+  sign-vera-carry-test.sh
+  ensure-completeness-pre-test.sh
+
+$ rm -f /tmp/run-all.log /tmp/run-all.pid /tmp/run-all.done; nohup bash -c 'bash opencode/tests/run-all.sh; rc=$?; echo "EXIT:$rc" >> /tmp/run-all.log; echo "$rc" > /tmp/run-all.done' > /tmp/run-all.log 2>&1 & echo $! > /tmp/run-all.pid; echo "started pid $(cat /tmp/run-all.pid)"
+started pid 9979
+
