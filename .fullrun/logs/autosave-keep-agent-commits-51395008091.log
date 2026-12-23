@@ -3593,3 +3593,465 @@ $ grep -n "WIP_STATE\|PUSHED\|/pushed\|wip" .github/workflows/_agent-run.yml | h
 → Read .github/workflows/_agent-run.yml [offset=2320, limit=120]
 → Read opencode/tests/autosave-test.sh
 → Read .github/workflows/_agent-run.yml [offset=1180, limit=90]
+→ Read opencode/tests/run-all.sh
+→ Read opencode/tests/lib.sh
+
+$ grep -n "isa.key\|ISA_STAMP_KEY\|isa_key\|keylen" .github/workflows/_agent-run.yml | head -30; echo ---; grep -n "wippush\|fullrun-wip\|pkill" .github/workflows/_agent-run.yml | head -40
+135:      ISA_STAMP_KEY:
+855:        # Avant : if agent != task → task.yml héritait ISA_STAMP_KEY (secrets: inherit)
+859:        # « Exécuter opencode » ne reçoit pas ISA_STAMP_KEY (env -i).
+861:          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+864:          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::secret ISA_STAMP_KEY absent (acte Papa requis)"; exit 1; }
+865:          echo "::add-mask::$ISA_STAMP_KEY"
+869:          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$K" )
+870:          [ "$(tr -d '\n' < "$K" | wc -c)" -ge 64 ] || { echo "::error::ISA_STAMP_KEY trop courte (64 hex attendus)"; exit 1; }
+989:        # ISA_STAMP_KEY dans l'ENV du process : FullRunBuildGuard.humanTickExempt lit
+994:          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+1048:          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+1049:            echo "::add-mask::$ISA_STAMP_KEY"
+1147:          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+1166:          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+1167:            printf '%s' "$ISA_STAMP_KEY" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+1174:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+1217:            WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+1921:          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+2089:            [ -n "${ISA_STAMP_KEY:-}" ] || {
+2090:              echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
+2126:            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+2164:            [ -n "${ISA_STAMP_KEY:-}" ] || {
+2165:              echo "::error::ISA_STAMP_KEY absente : rewrite carry plan impossible, run en échec"
+2170:            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+---
+246:          # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
+250:            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+1200:          T=/opt/fullrun-tools; L=/opt/fullrun-wip
+1204:          [ -x "$T/wippush.sh" ] && [ -x "$T/gitleaks" ] \
+1205:            || { echo "::warning::wippush/gitleaks absents : pas de push périodique"; exit 0; }
+1223:            setsid -f nice -n 0 "$T/wippush.sh" daemon > "$RUNNER_TEMP/wip.out" 2>&1 &
+1230:          [ "$ok" = 1 ] || { echo "::warning::démon wippush non démarré : le run continue sans"; exit 0; }
+1242:          for f in /opt/fullrun-live/pid /opt/fullrun-wip/pid; do
+1652:          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+1927:          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+
+$ grep -n "WIP_STATE\|pushed" opencode/wippush.sh
+15:# $WIP_STATE/status pour l'étape de contrôle.
+30:: "${WIP_STATE:?}" "${WIP_REPO:?}" "${WIP_BRANCH:?}" "${WIP_JOB:?}" "${WIP_RUN:?}"
+76:PUSHED="$WIP_STATE/pushed"
+77:STATUS="$WIP_STATE/status"
+80:mkdir -p "$WIP_STATE" || exit 3
+91:  env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+122:      timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+128:      timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+150:  timeout -k 5 "${WIP_AUTOSAVE_TIMEOUT:-60}" env -i PATH="${PATH}" HOME="$WIP_STATE" AS_REPO="$WIP_REPO" AS_BRANCH="$WIP_BRANCH" \
+151:    AS_TMP="$WIP_STATE" AS_GITLEAKS="$GL" AS_GL_CONFIG="${WIP_GL_CONFIG:-}" AS_GL_IGNORE="${WIP_GL_IGNORE:-}" \
+152:    AS_CTL_TIMEOUT="$CTL_TMO" "${as_env[@]}" bash "$as" 2>"$WIP_STATE/autosave.err" \
+157:    say "autosave en échec (code $rc) : travail non sauvegardé ce tour-ci$(head -c 200 "$WIP_STATE/autosave.err" 2>/dev/null | tr -cd 'A-Za-z0-9._ :-' | sed 's/^/ — /')"
+165:  w=$(mktemp -d "$WIP_STATE/work.XXXXXX") || { say "wip non poussé : échec (dossier de travail)"; return 0; }
+180:  if ! timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+261:    # Superviseur : $WIP_STATE/pid est SON pid. Chaque passage tourne dans un processus fils borné
+267:    printf '%s\n' "$$" > "$WIP_STATE/pid"
+279:      printf '%s\n' "$wp" > "$WIP_STATE/worker.pid" 2>/dev/null || true
+290:    rm -f "$WIP_STATE/worker.pid" 2>/dev/null || true
+
+$ grep -n "clé ISA\|cle ISA\|isa\.key\|isa_key\|ISA_KEY" .github/workflows/_agent-run.yml opencode/*.sh | head -40
+.github/workflows/_agent-run.yml:801:      - name: Préparer le socle ISA inscriptible (agents FullRun)
+.github/workflows/_agent-run.yml:851:          echo "Socle ISA prêt : bun $(/usr/local/bin/bun --version), ~/.claude/LIFEOS/TOOLS"
+.github/workflows/_agent-run.yml:1167:            printf '%s' "$ISA_STAMP_KEY" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+.github/workflows/_agent-run.yml:1174:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+.github/workflows/_agent-run.yml:1217:            WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+.github/workflows/_agent-run.yml:1516:            OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+.github/workflows/_agent-run.yml:1543:              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+.github/workflows/_agent-run.yml:1644:              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+opencode/autosave.sh:105:          WIP_ISA_KEY_FILE="${AS_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+opencode/autosave.sh:111:        WIP_ISA_KEY_FILE="${AS_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+opencode/extra-repos.sh:5:#   extra-repos.sh check     garde-fous + gitleaks + clé ISA ; écrit l'état (dépôt modifié ou non)
+opencode/extra-repos.sh:261:    # gitleaks + clé ISA sur les seuls commits du run, dans un dépôt nu neuf.
+opencode/extra-repos.sh:287:    if [ -n "${EXTRA_ISA_KEY_FILE:-}" ] && [ -s "${EXTRA_ISA_KEY_FILE}" ]; then
+opencode/extra-repos.sh:290:      if grep -qiF -- "$(tr -d '\n' < "$EXTRA_ISA_KEY_FILE")" "$work/run-$r.diff"; then
+opencode/extra-repos.sh:294:        fail "$r : la clé ISA apparaît dans les commits, push refusé"
+opencode/extra-repos.sh:418:# clé ISA, jamais main, jamais --force). Les échecs sont des lignes [suivi], jamais fatals.
+opencode/extra-repos.sh:462:        WIP_ISA_KEY_FILE="${EXTRA_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+opencode/extra-repos.sh:474:        WIP_ISA_KEY_FILE="${EXTRA_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+opencode/internal-logs.sh:82:    if OC_ISA_KEY_FILE="$key" OC_LOG_MAX="$max_bytes" \
+opencode/internal-logs.sh:129:  if ! OC_ISA_KEY_FILE="$key" OC_LOG_MAX="$max_bytes" \
+opencode/livelog.sh:4:# force). Si gitleaks (ou la clé ISA) trouve encore quelque chose après masquage, l'instantané
+opencode/livelog.sh:114:  local w raw red mode file f blob tree parent="" sha rc key="${LIVE_ISA_KEY_FILE:-/dev/null}" cfg=()
+opencode/livelog.sh:122:  if ! timeout -k 5 "$CTL_TMO" env OC_ISA_KEY_FILE="$key" OC_LOG_MAX="${LIVE_MAX:-5242880}" \
+opencode/merge-signed-carry.sh:133:for c in "${OC_ISA_KEY_FILE:-}" "${EXTRA_ISA_KEY_FILE:-}" "${LIVE_ISA_KEY_FILE:-}" "${WIP_ISA_KEY_FILE:-}"; do
+opencode/redact-log.sh:4:# de jetons courants, la clé ISA et les noms de fichiers du corpus audio (que gitleaks prend pour
+opencode/redact-log.sh:36:# La clé ISA est lue par perl depuis le fichier (jamais en argument ni en variable d'env).
+opencode/redact-log.sh:37:OC_ISA_KEY_FILE="${OC_ISA_KEY_FILE:-$HOME/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key}" perl -0777 -pe '
+opencode/redact-log.sh:40:    if (open(my $f, "<", $ENV{OC_ISA_KEY_FILE})) { local $/; $k = <$f> // ""; close $f; $k =~ s/\s+//g; }
+opencode/subagent-watch.sh:38:  if OC_ISA_KEY_FILE="$key" bash "$redact" "$work/raw" "$work/red" 2>/dev/null && [ -s "$work/red" ]; then
+opencode/wippush.sh:10:# le contrôle de clé ISA ; si propre, pousser la branche seulement (jamais main, jamais force, un
+opencode/wippush.sh:43:# Passage borné (défaut 120 s) et contrôles (gitleaks, diff de clé ISA) bornés à 180 s : un
+opencode/wippush.sh:140:# quel commit du run (gitleaks sur la plage, clé ISA) avant d'être poussés. WIP_AUTOSAVE=0 la coupe.
+opencode/wippush.sh:149:  [ -n "${WIP_ISA_KEY_FILE:-}" ] && as_env+=("AS_ISA_KEY_FILE=$WIP_ISA_KEY_FILE")
+opencode/wippush.sh:231:  if [ -n "${WIP_ISA_KEY_FILE:-}" ] && [ -s "$WIP_ISA_KEY_FILE" ]; then
+opencode/wippush.sh:232:    keylen=$(tr -d ' \t\r\n' < "$WIP_ISA_KEY_FILE" | wc -c)
+opencode/wippush.sh:238:        rm -rf "$w"; say "wip non poussé : contrôle de clé ISA incomplet (code $rc)"; return 0
+opencode/wippush.sh:240:      if grep -qiF -- "$(tr -d ' \t\r\n' < "$WIP_ISA_KEY_FILE")" "$w/run.diff" 2>/dev/null; then
+opencode/wippush.sh:241:        rm -rf "$w"; say "wip non poussé : la clé ISA apparaît dans les commits"; return 0
+
+$ grep -rn "push-branch\|push_branch" --include=*.sh --include=*.yml --include=*.md . | head -30
+./.github/workflows/_agent-run.yml:1979:          push_branch() {
+./.github/workflows/_agent-run.yml:2263:            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+./.github/workflows/_agent-run.yml:2379:              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+./opencode/tests/agent-autostop-test.sh:85:# avant un commit propre) précède toujours push_branch.
+./opencode/tests/agent-autostop-test.sh:87:i_pushbranch = push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+./opencode/tests/agent-autostop-test.sh:89:    "wip_commit (filet de sécurité post-arrêt) doit précéder push_branch"
+./opencode/tests/agent-autostop-test.sh:91:# wip_commit/push_branch, pas les exécuter — rien n'est jamais poussé sur la
+./opencode/tests/agent-autostop-test.sh:95:    "la garde read_only_target doit précéder wip_commit/push_branch (verify = aucun push)"
+./opencode/tests/agent-autostop-test.sh:98:    "read_only_target doit sauter wip_commit/push_branch (continue), jamais les exécuter"
+./opencode/tests/verify-workflow-test.sh:152:assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+
+$ grep -n "push_branch\|keylen\|isa.key\|run.diff" .github/workflows/opencode-fullrun.yml | head -40
+962:          printf '%s' "${ISA_STAMP_KEY:-}" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+1053:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+1096:            WIP_GL_IGNORE="$T/gitleaks-ignore" WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+1311:          rm -f "$OC_WORK/log.redacted" "$OC_WORK/gitleaks.json" "$OC_WORK/log.index" "$OC_WORK/run.diff"
+1347:          trap 'rm -f "$K" "$OC_WORK/run.diff" "$OC_WORK/log.redacted" "$OC_WORK/log.index"' EXIT
+1476:              git -C "$S" log -p --binary --no-ext-diff --no-textconv --format= "$3" > "$OC_WORK/run.diff"
+1477:              if grep -qiF -- "$(tr -d '\n' < "$K")" "$OC_WORK/run.diff"; then return 2; fi
+
+$ sed -n '1500,1560p' .github/workflows/_agent-run.yml; echo ====; sed -n '1630,1680p' .github/workflows/_agent-run.yml
+collect_reason="success"
+            if [ -f "$silence_flag" ]; then
+              collect_reason="silence"
+            elif [ "$rc" -eq 124 ]; then
+              collect_reason="timeout"
+            elif [ "$rc" -ne 0 ]; then
+              collect_reason="error"
+            fi
+            # Sessions opencode (agent principal ET sous-agents enfants) : exportées à CHAQUE
+            # fin de tentative, y compris silence/quota/timeout/erreur ; le brut passe ensuite
+            # par la collecte (masquage redact-log.sh + gitleaks au push).
+            python3 -I "$TOOLS_DIR/opencode/agent-trace.py" export \
+              --home "$agent_home" --out "$trace_dir" --since-ms "$since_ms" \
+              --expect "${TARGET_AGENT:-}" --forbid "${forbid_agents:-}" >/dev/null 2>&1 \
+              || echo "::warning::export des sessions opencode impossible sur $m"
+            collect_rc=0
+            OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+              bash "$TOOLS_DIR/opencode/internal-logs.sh" collect \
+                --dir "$logdir" --dir "$trace_dir" --since "$marker" --out "$internal_root" \
+                --label "$attempt_label" \
+                --redact "$TOOLS_DIR/opencode/redact-log.sh" \
+                --key-file "$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                --reason "$collect_reason" >/dev/null 2>&1 || collect_rc=$?
+            if [ "$collect_rc" -ne 0 ]; then
+              echo "::warning::collecte des journaux internes opencode impossible sur $m (code $collect_rc)"
+            fi
+            if [ -d "$internal_root/$attempt_label" ]; then
+              sudo install -d -o root -g root -m 0700 "$STATE_DIR/internal-logs" || true
+              sudo rm -rf "$STATE_DIR/internal-logs/$attempt_label" || true
+              sudo cp -a "$internal_root/$attempt_label" "$STATE_DIR/internal-logs/$attempt_label" || true
+              sudo chown -R root:root "$STATE_DIR/internal-logs/$attempt_label" 2>/dev/null || true
+              sudo chmod -R go-w "$STATE_DIR/internal-logs/$attempt_label" 2>/dev/null || true
+            fi
+            # Silence : bascule immédiate vers le modèle suivant (temps restant conservé).
+            if [ "$autostop_hit" -eq 0 ] && [ -f "$silence_flag" ]; then
+              status="timeout"
+              show_internal "$attempt_label" "silence"
+              echo "Silence ${SILENCE_SEC}s sans sortie sur $m : bascule vers le modèle suivant"
+              continue
+            fi
+            # Conserve une trace masquée : le brut reste dans RUNNER_TEMP (agent),
+            # la copie root-owned est publiée plus bas pour le statut.
+            if [ -s "$log" ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+                tail -n 200 "$agent_tmp/redacted.log" > "$agent_tmp/oc-tail"
+              else
+                echo "::warning::redaction du journal opencode impossible"
+              fi
+            fi
+            # Arrêt automatique : pas de lecture quota/rc sur un process coupé par
+            # le signal de fin ; on garde status=ok et on va au commit/push.
+            if [ "$autostop_hit" -eq 0 ]; then
+            qrc=0
+            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+              --output "$log" --internal-log-dir "$logdir" --since-file "$marker" >/dev/null || qrc=$?
+            if [ "$qrc" -eq 10 ]; then
+              echo "Quota atteint sur $m : bascule vers le modèle suivant"
+              status="quota"
+              show_internal "$attempt_label" "quota"
+              continue
+====
+              if [ "$gate_rc" -ne 0 ]; then
+                status="erreur"
+                echo "::error::porte de sous-agents : refus (l'étape n'est pas prouvée menée par ${TARGET_AGENT})"
+                show_internal "$attempt_label" "porte-sous-agents"
+                break
+              fi
+            fi
+            if [ "$status" != "ok" ]; then
+              show_internal "$attempt_label" "$status"
+            fi
+            # Verdict read-only (verify-*) : capturer /tmp/task_done.md tout de suite (il
+            # ne survit pas à la fin du job). On ne persiste que le fichier redacté, sous
+            # contrôle root ; la porte de statut ne lit que sa 1re ligne JSON stricte.
+            if [ -f /tmp/task_done.md ]; then
+              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+              fi
+            fi
+            break
+          done
+          # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
+          pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          case "$status" in
+            ok) stop_prog=ok ;;
+            timeout) stop_prog=plafond ;;
+            *) stop_prog=erreur ;;
+          esac
+          kill "$progress_mon" 2>/dev/null || true
+          wait "$progress_mon" 2>/dev/null || true
+          /opt/fullrun-tools/progress.sh once fin "$stop_prog" || true
+          if [ -s "$agent_tmp/oc-tail" ]; then
+            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+          else
+            sudo rm -f "$STATE_DIR/oc-tail"
+          fi
+          res="$RUNNER_TEMP/oc-result.$$"
+          printf 'status=%s\nmodel=%s\nrc=%s\n' "$status" "$used" "${rc:-}" > "$res"
+          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+          rm -f "$res"
+          echo "opencode : status=$status model=$used rc=${rc:-}"
+
+      - name: Statut opencode (publié hors de portée de l'agent)
+        id: oc
+        if: always()
+        run: |
+          set -euo pipefail
+          status="erreur"
+          model=""
+          rc=""
+          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+
+$ command -v shellcheck actionlint gitleaks yq jq python3; echo ---; ls opencode/config; cat .github/workflows/task.yml
+/usr/bin/shellcheck
+/usr/local/bin/gitleaks
+/usr/bin/yq
+/usr/bin/jq
+/usr/bin/python3
+---
+opencode.json
+name: Task (lifeos-ci)
+run-name: Task ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ inputs.branch }}
+
+# Tâche opencode simple : revues, correctifs, réglages. Aucun enchaînement.
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        type: choice
+        required: true
+        default: antenly
+        options:
+          - antenly
+          - antenly-ci
+          - galass-ci
+          - Galass_Rider
+          - Galass_Driver
+          - Galass_backend
+          - galass-emu-actions-pub
+          - lifeos
+          - lifeos-ci
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces (vide = aucun)"
+        type: string
+        required: false
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture vers LordThiouk/lifeos (branche + PR uniquement)"
+        type: boolean
+        required: false
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible, déjà poussée (jamais main/master)"
+        type: string
+        required: true
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        type: string
+        required: true
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        type: string
+        required: false
+        default: ""
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        type: string
+        required: true
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence"
+        type: string
+        required: false
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        type: string
+        required: false
+        default: "45"
+      model:
+        description: "Modèle opencode à essayer en premier (vide = ordre de models.txt)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  task:
+    uses: ./.github/workflows/_agent-run.yml
+    with:
+      agent: task
+      target_repo: ${{ inputs.target_repo }}
+      extra_repos: ${{ inputs.extra_repos }}
+      lifeos_write: ${{ inputs.lifeos_write }}
+      branch: ${{ inputs.branch }}
+      prompt_path: ${{ inputs.prompt_path }}
+      isa_path: ${{ inputs.isa_path }}
+      job_name: ${{ inputs.job_name }}
+      lifeos_ref: ${{ inputs.lifeos_ref }}
+      timeout_minutes: ${{ inputs.timeout_minutes }}
+      model: ${{ inputs.model }}
+    # ISA_STAMP_KEY via inherit → étape « Clé d'empreinte ISA » de _agent-run.yml
+    # uniquement (fichier umask 077 ; jamais affichée ; jamais arg de commande).
+    secrets: inherit
+
+$ ls -la /home/runner/work/lifeos-ci/lifeos-ci/ 2>/dev/null; ls /home/runner/work/_temp/oc/ 2>/dev/null; ls /home/runner/work/_temp/oc-agent/ 2>/dev/null
+total 20
+drwxr-xr-x  5 runner runner 4096 Dec 23 17:30 .
+drwxr-xr-x  3 runner runner 4096 Dec 23 17:30 ..
+drwxr-xr-x  8 runner runner 4096 Dec 23 17:30 ci
+dr-xr-xr-x 16 runner runner 4096 Dec 23 17:30 lifeos
+drwxr-xr-x  8 runner runner 4096 Dec 23 17:30 target
+opencode.json
+opencode.log
+prompt.md
+attempt.start
+home
+internal-logs
+oc-tail
+oc.pid
+opencode
+redacted.log
+run-deepseek-v4.1-flash-free.log
+run-subq-savant-1.4-free.log
+trace
+
+$ git log --oneline -3 -S 'clé ISA' -- .github/workflows/_agent-run.yml | head; git log --oneline -3 -S 'keylen' -- .github/workflows/_agent-run.yml | head
+(no output)
+
+→ Read opencode/tests/upstream-fullrun/wippush-test.sh
+
+$ grep -rn "WIP_STATE/pushed\|/pushed" /home/runner/work/lifeos-ci/lifeos-ci/lifeos --include=*.md --include=*.ts --include=*.sh -l 2>/dev/null | head -20
+(no output)
+
+$ git log --oneline -15 -- .github/workflows/_agent-run.yml
+be01a2dd feat(isa-pipeline): corpus HF privé générique (build, verify, max) + retrait des noms de produit (#127)
+12103c09 feat(ci): sous-agents dédiés obligatoires, porte fail-closed et journaux des sous-agents (#124)
+4de9a912 fix(ci): stabilité du runner et CI générique (#123)
+bc09c2a1 lifeos-ci task fix-internal-logs-roles (fix/internal-logs-and-role-guards) (#122)
+6df55469 lifeos-ci task fix-http-timeout-watchdog (fix/http-timeout-silence-watchdog) (#121)
+d5727e13 wip(fix-pipe-step1): partial work (agent stopped) (#120)
+bee675f3 fix(agent-run): activer Flutter 3.44.9 pour task et build (#117)
+8b6b7fbb fix(runner): install pinned uv generically for Python/uv target repos (#115)
+b9c6df1b fix(verify-gate): generic test-cmd validation, feature fingerprint, and timeout budgets (#114)
+d22578aa fix(verify): portes raw-tests strictes (cmd, count>0, rôles)
+e3ec3d43 fix(verify): portes sortie brute des tests et empreinte vide
+fc131388 fix(build): re-ancrer les preuves ISC après un changement de code (#108)
+af31441e fix(serena): rewrite carry étape 3 si scope_fp périmé (#107)
+71c4223a fix(vera): rewrite carry étape 2 si scope_fp périmé (input) (#104)
+c284d29c fix(isa-pipeline): Max global préflight + dash vivant (Bugs A/B E2E) (#99)
+
+$ grep -rn "autosave\|wippush\|push_branch" docs README.md INVENTAIRE.md 2>/dev/null | head -30
+INVENTAIRE.md:20:| `autosave-test.sh` | `e019782fe662 (188 l.)` | `c44813c53195 (190 l.)` | `c44813c53195 (190 l.)` | **différent** |
+INVENTAIRE.md:21:| `autosave.sh` | `2eaa914d11ca (239 l.)` | `26bcd9c93433 (249 l.)` | `26bcd9c93433 (249 l.)` | **différent** |
+INVENTAIRE.md:77:| `wippush-test.sh` | `df14225a4adf (164 l.)` | `e1383bcec08f (176 l.)` | `9562e1787a9a (176 l.)` | **différent** |
+INVENTAIRE.md:78:| `wippush.sh` | `97e0dc2de590 (254 l.)` | `54307e994db6 (270 l.)` | `e58054e959fc (274 l.)` | **différent** |
+INVENTAIRE.md:100:- `autosave-test.sh` — À garder : **seed = galass** (`c44813c53195`, 190 l.) : liste de fichiers interdits actualisée (`.env`, credentials, google-services, keystores, secrets PSP). antenly (`e019782fe662`, 188 l.) teste l'ancienne liste (`keys.json`, corpus, evidence).
+INVENTAIRE.md:101:- `autosave.sh` — À garder : **seed = galass** (`26bcd9c93433`, 249 l.) : réintègre les enregistrements signés via `merge-signed-carry.sh` avant le commit `wip(carry)` + deny list galass. antenly (`2eaa914d11ca`, 239 l.) n'a pas la fusion des carry signés.
+INVENTAIRE.md:143:- `wippush-test.sh` — À garder : **seed = galass** (`9562e1787a9a`, 176 l.) : ~12 l. de cas en plus vs antonly (`df14225a4adf`, 164 l.).
+INVENTAIRE.md:144:- `wippush.sh` — À garder : **seed** (`e58054e959fc`, 274 l.) : `REMOTE` dérivé de `TARGET_REPO`/liste blanche via `allowed-repos.sh`, garde-fous. galass (`54307e994db6`, 270 l.) est proche ; antonly (`97e0dc2de590`, 254 l.) reste figé sur antenly.
+INVENTAIRE.md:168:  - identiques à galass seul : `allowed-repos.sh`, `autosave-test.sh`, `autosave.sh`,
+INVENTAIRE.md:174:  `wippush`). Ils ne doublonnent aucun test plat du seed (aucun nom de base commun avec
+
+$ git log -p -S 'ISA_STAMP_KEY' --oneline -- .github/workflows/_agent-run.yml | grep -n "keylen\|run.diff\|ISA_STAMP_KEY" | head -30
+44:+            [ -n "${ISA_STAMP_KEY:-}" ] || {
+45:+              echo "::error::ISA_STAMP_KEY absente : rewrite carry vera impossible, run en échec"
+50:+            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+85:1fe2a317 fix(agent-run): ISA_STAMP_KEY dans l'env du préflight (exemption HT)
+94:+        # ISA_STAMP_KEY dans l'ENV du process : FullRunBuildGuard.humanTickExempt lit
+99:+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+110:+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+111:+            echo "::add-mask::$ISA_STAMP_KEY"
+140:+        # Avant : if agent != task → task.yml héritait ISA_STAMP_KEY (secrets: inherit)
+144:+        # « Exécuter opencode » ne reçoit pas ISA_STAMP_KEY (env -i).
+146:           ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+150:           ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$K" )
+151:           [ "$(tr -d '\n' < "$K" | wc -c)" -ge 64 ] || { echo "::error::ISA_STAMP_KEY trop courte (64 hex attendus)"; exit 1; }
+187:+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+210:+            [ -n "${ISA_STAMP_KEY:-}" ] || {
+211:+              echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
+216:+            ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+257:+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+260:+          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::secret ISA_STAMP_KEY absent (acte Papa requis)"; exit 1; }
+261:+          echo "::add-mask::$ISA_STAMP_KEY"
+265:+          ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$K" )
+266:+          [ "$(tr -d '\n' < "$K" | wc -c)" -ge 64 ] || { echo "::error::ISA_STAMP_KEY trop courte (64 hex attendus)"; exit 1; }
+444:+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+463:+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+464:+            printf '%s' "$ISA_STAMP_KEY" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+662:+      ISA_STAMP_KEY:
+
+$ grep -rn "push_branch\|refs/heads/\$" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/.github 2>/dev/null | head; ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos | head -30
+CLAUDE.md
+ISA.md
+LIFEOS
+MEMORY
+README.md
+Workflows
+agents
+bun.lock
+commands
+hooks
+opencode
+package.json
+rules
+scripts
+secrets
+settings.template.json
+skills
+skills-shared
+
+$ grep -rln "merge -s ours\|-s ours" /home/runner/work/lifeos-ci/lifeos-ci/lifeos /home/runner/work/lifeos-ci/lifeos-ci/ci 2>/dev/null | head -20
+(no output)
+
+$ grep -rn "wip\|autosave" /home/runner/work/lifeos-ci/lifeos-ci/lifeos/Workflows 2>/dev/null | head -10; ls /home/runner/work/lifeos-ci/lifeos-ci/lifeos/Workflows 2>/dev/null | head
+Interview.md
+Setup.md
+Uninstall.md
+Update.md
+
+$ ls /home/runner/work/lifeos-ci/lifeos-ci/ci | head; git -C /home/runner/work/lifeos-ci/lifeos-ci/ci log --oneline -3 2>/dev/null; git -C /home/runner/work/lifeos-ci/lifeos-ci/ci branch --show-current 2>/dev/null
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+9588c328 fix(fullrun): propager hf_corpus et corpus_repo dans fr-fullrun et ses relances (#128)
+be01a2dd feat(isa-pipeline): corpus HF privé générique (build, verify, max) + retrait des noms de produit (#127)
+3d6f631e fix(internal-logs): trap EXIT sur variable globale (w: unbound variable) (#126)
+main
+
