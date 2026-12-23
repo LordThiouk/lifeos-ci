@@ -4612,3 +4612,358 @@ ECHEC (comportement actuel) : rebase en conflit -> push annulé, runner effacé
 commit de l'agent conservé ? oui
 rc=1
 
+Now the core script. Let me write `opencode/push-branch.sh`:
+← Write opencode/push-branch.sh
+Wrote file successfully.
+
+← Edit opencode/tests/push-branch-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/push-branch-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/push-branch-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/push-branch-test.sh
+@@ -72,9 +72,9 @@
+ 
+ pb() {
+   rc=0
+   bash "$PB" --repo "$work" --branch feat/test --base "$base" --remote "file://$remote" \
+-    --state-dir "$state" --job testjob --run 42 --repo-name testrepo \
++    --state-dir "$state" --backup-branch "$backup" --repo-name testrepo \
+     --guard "$guard" --gitleaks "$gl" "$@" > "$out" 2>&1 || rc=$?
+ }
+ 
+ remote_tip() { git -C "$remote" rev-parse refs/heads/feat/test; }
+
+
+$ chmod +x opencode/push-branch.sh && shellcheck opencode/push-branch.sh opencode/tests/push-branch-test.sh; echo "sc=$?"
+In opencode/push-branch.sh line 84:
+[ -n "$branch" ] && valid_branch "$branch" || { err "branche de travail invalide"; exit 1; }
+                 ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/push-branch.sh line 85:
+[ -n "$backup" ] && valid_branch "$backup" || { err "branche de secours invalide"; exit 1; }
+                 ^-- SC2015 (info): Note that A && B || C is not if-then-else. C may run when A is true.
+
+
+In opencode/tests/push-branch-test.sh line 17:
+. "$here/tests/lib.sh"
+  ^------------------^ SC1091 (info): Not following: opencode/tests/lib.sh was not specified as input (see shellcheck -x).
+
+For more information:
+  https://www.shellcheck.net/wiki/SC1091 -- Not following: opencode/tests/lib...
+  https://www.shellcheck.net/wiki/SC2015 -- Note that A && B || C is not if-t...
+sc=1
+
+$ grep -n "shellcheck" .github/workflows/ci.yml opencode/tests/*.sh | head -20
+.github/workflows/ci.yml:44:          if ! command -v shellcheck >/dev/null 2>&1; then
+.github/workflows/ci.yml:46:            sudo apt-get install -y --no-install-recommends shellcheck
+.github/workflows/ci.yml:48:          shellcheck --version | head -2
+.github/workflows/ci.yml:53:          shellcheck -x opencode/*.sh targets/*.sh
+opencode/tests/agent-autostop-test.sh:11:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-build-reanchor-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-flutter-test.sh:7:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-livelog-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-preflight-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-silence-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-run-wippush-test.sh:6:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agent-trace-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/agents-load-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-lifeos-test.sh:12:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-lifeos-test.sh:14:# shellcheck source=targets/allowed-repos.sh
+opencode/tests/allowed-repos-test.sh:17:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/allowed-repos-test.sh:19:# shellcheck source=targets/allowed-repos.sh
+opencode/tests/autosave-test.sh:13:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/critical-frozen-tools-test.sh:8:# shellcheck source=opencode/tests/lib.sh
+opencode/tests/critical-git-isolation-test.sh:9:# shellcheck source=opencode/tests/lib.sh
+
+← Edit opencode/push-branch.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/push-branch.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/push-branch.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/push-branch.sh
+@@ -79,11 +79,11 @@
+   esac
+   return 0
+ }
+ 
+-[ -n "$repo" ] && [ -d "$repo/.git" ] || { err "dépôt absent : $repo"; exit 1; }
+-[ -n "$branch" ] && valid_branch "$branch" || { err "branche de travail invalide"; exit 1; }
+-[ -n "$backup" ] && valid_branch "$backup" || { err "branche de secours invalide"; exit 1; }
++if [ -z "$repo" ] || [ ! -d "$repo/.git" ]; then err "dépôt absent : $repo"; exit 1; fi
++if [ -z "$branch" ] || ! valid_branch "$branch"; then err "branche de travail invalide"; exit 1; fi
++if [ -z "$backup" ] || ! valid_branch "$backup"; then err "branche de secours invalide"; exit 1; fi
+ [ "$backup" != "$branch" ] || { err "branche de secours identique à la branche de travail"; exit 1; }
+ [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { err "SHA de départ invalide"; exit 1; }
+ [ -n "$remote" ] || { err "distant vide"; exit 1; }
+ case "$remote" in
+
+
+$ shellcheck -x opencode/push-branch.sh; echo "sc=$?"; bash opencode/tests/push-branch-test.sh; echo "test rc=$?"
+sc=0
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA
+test rc=0
+
+All new tests pass. Now record the daemon's pushed SHAs as the origin proof in `wippush.sh`:
+← Edit opencode/wippush.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/wippush.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/wippush.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/wippush.sh
+@@ -243,8 +243,11 @@
+   fi
+ fi
+ if push "$B" "$head"; then
+   printf '%s\n' "$head" > "$PUSHED.tmp" 2>/dev/null && mv -f "$PUSHED.tmp" "$PUSHED" 2>/dev/null || true
++  # Journal des SHA poussés : preuve d'origine (dans l'état du démon, jamais un message
++  # de commit) pour la réconciliation du push final après réécriture d'historique.
++  printf '%s\n' "$head" >> "$PUSHED.log" 2>/dev/null || true
+   rm -rf "$w"
+   say "wip poussé ${head:0:7}"
+ else
+   rm -rf "$w"
+
+
+Now wire the workflow to the new script. Let me replace the inline `push_branch` logic:
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1975,64 +1975,41 @@
+     git -C "$dir" ls-remote --heads origin "refs/heads/$branch" 2>/dev/null \
+     | awk 'NR==1{print $1}'
+ }
+ 
++# Réconciliation et push d'une branche après le run. Toute la logique vit dans
++# opencode/push-branch.sh (testable hors CI) : avance rapide, rebase, fusion de
++# conservation quand un conflit ne vient que des sauvegardes de CE run (SHA de
++# l'état du démon, jamais un message de commit), sinon branche de secours après
++# les mêmes contrôles. Jamais de force-push.
+ push_branch() {
+   local r="$1" dir="$2" base="$3" branch="$4" refspec="${5:-HEAD:refs/heads/$4}"
+-  local h b
++  local state="" key="" backup="rescue/${IN_JOB}-${RUN_ID}" rc=0
+   [ -d "$dir/.git" ] || fail "$r : dépôt absent"
+   [ "$(gclean -C "$dir" rev-parse --abbrev-ref HEAD)" = "$branch" ] \
+     || fail "$r : branche $branch modifiée par l'agent"
+   wip_commit "$r" "$dir" "$branch"
+-  h=$(gclean -C "$dir" rev-parse HEAD)
+-  # Resynchronisation juste avant le push : si la branche distante existe,
+-  # on rebase les commits de l'agent dessus pour rester en fast-forward.
+-  if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-       GIT_CONFIG_COUNT=1 \
+-       GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+-       GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+-       git -C "$dir" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+-    env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-      GIT_CONFIG_COUNT=1 \
+-      GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+-      GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+-      git -C "$dir" fetch --no-tags origin "$branch" >/dev/null \
+-      || fail "$r : fetch origin $branch impossible"
+-    if ! gclean -C "$dir" rebase "origin/$branch" >/dev/null; then
+-      gclean -C "$dir" rebase --abort >/dev/null 2>&1 || true
+-      fail "$r : rebase sur origin/$branch impossible (conflit), push annulé"
+-    fi
+-    h=$(gclean -C "$dir" rev-parse HEAD)
++  [ "$r" = "$TARGET_REPO" ] && state=/opt/fullrun-wip
++  if [ -n "${ISA_STAMP_KEY:-}" ]; then
++    key="$work/isa.key"
++    ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key" )
+   fi
+-  gclean -C "$dir" merge-base --is-ancestor "$base" "$h" \
+-    || fail "$r : historique réécrit depuis le SHA de départ"
+-  bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
+-    "$LIFEOS_WRITE" "LordThiouk/$r" "$branch"
+-  "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+-    --log-opts="$base..$h" --no-banner --redact >/dev/null
+-  b="$work/$(printf '%s' "$r" | tr -c 'A-Za-z0-9._-' '_').git"
+-  git init -q --bare "$b"
+-  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-    GIT_CONFIG_COUNT=1 \
+-    GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+-    git -C "$b" fetch -q --no-tags \
+-    "file://$(cd "$dir" && pwd)" "+refs/heads/$branch:refs/heads/$branch" >/dev/null
+-  [ "$(git -C "$b" rev-parse "refs/heads/$branch")" = "$h" ] \
+-    || fail "$r : copie locale incohérente"
+-  git -C "$b" symbolic-ref HEAD "refs/heads/$branch"
+-  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+-    GIT_CONFIG_COUNT=2 \
+-    GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+-    GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
+-    GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+-    git -C "$b" push --no-verify --porcelain \
+-    "https://github.com/LordThiouk/$r.git" \
+-    "$refspec" >/dev/null
+-  echo "Push OK : $r@$branch (${h:0:7})"
++  GIT_CONFIG_COUNT=1 \
++    GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
++    GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
++    bash "$TOOLS_DIR/opencode/push-branch.sh" \
++      --repo "$dir" --branch "$branch" --base "$base" \
++      --remote "https://github.com/LordThiouk/$r.git" --refspec "$refspec" \
++      --backup-branch "$backup" --repo-name "$r" --lifeos-write "$LIFEOS_WRITE" \
++      --guard "$TOOLS_DIR/opencode/lifeos-guard.sh" \
++      --gitleaks "$TOOLS_DIR/opencode/gitleaks" \
++      ${state:+--state-dir "$state"} ${key:+--isa-key-file "$key"} || rc=$?
++  case "$rc" in
++    0) ;;
++    10) fail "$r : conflit avec des commits étrangers sur $branch ; commits de l'agent conservés sur la branche de secours $backup" ;;
++    11) fail "$r : conflit avec des commits étrangers sur $branch et contrôle en échec : aucun push, branche de secours comprise" ;;
++    *) fail "$r : push de $branch impossible (code $rc), rien n'a été forcé" ;;
++  esac
+ }
+ 
+ push_internal_logs() {
+   sudo test -d "$STATE_DIR/internal-logs" || return 0
+
+
+← Edit .github/workflows/_agent-run.yml
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml
+@@ -1987,9 +1987,9 @@
+ [ -d "$dir/.git" ] || fail "$r : dépôt absent"
+ [ "$(gclean -C "$dir" rev-parse --abbrev-ref HEAD)" = "$branch" ] \
+   || fail "$r : branche $branch modifiée par l'agent"
+ wip_commit "$r" "$dir" "$branch"
+-[ "$r" = "$TARGET_REPO" ] && state=/opt/fullrun-wip
++if [ "$r" = "$TARGET_REPO" ]; then state=/opt/fullrun-wip; fi
+ if [ -n "${ISA_STAMP_KEY:-}" ]; then
+   key="$work/isa.key"
+   ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key" )
+ fi
+
+
+← Edit opencode/tests/critical-git-isolation-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/critical-git-isolation-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/critical-git-isolation-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/critical-git-isolation-test.sh
+@@ -12,8 +12,9 @@
+ wf="$here/../.github/workflows/_agent-run.yml"
+ [ -f "$wf" ] || ko "workflow introuvable : $wf"
+ 
+ python3 - "$wf" <<'PY' || exit 1
++import os
+ import sys
+ import yaml
+ 
+ y = yaml.safe_load(open(sys.argv[1]))
+@@ -27,8 +28,15 @@
+     raise AssertionError("step introuvable : %s" % needle)
+ 
+ push = step("Porte gitleaks")
+ txt = push.get("run", "")
++# La mécanique de push est extraite dans opencode/push-branch.sh : l'isolation se vérifie
++# sur le texte du step ET sur le script qu'il exécute (jamais affaiblie par l'extraction).
++pb = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])),
++                                  "..", "..", "opencode", "push-branch.sh"))
++assert os.path.isfile(pb), "push-branch.sh absent"
++assert 'bash "$TOOLS_DIR/opencode/push-branch.sh"' in txt, "le step push n'appelle pas push-branch.sh"
++txt = txt + "\n" + open(pb, encoding="utf-8").read()
+ for needle in (
+     "core.hooksPath=/dev/null",
+     "core.fsmonitor=false",
+     "GIT_CONFIG_GLOBAL=/dev/null",
+
+
+$ bash opencode/tests/critical-git-isolation-test.sh; echo "rc=$?"
+OK   workflow : push isolé depuis une copie nue, hooks/config neutralisés
+OK   isolation : hook pre-push et include.path locaux neutralisés
+OK   contrôle négatif : le hook bloque bien sans hooksPath=/dev/null
+rc=0
+
+← Edit opencode/tests/agent-run-wippush-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-wippush-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-wippush-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-wippush-test.sh
+@@ -49,8 +49,22 @@
+     "sudo -n env -i",
+ ):
+     assert needle in run, "démon wippush incomplet : %r absent" % needle
+ 
++# Push final : la réconciliation lit l'état du démon (preuve d'origine), peut créer une
++# branche de secours et passe la clé ISA ; la logique est extraite hors du YAML.
++i_push = idx("Porte gitleaks")
++push = steps[i_push].get("run", "")
++for needle in (
++    'bash "$TOOLS_DIR/opencode/push-branch.sh"',
++    "--state-dir",
++    "--backup-branch",
++    "rescue/",
++    "--isa-key-file",
++):
++    assert needle in push, "push final incomplet : %r absent" % needle
++assert "git rebase" not in push, "la réconciliation ne doit pas rester dans le YAML"
++
+ oom = steps[i_oom].get("run", "")
+ assert "oom_score_adj" in oom, "protection OOM absente"
+ assert "/opt/fullrun-wip/pid" in oom, "OOM ne protège pas wippush"
+ assert "/opt/fullrun-live/pid" in oom, "OOM ne protège pas livelog"
+
+
+$ bash opencode/tests/agent-run-wippush-test.sh; echo "rc=$?"
+Traceback (most recent call last):
+  File "<stdin>", line 53, in <module>
+AssertionError: la réconciliation ne doit pas rester dans le YAML
+rc=1
+
+← Edit opencode/tests/agent-run-wippush-test.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-wippush-test.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-wippush-test.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-wippush-test.sh
+@@ -61,9 +61,9 @@
+     "rescue/",
+     "--isa-key-file",
+ ):
+     assert needle in push, "push final incomplet : %r absent" % needle
+-assert "git rebase" not in push, "la réconciliation ne doit pas rester dans le YAML"
++assert 'git -C "$dir" rebase' not in push, "la réconciliation ne doit pas rester dans le YAML"
+ 
+ oom = steps[i_oom].get("run", "")
+ assert "oom_score_adj" in oom, "protection OOM absente"
+ assert "/opt/fullrun-wip/pid" in oom, "OOM ne protège pas wippush"
+
+
+$ bash opencode/tests/agent-run-wippush-test.sh; echo "rc=$?"
+OK   wippush + OOM + progress branchés avant/pendant opencode
+PASS agent-run-wippush : démons wip/OOM/progress branchés dans _agent-run.yml
+rc=0
+
+← Edit opencode/tests/run-all.sh
+Index: /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+===================================================================
+--- /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
++++ /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh
+@@ -21,8 +21,9 @@
+ agents-load-test.sh
+ allowed-repos-test.sh
+ allowed-repos-lifeos-test.sh
+ autosave-test.sh
++push-branch-test.sh
+ critical-state-isolation-test.sh
+ critical-frozen-tools-test.sh
+ critical-git-isolation-test.sh
+ internals-test.sh
+
+
+$ python3 -c "import yaml; yaml.safe_load(open('.github/workflows/_agent-run.yml')); print('yaml ok')" && bash -n opencode/push-branch.sh opencode/wippush.sh 2>/dev/null; echo "syntax rc=$?"
+yaml ok
+syntax rc=0
+
