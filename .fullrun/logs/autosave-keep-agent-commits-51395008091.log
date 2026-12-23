@@ -2813,3 +2813,522 @@ distant inchangé: 1d41a1b9757e83d4853d38eafe90e156293ecdf0
 fatal: Not a valid commit name e34b29457cfa659556274a693ec0ec9b46c59ab2
 agent ABSENT du distant (bug reproduit)
 
+$ command -v gitleaks || true; command -v shellcheck || true; command -v actionlint || true; python3 --version; git --version; ls opencode/gitleaks 2>/dev/null || true
+/usr/local/bin/gitleaks
+/usr/bin/shellcheck
+Python 3.14.4
+git version 2.56.1
+
+$ gitleaks version && gitleaks git --help >/dev/null 2>&1 && echo git-subcommand-ok || echo no-git-subcommand
+8.30.1
+git-subcommand-ok
+
+$ grep -n "LIFEOS_WRITE" .github/workflows/_agent-run.yml | head -30 && sed -n '185,220p' .github/workflows/_agent-run.yml
+192:      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+305:          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+344:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+354:          echo "Entrées valides : $TARGET_REPO@$IN_BRANCH (extra=${norm:-aucun}, lifeos_write=$LIFEOS_WRITE)"
+426:          if [ "$LIFEOS_WRITE" = true ]; then
+447:          if [ "$LIFEOS_WRITE" = false ]; then
+451:          echo "lifeos cloné à $LIFEOS_REF (write=$LIFEOS_WRITE)"
+474:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ]; then
+575:            printf -- '- lifeos_write : %s\n' "$LIFEOS_WRITE"
+583:            if [ "$LIFEOS_WRITE" = false ]; then
+976:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ]; then
+1594:            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+2011:              "$LIFEOS_WRITE" "LordThiouk/$r" "$branch"
+2367:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ] && [ -f "$STATE_DIR/lifeos-base" ]; then
+2378:              bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+    env:
+      IN_AGENT: ${{ inputs.agent }}
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_EXTRA: ${{ inputs.extra_repos }}
+      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      NO_CACHE: ${{ inputs.no_cache }}
+      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+      SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
+      SKIP_PR: ${{ inputs.skip_pr }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+      IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
+      IN_TIMEOUT_MARGIN_MIN: ${{ inputs.timeout_margin_minutes }}
+      IN_MODEL: ${{ inputs.model }}
+      STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
+      TARGET_AGENT: ${{ inputs.target_agent }}
+      CHAIN_PHASE: ${{ inputs.chain_phase }}
+      START_STEP: ${{ inputs.start_step }}
+    steps:
+      - name: Checkout lifeos-ci (outils)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+          fetch-depth: 0
+
+$ sed -n '120,180p' opencode/tests/role-guards-test.sh && grep -rn "push_branch\|wip_commit\|push-branch\|Push OK" .github/workflows/_agent-run.yml | sed -n '1,50p'
+wf="$here/../.github/workflows/_agent-run.yml"
+cfg="$here/config/opencode.json"
+python3 - "$wf" "$cfg" <<'PY' || exit 1
+import sys, json, yaml
+y = yaml.safe_load(open(sys.argv[1]))
+steps = y["jobs"]["run"]["steps"]
+def step(name):
+    for s in steps:
+        if name in s.get("name", ""):
+            return s
+    raise AssertionError("step introuvable : " + name)
+
+val = step("Validation des entrées")["run"]
+assert 'role-guard.sh" step' in val, "validation sans garde-fou de rôle par étape"
+assert 'garde-fou de rôle' in val
+
+cfgrun = step("Configurer opencode et git")["run"]
+assert 'serena|vera)' in cfgrun, "permissions plan non restreintes"
+assert '"*": "deny"' in cfgrun and '**/ISA.md' in cfgrun, \
+    "allowlist edit ISA/plan absente de la config runner"
+
+push = step("Porte gitleaks, garde-fou, push")["run"]
+assert 'role-guard.sh" worktree' in push, "push sans garde-fou de rôle"
+assert '--role "$IN_AGENT"' in push and 'fail "$r : garde-fou de rôle' in push, \
+    "garde-fou push non fail-closed"
+i_guard = push.index('role-guard.sh" worktree')
+i_wip = push.index('wip_commit "$r" "$dir" "$IN_BRANCH"')
+assert i_guard < i_wip, "garde-fou après le commit du travail partiel"
+
+ref = json.load(open(sys.argv[2]))
+arch = ref["agent"]["Architect"]["permission"]["edit"]
+assert isinstance(arch, dict) and arch.get("*") == "deny", \
+    "Architect (Serena) doit garder edit * deny"
+assert arch.get("**/ISA.md") == "allow", "Architect doit pouvoir écrire l'ISA"
+print("OK   workflow : rôle validé, permissions plan restreintes, guard avant commit/push")
+PY
+
+# wippush : le push périodique ne doit pas contourner le garde-fou de rôle.
+grep -q 'WIP_ROLE' "$here/wippush.sh" || { echo "FAIL 4 wippush sans WIP_ROLE"; fail=1; }
+grep -q 'WIP_ROLE_GUARD' "$here/wippush.sh" || { echo "FAIL 4 wippush sans WIP_ROLE_GUARD"; fail=1; }
+grep -q 'role-guard.sh' "$here/../.github/workflows/_agent-run.yml" \
+  || { echo "FAIL 4 waveform sans role-guard"; fail=1; }
+ok "wippush : garde-fou de rôle aussi sur les pushes périodiques"
+
+# Workflows FullRun : cibles cohérentes.
+python3 - "$here/../.github/workflows" <<'PY' || exit 1
+import sys, os, yaml
+base = sys.argv[1]
+def wf(name):
+    return yaml.safe_load(open(os.path.join(base, name)))
+s = wf("fr-plan-serena.yml")["jobs"]["run"]["with"]
+assert s["agent"] == "serena" and s["target_agent"] == "Architect"
+assert s["chain_phase"] == "plan" and s["stop_after_step"] == "serena"
+assert s["sign_vera_carry"] is True
+v = wf("fr-plan-vera.yml")["jobs"]["run"]["with"]
+assert v["agent"] == "vera" and v.get("target_agent") == "Algorithm", "Vera sans sous-agent dédié (target_agent Algorithm obligatoire)"
+for name, agent in (("fr-verify-parallel.yml", "code-review"), ("fr-max-parallel.yml", "max")):
+    jobs = wf(name)["jobs"]
+    assert any(isinstance(j, dict) and isinstance(j.get("with"), dict)
+               and j["with"].get("read_only_target") is True for j in jobs.values()), \
+        name + " : read_only_target absent"
+1949:          wip_commit() {
+1979:          push_branch() {
+1985:            wip_commit "$r" "$dir" "$branch"
+2034:            echo "Push OK : $r@$branch (${h:0:7})"
+2247:            wip_commit "$r" "$dir" "$IN_BRANCH"
+2263:            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+2371:            wip_commit "lifeos" "lifeos" "$lifeos_branch"
+2379:              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+
+$ grep -rn "gitleaks\|lifeos-guard.sh destination\|rebase\|push_branch\|debut\|historique réécrit" opencode/tests/*.sh opencode/tests/upstream-fullrun/*.sh | head -200
+opencode/tests/agent-autostop-test.sh:37:i_push = idx("Porte gitleaks")
+opencode/tests/agent-autostop-test.sh:85:# avant un commit propre) précède toujours push_branch.
+opencode/tests/agent-autostop-test.sh:87:i_pushbranch = push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+opencode/tests/agent-autostop-test.sh:89:    "wip_commit (filet de sécurité post-arrêt) doit précéder push_branch"
+opencode/tests/agent-autostop-test.sh:91:# wip_commit/push_branch, pas les exécuter — rien n'est jamais poussé sur la
+opencode/tests/agent-autostop-test.sh:95:    "la garde read_only_target doit précéder wip_commit/push_branch (verify = aucun push)"
+opencode/tests/agent-autostop-test.sh:98:    "read_only_target doit sauter wip_commit/push_branch (continue), jamais les exécuter"
+opencode/tests/agent-run-concurrency-test.sh:190:    ("push", step_run("Porte gitleaks")),
+opencode/tests/agent-run-livelog-test.sh:29:i_gitleaks = idx("Installer opencode et gitleaks")
+opencode/tests/agent-run-livelog-test.sh:32:assert i_gitleaks < i_live < i_oc, "le démon livelog doit être après gitleaks et avant opencode"
+opencode/tests/agent-trace-test.sh:131:# --- 7. gitleaks sur l'archive (si disponible) ---
+opencode/tests/agent-trace-test.sh:132:if GL=$(find_gitleaks "$T" 2>/dev/null); then
+opencode/tests/agent-trace-test.sh:134:    || ko "7 gitleaks détecte un secret dans l'archive des sous-agents"
+opencode/tests/agent-trace-test.sh:135:  ok "gitleaks : archive des sous-agents propre"
+opencode/tests/agent-trace-test.sh:137:  echo "SKIP 7 gitleaks indisponible dans ce poste (contrôlé en CI)"
+opencode/tests/autosave-test.sh:3:# vrai gitleaks. Prouve en particulier :
+opencode/tests/autosave-test.sh:9:# + jamais `git add -A`, index de l'agent intact, verrou d'index, mauvaise branche, gitleaks absent = rien commité.
+opencode/tests/autosave-test.sh:17:gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+opencode/tests/autosave-test.sh:80:printf '{"t":"x"}\n' > "$R/core/firebase-adminsdk-abc.json"; printf 'x\n' > "$R/core/config/gateway_parameter.php"
+opencode/tests/autosave-test.sh:91:           core/service-account.json core/firebase-adminsdk-abc.json core/config/gateway_parameter.php storage/logs/laravel.log \
+opencode/tests/autosave-test.sh:162:AS_GITLEAKS=/nonexistent/gitleaks run_as "$R"
+opencode/tests/autosave-test.sh:163:[ "$(git -C "$R" rev-parse HEAD)" = "$h" ] || ko "commit sans contrôle gitleaks"
+opencode/tests/autosave-test.sh:165:grep -q "gitleaks impossible" "$tmp/out.txt" || ko "message fail-closed absent : $(cat "$tmp/out.txt")"
+opencode/tests/autosave-test.sh:168:ok "D. index.lock, autre branche, gitleaks absent (index remis), liste d'exclusion absente : rien commité"
+opencode/tests/critical-frozen-tools-test.sh:49:    '"$TOOLS_DIR/opencode/gitleaks"',
+opencode/tests/critical-git-isolation-test.sh:29:push = step("Porte gitleaks")
+opencode/tests/critical-git-isolation-test.sh:40:    '"$TOOLS_DIR/opencode/gitleaks"',
+opencode/tests/critical-state-isolation-test.sh:33:i_push = idx("Porte gitleaks")
+opencode/tests/internal-logs-test.sh:69:  --remote "$T/remote.git" --gitleaks /bin/true 2>&1) || rc=$?
+opencode/tests/internal-logs-test.sh:95:  --remote "$T/remote2.git" --gitleaks "$T/fakegl" >/dev/null 2>&1 || rc=$?
+opencode/tests/internal-logs-test.sh:98:  && { echo "FAIL 4 branche créée malgré refus gitleaks"; fail=1; }
+opencode/tests/internal-logs-test.sh:101:  --remote "$T/remote2.git" --branch main --gitleaks /bin/true >/dev/null 2>&1 || rc=$?
+opencode/tests/internal-logs-test.sh:103:ok "refus gitleaks et branche hors fullrun-logs/*"
+opencode/tests/internal-logs-test.sh:143:push = step("Porte gitleaks, garde-fou, push")["run"]
+opencode/tests/internal-logs-test.sh:148:    "--gitleaks",
+opencode/tests/internal-logs-test.sh:153:assert "RUN_ID" in step("Porte gitleaks, garde-fou, push").get("env", {}), \
+opencode/tests/isa-features-test.sh:34:printf '%s' "$json" | jq -e '.features[] | select(.id=="F2") | .files | index("test/data/controller/firebase_phone_auth_errors_test.dart")' >/dev/null \
+opencode/tests/isa-features-test.sh:75:printf '%s\n' "$files" | grep -qx 'test/data/controller/firebase_phone_auth_errors_test.dart' \
+opencode/tests/isa-features-test.sh:98:for f in test/data/controller/firebase_phone_auth_errors_test.dart \
+opencode/tests/isa-features-test.sh:115:printf 'modifié\n' >> "$repo/test/data/controller/firebase_phone_auth_errors_test.dart"
+opencode/tests/isa-features-test.sh:164:printf 'a\n' > "$repo2/test/data/controller/firebase_phone_auth_errors_test.dart"
+opencode/tests/isa-features-test.sh:170:printf 'a2\n' >> "$repo2/test/data/controller/firebase_phone_auth_errors_test.dart"
+opencode/tests/isa-features-test.sh:193:printf 'x\n' >> "$repo2/test/data/controller/firebase_phone_auth_errors_test.dart"
+opencode/tests/lib.sh:2:# Outils communs aux tests locaux (sourcé). gitleaks : binaire du PATH, sinon version épinglée
+opencode/tests/lib.sh:7:# « EXAMPLE » de la doc sont sur la liste blanche de gitleaks : inutilisables ici.
+opencode/tests/lib.sh:11:find_gitleaks() {
+opencode/tests/lib.sh:13:  if command -v gitleaks >/dev/null 2>&1; then command -v gitleaks; return; fi
+opencode/tests/lib.sh:14:  curl -sSfL -o "$d/gitleaks.tgz" \
+opencode/tests/lib.sh:15:    "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz" || return 1
+opencode/tests/lib.sh:16:  echo "${sum}  $d/gitleaks.tgz" | sha256sum -c --quiet >/dev/null || return 1
+opencode/tests/lib.sh:17:  tar -xzf "$d/gitleaks.tgz" -C "$d" gitleaks && printf '%s\n' "$d/gitleaks"
+opencode/tests/lifeos-chain-test.sh:70:need_line "$run" 'lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"' \
+opencode/tests/redact-test.sh:2:# Masquage des noms de fichiers du corpus audio : la règle gitleaks generic-api-key les prend pour
+opencode/tests/redact-test.sh:4:# On masque à la source, sans allowlist gitleaks. Le nom d'origine ne doit jamais ressortir.
+opencode/tests/redact-test.sh:61:# 4. Si gitleaks est présent : 0 finding sur le journal masqué (le faux positif a disparu sans
+opencode/tests/redact-test.sh:63:if command -v gitleaks >/dev/null 2>&1; then
+opencode/tests/redact-test.sh:66:  gitleaks detect --no-git --source "$T/scan" --redact --no-banner \
+opencode/tests/redact-test.sh:68:  # gitleaks sort 1 quand il trouve quelque chose ; le compte fait foi, pas le code de sortie.
+opencode/tests/redact-test.sh:76:    echo "ok 4 gitleaks : 0 finding sur le journal masqué"
+opencode/tests/redact-test.sh:78:    echo "FAIL 4 gitleaks : ${n:-?} finding(s) sur le journal masqué"; fail=1
+opencode/tests/redact-test.sh:81:  echo "ok 4 gitleaks absent : contrôle de détection sauté (masquage vérifié ci-dessus)"
+opencode/tests/role-guards-test.sh:141:push = step("Porte gitleaks, garde-fou, push")["run"]
+opencode/tests/verify-workflow-test.sh:51:i_push = idx("Porte gitleaks")
+opencode/tests/verify-workflow-test.sh:152:assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+opencode/tests/watchdog-test.sh:23:# gitleaks factice lent : le passage reste bloqué dans le contrôle, donc le timeout le coupe.
+opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:62:if ! command -v gitleaks >/dev/null 2>&1; then
+opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:63:  ok "gitleaks absent : push/PR réels sautés, parse depuis un autre cwd déjà prouvé"
+opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:106:  EXTRA_TOKEN_STDIN=1 EXTRA_GITLEAKS="$(command -v gitleaks)" \
+opencode/tests/upstream-fullrun/chain-step-test.sh:106:run_chain OC_STOP=ok CHECK_OUTCOME=failure CHECK_REASON=gitleaks PUSH_OUTCOME=success
+opencode/tests/upstream-fullrun/chain-step-test.sh:109:grep -q "reason=.*gitleaks" "$T/out" 2>/dev/null && ok "B1 : raison du check propagée" || ko "B1 : raison absente : $(cat "$T/out")"
+opencode/tests/upstream-fullrun/extra-repos-test.sh:4:# fonctionnalité (créée depuis la branche par défaut si absente), gitleaks et clé ISA
+opencode/tests/upstream-fullrun/extra-repos-test.sh:14:gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+opencode/tests/upstream-fullrun/extra-repos-test.sh:121:grep -q 'secret probable' "$tmp/err.txt" || ko "blocage gitleaks non signalé : $(cat "$tmp/err.txt")"
+opencode/tests/upstream-fullrun/extra-repos-test.sh:400:ok "wip-once : secret bloqué par gitleaks, non poussé"
+opencode/tests/upstream-fullrun/leaklog-test.sh:2:# Test du journal chiffré quand gitleaks bloque le push : un dépôt avec un faux jeton GitHub
+opencode/tests/upstream-fullrun/leaklog-test.sh:17:gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+opencode/tests/upstream-fullrun/leaklog-test.sh:18:ok "gitleaks : $("$gl" version 2>/dev/null | head -n1)"
+opencode/tests/upstream-fullrun/leaklog-test.sh:22:# --- 1. dépôt piège : gitleaks (mode git, comme le step de contrôle) doit bloquer ----------
+opencode/tests/upstream-fullrun/leaklog-test.sh:28:report="$tmp/gitleaks.json"; rc=0
+opencode/tests/upstream-fullrun/leaklog-test.sh:30:[ "$rc" -eq 1 ] || ko "gitleaks n'a pas bloqué (code $rc, 1 attendu)"
+opencode/tests/upstream-fullrun/leaklog-test.sh:31:ok "gitleaks bloque le faux jeton ghp_ (exit 1)"
+opencode/tests/upstream-fullrun/leaklog-test.sh:33:grep -qF -- "$tok" "$report" && ko "valeur du secret dans le rapport gitleaks"
+opencode/tests/upstream-fullrun/leaklog-test.sh:34:ok "rapport gitleaks : fichier, ligne, règle ; valeur masquée"
+opencode/tests/upstream-fullrun/leaklog-test.sh:67:f=$(env "${rcp_env[@]}" "$here/leaklog.sh" "$red" "$report" testjob 123456789 "$out" gitleaks \
+opencode/tests/upstream-fullrun/leaklog-test.sh:79:for n in opencode.log gitleaks.json meta.txt; do [ -s "$tmp/x/$n" ] || ko "$n manquant"; done
+opencode/tests/upstream-fullrun/leaklog-test.sh:83:  "$tmp/x/gitleaks.json" >/dev/null || ko "rapport déchiffré : champs inattendus"
+opencode/tests/upstream-fullrun/leaklog-test.sh:88:OC_LOG_RECIPIENT=pas-une-cle "$here/leaklog.sh" "$red" - testjob 1 "$out" gitleaks >/dev/null 2>&1 && ko "accepte un destinataire invalide"
+opencode/tests/upstream-fullrun/leaklog-test.sh:92:echo "PASS leaklog : gitleaks bloque, archive .age produite et déchiffrable, aucun secret en clair"
+opencode/tests/upstream-fullrun/livelog-test.sh:3:# instantané en clair, instantané chiffré quand gitleaks trouve un secret après masquage, envoi
+opencode/tests/upstream-fullrun/livelog-test.sh:24:gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+opencode/tests/upstream-fullrun/livelog-test.sh:42:# --- 1b. contrôle gitleaks bloqué : instantané non envoyé, réessai au suivant ---------------
+opencode/tests/upstream-fullrun/livelog-test.sh:45:  "$here/livelog.sh" snapshot > "$out" 2>&1 || ko "snapshot (gitleaks bloqué) en échec"
+opencode/tests/upstream-fullrun/livelog-test.sh:46:grep -q 'contrôle gitleaks interrompu' "$out" || ko "timeout gitleaks non signalé : $(cat "$out")"
+opencode/tests/upstream-fullrun/livelog-test.sh:48:  && ko "branche créée malgré un contrôle gitleaks interrompu"
+opencode/tests/upstream-fullrun/livelog-test.sh:49:ok "contrôle gitleaks borné : timeout -> instantané non envoyé"
+opencode/tests/upstream-fullrun/livelog-test.sh:65:  jq -e 'length >= 1' "$tmp/x/gitleaks.json" >/dev/null || ko "rapport gitleaks absent"
+opencode/tests/upstream-fullrun/preannot-test.sh:44:for g in 'MemoryMax=' 'gitleaks' 'wippush.sh' 'done_check.sh' 'idle_minutes'; do
+opencode/tests/upstream-fullrun/preannot-test.sh:47:ok "gardes FullRun intactes (mémoire, gitleaks, wippush, done_check, silence)"
+opencode/tests/upstream-fullrun/wippush-test.sh:5:# les arguments ni la sortie, démon arrêté par SIGTERM, main refusée. gitleaks réel (version épinglée
+opencode/tests/upstream-fullrun/wippush-test.sh:14:gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+
+$ sed -n '1,140p' opencode/tests/critical-frozen-tools-test.sh && sed -n '1,140p' opencode/tests/critical-git-isolation-test.sh && sed -n '1,100p' opencode/tests/internal-logs-test.sh
+#!/usr/bin/env bash
+# C1 — copie root-owned des outils de confiance avant opencode, puis exécution
+# des étapes post-opencode depuis cette copie (jamais depuis ci/, modifiable).
+# Sans réseau, sans secret : analyse structurelle du workflow publié.
+#   opencode/tests/critical-frozen-tools-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+
+python3 - "$wf" <<'PY' || exit 1
+import sys
+import yaml
+
+wf = sys.argv[1]
+y = yaml.safe_load(open(wf))
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_freeze = idx("Outils de confiance figés")
+i_oc = idx("Exécuter opencode")
+assert i_freeze < i_oc, "la copie root doit précéder opencode"
+
+freeze = steps[i_freeze]["run"]
+for needle in (
+    "sudo chmod go-w /opt",
+    'T="$TOOLS_DIR"',
+    "ci/opencode",
+    "ci/targets",
+    "sudo chown -R root:root",
+    'find "$T" -user "$(id -u)"',
+):
+    assert needle in freeze, "copie root incomplète : %r absent" % needle
+assert "/opt/lifeos-ci-tools" in open(wf).read(), "répertoire de confiance absent"
+
+post = steps[i_oc + 1:]
+post_txt = "\n".join(s.get("run", "") for s in post)
+for needle in (
+    '"$TOOLS_DIR/opencode/lifeos-guard.sh"',
+    '"$TOOLS_DIR/opencode/gitleaks"',
+    '"$TOOLS_DIR/opencode/notify.sh"',
+):
+    assert needle in post_txt, "étape post-opencode sans copie figée : %r" % needle
+for forbidden in ("ci/opencode/", "ci/targets/", "ci/opencode", "ci/targets"):
+    assert forbidden not in post_txt, "étape post-opencode exécute encore ci/ : %r" % forbidden
+
+oc = steps[i_oc]["run"]
+assert '"$TOOLS_DIR/opencode/quota.sh"' in oc, "opencode n'utilise pas la copie figée de quota.sh"
+assert "ci/opencode/quota.sh" not in oc, "quota.sh lu depuis ci/ après le début d'opencode"
+
+print("OK   freeze root avant opencode, post-opencode via $TOOLS_DIR uniquement")
+PY
+#!/usr/bin/env bash
+# C2 — aucun hook/filtre/config locale du dépôt de l'agent n'est exécuté avec
+# CI_TOKEN : push depuis une copie nue, git isolé (hooksPath=/dev/null,
+# fsmonitor=false, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1,
+# --no-verify). Sans réseau, sans secret : workflow + dépôts locaux.
+#   opencode/tests/critical-git-isolation-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+
+python3 - "$wf" <<'PY' || exit 1
+import sys
+import yaml
+
+y = yaml.safe_load(open(sys.argv[1]))
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def step(needle):
+    for s in steps:
+        if needle in s.get("name", ""):
+            return s
+    raise AssertionError("step introuvable : %s" % needle)
+
+push = step("Porte gitleaks")
+txt = push.get("run", "")
+for needle in (
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    "GIT_CONFIG_GLOBAL=/dev/null",
+    "GIT_CONFIG_NOSYSTEM=1",
+    "--no-verify",
+    "env -i",
+    "git init -q --bare",
+    "protocol.file.allow",
+    '"$TOOLS_DIR/opencode/gitleaks"',
+):
+    assert needle in txt, "push non isolé : %r absent" % needle
+assert 'git -C "$dir" push' not in txt, "push direct depuis le dépôt de l'agent"
+assert 'git -C lifeos push' not in txt, "push direct depuis lifeos de l'agent"
+assert 'git -C "$dir" commit' not in txt, "commit direct dans le dépôt de l'agent"
+
+env = push.get("env", {})
+assert str(env.get("GIT_CONFIG_GLOBAL")) == "/dev/null", "GIT_CONFIG_GLOBAL du step push"
+assert str(env.get("GIT_CONFIG_NOSYSTEM")) == "1", "GIT_CONFIG_NOSYSTEM du step push"
+
+prompt = step("Préparer le prompt")
+assert "core.hooksPath=/dev/null" in prompt.get("run", ""), "fetch du prompt sans hooks neutralisés"
+assert "core.fsmonitor=false" in prompt.get("run", ""), "fetch du prompt sans fsmonitor neutralisé"
+
+raw = open(sys.argv[1]).read()
+assert raw.count("core.hooksPath=/dev/null") >= 3, "isolation hooks insuffisamment généralisée"
+assert raw.count("core.fsmonitor=false") >= 3, "isolation fsmonitor insuffisamment généralisée"
+assert '>> "$GITHUB_ENV"' not in raw, "GITHUB_ENV encore utilisé"
+print("OK   workflow : push isolé depuis une copie nue, hooks/config neutralisés")
+PY
+
+# Preuve fonctionnelle : un hook pre-push et un include.path malveillants ne
+# s'exécutent pas avec l'isolation utilisée par le workflow.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+remote="$tmp/remote.git"
+work="$tmp/work"
+home="$tmp/home"
+sentinel="$tmp/hook-ran"
+mkdir -p "$home"
+git init -q --bare "$remote"
+git init -q -b feat/x "$work"
+git -C "$work" config user.name Test
+git -C "$work" config user.email test@example.invalid
+printf 'base\n' > "$work/README.md"
+git -C "$work" add README.md
+git -C "$work" commit -qm base
+git -C "$work" remote add origin "file://$remote"
+cat > "$work/.git/hooks/pre-push" <<EOF
+#!/bin/sh
+: > "$sentinel"
+exit 1
+EOF
+chmod +x "$work/.git/hooks/pre-push"
+cat > "$tmp/evil.cfg" <<EOF
+[core]
+  hooksPath = $work/.git/hooks
+[alias]
+  push = !: > "$tmp/alias-ran"
+EOF
+git -C "$work" config include.path "$tmp/evil.cfg"
+
+git_iso() {
+  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$home" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+    GIT_CONFIG_COUNT=2 \
+    GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+    GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
+    git -c core.fsmonitor=false -C "$work" "$@"
+}
+
+git_iso push --no-verify origin HEAD:refs/heads/feat/x >/dev/null 2>&1 \
+  || ko "push isolé refusé"
+[ "$(git -C "$remote" rev-parse refs/heads/feat/x)" = "$(git -C "$work" rev-parse HEAD)" ] \
+  || ko "le commit n'est pas arrivé sur le distant"
+[ ! -e "$sentinel" ] || ko "le hook pre-push de l'agent s'est exécuté malgré l'isolation"
+[ ! -e "$tmp/alias-ran" ] || ko "un alias local s'est exécuté"
+ok "isolation : hook pre-push et include.path locaux neutralisés"
+
+# Contrôle négatif : sans hooksPath=/dev/null, le même hook s'exécute et bloque.
+printf 'suite\n' > "$work/b.txt"
+git -C "$work" add b.txt
+git -C "$work" commit -qm suite
+rm -f "$sentinel"
+if git -C "$work" -c core.hooksPath="$work/.git/hooks" \
+     push origin HEAD:refs/heads/feat/x >/dev/null 2>&1; then
+  ko "contrôle négatif : le hook aurait dû bloquer le push"
+fi
+[ -e "$sentinel" ] || ko "contrôle négatif : le hook n'a pas été exécuté"
+ok "contrôle négatif : le hook bloque bien sans hooksPath=/dev/null"
+#!/usr/bin/env bash
+# Journaux internes opencode : collecte + masquage + archivage + push fullrun-logs et
+# branchement dans _agent-run.yml pour tous les agents/tentatives.
+#   opencode/tests/internal-logs-test.sh
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+script="$here/internal-logs.sh"
+[ -x "$script" ] || ko "internal-logs.sh manquant ou non exécutable"
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "$T"' EXIT
+fail=0
+
+# --- 1. collecte : seuls les journaux de la tentative, masqués, résumé synthétique ---
+mkdir -p "$T/internals" "$T/out"
+marker="$T/attempt.start"
+touch -d '2025-01-01T00:00:00Z' "$marker"
+canary1="ghp_$(rand_alnum 32)"
+canary2="sk-$(rand_alnum 24)"
+printf 'old token=%s ERROR should not be collected\n' "$canary1" > "$T/internals/old.log"
+touch -d '2024-01-01T00:00:00Z' "$T/internals/old.log"
+cat > "$T/internals/current.log" <<EOF
+2026-12-22T10:00:00Z INFO start token=$canary1
+2026-12-22T10:00:01Z WARN retry status=429
+2026-12-22T10:00:02Z ERROR provider failed token=$canary2
+2026-12-22T10:00:03Z DEBUG timeout after 120000ms
+EOF
+touch "$T/internals/current.log"
+rc=0
+out=$(OC_ISA_KEY_FILE=/dev/null bash "$script" collect \
+  --dir "$T/internals" --since "$marker" --out "$T/out" --label "01-opencode/model" \
+  --redact "$here/redact-log.sh" --key-file /dev/null --reason silence --print 2>&1) || rc=$?
+[ "$rc" -eq 0 ] || { echo "FAIL 1 collect rc=$rc : $out"; fail=1; }
+dest="$T/out/01-opencode_model"
+[ -d "$dest" ] || { echo "FAIL 1 dossier par tentative absent : $dest"; fail=1; }
+[ -s "$dest/summary.log" ] || { echo "FAIL 1 résumé absent"; fail=1; }
+find "$dest" -name '*.log' ! -name 'summary.log' | grep -q . || { echo "FAIL 1 journal interne non archivé"; fail=1; }
+if find "$dest" -type f -exec grep -lF "$canary1" {} + 2>/dev/null | grep -q . \
+   || find "$dest" -type f -exec grep -lF "$canary2" {} + 2>/dev/null | grep -q .; then
+  echo "FAIL 1 canari non masqué dans l'archive"; fail=1
+fi
+grep -qF '[REDACTED:github-token]' "$dest/summary.log" || { echo "FAIL 1 motif github masqué absent"; fail=1; }
+grep -qF '[REDACTED:sk-key]' "$dest/summary.log" || { echo "FAIL 1 motif sk masqué absent"; fail=1; }
+grep -qi 'WARN' "$dest/summary.log" || { echo "FAIL 1 extrait WARN absent"; fail=1; }
+grep -qi 'ERROR' "$dest/summary.log" || { echo "FAIL 1 extrait ERROR absent"; fail=1; }
+grep -qi 'timeout' "$dest/summary.log" || { echo "FAIL 1 extrait timeout absent"; fail=1; }
+if find "$dest" -type f -exec grep -lF 'old token=' {} + 2>/dev/null | grep -q .; then
+  echo "FAIL 1 fichier antérieur au marqueur collecté"; fail=1
+fi
+printf '%s' "$out" | grep -qF "$canary1" && { echo "FAIL 1 canari affiché"; fail=1; }
+printf '%s' "$out" | grep -qF "$canary2" && { echo "FAIL 1 canari affiché"; fail=1; }
+[ "$fail" -eq 0 ] && ok "collecte + masquage + résumé par tentative (fichier antérieur exclu)"
+
+# --- 2. dossier absent = pas d'erreur, résumé explicite sans secret ---
+rc=0
+OC_ISA_KEY_FILE=/dev/null bash "$script" collect \
+  --dir "$T/absent" --since "$marker" --out "$T/out2" --label "01-vide" \
+  --redact "$here/redact-log.sh" --key-file /dev/null >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 0 ] || { echo "FAIL 2 collect dossier absent rc=$rc"; fail=1; }
+[ -s "$T/out2/01-vide/summary.log" ] || { echo "FAIL 2 résumé vide absent"; fail=1; }
+ok "dossier de journaux internes absent toléré"
+
+# --- 3. push vers une branche fullrun-logs/* (dépôt nu local) ---
+git init -q --bare "$T/remote.git"
+rc=0
+out=$(bash "$script" push --archive "$T/out" --repo target --job job1 --run 42 \
+  --remote "$T/remote.git" --gitleaks /bin/true 2>&1) || rc=$?
+[ "$rc" -eq 0 ] || { echo "FAIL 3 push rc=$rc : $out"; fail=1; }
+# Régression : le trap EXIT ne doit pas lire une variable locale disparue.
+case "$out" in *"unbound variable"*) echo "FAIL 3 trap EXIT : variable non définie : $out"; fail=1 ;; esac
+br="fullrun-logs/job1-42-internal"
+git --git-dir="$T/remote.git" rev-parse -q --verify "refs/heads/$br" >/dev/null \
+  || { echo "FAIL 3 branche $br absente"; fail=1; }
+tree=$(git --git-dir="$T/remote.git" ls-tree -r --name-only "$br")
+printf '%s\n' "$tree" | grep -q '^\.fullrun/logs/job1-42/internal/01-opencode_model/summary\.log$' \
+  || { echo "FAIL 3 chemin d'archive inattendu : $tree"; fail=1; }
+if printf '%s\n' "$tree" | grep -q 'old\.log'; then
+  echo "FAIL 3 journal antérieur poussé"; fail=1
+fi
+if git --git-dir="$T/remote.git" grep -F "$canary1" "$br" >/dev/null 2>&1 \
+   || git --git-dir="$T/remote.git" grep -F "$canary2" "$br" >/dev/null 2>&1; then
+  echo "FAIL 3 canari présent dans la branche poussée"; fail=1
+fi
+ok "push des journaux internes masqués sur fullrun-logs/*"
+
+# --- 4. refus si le contrôle anti-secrets échoue ou branche interdite ---
+mkdir -p "$T/bad"
+printf 'raw %s\n' "$canary1" > "$T/bad/leak.log"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/fakegl"; chmod +x "$T/fakegl"
+git init -q --bare "$T/remote2.git"
+rc=0
+bash "$script" push --archive "$T/bad" --repo target --job job2 --run 43 \
+  --remote "$T/remote2.git" --gitleaks "$T/fakegl" >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || { echo "FAIL 4 push accepté malgré secret"; fail=1; }
+git --git-dir="$T/remote2.git" rev-parse -q --verify "refs/heads/fullrun-logs/job2-43-internal" >/dev/null 2>&1 \
+  && { echo "FAIL 4 branche créée malgré refus gitleaks"; fail=1; }
+rc=0
+bash "$script" push --archive "$T/out" --repo target --job job3 --run 44 \
+
