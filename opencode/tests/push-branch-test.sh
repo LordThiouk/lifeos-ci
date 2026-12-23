@@ -9,7 +9,11 @@
 #  5. commit étranger en conflit : rien d'écrasé, branche de secours créée, code de sortie non nul ;
 #  6. commit étranger dont le message imite `wip(autosave)` : traité comme étranger ;
 #  7. secret détecté : aucun push, secours compris ;
-#  8. clé ISA dans les commits : secours bloqué aussi.
+#  8. clé ISA dans les commits : secours bloqué aussi ;
+#  9. sauvegarde poussée puis retirée par l'agent (rebase propre possible) : pas de rebase,
+#     arbre final de l'agent poussé tel quel, sauvegarde conservée comme ancêtre ;
+# 10. sauvegarde de ce run ET commit étranger sur un autre fichier, tous deux seulement sur le
+#     distant : rebase, commit étranger conservé.
 #   opencode/tests/push-branch-test.sh
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -96,7 +100,7 @@ pb
 [ "$rc" -eq 0 ] || ko "2. code $rc : $(cat "$out")"
 rt=$(remote_tip)
 git -C "$remote" merge-base --is-ancestor "$r1" "$rt" || ko "2. le commit distant n'est plus ancêtre"
-git -C "$remote" log --format=%s "$rt" | grep -qx "agent: autre zone" || ko "2. commit de l'agent absent du distant"
+grep -qx "agent: autre zone" < <(git -C "$remote" log --format=%s "$rt") || ko "2. commit de l'agent absent du distant"
 [ "$(git -C "$remote" rev-list --count --merges "$base..$rt")" = 0 ] || ko "2. rebase attendu, fusion trouvée"
 ok "2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion"
 
@@ -114,7 +118,7 @@ rt=$(remote_tip)
 [ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "3. arbre final de l'agent altéré"
 git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "3. commit de l'agent absent du distant"
 git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "3. historique sauvegardé perdu ou force-push"
-git -C "$remote" log --format=%s | grep -qx "wip(autosave): arbre de travail" || ko "3. sauvegarde invisible"
+grep -qx "wip(autosave): arbre de travail" < <(git -C "$remote" log --format=%s) || ko "3. sauvegarde invisible"
 ok "3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force"
 
 # --- 4. commit --amend après une sauvegarde poussée : même garantie ----------------------------
@@ -197,4 +201,51 @@ git -C "$remote" rev-parse -q --verify "refs/heads/$backup" >/dev/null && ko "8.
 grep -qaF -- "$key" "$out" && ko "8. clé ISA dans la sortie"
 ok "8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée"
 
-echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA"
+# --- 9. sauvegarde retirée par l'agent : le rebase serait propre, l'arbre de l'agent fait foi -----
+setup retrait
+autosave_push
+a1=$(git -C "$work" rev-parse HEAD)
+git -C "$work" reset -q --soft "$base"
+git -C "$work" rm -q -f wip.txt
+printf 'ligne 1\nligne 2 agent v2\nligne 3\n' > "$work/f.txt"
+git -C "$work" add f.txt
+git -C "$work" commit -qm "agent: c2"
+c2=$(git -C "$work" rev-parse HEAD)
+tree2=$(git -C "$work" rev-parse 'HEAD^{tree}')
+git -C "$work" cat-file -e "$c2:wip.txt" 2>/dev/null && ko "9. wip.txt encore présent dans l'arbre de l'agent"
+copy="$d/copie"
+git clone -q --no-hardlinks "$work" "$copy"
+git -C "$copy" config user.name Test; git -C "$copy" config user.email test@example.invalid
+git -C "$copy" config commit.gpgsign false
+git -C "$copy" fetch -q "$remote" "+refs/heads/feat/test:refs/remotes/orig/feat/test"
+git -C "$copy" rebase -q refs/remotes/orig/feat/test || ko "9. le rebase aurait dû être propre (scénario invalide)"
+git -C "$copy" cat-file -e "HEAD:wip.txt" 2>/dev/null || ko "9. le rebase propre aurait dû réintroduire wip.txt (scénario invalide)"
+pb
+[ "$rc" -eq 0 ] || ko "9. code $rc : $(cat "$out")"
+rt=$(remote_tip)
+[ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "9. l'arbre poussé diffère de celui de l'agent"
+git -C "$remote" cat-file -e "$rt:wip.txt" 2>/dev/null && ko "9. wip.txt réintroduit à distance"
+git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "9. commit de l'agent absent sous son SHA d'origine"
+git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "9. la sauvegarde du run n'est plus ancêtre du distant"
+ok "9. sauvegarde retirée : pas de rebase, arbre de l'agent poussé tel quel, sauvegarde ancêtre"
+
+# --- 10. sauvegarde du run ET commit étranger sur un autre fichier, seulement sur le distant ----
+setup mixte
+autosave_push
+a1=$(git -C "$work" rev-parse HEAD)
+f1=$(other_push g.txt "étranger" "distant: autre fichier")
+git -C "$work" reset -q --soft "$base"
+git -C "$work" rm -q -f wip.txt
+printf 'ligne 1\nligne 2 agent v2\nligne 3\n' > "$work/f.txt"
+git -C "$work" add f.txt
+git -C "$work" commit -qm "agent: c2"
+pb
+[ "$rc" -eq 0 ] || ko "10. code $rc : $(cat "$out")"
+rt=$(remote_tip)
+git -C "$remote" merge-base --is-ancestor "$f1" "$rt" || ko "10. commit étranger perdu"
+git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "10. sauvegarde du run perdue"
+git -C "$remote" cat-file -e "$rt:g.txt" 2>/dev/null || ko "10. fichier du commit étranger absent"
+grep -qx "agent: c2" < <(git -C "$remote" log --format=%s "$rt") || ko "10. commit de l'agent absent du distant"
+ok "10. sauvegarde et commit étranger : rebase, commit étranger conservé"
+
+echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA, sauvegarde retirée, sauvegarde et étranger"

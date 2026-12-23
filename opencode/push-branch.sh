@@ -4,15 +4,19 @@
 #   push-branch.sh --repo DIR --branch BR --base SHA --remote URL --backup-branch BR2 [options]
 #
 # Cas :
-#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;
-#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de
-#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent
-#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste
-#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;
-#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une
-#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la
-#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de
-#    départ, clé ISA), et la commande sort en échec en nommant cette branche.
+#  - la branche distante est un ancêtre de HEAD : avance rapide, rien ne change ;
+#  - sinon, l'origine est décidée AVANT tout rebase : si TOUS les commits présents seulement
+#    à distance sont connus du démon de sauvegarde de CE run (SHA notés dans son état, jamais
+#    un message de commit qu'un agent peut imiter), l'arbre final de l'agent fait foi, que le
+#    rebase puisse réussir ou non : pas de rebase, fusion `-s ours` du distant dans HEAD —
+#    l'historique sauvegardé reste visible —, arbre vérifié identique à celui de l'agent
+#    (refus sinon), puis push en avance rapide ;
+#  - sinon (au moins un commit étranger présent seulement à distance, ou état du démon absent,
+#    vide ou illisible : l'origine n'est pas prouvée) : rebase sur le distant ; s'il réussit
+#    on le garde, sinon rien n'est écrasé et les commits de l'agent partent sur une branche
+#    de secours après les MÊMES contrôles que le push normal (gitleaks sur la plage complète,
+#    garde de destination, main/master interdits, ancêtre du SHA de départ, clé ISA), et la
+#    commande sort en échec en nommant cette branche.
 #
 # Options :
 #   --repo DIR            dépôt de travail
@@ -175,6 +179,7 @@ push_refspec() { # $1 = refspec
 
 # --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du
 #     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.
+#     Décidée avant tout rebase : l'arbre de l'agent fait foi dès que l'origine est prouvée.
 from_run() { # $1 = référence distante
   local f c
   local -a rec=()
@@ -223,27 +228,33 @@ if [ -n "$remote_sha" ]; then
     || { err "référence distante illisible : rien n'est poussé"; exit 1; }
   if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
     log "distant déjà contenu dans HEAD : avance rapide"
+  elif from_run refs/push-branch/remote; then
+    agent_head=$(gitq rev-parse HEAD) || { err "HEAD illisible"; exit 1; }
+    agent_tree=$(gitq rev-parse 'HEAD^{tree}') || { err "arbre de HEAD illisible"; exit 1; }
+    if gitq -c user.name="Papa Diop" \
+            -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+            merge -s ours --no-edit \
+            -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
+            refs/push-branch/remote >/dev/null 2>&1; then
+      merged_tree=$(gitq rev-parse 'HEAD^{tree}' 2>/dev/null || true)
+      if [ "$merged_tree" != "$agent_tree" ]; then
+        gitq reset --hard "$agent_head" >/dev/null 2>&1 || true
+        err "l'arbre de l'agent n'est pas conservé après la fusion : rien n'est poussé"
+        exit 1
+      fi
+      log "distant composé uniquement des sauvegardes du run : pas de rebase, arbre de l'agent conservé, historique distant gardé"
+    else
+      gitq merge --abort >/dev/null 2>&1 || true
+      log "fusion de conservation impossible : passage par la branche de secours"
+      backup_push
+      exit $?
+    fi
   elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
     log "rebase sur le distant réussi"
   else
     gitq rebase --abort >/dev/null 2>&1 || true
-    if from_run refs/push-branch/remote; then
-      if gitq -c user.name="Papa Diop" \
-              -c user.email="76528706+LordThiouk@users.noreply.github.com" \
-              merge -s ours --no-edit \
-              -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
-              refs/push-branch/remote >/dev/null 2>&1; then
-        log "conflit limité aux sauvegardes du run : arbre de l'agent conservé, historique distant gardé"
-      else
-        gitq merge --abort >/dev/null 2>&1 || true
-        log "fusion de conservation impossible : passage par la branche de secours"
-        backup_push
-        exit $?
-      fi
-    else
-      backup_push
-      exit $?
-    fi
+    backup_push
+    exit $?
   fi
 fi
 
