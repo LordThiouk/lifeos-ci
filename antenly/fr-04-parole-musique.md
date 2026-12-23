@@ -19,13 +19,13 @@ Lis UNIQUEMENT la section de ton rôle, puis « Règles communes ». N'exécute 
 
 ### Architect (Serena) — étape plan
 Aucun code, aucun fichier hors `ISA.md`, `ISATool.ts` uniquement.
-1. **« Out of Scope »** : par `replace`, limite la ligne à « Transcription complète (l'essai ISC-6 par le texte est autorisé, Papa 2026-12-23) ». Note la décision datée dans Decisions, sans réécrire les anciennes.
-2. **ISC-6** : lis le rapport `asr-isc6-2026-12-23.md` s'il existe. Avec le lot B à l'entraînement, la référence à battre est 54,6 % (142/260). Consigne le verdict chiffré, sans cocher.
+1. **« Out of Scope »** : l'essai ISC-6 par le texte est ABANDONNÉ (Papa, 2026-12-23). La transcription reste donc hors périmètre. Par `replace`, écris la ligne ainsi : « Transcription complète (essai ISC-6 par le texte abandonné le 2026-12-23) ». Retire l'essai du plan actif et des vagues à venir, sans effacer les anciennes décisions.
+2. **ISC-6** : consigne dans Decisions le résultat du rapport `asr-isc6-2026-12-23.md`, sur les mêmes 260 segments : texte 46,5 % au mieux (121/260), son 54,2 % (141/260), type majoritaire de la station 54,6 % (142/260). ISC-6 reste ouvert, seuil inchangé, rien de coché. Ne planifie aucune transcription, wolof compris.
 3. **Nouveau plan parole / musique**, en petites tâches : fichier et fonction réels, responsable, test de preuve, ordre, budget CPU (4 cœurs). Commence par un diagnostic chiffré : matrice de confusion, erreurs par station, part de voix sur fond musical, de chant et de rap, segments mélangés ou mal bornés. Chaque levier doit viser une cause que ce diagnostic peut confirmer ou écarter.
 4. Leviers : deux ou trois au plus, ajoutés au modèle actuel (par exemple une seconde décision réservée aux cas où il hésite entre parole et musique). Briques éprouvées, licence du code ET des poids vérifiée et citée (MIT, Apache-2.0, BSD).
 5. Fixe AVANT la mesure le critère de réussite : exactitude au-dessus de 74,8 % sur les mêmes 516 segments, avec comparaison appariée au modèle actuel, sans recul de pub ni de jingle. Fixe aussi le critère d'abandon.
-6. Protocole sans fuite : mêmes 5 plis, 36 fichiers de test jamais ouverts, aucun label d'un segment voisin, réglages choisis dans le pli.
-Termine par « PLAN: COMPLET ».
+6. Protocole sans fuite : mêmes 5 plis, 47 fichiers de test (`split.json`) jamais ouverts, aucun label d'un segment voisin, réglages choisis dans le pli.
+Papa relit ce plan AVANT tout build : écris-le pour qu'il puisse décider, avec en tête un résumé de dix lignes au plus (causes supposées, leviers, critères de réussite et d'abandon). Termine par « PLAN: COMPLET ».
 
 ### Engineer / Forge — étape build
 Suis le plan « séparation parole / musique », diagnostic d'abord. Mesure en validation croisée sur l'entraînement, chiffres agrégés. Ne remplace pas le modèle de production si le critère fixé n'est pas atteint. Si le diagnostic écarte un levier, ne le construis pas.
