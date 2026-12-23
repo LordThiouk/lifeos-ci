@@ -18,10 +18,10 @@ Dépôt antenly, branche `isa/fr-04-v2-2026-12-21`, tête attendue `8d6158a` ou 
 Lis UNIQUEMENT la section de ton rôle, puis « Règles communes ». N'exécute jamais le travail d'un autre rôle.
 
 ### Architect (Serena) — étape plan
-Aucun code, aucun fichier hors `ISA.md`. D'abord, via `ISATool.ts replace` : retire la ligne « Transcription complète » de « Out of Scope », puis reprends ISC-6 dans le plan actif partout où il est reporté en Phase 2 (reports, vagues, tableau de preuves, Dispatch Map). Laisse ISC-4, ISC-12 et le seuil `jingle` en Phase 2. Consigne la décision datée de Papa dans Decisions, sans réécrire les anciennes. Ajoute ensuite au plan, via ISATool, l'essai ISC-6 en petites tâches : fichiers à créer sous `scripts/corpus/`, modèles retenus et licence, budget CPU chiffré (4 cœurs, 90 min au total), protocole sans fuite, critère d'arrêt, test de preuve, responsable. Fixe AVANT la mesure ce qui ferait continuer ou abandonner la piste. Termine par « PLAN: COMPLET ».
+Aucun code, aucun fichier hors `ISA.md`. D'abord, via `ISATool.ts replace` : si « Transcription complète » figure encore dans « Out of Scope », retire-la, ou limite-la en précisant que l'essai ISC-6 est autorisé ; puis reprends ISC-6 dans le plan actif partout où il est reporté en Phase 2 (reports, vagues, tableau de preuves, Dispatch Map). Laisse ISC-4, ISC-12 et le seuil `jingle` en Phase 2. Consigne la décision datée de Papa dans Decisions, sans réécrire les anciennes. Ajoute ensuite au plan, via ISATool, l'essai ISC-6 en petites tâches : fichiers à créer sous `scripts/corpus/`, modèles retenus et licence, budget CPU chiffré (4 cœurs, 90 min au total), protocole sans fuite, critère d'arrêt, test de preuve, responsable. Fixe AVANT la mesure ce qui ferait continuer ou abandonner la piste. Termine par « PLAN: COMPLET ».
 
 ### Engineer / Forge — étape build
-**Contrôle avant tout travail :** dans `ISA.md`, « Transcription complète » ne figure plus dans « Out of Scope » et le plan actif contient l'essai ISC-6. Sinon, ne code rien et ne corrige pas le plan toi-même : c'est le travail de Serena. Écris `/tmp/task_done.md` avec `{"status":"fail"}` et la raison « plan ISC-6 absent », puis arrête-toi.
+**Autorisation de Papa (2026-12-23) :** le plan de Serena autorise l'essai ISC-6 par le texte. La ligne « Transcription complète », si elle figure encore dans « Out of Scope », ne bloque ni cet essai ni sa relecture : Serena la corrigera à sa prochaine étape. Ne modifie pas le plan toi-même.
 **Interdits absolus :** lire, transcrire ou prédire un des 36 fichiers de test (assertion au début du script, `data/annotation/fr04-lots/split.json`) ; utiliser le label humain d'un autre segment, même voisin ; utiliser `reserve-banc.json`.
 1. Données : segments `parole` d'entraînement de `fr04-lots/manifest-review-750-r2.json` (les 260 notés) et de `fr04-lots/train-extra/` (entraînement seulement, si `emission_type` est renseigné).
 2. Mêmes 5 plis par fichier que la mesure audio, pour comparer : fonction `folds` de `tools/mesures/cv.py`, à lire avec `git show origin/tools/mesures-cv:tools/mesures/cv.py`.
@@ -32,6 +32,7 @@ Aucun code, aucun fichier hors `ISA.md`. D'abord, via `ISATool.ts replace` : ret
 Rapport : `MEMORY/WORK/2026-11-02-fr-04-segmentation/asr-isc6-2026-12-23.md`, chiffres agrégés seulement, committé après chaque variante. Conclus : continuer, changer de modèle ou abandonner, selon le critère fixé au plan.
 
 ### Verify et Max — relecture
+La ligne « Transcription complète » encore présente dans « Out of Scope » n'est pas un motif de blocage : Papa a autorisé l'essai ISC-6.
 Lecture seule. Cherche d'abord : fuite entre plis ou depuis les fichiers de test, label d'un voisin utilisé comme indice, réglage choisi sur les segments notés, texte transcrit dans le dépôt ou les journaux, licence non vérifiée. Recalcule au moins un score depuis le script. ISC-6 reste ouvert quoi qu'il arrive.
 
 ## Règles communes
