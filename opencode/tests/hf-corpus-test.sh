@@ -21,7 +21,9 @@ script="$here/hf-corpus.sh"
 adv="$here/isa-pipeline-advance.sh"
 [ -f "$script" ] || ko "hf-corpus.sh introuvable"
 
-chain=(_agent-run isa-pipeline fr-build-parallel fr-build-feature fr-verify-parallel fr-max-parallel fr-close-max)
+chain=(_agent-run _next isa-pipeline fr-fullrun fr-build-parallel fr-build-feature fr-verify-parallel fr-max-parallel fr-close-max
+  fr-build-aditi-ui fr-build-engineer fr-build-anvil fr-build-forge-code
+  fr-verify-code-review fr-verify-forge-audit fr-verify-silas)
 
 # --- 1. généricité -----------------------------------------------------------
 for f in "${chain[@]}"; do
@@ -48,10 +50,12 @@ import re
 import sys
 
 wfd = sys.argv[1]
-parents = ["isa-pipeline", "fr-build-parallel", "fr-build-feature",
-           "fr-verify-parallel", "fr-max-parallel", "fr-close-max"]
-children = {"_agent-run.yml", "fr-build-feature.yml", "fr-build-parallel.yml",
-            "fr-verify-parallel.yml", "fr-max-parallel.yml", "fr-close-max.yml"}
+leaves = ["fr-build-aditi-ui", "fr-build-engineer", "fr-build-anvil", "fr-build-forge-code",
+          "fr-verify-code-review", "fr-verify-forge-audit", "fr-verify-silas"]
+parents = ["isa-pipeline", "fr-fullrun", "fr-build-parallel", "fr-build-feature",
+           "fr-verify-parallel", "fr-max-parallel", "fr-close-max"] + leaves
+children = {"_agent-run.yml", "_next.yml", "fr-build-feature.yml", "fr-build-parallel.yml",
+            "fr-verify-parallel.yml", "fr-max-parallel.yml", "fr-close-max.yml"} | {x + ".yml" for x in leaves}
 bad = 0
 calls = 0
 for f in parents:
@@ -62,12 +66,15 @@ for f in parents:
             continue
         if f == "isa-pipeline" and m.group(1) in {"_agent-run.yml", "fr-build-feature.yml", "fr-close-max.yml"}:
             continue
+        # Les plans (vera, serena) n'utilisent pas l'audio : non appelés avec le corpus.
+        if f == "fr-fullrun" and m.group(1) in {"fr-plan-vera.yml", "fr-plan-serena.yml"}:
+            continue
         calls += 1
         for want in ("hf_corpus: ${{ inputs.hf_corpus }}", "corpus_repo: ${{ inputs.corpus_repo }}"):
             if want not in blk:
                 bad += 1
                 print(f"FAIL {f}.yml : appel de {m.group(1)} sans « {want} »", file=sys.stderr)
-if calls < 10:
+if calls < 40:
     bad += 1
     print(f"FAIL seulement {calls} appels vérifiés", file=sys.stderr)
 sys.exit(1 if bad else 0)
@@ -77,6 +84,19 @@ grep -q 'hf-corpus' "$wfd/isa-pipeline.yml" || grep -q -- '--hf-corpus' "$wfd/is
   || ko "isa-pipeline.yml : le re-dispatch ne transmet pas --hf-corpus"
 grep -q -- '--corpus-repo' "$wfd/isa-pipeline.yml" || ko "isa-pipeline.yml : --corpus-repo absent du re-dispatch"
 ok "le re-dispatch (advance) reçoit hf_corpus + corpus_repo"
+
+# Reprises : chaque re-dispatch (fr-fullrun, retries BLOCK, _next) porte le corpus s'il est renseigné.
+for f in fr-fullrun fr-verify-parallel fr-max-parallel; do
+  grep -q 'hf_corpus="$IN_HF_CORPUS"' "$wfd/$f.yml" || ko "$f.yml : la reprise ne transmet pas hf_corpus"
+  grep -q 'corpus_repo="$IN_CORPUS_REPO"' "$wfd/$f.yml" || ko "$f.yml : la reprise ne transmet pas corpus_repo"
+  grep -q 'if \[ -n "${IN_HF_CORPUS:-}" \]' "$wfd/$f.yml" || ko "$f.yml : transmission du corpus non conditionnelle"
+done
+ok "reprises (fr-fullrun, retries verify/max) : corpus transmis seulement si renseigné"
+if ! grep -q 'wf_declares hf_corpus' "$wfd/_next.yml" || ! grep -q 'wf_declares corpus_repo' "$wfd/_next.yml"; then
+  ko "_next.yml : transmission sans garde wf_declares (422 possible)"
+fi
+grep -q 'declares_hf" -eq 1 \] && \[ -n "${IN_HF_CORPUS' "$wfd/_next.yml" || ko "_next.yml : hf_corpus non gardé"
+ok "_next : corpus transmis seulement si le lien suivant le déclare et s'il est renseigné"
 
 # --- 3. isolation de HF_TOKEN -----------------------------------------------
 ar="$wfd/_agent-run.yml"

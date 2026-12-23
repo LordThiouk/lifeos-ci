@@ -466,6 +466,8 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.CI_TOKEN }}
       IN_TARGET: ${{ inputs.target_repo }}
+      IN_HF_CORPUS: ${{ inputs.hf_corpus }}
+      IN_CORPUS_REPO: ${{ inputs.corpus_repo }}
       IN_BRANCH: ${{ inputs.branch }}
       IN_PROMPT: ${{ inputs.prompt_path }}
       IN_ISA: ${{ inputs.isa_path }}
@@ -483,6 +485,10 @@ jobs:
             # Slugifier feat (F1+F2 → F1_F2) : job_name refuse « + ».
             feat_slug=$(printf '%s' "$feat" | tr '+' '_' | tr -c 'A-Za-z0-9._-' '_' \
               | sed 's/^_*//; s/_*$//; s/__*/_/g')
+            # Corpus HF privé : transmis à la reprise s'il est renseigné (sinon rien).
+            corpus_args=()
+            if [ -n "${IN_HF_CORPUS:-}" ]; then corpus_args+=(-f hf_corpus="$IN_HF_CORPUS"); fi
+            if [ -n "${IN_CORPUS_REPO:-}" ]; then corpus_args+=(-f corpus_repo="$IN_CORPUS_REPO"); fi
             gh workflow run fr-fullrun.yml \
               --repo "$GITHUB_REPOSITORY" \
               --ref "$GITHUB_REF_NAME" \
@@ -496,6 +502,7 @@ jobs:
               -f start_phase=build \
               -f feature="$feat" \
               -f attempt=1 \
-              -f max_attempts=3
+              -f max_attempts=3 \
+              "${corpus_args[@]}"
             # Intentionnel : pas de -f model (ordre NIX).
           done
