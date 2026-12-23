@@ -2520,3 +2520,578 @@ timeout : le run 9 n'a pas fini en 60s
 ECHEC : au moins un test a échoué
 EXIT:1
 
+$ sed -n '60,220p' opencode/tests/run-all.sh
+ensure-completeness-pre-test.sh
+  verify-parallel-plan-test.sh
+  max-parallel-plan-test.sh
+  isa-pipeline-router-test.sh
+  isa-pipeline-dashboard-test.sh
+  isa-pipeline-dash-refresh-test.sh
+  max-global-preflight-feature-test.sh
+  max-global-preflight-gate-test.sh
+  split-diff-test.sh
+  subagent-fail-test.sh
+  watchdog-test.sh
+  upstream-fullrun/agent-idle-test.sh
+  upstream-fullrun/allowed-repos-cwd-test.sh
+  upstream-fullrun/chain-step-test.sh
+  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+  upstream-fullrun/done-check-test.sh
+  upstream-fullrun/extra-repos-test.sh
+  upstream-fullrun/ffmpeg-install-test.sh
+  upstream-fullrun/first-link-prompt-test.sh
+  upstream-fullrun/hmac-state-test.sh
+  upstream-fullrun/hook-profile-install-test.sh
+  upstream-fullrun/leaklog-test.sh
+  upstream-fullrun/livelog-test.sh
+  upstream-fullrun/merge-signed-carry-test.sh
+  upstream-fullrun/oc-deadline-test.sh
+  upstream-fullrun/preannot-test.sh
+  upstream-fullrun/preflight-test.sh
+  upstream-fullrun/prompt-contract-test.sh
+  upstream-fullrun/stall-resume-test.sh
+  upstream-fullrun/start-step-test.sh
+  upstream-fullrun/stop-after-step-test.sh
+  upstream-fullrun/stop-step-target-agent-test.sh
+  upstream-fullrun/turn-end-test.sh
+  upstream-fullrun/unit-contract-test.sh
+  upstream-fullrun/wippush-test.sh
+  upstream-fullrun/with-emulators-test.sh
+)
+
+failed=0
+ran=0
+for name in "${TESTS[@]}"; do
+  t="$here/$name"
+  if [ ! -f "$t" ]; then
+    echo "::error::test listé mais absent : $t"
+    failed=1
+    continue
+  fi
+  ran=$((ran + 1))
+  echo "==> $name"
+  if bash "$t"; then
+    echo "<== ok $name"
+  else
+    echo "::error::test échoué : $t"
+    failed=1
+  fi
+done
+
+# Complétude : tout fichier *-test.sh présent doit figurer dans TESTS.
+for t in "$here"/*-test.sh; do
+  [ -f "$t" ] || continue
+  base=$(basename "$t")
+  found=0
+  for name in "${TESTS[@]}"; do
+    [ "$name" = "$base" ] && { found=1; break; }
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "::error::test non listé dans run-all.sh : $base"
+    failed=1
+  fi
+done
+
+if [ "$ran" -eq 0 ]; then
+  echo "::error::aucun test trouvé dans $here"
+  exit 1
+fi
+if [ "$failed" -ne 0 ]; then
+  echo "ECHEC : au moins un test a échoué"
+  exit 1
+fi
+echo "PASS : $ran suite(s) de tests"
+
+$ ls -l /opt/fullrun-live/emu-run 2>&1; id; sed -n '1,80p' opencode/tests/upstream-fullrun/with-emulators-test.sh
+ls: cannot access '/opt/fullrun-live/emu-run': No such file or directory
+uid=1001(runner) gid=1001(runner) groups=1001(runner),4(adm),100(users),112(docker),999(systemd-journal)
+#!/usr/bin/env bash
+# Option with_emulators du FullRun : entrée (défaut false), outil emu-e2e.sh
+# (déclenchement distant sur galass-emu-actions-pub), pas de secrets e2e sur
+# galass-ci, pas de FreeLLM ni d'appel HTTP direct à un modèle.
+#   opencode/tests/with-emulators-test.sh
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+# shellcheck source=opencode/allowed-repos.sh
+. "$here/allowed-repos.sh"
+
+wf="$here/../.github/workflows/opencode-fullrun.yml"
+sh="$here/emu-e2e.sh"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+[ -x "$sh" ] || ko "emu-e2e.sh introuvable ou non exécutable"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# --- 1. liste blanche inchangée ----------------------------------------------
+allowed_repo galass-emu-actions-pub || ko "galass-emu-actions-pub doit rester dans la liste blanche"
+allowed_repo Galass_Rider || ko "Galass_Rider doit rester dans la liste blanche"
+allowed_repo Galass_Driver || ko "Galass_Driver doit rester dans la liste blanche"
+ok "liste blanche : dépôts Galass et emu inchangés"
+
+# --- 2. prompt : chemin figé, pas de secret, pas de FreeLLM / HTTP modèle -----
+blk=$("$sh" prompt-block)
+printf '%s' "$blk" | grep -q '/opt/fullrun-tools/emu-e2e.sh' || ko "prompt sans le chemin figé emu-e2e.sh"
+printf '%s' "$blk" | grep -q 'artemis-staging-e2e.yml' || ko "prompt sans le workflow emu"
+printf '%s' "$blk" | grep -q 'galass-emu-actions-pub' || ko "prompt sans le dépôt emu"
+printf '%s' "$blk" | grep -qi 'pas de FreeLLM' || ko "prompt doit interdire FreeLLM"
+printf '%s' "$blk" | grep -q 'opencode/deepseek-v4.1-flash-free' || ko "prompt sans le modèle opencode/*-free par défaut"
+printf '%s' "$blk" | grep -q 'opencode/\*-free' || ko "prompt doit rappeler les modèles opencode/*-free"
+printf '%s' "$blk" | grep -qE 'https?://opencode.ai|OPENAI_API_KEY|OPENAI_BASE_URL|FREELLMAPI|GALASS_STAGING_URL|GALASS_E2E_|DEBUG_KEYSTORE' \
+  && ko "prompt ne doit pas contenir d'URL d'API modèle ni de nom de secret e2e"
+mkdir -p "$tmp/oc"
+printf 'preamble\n' > "$tmp/oc/prompt.md"
+OC_WORK="$tmp/oc" "$sh" append-prompt >/dev/null
+grep -q '/opt/fullrun-tools/emu-e2e.sh' "$tmp/oc/prompt.md" || ko "append-prompt n'a pas écrit le bloc"
+ok "prompt-block / append-prompt : outil distant, sans secret"
+
+# --- 3. resolve-refs et run : gh mocké, jeton jamais affiché ------------------
+tok="e2e-tok-$(rand_alnum 24)"
+printf '%s\n' "$tok" > "$tmp/token"
+chmod 600 "$tmp/token"
+: > "$tmp/gh.log"
+# Branches simulées : Rider a la branche de travail, Driver non → main.
+cat > "$tmp/mock-gh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "${EMU_E2E_GH_LOG:?}"
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  api)
+    silent=0 path=""
+    for a in "$@"; do
+      case "$a" in
+        --silent) silent=1 ;;
+        repos/*) path="$a" ;;
+      esac
+    done
+    case "$path" in
+      repos/LordThiouk/Galass_Rider/branches/feat%2Fmulti) exit 0 ;;
+      repos/LordThiouk/Galass_Driver/branches/feat%2Fmulti) exit 1 ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  workflow)
+    [ "${1:-}" = run ] || exit 2
+    printf '%s\n' "$*" >> "${EMU_E2E_GH_LOG}.dispatch"
+    exit 0
+    ;;
+  run)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      list)
+        # Un run créé juste après le since du script. headBranch=main : galass-emu-actions-pub
+        # n'a pas la branche de travail dans ce mock (emu_ref retombe sur main).
+        printf '%s\n' '[{"databaseId":4242,"createdAt":"2099-01-01T00:00:00Z","status":"in_progress","conclusion":"","url":"https://example.test/4242","headBranch":"main"}]'
+
+$ bash opencode/tests/upstream-fullrun/with-emulators-test.sh > /tmp/with-emulators-current.txt 2>&1; rc=$?; echo "current rc=$rc"; tail -n 8 /tmp/with-emulators-current.txt
+current rc=0
+OK   --ref : branche de travail absente sur emu → fallback --ref=main, note explicite
+OK   head_branch erroné (run 44238051634) : verdict=FAIL ref_erronee explicite, jamais lu comme un échec de test
+OK   find_new_run filtre sur headBranch : le run de la bonne branche est choisi, pas le plus récent au hasard
+OK   régression : list=feat/multi mais view=main (run réutilisé/API en retard) → FAIL mauvais ref/ref_erronee, jamais lu comme un succès
+OK   chaînage : run e2e 4242 repris (aucun workflow run), marqueur de reprise consommé, marqueur en vol effacé au verdict
+OK   chaînage : run non terminé à la fin du lien ⇒ id inscrit (transmis au lien suivant)
+OK   chaînage : fichier de reprise non numérique ignoré (run normal)
+tous les contrôles with_emulators sont passés
+
+✗ rm -rf /tmp/old7352 && mkdir -p /tmp/old7352 && git archive 7352e67 | tar -x -C /tmp/old7352 && bash opencode/tests/upstream-fullrun/with-emulators-test.sh > /tmp/with-emulators-7352.txt 2>&1; rc=$?; echo "7352e67 rc=$rc"; tail -n 12 /tmp/with-emulators-7352.txt failed
+Error: NotFound: FileSystem.access (/tmp/old7352)
+
+$ rm -rf /tmp/old7352 && mkdir -p /tmp/old7352 && git archive 7352e67 | tar -x -C /tmp/old7352 && ls /tmp/old7352 | head
+FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+
+$ bash opencode/tests/upstream-fullrun/with-emulators-test.sh > /tmp/with-emulators-7352.txt 2>&1; rc=$?; echo "7352e67 rc=$rc"; tail -n 12 /tmp/with-emulators-7352.txt
+7352e67 rc=0
+OK   status : lecture seule, id numérique (rc 2 sinon), illisible → rc 1, autorisé via sudoers sans wildcard large
+OK   prompt : lancement détaché et vérification d'état après 2 cycles sans mouvement
+OK   workflow : input false par défaut, e2e distant, gardes FullRun intactes
+OK   --ref : branche de travail présente sur emu → --ref=$emu_ref transmis au dispatch
+OK   --ref : branche de travail absente sur emu → fallback --ref=main, note explicite
+OK   head_branch erroné (run 44238051634) : verdict=FAIL ref_erronee explicite, jamais lu comme un échec de test
+OK   find_new_run filtre sur headBranch : le run de la bonne branche est choisi, pas le plus récent au hasard
+OK   régression : list=feat/multi mais view=main (run réutilisé/API en retard) → FAIL mauvais ref/ref_erronee, jamais lu comme un succès
+OK   chaînage : run e2e 4242 repris (aucun workflow run), marqueur de reprise consommé, marqueur en vol effacé au verdict
+OK   chaînage : run non terminé à la fin du lien ⇒ id inscrit (transmis au lien suivant)
+OK   chaînage : fichier de reprise non numérique ignoré (run normal)
+tous les contrôles with_emulators sont passés
+
+$ grep -rn "/opt/fullrun-live\|signal HUP\|verdict=interrompu" opencode/tests/upstream-fullrun/with-emulators-test.sh opencode/emu-e2e.sh | head -60; echo ---; sed -n '440,510p' opencode/emu-e2e.sh
+opencode/tests/upstream-fullrun/with-emulators-test.sh:356:    *)    want="verdict=interrompu signal=$sig"; want_rc=$(( 128 + $(kill -l "$sig") )) ;;
+opencode/emu-e2e.sh:20:CANON_TOKEN="/opt/fullrun-live/emu-e2e.token"
+opencode/emu-e2e.sh:25:EMU_INFLIGHT_FILE="${EMU_E2E_INFLIGHT_FILE:-/opt/fullrun-live/emu-run}"
+opencode/emu-e2e.sh:26:EMU_RESUME_FILE="${EMU_E2E_RESUME_FILE:-/opt/fullrun-live/emu-resume}"
+opencode/emu-e2e.sh:415:  trap 'echo "verdict=interrompu signal=TERM run=${RUN_ID_CUR:-?}"; exit 143' TERM
+opencode/emu-e2e.sh:416:  trap 'echo "verdict=interrompu signal=INT run=${RUN_ID_CUR:-?}"; exit 130' INT
+opencode/emu-e2e.sh:417:  trap 'echo "verdict=interrompu signal=HUP run=${RUN_ID_CUR:-?}"; exit 129' HUP
+---
+  if [ -f "$EMU_RESUME_FILE" ]; then
+    resume_id=$(tr -d '[:space:]' < "$EMU_RESUME_FILE" 2>/dev/null || true)
+    rm -f "$EMU_RESUME_FILE"
+    [[ "$resume_id" =~ ^[0-9]{1,20}$ ]] || resume_id=""
+  fi
+
+  since=$(iso_minus 15)
+  # --ref="$emu_ref" : sans lui, le dispatch exécute toujours le harnais (e2e/*.sh, workflow) de la
+  # branche par défaut du dépôt emu, même quand rider_ref/driver_ref pointent la branche de travail
+  # (run 44238051634 : head_branch=main, échec immédiat sur du code que la branche de travail ne contient
+  # plus). --ref ne change pas rider_ref/driver_ref, qui restent des inputs du workflow.
+  if [ -n "$resume_id" ]; then
+    echo "reprise du run e2e ${resume_id} (lien précédent) : aucun nouveau déclenchement"
+  elif ! gh_cmd workflow run "$EMU_WORKFLOW" -R "$EMU_REPO" --ref "$emu_ref" \
+      -f "rider_ref=${rider_ref}" -f "driver_ref=${driver_ref}" \
+      -f "model=${EMU_E2E_MODEL}"; then
+    fail "échec du déclenchement : le jeton GALASS_TOKEN a-t-il le droit actions:write sur ${EMU_REPO} ?"
+  fi
+
+  deadline=$(( $(date +%s) + EMU_E2E_TIMEOUT_SEC ))
+  run_id=""
+  run_branch=""
+  if [ -n "$resume_id" ]; then
+    # le head_branch est revérifié à chaque lecture par la boucle de sondage plus bas
+    run_id="$resume_id"; run_branch="$emu_ref"
+  fi
+  while [ -z "$resume_id" ] && [ "$(date +%s)" -lt "$deadline" ]; do
+    # find_new_run filtre désormais par branche (emu_ref) : un run plus récent
+    # mais sur une autre branche (ex. un autre job sur main) ne doit jamais être
+    # pris pour celui qu'on vient de déclencher, s'il en existe un sur la bonne.
+    if found=$(find_new_run "$since" "$emu_ref" 2>/dev/null); then
+      run_id=$(printf '%s\n' "$found" | sed -n '1p')
+      run_branch=$(printf '%s\n' "$found" | sed -n '2p')
+      [ -n "$run_id" ] && break
+    fi
+    run_id=""
+    finds=$(( finds + 1 ))
+    echo "$(date -u +%H:%M:%S) attente du démarrage du run : sondage ${finds} (+$(( $(date +%s) - t_start ))s)"
+    [ "$EMU_E2E_POLL_SEC" -gt 0 ] && sleep "$EMU_E2E_POLL_SEC"
+    [ "$EMU_E2E_POLL_SEC" -eq 0 ] && sleep 1
+  done
+  [ -n "$run_id" ] || fail "aucun run e2e trouvé avant le délai sur la branche ${emu_ref} (déclenchement peut-être refusé ou mauvais ref)"
+  RUN_ID_CUR="$run_id"
+  printf '%s\n' "$run_id" > "$EMU_INFLIGHT_FILE" 2>/dev/null || true
+  echo "run=${run_id} https://github.com/${EMU_REPO}/actions/runs/${run_id}"
+
+  # Première garde, bon marché (aucun appel gh : headBranch vient du `run list` déjà fait
+  # dans find_new_run) : le run choisi est revérifié avant de laisser son verdict se lire
+  # comme un test. Jamais un faux FAIL de test : le message nomme explicitement la cause
+  # (« mauvais ref »). Elle ne suffit pas seule : `run list` et `run view` peuvent diverger
+  # (API en retard, run réutilisé) — c'est pourquoi la boucle d'attente plus bas revérifie
+  # aussi le head_branch sur chaque lecture via `run view`, sans appel gh supplémentaire ni
+  # changement des bornes déjà calibrées (done/flaky/broken).
+  if [ -z "$run_branch" ] || [ "$run_branch" != "$emu_ref" ]; then
+    echo "verdict=FAIL ref_erronee run=${run_id} attendu=${emu_ref} obtenu=${run_branch:-?}"
+    fail "mauvais ref : run ${run_id} déclenché sur head_branch=${run_branch:-?} au lieu de ${emu_ref} (jamais lu comme un échec de test)"
+  fi
+
+  # Attente bornée de l'état du run : on sort dès que status=completed (ou qu'une
+  # conclusion existe), sans dormir de plus. Trois bornes indépendantes : l'échéance
+  # horloge, un nombre maximal de lectures, et MAX_VIEW_FAILS lectures consécutives en
+  # échec (les erreurs transitoires sont tolérées, pas indéfiniment).
+  status=""
+  conclusion=""
+  url=""
+  local polls=0 view_fails=0 poll_step max_polls
+  poll_step="$EMU_E2E_POLL_SEC"
+  [ "$poll_step" -ge 1 ] || poll_step=1
+  max_polls=$(( EMU_E2E_TIMEOUT_SEC / poll_step + 5 ))
+  while [ "$(date +%s)" -lt "$deadline" ] && [ "$polls" -lt "$max_polls" ]; do
+    polls=$(( polls + 1 ))
+
+$ sed -n '300,390p' opencode/tests/upstream-fullrun/with-emulators-test.sh
+wait_run hang EMU_E2E_TIMEOUT_SEC=4 EMU_E2E_POLL_SEC=0 EMU_E2E_GH_TIMEOUT_SEC=1
+[ "$wait_rc" -eq 124 ] || ko "gh qui pend : rc=$wait_rc (attendu 124) : $wait_out"
+printf '%s' "$wait_out" | grep -q 'verdict=timeout' || ko "gh qui pend : verdict timeout manquant"
+[ "$wait_elapsed" -lt 20 ] || ko "gh qui pend : ${wait_elapsed}s, l'attente n'est pas bornée"
+ok "attente : appel gh qui pend → borné (${wait_elapsed}s, rc 124)"
+
+# Erreurs transitoires de lecture : tolérées puis résolues.
+wait_run flaky EMU_E2E_TIMEOUT_SEC=60 EMU_E2E_POLL_SEC=0
+[ "$wait_rc" -eq 0 ] || ko "lectures instables : rc=$wait_rc (attendu 0) : $wait_out"
+[ "$wait_views" -eq 3 ] || ko "lectures instables : $wait_views lectures (attendu 3)"
+ok "attente : 2 erreurs de lecture transitoires tolérées, puis verdict"
+
+# Lecture définitivement cassée : abandon après MAX_VIEW_FAILS, pas de boucle infinie.
+wait_run broken EMU_E2E_TIMEOUT_SEC=600 EMU_E2E_POLL_SEC=0
+[ "$wait_rc" -eq 1 ] || ko "lecture cassée : rc=$wait_rc (attendu 1) : $wait_out"
+printf '%s' "$wait_out" | grep -q 'impossible de lire le run' || ko "lecture cassée : message manquant : $wait_out"
+[ "$wait_views" -le 5 ] || ko "lecture cassée : $wait_views lectures (max 5)"
+ok "attente : lecture cassée → abandon après ${wait_views} échecs consécutifs"
+
+# --- 3c. cause du log figé (run 44163682423) : appels bloqués, sortie garantie --
+# Mode deaf : gh ignore TERM (et ses enfants aussi) → seul KILL le libère.
+sed 's|hang)   sleep 30;|hang)   trap "" TERM; sleep 30;|' "$tmp/mock-gh-wait" > "$tmp/mock-gh-deaf"
+chmod +x "$tmp/mock-gh-deaf"
+: > "$tmp/view.count"
+start=$SECONDS
+set +e
+deaf_out=$(MOCK_MODE=hang MOCK_COUNT="$tmp/view.count" EMU_E2E_GH="$tmp/mock-gh-deaf" \
+  EMU_E2E_TIMEOUT_SEC=3 EMU_E2E_POLL_SEC=0 EMU_E2E_GH_TIMEOUT_SEC=1 "$sh" run 2>&1)
+deaf_rc=$?
+set -e
+deaf_elapsed=$(( SECONDS - start ))
+[ "$deaf_rc" -eq 124 ] || ko "gh sourd à TERM : rc=$deaf_rc (attendu 124) : $deaf_out"
+[ "$deaf_elapsed" -lt 25 ] || ko "gh sourd à TERM : ${deaf_elapsed}s, KILL de secours absent (timeout -k)"
+grep -q 'timeout -k' "$sh" || ko "gh_cmd doit utiliser timeout -k (KILL après TERM)"
+ok "gh bloqué et sourd à TERM : tué par KILL, sortie 124 en ${deaf_elapsed}s"
+
+# Une ligne datée à chaque sondage : un log qui ne bouge plus est un processus mort/bloqué.
+set +e
+beat_out=$(EMU_E2E_GH="$tmp/mock-gh-hang" EMU_E2E_TIMEOUT_SEC=4 EMU_E2E_POLL_SEC=1 "$sh" run 2>&1)
+set -e
+beats=$(printf '%s\n' "$beat_out" | grep -cE '^[0-9]{2}:[0-9]{2}:[0-9]{2} sondage [0-9]+/[0-9]+ .*status=in_progress')
+[ "$beats" -ge 2 ] || ko "heartbeat : $beats ligne(s) de sondage datée(s) (attendu >= 2) : $beat_out"
+ok "sondages : une ligne datée par lecture ($beats lignes en 4 s)"
+
+# Sortie garantie : TERM, HUP et USR1 (chien de garde) laissent un verdict= dans le log.
+# INT est ignoré par construction pour un job lancé en arrière-plan (for sig in TERM INT HUP USR1; do) : non testable ici.
+for sig in TERM HUP USR1; do
+  : > "$tmp/bg.log"
+  EMU_E2E_GH="$tmp/mock-gh-hang" EMU_E2E_TIMEOUT_SEC=60 EMU_E2E_POLL_SEC=0 "$sh" run > "$tmp/bg.log" 2>&1 < /dev/null &
+  bgpid=$!
+  for _ in $(seq 1 40); do grep -q '^run=' "$tmp/bg.log" 2>/dev/null && break; sleep 0.25; done
+  grep -q '^run=' "$tmp/bg.log" || { kill -9 "$bgpid" 2>/dev/null; ko "signal $sig : le script n'a pas atteint l'attente : $(cat "$tmp/bg.log")"; }
+  kill -"$sig" "$bgpid"
+  set +e; wait "$bgpid"; bg_rc=$?; set -e
+  case "$sig" in
+    USR1) want='verdict=timeout watchdog'; want_rc=124 ;;
+    *)    want="verdict=interrompu signal=$sig"; want_rc=$(( 128 + $(kill -l "$sig") )) ;;
+  esac
+  grep -q "$want" "$tmp/bg.log" || ko "signal $sig : '$want' absent du log : $(cat "$tmp/bg.log")"
+  [ "$bg_rc" -eq "$want_rc" ] || ko "signal $sig : rc=$bg_rc (attendu $want_rc)"
+done
+grep -q 'watchdog_start' "$sh" || ko "chien de garde absent"
+ok "sortie garantie : TERM/HUP/chien de garde laissent un verdict= dans le log"
+
+# status : lecture seule d'un run, pour ne pas dormir sur un log figé.
+: > "$tmp/view.count"
+st=$(MOCK_MODE=done MOCK_COUNT="$tmp/view.count" EMU_E2E_GH="$tmp/mock-gh-wait" OC_BRANCH=feat/multistop-e2e-2026-11-15 "$sh" status 55 2>&1)
+[ "$st" = "status=completed conclusion=success run=55" ] || ko "status : sortie inattendue : $st"
+set +e
+OC_BRANCH=x EMU_E2E_GH="$tmp/mock-gh-wait" "$sh" status '55; id' >/dev/null 2>&1; bad_rc=$?
+OC_BRANCH=x MOCK_MODE=broken MOCK_COUNT="$tmp/view.count" EMU_E2E_GH="$tmp/mock-gh-wait" "$sh" status 55 >/dev/null 2>&1; unread_rc=$?
+set -e
+[ "$bad_rc" -eq 2 ] || ko "status doit refuser un identifiant non numérique (rc=$bad_rc, attendu 2)"
+[ "$unread_rc" -eq 1 ] || ko "status illisible : rc=$unread_rc (attendu 1)"
+grep -q 'emu-e2e.sh status \[0-9\]\*' "$wf" || ko "sudoers : status [0-9]* absent de la liste autorisée"
+grep -q 'emu-e2e.sh status \*' "$wf" && ko "sudoers : wildcard status * encore présent"
+ok "status : lecture seule, id numérique (rc 2 sinon), illisible → rc 1, autorisé via sudoers sans wildcard large"
+
+# Prompt : lancement détaché sans sous-shell, et règle des 2 cycles sur log figé.
+blk=$("$sh" prompt-block)
+printf '%s' "$blk" | grep -q 'setsid nohup' || ko "prompt sans lancement détaché (setsid nohup)"
+printf '%s' "$blk" | grep -qF 'A && B && nohup' || ko "prompt sans l'interdiction du sous-shell A && B && nohup"
+printf '%s' "$blk" | grep -q 'plus de 2 cycles' || ko "prompt sans la règle des 2 cycles"
+printf '%s' "$blk" | grep -q 'emu-e2e.sh status <run_id>' || ko "prompt sans la vérification d'état du run"
+ok "prompt : lancement détaché et vérification d'état après 2 cycles sans mouvement"
+
+# --- 4. workflow : input booléen, plus de setup local, gardes intactes --------
+grep -q 'with_emulators:' "$wf" || ko "input with_emulators absent du workflow"
+awk '
+  $0 ~ /^      with_emulators:/ { p=1; print; next }
+  p && $0 ~ /^      [A-Za-z0-9_]+:/ { exit }
+
+$ git status --short; echo ---; git diff --stat; echo ---; git diff -- opencode/push-branch.sh opencode/tests/push-branch-test.sh
+M opencode/push-branch.sh
+ M opencode/tests/push-branch-test.sh
+---
+ opencode/push-branch.sh            | 61 ++++++++++++++++++++++----------------
+ opencode/tests/push-branch-test.sh | 59 +++++++++++++++++++++++++++++++++---
+ 2 files changed, 91 insertions(+), 29 deletions(-)
+---
+diff --git a/opencode/push-branch.sh b/opencode/push-branch.sh
+index 1f55594f..0bdc683e 100755
+--- a/opencode/push-branch.sh
++++ b/opencode/push-branch.sh
+@@ -4,15 +4,19 @@
+ #   push-branch.sh --repo DIR --branch BR --base SHA --remote URL --backup-branch BR2 [options]
+ #
+ # Cas :
+-#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;
+-#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de
+-#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent
+-#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste
+-#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;
+-#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une
+-#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la
+-#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de
+-#    départ, clé ISA), et la commande sort en échec en nommant cette branche.
++#  - la branche distante est un ancêtre de HEAD : avance rapide, rien ne change ;
++#  - sinon, l'origine est décidée AVANT tout rebase : si TOUS les commits présents seulement
++#    à distance sont connus du démon de sauvegarde de CE run (SHA notés dans son état, jamais
++#    un message de commit qu'un agent peut imiter), l'arbre final de l'agent fait foi, que le
++#    rebase puisse réussir ou non : pas de rebase, fusion `-s ours` du distant dans HEAD —
++#    l'historique sauvegardé reste visible —, arbre vérifié identique à celui de l'agent
++#    (refus sinon), puis push en avance rapide ;
++#  - sinon (au moins un commit étranger présent seulement à distance, ou état du démon absent,
++#    vide ou illisible : l'origine n'est pas prouvée) : rebase sur le distant ; s'il réussit
++#    on le garde, sinon rien n'est écrasé et les commits de l'agent partent sur une branche
++#    de secours après les MÊMES contrôles que le push normal (gitleaks sur la plage complète,
++#    garde de destination, main/master interdits, ancêtre du SHA de départ, clé ISA), et la
++#    commande sort en échec en nommant cette branche.
+ #
+ # Options :
+ #   --repo DIR            dépôt de travail
+@@ -175,6 +179,7 @@ push_refspec() { # $1 = refspec
+ 
+ # --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du
+ #     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.
++#     Décidée avant tout rebase : l'arbre de l'agent fait foi dès que l'origine est prouvée.
+ from_run() { # $1 = référence distante
+   local f c
+   local -a rec=()
+@@ -223,27 +228,33 @@ if [ -n "$remote_sha" ]; then
+     || { err "référence distante illisible : rien n'est poussé"; exit 1; }
+   if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
+     log "distant déjà contenu dans HEAD : avance rapide"
+-  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
+-    log "rebase sur le distant réussi"
+-  else
+-    gitq rebase --abort >/dev/null 2>&1 || true
+-    if from_run refs/push-branch/remote; then
+-      if gitq -c user.name="Papa Diop" \
+-              -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+-              merge -s ours --no-edit \
+-              -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
+-              refs/push-branch/remote >/dev/null 2>&1; then
+-        log "conflit limité aux sauvegardes du run : arbre de l'agent conservé, historique distant gardé"
+-      else
+-        gitq merge --abort >/dev/null 2>&1 || true
+-        log "fusion de conservation impossible : passage par la branche de secours"
+-        backup_push
+-        exit $?
++  elif from_run refs/push-branch/remote; then
++    agent_head=$(gitq rev-parse HEAD) || { err "HEAD illisible"; exit 1; }
++    agent_tree=$(gitq rev-parse 'HEAD^{tree}') || { err "arbre de HEAD illisible"; exit 1; }
++    if gitq -c user.name="Papa Diop" \
++            -c user.email="76528706+LordThiouk@users.noreply.github.com" \
++            merge -s ours --no-edit \
++            -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
++            refs/push-branch/remote >/dev/null 2>&1; then
++      merged_tree=$(gitq rev-parse 'HEAD^{tree}' 2>/dev/null || true)
++      if [ "$merged_tree" != "$agent_tree" ]; then
++        gitq reset --hard "$agent_head" >/dev/null 2>&1 || true
++        err "l'arbre de l'agent n'est pas conservé après la fusion : rien n'est poussé"
++        exit 1
+       fi
++      log "distant composé uniquement des sauvegardes du run : pas de rebase, arbre de l'agent conservé, historique distant gardé"
+     else
++      gitq merge --abort >/dev/null 2>&1 || true
++      log "fusion de conservation impossible : passage par la branche de secours"
+       backup_push
+       exit $?
+     fi
++  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
++    log "rebase sur le distant réussi"
++  else
++    gitq rebase --abort >/dev/null 2>&1 || true
++    backup_push
++    exit $?
+   fi
+ fi
+ 
+diff --git a/opencode/tests/push-branch-test.sh b/opencode/tests/push-branch-test.sh
+index e5a7fa28..ec110769 100644
+--- a/opencode/tests/push-branch-test.sh
++++ b/opencode/tests/push-branch-test.sh
+@@ -9,7 +9,11 @@
+ #  5. commit étranger en conflit : rien d'écrasé, branche de secours créée, code de sortie non nul ;
+ #  6. commit étranger dont le message imite `wip(autosave)` : traité comme étranger ;
+ #  7. secret détecté : aucun push, secours compris ;
+-#  8. clé ISA dans les commits : secours bloqué aussi.
++#  8. clé ISA dans les commits : secours bloqué aussi ;
++#  9. sauvegarde poussée puis retirée par l'agent (rebase propre possible) : pas de rebase,
++#     arbre final de l'agent poussé tel quel, sauvegarde conservée comme ancêtre ;
++# 10. sauvegarde de ce run ET commit étranger sur un autre fichier, tous deux seulement sur le
++#     distant : rebase, commit étranger conservé.
+ #   opencode/tests/push-branch-test.sh
+ set -uo pipefail
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+@@ -96,7 +100,7 @@ pb
+ [ "$rc" -eq 0 ] || ko "2. code $rc : $(cat "$out")"
+ rt=$(remote_tip)
+ git -C "$remote" merge-base --is-ancestor "$r1" "$rt" || ko "2. le commit distant n'est plus ancêtre"
+-git -C "$remote" log --format=%s "$rt" | grep -qx "agent: autre zone" || ko "2. commit de l'agent absent du distant"
++grep -qx "agent: autre zone" < <(git -C "$remote" log --format=%s "$rt") || ko "2. commit de l'agent absent du distant"
+ [ "$(git -C "$remote" rev-list --count --merges "$base..$rt")" = 0 ] || ko "2. rebase attendu, fusion trouvée"
+ ok "2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion"
+ 
+@@ -114,7 +118,7 @@ rt=$(remote_tip)
+ [ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "3. arbre final de l'agent altéré"
+ git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "3. commit de l'agent absent du distant"
+ git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "3. historique sauvegardé perdu ou force-push"
+-git -C "$remote" log --format=%s | grep -qx "wip(autosave): arbre de travail" || ko "3. sauvegarde invisible"
++grep -qx "wip(autosave): arbre de travail" < <(git -C "$remote" log --format=%s) || ko "3. sauvegarde invisible"
+ ok "3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force"
+ 
+ # --- 4. commit --amend après une sauvegarde poussée : même garantie ----------------------------
+@@ -197,4 +201,51 @@ git -C "$remote" rev-parse -q --verify "refs/heads/$backup" >/dev/null && ko "8.
+ grep -qaF -- "$key" "$out" && ko "8. clé ISA dans la sortie"
+ ok "8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée"
+ 
+-echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA"
++# --- 9. sauvegarde retirée par l'agent : le rebase serait propre, l'arbre de l'agent fait foi -----
++setup retrait
++autosave_push
++a1=$(git -C "$work" rev-parse HEAD)
++git -C "$work" reset -q --soft "$base"
++git -C "$work" rm -q -f wip.txt
++printf 'ligne 1\nligne 2 agent v2\nligne 3\n' > "$work/f.txt"
++git -C "$work" add f.txt
++git -C "$work" commit -qm "agent: c2"
++c2=$(git -C "$work" rev-parse HEAD)
++tree2=$(git -C "$work" rev-parse 'HEAD^{tree}')
++git -C "$work" cat-file -e "$c2:wip.txt" 2>/dev/null && ko "9. wip.txt encore présent dans l'arbre de l'agent"
++copy="$d/copie"
++git clone -q --no-hardlinks "$work" "$copy"
++git -C "$copy" config user.name Test; git -C "$copy" config user.email test@example.invalid
++git -C "$copy" config commit.gpgsign false
++git -C "$copy" fetch -q "$remote" "+refs/heads/feat/test:refs/remotes/orig/feat/test"
++git -C "$copy" rebase -q refs/remotes/orig/feat/test || ko "9. le rebase aurait dû être propre (scénario invalide)"
++git -C "$copy" cat-file -e "HEAD:wip.txt" 2>/dev/null || ko "9. le rebase propre aurait dû réintroduire wip.txt (scénario invalide)"
++pb
++[ "$rc" -eq 0 ] || ko "9. code $rc : $(cat "$out")"
++rt=$(remote_tip)
++[ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "9. l'arbre poussé diffère de celui de l'agent"
++git -C "$remote" cat-file -e "$rt:wip.txt" 2>/dev/null && ko "9. wip.txt réintroduit à distance"
++git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "9. commit de l'agent absent sous son SHA d'origine"
++git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "9. la sauvegarde du run n'est plus ancêtre du distant"
++ok "9. sauvegarde retirée : pas de rebase, arbre de l'agent poussé tel quel, sauvegarde ancêtre"
++
++# --- 10. sauvegarde du run ET commit étranger sur un autre fichier, seulement sur le distant ----
++setup mixte
++autosave_push
++a1=$(git -C "$work" rev-parse HEAD)
++f1=$(other_push g.txt "étranger" "distant: autre fichier")
++git -C "$work" reset -q --soft "$base"
++git -C "$work" rm -q -f wip.txt
++printf 'ligne 1\nligne 2 agent v2\nligne 3\n' > "$work/f.txt"
++git -C "$work" add f.txt
++git -C "$work" commit -qm "agent: c2"
++pb
++[ "$rc" -eq 0 ] || ko "10. code $rc : $(cat "$out")"
++rt=$(remote_tip)
++git -C "$remote" merge-base --is-ancestor "$f1" "$rt" || ko "10. commit étranger perdu"
++git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "10. sauvegarde du run perdue"
++git -C "$remote" cat-file -e "$rt:g.txt" 2>/dev/null || ko "10. fichier du commit étranger absent"
++grep -qx "agent: c2" < <(git -C "$remote" log --format=%s "$rt") || ko "10. commit de l'agent absent du distant"
++ok "10. sauvegarde et commit étranger : rebase, commit étranger conservé"
++
++echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA, sauvegarde retirée, sauvegarde et étranger"
+
+$ grep -n "PUSHED\|pushed" opencode/wippush.sh | head -80
+76:PUSHED="$WIP_STATE/pushed"
+173:  [ -s "$PUSHED" ] && last=$(tr -dc '0-9a-f' < "$PUSHED" 2>/dev/null)
+246:    printf '%s\n' "$head" > "$PUSHED.tmp" 2>/dev/null && mv -f "$PUSHED.tmp" "$PUSHED" 2>/dev/null || true
+249:    printf '%s\n' "$head" >> "$PUSHED.log" 2>/dev/null || true
+
