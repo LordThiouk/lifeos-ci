@@ -42,3 +42,1711 @@ a90f9403 fix(build): sauter aditi-ui quand l'ISA déclare 0 claim UI (génériqu
 bc09c2a1 lifeos-ci task fix-internal-logs-roles (fix/internal-logs-and-role-guards) (#122)
 6df55469 lifeos-ci task fix-http-timeout-watchdog (fix/http-timeout-silence-watchdog) (#121)
 
+$ ls -R opencode | head -80; echo ---; cat opencode/push-branch.sh
+opencode:
+agent-trace.py
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+ensure-completeness-pre.sh
+extra-repos.sh
+feature-overlap.sh
+hf-corpus.sh
+human-tick-pr.sh
+install-hook-profile.sh
+internal-logs.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dash-refresh.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+isa-ui-scope.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-global-preflight-gate.sh
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+push-branch.sh
+quota.sh
+raw-test-patterns.txt
+redact-log.sh
+reject-cache-hit.sh
+role-guard.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+sign-vera-carry.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+subagent-watch.sh
+test-cmd-validate.sh
+tests
+verify-mech-checks.sh
+verify-parallel-plan.sh
+verify-raw-tests.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+
+opencode/config:
+opencode.json
+
+opencode/tests:
+agent-autostop-test.sh
+agent-run-build-reanchor-test.sh
+agent-run-concurrency-test.sh
+agent-run-flutter-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+---
+#!/usr/bin/env bash
+# Réconciliation d'une branche d'agent avec son distant avant push, puis push (jamais de force).
+#
+#   push-branch.sh --repo DIR --branch BR --base SHA --remote URL --backup-branch BR2 [options]
+#
+# Cas :
+#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;
+#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de
+#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent
+#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste
+#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;
+#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une
+#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la
+#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de
+#    départ, clé ISA), et la commande sort en échec en nommant cette branche.
+#
+# Options :
+#   --repo DIR            dépôt de travail
+#   --branch BR           branche de travail (déjà courante dans le dépôt)
+#   --base SHA            SHA de départ du run (ancêtre attendu de HEAD)
+#   --remote URL          distant (jamais un jeton dans l'URL)
+#   --backup-branch BR2   branche de secours (nom du job et identifiant du run dedans)
+#   --refspec R           défaut HEAD:refs/heads/<branche>
+#   --state-dir DIR       état du démon wip (pushed, pushed.log) : preuve d'origine
+#   --repo-name NOM       défaut : nom du dossier du dépôt (garde de destination)
+#   --lifeos-write BOOL   défaut false
+#   --guard CHEMIN        lifeos-guard.sh (garde de destination)
+#   --gitleaks CHEMIN     binaire gitleaks
+#   --gl-config FICHIER   config gitleaks optionnelle
+#   --gl-ignore DIR       ignores gitleaks optionnels
+#   --isa-key-file F      clé ISA à ne jamais retrouver dans les commits
+#   --ctl-timeout SEC     borne des contrôles (défaut 180)
+#
+# Codes de sortie : 0 push fait ; 1 contrôle ou push refusé ; 10 conflit étranger et
+# secours poussé ; 11 secours bloqué par un contrôle ; 12 push du secours refusé.
+# Aucun secret, jeton, contenu ni nom de fichier n'est affiché ; le jeton de push n'est
+# jamais un argument ni dans une URL (il passe par l'environnement git de l'appelant,
+# variables GIT_CONFIG_*, seules transmises au git réseau).
+set +x
+set -uo pipefail
+
+repo="" branch="" base="" remote="" backup="" refspec="" state_dir=""
+repo_name="" lifeos_write=false guard="" gl="" gl_config="" gl_ignore=""
+isa_key_file="" ctl_timeout=180 work=""
+
+usage() {
+  echo "usage: push-branch.sh --repo DIR --branch BR --base SHA --remote URL --backup-branch BR2 [options]" >&2
+  return 2
+}
+log() { printf 'push-branch : %s\n' "$*"; }
+err() { printf 'push-branch : %s\n' "$*" >&2; }
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo) repo="${2-}"; shift 2 ;;
+    --branch) branch="${2-}"; shift 2 ;;
+    --base) base="${2-}"; shift 2 ;;
+    --remote) remote="${2-}"; shift 2 ;;
+    --backup-branch) backup="${2-}"; shift 2 ;;
+    --refspec) refspec="${2-}"; shift 2 ;;
+    --state-dir) state_dir="${2-}"; shift 2 ;;
+    --repo-name) repo_name="${2-}"; shift 2 ;;
+    --lifeos-write) lifeos_write="${2-}"; shift 2 ;;
+    --guard) guard="${2-}"; shift 2 ;;
+    --gitleaks) gl="${2-}"; shift 2 ;;
+    --gl-config) gl_config="${2-}"; shift 2 ;;
+    --gl-ignore) gl_ignore="${2-}"; shift 2 ;;
+    --isa-key-file) isa_key_file="${2-}"; shift 2 ;;
+    --ctl-timeout) ctl_timeout="${2-}"; shift 2 ;;
+    *) usage; exit 2 ;;
+  esac
+done
+
+# --- Validation des entrées -------------------------------------------------------------------
+valid_branch() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || return 1
+  case "${1,,}" in
+    main|master|head|refs/*|*..*|*/|*.lock) return 1 ;;
+  esac
+  return 0
+}
+
+if [ -z "$repo" ] || [ ! -d "$repo/.git" ]; then err "dépôt absent : $repo"; exit 1; fi
+if [ -z "$branch" ] || ! valid_branch "$branch"; then err "branche de travail invalide"; exit 1; fi
+if [ -z "$backup" ] || ! valid_branch "$backup"; then err "branche de secours invalide"; exit 1; fi
+[ "$backup" != "$branch" ] || { err "branche de secours identique à la branche de travail"; exit 1; }
+[[ "$base" =~ ^[0-9a-f]{40}$ ]] || { err "SHA de départ invalide"; exit 1; }
+[ -n "$remote" ] || { err "distant vide"; exit 1; }
+case "$remote" in
+  *://*@*) err "distant avec identifiants dans l'URL : refusé (le jeton passe par l'environnement)"; exit 1 ;;
+esac
+[ -n "$refspec" ] || refspec="HEAD:refs/heads/$branch"
+case "$refspec" in
+  "HEAD:refs/heads/"*) ;;
+  *) err "refspec attendu HEAD:refs/heads/<branche>"; exit 1 ;;
+esac
+dest="${refspec#HEAD:refs/heads/}"
+valid_branch "$dest" || { err "destination de push invalide"; exit 1; }
+[ "$dest" = "$branch" ] || { err "destination de push hors de la branche travaillée"; exit 1; }
+[ -n "$repo_name" ] || repo_name=$(basename -- "$(cd "$repo" && pwd -P)")
+case "$lifeos_write" in true|false) ;; *) err "lifeos-write attendu true ou false"; exit 1 ;; esac
+[[ "$ctl_timeout" =~ ^[0-9]{1,4}$ && "$ctl_timeout" -ge 1 ]] || ctl_timeout=180
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/push-branch.XXXXXX") || { err "dossier de travail impossible"; exit 1; }
+trap 'rm -rf "$work"' EXIT
+
+# --- git local (hooks et fsmonitor neutralisés) ------------------------------------------------
+gitq() {
+  git -C "$repo" -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+      -c commit.gpgsign=false -c gc.auto=0 "$@"
+}
+
+# --- git réseau : environnement vidé, seules les variables d'authentification de l'appelant
+#     (GIT_CONFIG_*) sont transmises ; ni config locale du dépôt, ni jeton en argument/URL.
+net_git() {
+  local -a e=( "PATH=$PATH" "HOME=${HOME:-/tmp}" "GIT_CONFIG_GLOBAL=/dev/null"
+               "GIT_CONFIG_NOSYSTEM=1" "GIT_TERMINAL_PROMPT=0" "GIT_ASKPASS=/bin/false" )
+  local i n="${GIT_CONFIG_COUNT:-0}" k v
+  if [[ "$n" =~ ^[0-9]{1,3}$ ]]; then
+    e+=("GIT_CONFIG_COUNT=$n")
+    for (( i = 0; i < n; i++ )); do
+      k="GIT_CONFIG_KEY_$i"; v="GIT_CONFIG_VALUE_$i"
+      [ -n "${!k+x}" ] && e+=("$k=${!k}")
+      [ -n "${!v+x}" ] && e+=("$v=${!v}")
+    done
+  fi
+  env -i "${e[@]}" git "$@"
+}
+
+# --- Contrôles communs au push normal et au secours -------------------------------------------
+range_checks() { # $1 = SHA final ; $2 = branche de destination (garde de destination)
+  local h="$1" d="$2" key
+  gitq merge-base --is-ancestor "$base" "$h" \
+    || { err "historique réécrit depuis le SHA de départ : rien n'est poussé"; return 1; }
+  if [ -n "$guard" ]; then
+    [ -x "$guard" ] || { err "garde de destination introuvable : rien n'est poussé"; return 1; }
+    bash "$guard" destination "$lifeos_write" "LordThiouk/$repo_name" "$d" \
+      || { err "garde de destination : $d refusée"; return 1; }
+  fi
+  [ -n "$gl" ] || { err "gitleaks absent : rien n'est poussé"; return 1; }
+  local -a cfg=() ign=()
+  [ -n "$gl_config" ] && [ -s "$gl_config" ] && cfg=(--config "$gl_config")
+  [ -n "$gl_ignore" ] && [ -d "$gl_ignore" ] && ign=(--gitleaks-ignore-path "$gl_ignore")
+  timeout -k 5 "$ctl_timeout" "$gl" detect --source "$repo" --log-opts="$base..$h" \
+    --no-banner --redact "${cfg[@]}" "${ign[@]}" >/dev/null 2>&1 \
+    || { err "gitleaks a refusé la plage contrôlée (secret probable ou contrôle impossible) : rien n'est poussé"; return 1; }
+  if [ -n "$isa_key_file" ] && [ -r "$isa_key_file" ] && [ -s "$isa_key_file" ]; then
+    key=$(tr -d ' \t\r\n' < "$isa_key_file")
+    if [ "${#key}" -ge 32 ]; then
+      gitq log -p --binary --no-ext-diff --no-textconv --format= "$base..$h" > "$work/run.diff" 2>/dev/null \
+        || { rm -f "$work/run.diff"; err "contrôle de clé ISA incomplet : rien n'est poussé"; return 1; }
+      if grep -qiF -- "$key" "$work/run.diff" 2>/dev/null; then
+        rm -f "$work/run.diff"
+        err "la clé ISA apparaît dans les commits : rien n'est poussé"
+        return 1
+      fi
+      rm -f "$work/run.diff"
+    fi
+  fi
+  return 0
+}
+
+# --- Push depuis une copie nue : aucune config ni hook du dépôt de l'agent --------------------
+push_refspec() { # $1 = refspec
+  local b="$work/repo.git" h
+  h=$(gitq rev-parse HEAD) || return 1
+  rm -rf "$b"
+  git init -q --bare "$b" || return 1
+  net_git -C "$b" -c protocol.file.allow=always fetch -q --no-tags "file://$repo_abs" \
+    "+refs/heads/$branch:refs/heads/$branch" || return 1
+  [ "$(git -C "$b" rev-parse -q --verify "refs/heads/$branch")" = "$h" ] || return 1
+  git -C "$b" symbolic-ref HEAD "refs/heads/$branch" || return 1
+  net_git -C "$b" push --no-verify --porcelain "$remote" "$1"
+}
+
+# --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du
+#     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.
+from_run() { # $1 = référence distante
+  local f c
+  local -a rec=()
+  [ -n "$state_dir" ] && [ -d "$state_dir" ] || return 1
+  for f in "$state_dir/pushed" "$state_dir/pushed.log"; do
+    [ -r "$f" ] || continue
+    while IFS= read -r c; do
+      c=$(printf '%s' "$c" | tr -dc '0-9a-fA-F' | tr 'A-F' 'a-f')
+      [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+      gitq cat-file -e "$c^{commit}" 2>/dev/null && rec+=("^$c")
+    done < "$f"
+  done
+  [ "${#rec[@]}" -gt 0 ] || return 1
+  c=$(gitq rev-list "$1" "^HEAD" "${rec[@]}" 2>/dev/null) || return 1
+  [ -z "$c" ]
+}
+
+# --- Branche de secours : mêmes contrôles, puis push, puis échec nommé -------------------------
+backup_push() {
+  local h
+  h=$(gitq rev-parse HEAD) || { err "HEAD illisible"; return 12; }
+  log "conflit avec des commits étrangers sur $branch : rien n'est écrasé"
+  if ! range_checks "$h" "$backup"; then
+    err "contrôle en échec : la branche de secours $backup n'est pas poussée non plus"
+    return 11
+  fi
+  if ! push_refspec "HEAD:refs/heads/$backup"; then
+    err "push de secours refusé sur $backup (branche existante ou droit insuffisant)"
+    return 12
+  fi
+  log "commits de l'agent poussés sur la branche de secours $backup (${h:0:7})"
+  return 10
+}
+
+# --- Principal -------------------------------------------------------------------------------
+repo_abs=$(cd "$repo" && pwd -P) || { err "dépôt illisible"; exit 1; }
+[ "$(gitq symbolic-ref -q --short HEAD 2>/dev/null || true)" = "$branch" ] \
+  || { err "branche courante différente de $branch : rien n'est poussé"; exit 1; }
+gitq rev-parse -q --verify HEAD >/dev/null || { err "HEAD introuvable"; exit 1; }
+
+remote_sha=$(net_git ls-remote --heads "$remote" "refs/heads/$branch" 2>/dev/null | awk 'NR==1{print $1}')
+if [ -n "$remote_sha" ]; then
+  net_git -C "$repo" fetch -q --no-tags "$remote" "+refs/heads/$branch:refs/push-branch/remote" \
+    || { err "fetch de $branch impossible : rien n'est poussé"; exit 1; }
+  gitq rev-parse -q --verify refs/push-branch/remote >/dev/null \
+    || { err "référence distante illisible : rien n'est poussé"; exit 1; }
+  if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
+    log "distant déjà contenu dans HEAD : avance rapide"
+  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
+    log "rebase sur le distant réussi"
+  else
+    gitq rebase --abort >/dev/null 2>&1 || true
+    if from_run refs/push-branch/remote; then
+      if gitq -c user.name="Papa Diop" \
+              -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+              merge -s ours --no-edit \
+              -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
+              refs/push-branch/remote >/dev/null 2>&1; then
+        log "conflit limité aux sauvegardes du run : arbre de l'agent conservé, historique distant gardé"
+      else
+        gitq merge --abort >/dev/null 2>&1 || true
+        log "fusion de conservation impossible : passage par la branche de secours"
+        backup_push
+        exit $?
+      fi
+    else
+      backup_push
+      exit $?
+    fi
+  fi
+fi
+
+h=$(gitq rev-parse HEAD) || { err "HEAD illisible"; exit 1; }
+range_checks "$h" "$branch" || exit 1
+if ! push_refspec "$refspec"; then
+  err "push refusé (branche avancée ailleurs ou droit insuffisant), rien n'a été forcé"
+  exit 1
+fi
+log "push OK : $branch (${h:0:7})"
+exit 0
+
+$ cat opencode/tests/push-branch-test.sh
+#!/usr/bin/env bash
+# Tests locaux de la réconciliation de branche avant push (opencode/push-branch.sh), sur de vrais
+# dépôts git temporaires, sans réseau :
+#  1. avance rapide simple ;
+#  2. rebase propre (le commit distant reste ancêtre, aucune fusion) ;
+#  3. sauvegarde automatique poussée puis `reset --soft` et nouveaux commits sur les mêmes lignes :
+#     arbre final de l'agent intact, tous ses commits présents à distance, aucun force-push ;
+#  4. même chose avec `commit --amend` ;
+#  5. commit étranger en conflit : rien d'écrasé, branche de secours créée, code de sortie non nul ;
+#  6. commit étranger dont le message imite `wip(autosave)` : traité comme étranger ;
+#  7. secret détecté : aucun push, secours compris ;
+#  8. clé ISA dans les commits : secours bloqué aussi.
+#   opencode/tests/push-branch-test.sh
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+PB="$here/push-branch.sh"
+[ -f "$PB" ] || ko "push-branch.sh absent : la réconciliation de branche n'existe pas encore"
+guard="$here/lifeos-guard.sh"
+backup="rescue/testjob-42"
+
+d=""; remote=""; work=""; state=""; base=""; out=""; rc=0
+
+setup() { # $1 = cas
+  d="$tmp/$1"; mkdir -p "$d"
+  remote="$d/remote.git"; git init -q --bare "$remote"
+  work="$d/work"; git init -q -b feat/test "$work"
+  git -C "$work" config user.name Test; git -C "$work" config user.email test@example.invalid
+  printf 'ligne 1\nligne 2\nligne 3\n' > "$work/f.txt"
+  git -C "$work" add f.txt; git -C "$work" commit -qm base
+  git -C "$work" push -q "$remote" HEAD:refs/heads/feat/test
+  git -C "$remote" symbolic-ref HEAD refs/heads/feat/test
+  base=$(git -C "$work" rev-parse HEAD)
+  state="$d/state"; mkdir -p "$state"
+  out="$d/out.txt"
+}
+
+commit_line() { # $1 = 2e ligne, $2 = message
+  printf 'ligne 1\n%s\nligne 3\n' "$1" > "$work/f.txt"
+  git -C "$work" add f.txt; git -C "$work" commit -qm "$2"
+}
+
+other_push() { # $1 = fichier, $2 = contenu, $3 = message : commit d'une autre personne, poussé
+  local o="$d/other"
+  rm -rf "$o"; git clone -q "$remote" "$o"
+  git -C "$o" config user.name Autre; git -C "$o" config user.email autre@example.invalid
+  git -C "$o" checkout -q -B feat/test origin/feat/test
+  printf '%s\n' "$2" > "$o/$1"
+  git -C "$o" add "$1"; git -C "$o" commit -qm "$3"
+  git -C "$o" push -q origin feat/test
+  git -C "$o" rev-parse HEAD
+}
+
+autosave_push() { # simule le démon : commit wip(autosave) puis push et état WIP_STATE
+  local a
+  printf 'sauvegarde\n' > "$work/wip.txt"
+  git -C "$work" add wip.txt; git -C "$work" commit -qm "wip(autosave): arbre de travail"
+  a=$(git -C "$work" rev-parse HEAD)
+  git -C "$work" push -q "$remote" HEAD:refs/heads/feat/test
+  printf '%s\n' "$a" > "$state/pushed"
+  printf '%s\n' "$a" >> "$state/pushed.log"
+}
+
+rewrite_agent() { # $1 = 2e ligne, $2 = message : l'agent réécrit son historique local
+  git -C "$work" reset -q --soft "$base"
+  commit_line "$1" "$2"
+}
+
+pb() {
+  rc=0
+  bash "$PB" --repo "$work" --branch feat/test --base "$base" --remote "file://$remote" \
+    --state-dir "$state" --backup-branch "$backup" --repo-name testrepo \
+    --guard "$guard" --gitleaks "$gl" "$@" > "$out" 2>&1 || rc=$?
+}
+
+remote_tip() { git -C "$remote" rev-parse refs/heads/feat/test; }
+
+# --- 1. avance rapide simple -------------------------------------------------------------------
+setup ff
+commit_line "ligne 2 agent" "agent: modification"
+h=$(git -C "$work" rev-parse HEAD)
+pb
+[ "$rc" -eq 0 ] || ko "1. code $rc : $(cat "$out")"
+[ "$(remote_tip)" = "$h" ] || ko "1. le commit de l'agent n'est pas sur le distant"
+ok "1. avance rapide simple : commit de l'agent poussé"
+
+# --- 2. rebase propre : le commit distant reste ancêtre, aucune fusion --------------------------
+setup rebase
+r1=$(other_push g.txt "distant" "distant: autre fichier")
+commit_line "ligne 2 agent" "agent: autre zone"
+pb
+[ "$rc" -eq 0 ] || ko "2. code $rc : $(cat "$out")"
+rt=$(remote_tip)
+git -C "$remote" merge-base --is-ancestor "$r1" "$rt" || ko "2. le commit distant n'est plus ancêtre"
+git -C "$remote" log --format=%s "$rt" | grep -qx "agent: autre zone" || ko "2. commit de l'agent absent du distant"
+[ "$(git -C "$remote" rev-list --count --merges "$base..$rt")" = 0 ] || ko "2. rebase attendu, fusion trouvée"
+ok "2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion"
+
+# --- 3. reset --soft après une sauvegarde poussée : rien de perdu, pas de force -----------------
+setup reset
+commit_line "ligne 2 agent v1" "agent: c1"
+autosave_push
+a1=$(git -C "$work" rev-parse HEAD)
+rewrite_agent "ligne 2 agent v2" "agent: c2"
+c2=$(git -C "$work" rev-parse HEAD)
+tree2=$(git -C "$work" rev-parse 'HEAD^{tree}')
+pb
+[ "$rc" -eq 0 ] || ko "3. code $rc : $(cat "$out")"
+rt=$(remote_tip)
+[ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "3. arbre final de l'agent altéré"
+git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "3. commit de l'agent absent du distant"
+git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "3. historique sauvegardé perdu ou force-push"
+git -C "$remote" log --format=%s | grep -qx "wip(autosave): arbre de travail" || ko "3. sauvegarde invisible"
+ok "3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force"
+
+# --- 4. commit --amend après une sauvegarde poussée : même garantie ----------------------------
+setup amend
+commit_line "ligne 2 agent v1" "agent: c1"
+autosave_push
+a1=$(git -C "$work" rev-parse HEAD)
+git -C "$work" reset -q --soft HEAD~1
+printf 'ligne 1\nligne 2 agent v2\nligne 3\n' > "$work/f.txt"
+git -C "$work" add f.txt
+git -C "$work" commit -q --amend -m "agent: c2 amendé"
+c2=$(git -C "$work" rev-parse HEAD)
+tree2=$(git -C "$work" rev-parse 'HEAD^{tree}')
+pb
+[ "$rc" -eq 0 ] || ko "4. code $rc : $(cat "$out")"
+rt=$(remote_tip)
+[ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "4. arbre final de l'agent altéré"
+git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "4. commit de l'agent absent du distant"
+git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "4. historique sauvegardé perdu ou force-push"
+ok "4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force"
+
+# --- 5. commit étranger en conflit : secours, rien d'écrasé, code non nul ----------------------
+setup foreign
+commit_line "ligne 2 agent v1" "agent: c1"
+autosave_push
+rewrite_agent "ligne 2 agent v2" "agent: c2"
+f1=$(other_push f.txt "ligne 1
+distant autre run
+ligne 3" "distant: autre run")
+h=$(git -C "$work" rev-parse HEAD)
+pb
+[ "$rc" -ne 0 ] || ko "5. conflit étranger accepté (code 0)"
+[ "$(remote_tip)" = "$f1" ] || ko "5. le distant a été écrasé"
+[ "$(git -C "$remote" rev-parse -q --verify "refs/heads/$backup")" = "$h" ] || ko "5. branche de secours absente ou incohérente"
+ok "5. commit étranger : rien d'écrasé, branche de secours créée, code non nul"
+
+# --- 6. message imité : la preuve vient de l'état du démon, jamais du message ------------------
+setup imite
+commit_line "ligne 2 agent v1" "agent: c1"
+autosave_push
+rewrite_agent "ligne 2 agent v2" "agent: c2"
+f1=$(other_push f.txt "ligne 1
+distant autre run
+ligne 3" "wip(autosave): arbre de travail")
+pb
+[ "$rc" -ne 0 ] || ko "6. un message imité a suffi pour une fusion"
+[ "$(remote_tip)" = "$f1" ] || ko "6. le distant a été écrasé"
+git -C "$remote" rev-parse -q --verify "refs/heads/$backup" >/dev/null || ko "6. branche de secours absente"
+ok "6. message imitant wip(autosave) : traité comme étranger"
+
+# --- 7. secret dans les commits de l'agent : aucun push, secours compris -----------------------
+setup secret
+sec=$(fake_ghp)
+f1=$(other_push f.txt "ligne 1
+distant autre run
+ligne 3" "distant: autre run")
+printf 'ligne 1\nexport GITHUB_TOKEN=%s\nligne 3\n' "$sec" > "$work/f.txt"
+git -C "$work" add f.txt; git -C "$work" commit -qm "agent: jeton"
+pb
+[ "$rc" -ne 0 ] || ko "7. un secret a été accepté (code 0)"
+[ "$(remote_tip)" = "$f1" ] || ko "7. le distant a bougé"
+git -C "$remote" rev-parse -q --verify "refs/heads/$backup" >/dev/null && ko "7. branche de secours poussée malgré le secret"
+grep -qaF -- "$sec" "$out" && ko "7. valeur du secret dans la sortie"
+[ -e "$work/f.txt" ] || ko "7. fichier qui fuit supprimé de l'arbre"
+ok "7. secret détecté : aucun push, secours compris, valeur jamais affichée"
+
+# --- 8. clé ISA dans les commits : le secours est bloqué aussi ---------------------------------
+setup cle
+key=$(rand_alnum 64)
+printf '%s' "$key" > "$d/isa.key"
+f1=$(other_push f.txt "ligne 1
+distant autre run
+ligne 3" "distant: autre run")
+printf 'ligne 1\nempreinte %s\nligne 3\n' "$key" > "$work/f.txt"
+git -C "$work" add f.txt; git -C "$work" commit -qm "agent: empreinte"
+pb --isa-key-file "$d/isa.key"
+[ "$rc" -ne 0 ] || ko "8. la clé ISA a été acceptée (code 0)"
+[ "$(remote_tip)" = "$f1" ] || ko "8. le distant a bougé"
+git -C "$remote" rev-parse -q --verify "refs/heads/$backup" >/dev/null && ko "8. branche de secours poussée malgré la clé ISA"
+grep -qaF -- "$key" "$out" && ko "8. clé ISA dans la sortie"
+ok "8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée"
+
+echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA"
+
+$ grep -n "state\|pushed\|push-branch\|WIP_STATE" opencode/autosave.sh | head -60; echo ---; command -v shellcheck && shellcheck opencode/tests/push-branch-test.sh opencode/push-branch.sh; echo "sc rc=$?"; echo ---; cat opencode/tests/lib.sh | head -80
+---
+/usr/bin/shellcheck
+
+In opencode/tests/push-branch-test.sh line 17:
+. "$here/tests/lib.sh"
+  ^------------------^ SC1091 (info): Not following: opencode/tests/lib.sh was not specified as input (see shellcheck -x).
+
+For more information:
+  https://www.shellcheck.net/wiki/SC1091 -- Not following: opencode/tests/lib...
+sc rc=1
+---
+# shellcheck shell=bash
+# Outils communs aux tests locaux (sourcé). gitleaks : binaire du PATH, sinon version épinglée
+# téléchargée et vérifiée (sha256), comme dans le workflow.
+ok() { printf 'OK   %s\n' "$*"; }
+ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+# Faux jetons générés à l'exécution : jamais de valeur fixe dans le dépôt. Les clés AWS
+# « EXAMPLE » de la doc sont sur la liste blanche de gitleaks : inutilisables ici.
+rand_alnum() { head -c 256 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+fake_ghp() { printf 'ghp_%s' "$(rand_alnum 36)"; }
+fake_glpat() { printf 'glpat-%s' "$(rand_alnum 20)"; }
+find_gitleaks() {
+  local v="${GITLEAKS_VERSION:-8.30.1}" sum="${GITLEAKS_SHA256:-[REDACTED:hex64]}" d="$1"
+  if command -v gitleaks >/dev/null 2>&1; then command -v gitleaks; return; fi
+  curl -sSfL -o "$d/gitleaks.tgz" \
+    "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz" || return 1
+  echo "${sum}  $d/gitleaks.tgz" | sha256sum -c --quiet >/dev/null || return 1
+  tar -xzf "$d/gitleaks.tgz" -C "$d" gitleaks && printf '%s\n' "$d/gitleaks"
+}
+
+$ shellcheck -x opencode/tests/push-branch-test.sh opencode/push-branch.sh; echo "sc rc=$?"; echo ---; grep -rn "push-branch\|state-dir\|pushed.log" opencode --include=*.sh --include=*.yml --include=*.yaml -l; echo ---; grep -n "state\|pushed" opencode/autosave.sh | head -40
+sc rc=0
+---
+opencode/push-branch.sh
+opencode/tests/push-branch-test.sh
+opencode/tests/agent-run-wippush-test.sh
+opencode/tests/agent-trace-test.sh
+opencode/tests/critical-git-isolation-test.sh
+opencode/tests/run-all.sh
+opencode/subagent-watch.sh
+---
+
+$ grep -rn "SC2337\|shellcheck" opencode/tests/run-all.sh .github -n | head -40; echo ---; sed -n '1,160p' opencode/autosave.sh; echo ---; sed -n '1,160p' opencode/wippush.sh
+.github/workflows/_agent-run.yml:1170:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:1212:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:2354:              # shellcheck disable=SC2086
+.github/workflows/ci.yml:44:          if ! command -v shellcheck >/dev/null 2>&1; then
+.github/workflows/ci.yml:46:            sudo apt-get install -y --no-install-recommends shellcheck
+.github/workflows/ci.yml:48:          shellcheck --version | head -2
+.github/workflows/ci.yml:53:          shellcheck -x opencode/*.sh targets/*.sh
+.github/workflows/opencode-fullrun.yml:615:          # shellcheck disable=SC2153 # IN_BRANCH vient de l'env du job
+.github/workflows/opencode-fullrun.yml:641:          # shellcheck disable=SC2016 # liste de variables pour envsubst, pas une expansion
+.github/workflows/opencode-fullrun.yml:1050:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1092:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1210:          # shellcheck disable=SC2016 # $OC_LOG est évalué par le shell interne de la sonde
+.github/workflows/opencode-fullrun.yml:1664:          # shellcheck disable=SC1091
+.github/workflows/opencode-fullrun.yml:1737:          # shellcheck disable=SC1091
+---
+#!/usr/bin/env bash
+# Sauvegarde automatique du travail d'un FullRun, appelée par wippush.sh avant chaque push : un
+# runner qui tombe (annulation, panne, quota) ne perd plus le report ISA, le point de reprise ni
+# l'arbre de code non commité.
+#
+#   autosave.sh once        un passage (commits locaux `wip(carry)` puis `wip(autosave)`)
+#
+# Deux groupes, deux commits :
+#  1. carry/checkpoint : MEMORY/WORK/<slug>/fullrun-carry.json (limité à l'ISA du run quand
+#     AS_ISA_PATH ou AS_ISA_SCOPED=1 est défini) et .fullrun/<job>_checkpoint.json
+#     (de simples indices de reprise, JSON valide, taille bornée). Message `wip(carry)`.
+#  2. arbre de code : tout le reste modifié ou nouveau, SAUF la liste d'exclusion
+#     (opencode/autosave-deny.txt : .env, clés et keystores, google-services, comptes de service,
+#     secrets PSP, builds et dépendances…), les liens symboliques, les binaires et les fichiers trop gros.
+#     Message `wip(autosave)`.
+# Règles fixes :
+#  - jamais `git add -A` ni `git add .` : seuls des chemins nommés un à un, déjà filtrés, sont ajoutés ;
+#  - gitleaks (config et ignores du run) scanne le contenu INDEXÉ avant le commit ; un fichier qui fuit
+#    est retiré de l'index et reste non commité, le reste est sauvé ; un contrôle impossible = rien commité ;
+#  - le commit ne prend que ces chemins (`git commit -- chemins`) : l'index de l'agent n'est pas touché ;
+#  - aucun passage si l'agent tient l'index (index.lock), si une fusion/un rebase est en cours, ou si la
+#    branche courante n'est pas la branche de travail ;
+#  - exécuté comme propriétaire du dépôt (setpriv) quand le démon est root : aucun fichier root dans .git ;
+#  - les messages ne contiennent aucun mot de la porte de clôture (verdict, isa, phase, complete…) et le
+#    commit part hors d'opencode : aucune porte ni hook n'est contourné ou modifié.
+# Sortie : une ligne de suivi par fait (jamais un secret, un contenu, ni un chemin hors liste assainie).
+set +x
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+: "${AS_REPO:?}" "${AS_BRANCH:?}" "${AS_TMP:?}"
+GL="${AS_GITLEAKS:-gitleaks}"
+CTL="${AS_CTL_TIMEOUT:-120}"
+MAXB="${AS_MAX_BYTES:-5242880}"
+DENY="${AS_DENY_FILE:-$HERE/autosave-deny.txt}"
+[[ "$CTL" =~ ^[0-9]{1,4}$ ]] || CTL=120
+[[ "$MAXB" =~ ^[0-9]{1,9}$ ]] || MAXB=5242880
+
+[ -d "$AS_REPO/.git" ] || exit 0
+[ -f "$DENY" ] || { echo "autosave : liste d'exclusion introuvable, rien commité"; exit 0; }
+OWNER_UID=$(stat -c %u "$AS_REPO/.git" 2>/dev/null || echo 0)
+OWNER_GID=$(stat -c %g "$AS_REPO/.git" 2>/dev/null || echo 0)
+
+as_git() {
+  local base=(env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+              GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+              git -C "$AS_REPO" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false
+                  -c core.quotepath=false)
+  if [ "$(id -u)" = 0 ] && [ "$OWNER_UID" != 0 ]; then
+    setpriv --reuid="$OWNER_UID" --regid="$OWNER_GID" --clear-groups "${base[@]}" "$@"
+  else
+    "${base[@]}" "$@"
+  fi
+}
+
+# --- Conditions de passage --------------------------------------------------------------------
+G="$AS_REPO/.git"
+[ -e "$G/index.lock" ] && { echo "autosave : index occupé par l'agent, on réessaie au prochain passage"; exit 0; }
+for m in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+  [ -e "$G/$m" ] && { echo "autosave : opération git en cours ($m), rien commité"; exit 0; }
+done
+cur=$(as_git symbolic-ref -q --short HEAD 2>/dev/null || true)
+[ "$cur" = "$AS_BRANCH" ] || { echo "autosave : branche courante différente de la branche de travail, rien commité"; exit 0; }
+case "${cur,,}" in main|master) exit 0 ;; esac
+
+W=$(mktemp -d "$AS_TMP/autosave.XXXXXX") || exit 0
+chmod 0700 "$W"
+trap 'rm -rf "$W"' EXIT
+
+# Périmètre ISA : quand AS_ISA_PATH (ou AS_ISA_SCOPED=1) est fourni, la sauvegarde
+# de reprise ne lit et n'écrit QUE le fullrun-carry.json du dossier de cette ISA.
+AS_ISA_RAW="${AS_ISA_PATH:-}"
+AS_SCOPED="${AS_ISA_SCOPED:-0}"
+[ -n "$AS_ISA_RAW" ] && AS_SCOPED=1
+AS_CARRY_REL=""
+if [ -n "$AS_ISA_RAW" ]; then
+  _norm="${AS_ISA_RAW#./}"
+  _norm="${_norm%/}"
+  if [[ "$_norm" =~ ^MEMORY/WORK/([A-Za-z0-9._-]+)(/(ISA\.md|fullrun-carry\.json))?$ ]] \
+     && [[ "${BASH_REMATCH[1]}" != "." && "${BASH_REMATCH[1]}" != ".." ]]; then
+    AS_CARRY_REL="MEMORY/WORK/${BASH_REMATCH[1]}/fullrun-carry.json"
+  else
+    echo "autosave : AS_ISA_PATH hors périmètre, aucun carry sauvegardé"
+  fi
+fi
+
+# Avant de commiter le carry : réintroduire les enregistrements signés déjà
+# présents sur la branche (export après retreat, persist amputé), uniquement
+# pour le carry de l'ISA du run (et seulement s'il a été modifié dans l'arbre).
+# Copie figée $T en CI ; à côté du script en test local.
+_run_msc=0
+if [ "$AS_SCOPED" = "1" ]; then
+  if [ -n "$AS_CARRY_REL" ] && [ -n "$(as_git status --porcelain=v1 -z -uall -- ":(literal)$AS_CARRY_REL" 2>/dev/null | tr '\0' '\n')" ]; then
+    _run_msc=1
+  fi
+else
+  if [ -n "$(as_git status --porcelain=v1 -z -uall -- 'MEMORY/WORK/*/fullrun-carry.json' 2>/dev/null | tr '\0' '\n')" ]; then
+    _run_msc=1
+  fi
+fi
+if [ "$_run_msc" = "1" ]; then
+  for _msc in "${T:-/opt/fullrun-tools}/merge-signed-carry.sh" "$HERE/merge-signed-carry.sh"; do
+    if [ -x "$_msc" ]; then
+      if [ "$AS_SCOPED" = "1" ]; then
+        MERGE_CARRY_SCOPED=1 MERGE_CARRY_ISA="$AS_ISA_RAW" \
+          WIP_ISA_KEY_FILE="${AS_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+          "$_msc" --isa "$AS_ISA_RAW" "$AS_REPO" || true
+        if [ "$(id -u)" = 0 ] && [ "$OWNER_UID" != 0 ] && [ -f "$AS_REPO/$AS_CARRY_REL" ] && [ ! -L "$AS_REPO/$AS_CARRY_REL" ]; then
+          chown "$OWNER_UID:$OWNER_GID" "$AS_REPO/$AS_CARRY_REL" 2>/dev/null || true
+        fi
+      else
+        WIP_ISA_KEY_FILE="${AS_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+          "$_msc" "$AS_REPO" || true
+      fi
+      break
+    fi
+  done
+fi
+
+as_git status --porcelain=v1 -z -uall > "$W/status.z" 2>/dev/null || { echo "autosave : git status impossible, rien commité"; exit 0; }
+[ -s "$W/status.z" ] || exit 0
+
+# --- Politique : une seule source, en python (NUL-sûr) ----------------------------------------
+AS_REPO="$AS_REPO" AS_DENY="$DENY" AS_MAXB="$MAXB" AS_W="$W" \
+AS_SCOPED="$AS_SCOPED" AS_CARRY_REL="$AS_CARRY_REL" python3 - <<'PY'
+import fnmatch, json, os, re, stat
+
+repo, deny_file, maxb, W = os.environ["AS_REPO"], os.environ["AS_DENY"], int(os.environ["AS_MAXB"]), os.environ["AS_W"]
+scoped = os.environ.get("AS_SCOPED") == "1"
+allowed_carry = os.environ.get("AS_CARRY_REL") or ""
+globs = []
+for line in open(deny_file, encoding="utf-8"):
+    s = line.strip()
+    if s and not s.startswith("#"):
+        globs.append(s.lower())
+
+CARRY = re.compile(r"^(?:.+/)?MEMORY/WORK/[^/]+/fullrun-carry\.json$")
+CHECK = re.compile(r"^\.fullrun/[A-Za-z0-9][A-Za-z0-9._-]{0,63}_checkpoint\.json$")
+
+
+def denied(path):
+    p = path.lower()
+    parts = p.split("/")
+    for g in globs:
+        if "/" in g:
+            gg = g.rstrip("/")
+            if fnmatch.fnmatch(p, gg) or p == gg or p.startswith(gg + "/"):
+                return g
+        else:
+            if any(fnmatch.fnmatch(part, g) for part in parts):
+                return g
+    return None
+
+
+def clean(p):
+    return re.sub(r"[^A-Za-z0-9._/ -]", "?", p)[:80]
+
+
+raw = open(os.path.join(W, "status.z"), "rb").read().split(b"\0")
+paths, i = [], 0
+while i < len(raw):
+---
+#!/usr/bin/env bash
+# Push périodique des commits wip pendant un FullRun : un commit local n'est plus perdu si le run
+# est annulé ou si le contrôle final refuse le push. Modèle du journal en direct (livelog.sh) :
+# démon root lancé AVANT opencode, jeton sur stdin (jamais dans l'environnement d'opencode, un
+# fichier, une URL ou un argument), outils figés en root.
+#   wippush.sh once    un passage (tests, et appelé par daemon)
+#   wippush.sh daemon  passages toutes les IN_WIP_PUSH_MIN minutes (défaut 30) jusqu'à SIGTERM
+# Chaque passage : si la branche de travail a de nouveaux commits depuis le dernier push, scanner
+# la plage dernier-poussé..HEAD avec gitleaks (copie figée, config et ignores du BASE_SHA) puis avec
+# le contrôle de clé ISA ; si propre, pousser la branche seulement (jamais main, jamais force, un
+# non-fast-forward est refusé par git) ; sinon écrire une ligne [suivi] et réessayer au passage
+# suivant. Ne sort jamais de valeur de secret. N'échoue jamais le run : tout échec est une ligne
+# [suivi] et le prochain passage rattrape.
+# Sortie : uniquement des lignes [suivi] (heure, SHA court, nom de fichier assaini), ajoutées à
+# $WIP_STATE/status pour l'étape de contrôle.
+set +x
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+allowed="$here/allowed-repos.sh"
+[ -f "$allowed" ] || allowed="$here/../targets/allowed-repos.sh"
+if [ ! -f "$allowed" ]; then
+  echo "allowed-repos.sh introuvable : $allowed" >&2
+  exit 1
+fi
+# shellcheck source=opencode/allowed-repos.sh
+# shellcheck disable=SC1091
+. "$allowed"
+set +e -u -o pipefail
+type allowed_repo >/dev/null 2>&1 || { echo "allowed-repos.sh incomplet" >&2; exit 1; }
+: "${WIP_STATE:?}" "${WIP_REPO:?}" "${WIP_BRANCH:?}" "${WIP_JOB:?}" "${WIP_RUN:?}"
+if [ -n "${WIP_REMOTE:-}" ]; then
+  REMOTE="$WIP_REMOTE"
+elif [ -n "${TARGET_REPO:-}" ]; then
+  allowed_repo "$TARGET_REPO" || { echo "TARGET_REPO invalide" >&2; exit 2; }
+  REMOTE="https://github.com/LordThiouk/${TARGET_REPO}.git"
+else
+  echo "WIP_REMOTE ou TARGET_REPO requis" >&2
+  exit 2
+fi
+GL="${WIP_GITLEAKS:-gitleaks}"
+MIN="${IN_WIP_PUSH_MIN:-30}"
+TRIES="${WIP_TRIES:-2}"; TMO="${WIP_TIMEOUT:-60}"
+# Passage borné (défaut 120 s) et contrôles (gitleaks, diff de clé ISA) bornés à 180 s : un
+# blocage du passage ou d'un contrôle ne fige jamais le superviseur.
+PASS_TMO="${WIP_PASS_TIMEOUT:-120}"
+CTL_TMO="${WIP_CTL_TIMEOUT:-180}"
+RETRY="${WIP_RETRY_SEC:-15}"
+[[ "$MIN" =~ ^[0-9]{1,3}$ && "$MIN" -ge 1 && "$MIN" -le 720 ]] || MIN=30
+[[ "$PASS_TMO" =~ ^[0-9]{1,4}$ && "$PASS_TMO" -ge 1 ]] || PASS_TMO=120
+[[ "$CTL_TMO" =~ ^[0-9]{1,4}$ && "$CTL_TMO" -ge 1 ]] || CTL_TMO=180
+[[ "$RETRY" =~ ^[0-9]{1,3}$ && "$RETRY" -ge 1 && "$RETRY" -le 300 ]] || RETRY=15
+self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
+INTERVAL=$(( MIN * 60 ))
+# Tests locaux seulement (comme LIVE_INTERVAL de livelog.sh) : intervalle en secondes.
+if [[ "${WIP_INTERVAL_SEC:-}" =~ ^[0-9]{1,4}$ ]] && [ "${WIP_INTERVAL_SEC}" -ge 1 ]; then
+  INTERVAL="$WIP_INTERVAL_SEC"
+fi
+FIRST="${WIP_FIRST:-120}"
+[[ "$FIRST" =~ ^[0-9]{1,4}$ ]] || FIRST=120
+[[ "$TRIES" =~ ^[1-5]$ ]] || TRIES=2
+[[ "$TMO" =~ ^[0-9]{1,3}$ && "$TMO" -ge 5 ]] || TMO=60
+[[ "$WIP_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "job invalide" >&2; exit 2; }
+[[ "$WIP_RUN" =~ ^[0-9]{1,20}$ ]] || { echo "run invalide" >&2; exit 2; }
+
+# Mêmes règles que la garde d'entrée du workflow : une seule branche de fonctionnalité.
+valid_branch() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || return 1
+  case "${1,,}" in
+    main|master|head|refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-prompts/*) return 1 ;;
+  esac
+  return 0
+}
+valid_branch "$WIP_BRANCH" || { echo "branche interdite (main, refs, logs) : rien à faire" >&2; exit 2; }
+[ -d "$WIP_REPO/.git" ] || { echo "dépôt de travail absent" >&2; exit 2; }
+
+PUSHED="$WIP_STATE/pushed"
+STATUS="$WIP_STATE/status"
+TOKEN=""
+umask 022
+mkdir -p "$WIP_STATE" || exit 3
+: >>"$STATUS" 2>/dev/null || true
+
+say() {
+  local m; m="[suivi] $* · $(TZ=Africa/Dakar date '+%H:%M') Dakar"
+  printf '%s\n' "$m"
+  printf '%s\n' "$m" >> "$STATUS" 2>/dev/null || true
+}
+
+# git sur le dépôt de travail : lecture seule, propriétaire différent (root en CI).
+repo_git() {
+  env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
+    git -C "$WIP_REPO" "$@" 2>/dev/null
+}
+
+# Premier fichier cité par le rapport gitleaks (valeur déjà masquée par --redact) : un nom de
+# fichier assaini, jamais un secret. Repli sans jq sur la forme JSON connue.
+secret_file() {
+  local j="$1" f=""
+  if [ -s "$j" ] && command -v jq >/dev/null 2>&1; then
+    f=$(jq -r 'if type=="array" then (.[0].File // "") else ((.Findings // [])[0].File // "") end' "$j" 2>/dev/null)
+  fi
+  if [ -z "$f" ] && [ -s "$j" ]; then
+    f=$(grep -oE '"File"[[:space:]]*:[[:space:]]*"[^"]*"' "$j" 2>/dev/null | head -n1 \
+        | sed -E 's/.*"File"[[:space:]]*:[[:space:]]*"([^"]*)"/\1/')
+  fi
+  f=$(basename -- "${f:-}" 2>/dev/null)
+  f=$(printf '%s' "$f" | tr -cd 'A-Za-z0-9._ -' | cut -c1-80)
+  printf '%s' "${f:-inconnu}"
+}
+
+# push <dépôt nu> <sha> : non forcé, essais bornés. Un refus (non fast-forward, jeton sans droit)
+# n'est jamais contourné par --force. Jeton passé à git par l'environnement du seul process git
+# (en-tête http.extraheader limité à https://github.com/), jamais en argument ni dans l'URL.
+push() {
+  local B="$1" sha="$2" i auth="" n=1
+  valid_branch "$WIP_BRANCH" || return 1
+  [ -n "$TOKEN" ] && auth=$(printf 'x-access-token:[REDACTED]' "$TOKEN" | base64 -w0)
+  for (( i = 1; i <= TRIES; i++ )); do
+    if [ -n "$auth" ]; then
+      timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+        GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false GIT_DIR="$B" GIT_CONFIG_COUNT=2 \
+        GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+        GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+        git push --no-verify --porcelain "$REMOTE" "$sha:refs/heads/$WIP_BRANCH" >/dev/null 2>&1 && return 0
+    else
+      timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+        GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false GIT_DIR="$B" GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+        git push --no-verify --porcelain "$REMOTE" "$sha:refs/heads/$WIP_BRANCH" >/dev/null 2>&1 && return 0
+    fi
+    [ "$i" -lt "$TRIES" ] && sleep $(( n * 5 )) && n=$(( n + 1 ))
+  done
+  return 1
+}
+
+# Sauvegarde du travail avant le push (autosave.sh, mêmes outils figés) : report ISA, point de reprise
+# et arbre de code filtré sont commités localement, puis soumis aux mêmes contrôles que n'importe
+# quel commit du run (gitleaks sur la plage, clé ISA) avant d'être poussés. WIP_AUTOSAVE=0 la coupe.
+autosave() {
+  [ "${WIP_AUTOSAVE:-1}" = 1 ] || return 0
+  local as="${WIP_AUTOSAVE_BIN:-$(dirname "$self")/autosave.sh}" l rc
+  local -a as_env=()
+  [ -f "$as" ] || { say "autosave absent : travail non sauvegardé automatiquement"; return 0; }
+  [ -n "${WIP_AUTOSAVE_DENY:-}" ] && as_env+=("AS_DENY_FILE=$WIP_AUTOSAVE_DENY")
+  [ -n "${WIP_ISA_PATH:-}" ] && as_env+=("AS_ISA_PATH=$WIP_ISA_PATH")
+  [ -n "${WIP_ISA_SCOPED:-}" ] && as_env+=("AS_ISA_SCOPED=$WIP_ISA_SCOPED")
+  [ -n "${WIP_ISA_KEY_FILE:-}" ] && as_env+=("AS_ISA_KEY_FILE=$WIP_ISA_KEY_FILE")
+  timeout -k 5 "${WIP_AUTOSAVE_TIMEOUT:-60}" env -i PATH="${PATH}" HOME="$WIP_STATE" AS_REPO="$WIP_REPO" AS_BRANCH="$WIP_BRANCH" \
+    AS_TMP="$WIP_STATE" AS_GITLEAKS="$GL" AS_GL_CONFIG="${WIP_GL_CONFIG:-}" AS_GL_IGNORE="${WIP_GL_IGNORE:-}" \
+    AS_CTL_TIMEOUT="$CTL_TMO" "${as_env[@]}" bash "$as" 2>"$WIP_STATE/autosave.err" \
+    | while IFS= read -r l; do say "$l"; done
+  rc=${PIPESTATUS[0]}
+  # Un échec de l'autosave ne bloque pas le push du reste, mais il est dit (jamais avalé en silence).
+  if [ "$rc" -ne 0 ]; then
+    say "autosave en échec (code $rc) : travail non sauvegardé ce tour-ci$(head -c 200 "$WIP_STATE/autosave.err" 2>/dev/null | tr -cd 'A-Za-z0-9._ :-' | sed 's/^/ — /')"
+  fi
+  return 0
+}
+
+$ shellcheck --version; echo ---; shellcheck -s bash -x opencode/tests/push-branch-test.sh; echo rc=$?; echo ---; shellcheck -s bash -x --enable=all opencode/tests/push-branch-test.sh; echo rc=$?; echo ---; grep -n "\[.*\].*\[" opencode/tests/push-branch-test.sh
+ShellCheck - shell script analysis tool
+version: 0.11.0
+license: GNU General Public License, version 3
+website: https://www.shellcheck.net
+---
+rc=0
+---
+
+In opencode/tests/push-branch-test.sh line 17:
+. "$here/tests/lib.sh"
+   ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+. "${here}/tests/lib.sh"
+
+
+In opencode/tests/push-branch-test.sh line 20:
+gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+                    ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+gl=$(find_gitleaks "${tmp}") || ko "gitleaks introuvable"
+
+
+In opencode/tests/push-branch-test.sh line 21:
+PB="$here/push-branch.sh"
+    ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+PB="${here}/push-branch.sh"
+
+
+In opencode/tests/push-branch-test.sh line 22:
+[ -f "$PB" ] || ko "push-branch.sh absent : la réconciliation de branche n'existe pas encore"
+^----------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+      ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ -f "${PB}" ]] || ko "push-branch.sh absent : la réconciliation de branche n'existe pas encore"
+
+
+In opencode/tests/push-branch-test.sh line 23:
+guard="$here/lifeos-guard.sh"
+       ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+guard="${here}/lifeos-guard.sh"
+
+
+In opencode/tests/push-branch-test.sh line 29:
+  d="$tmp/$1"; mkdir -p "$d"
+     ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                         ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  d="${tmp}/$1"; mkdir -p "${d}"
+
+
+In opencode/tests/push-branch-test.sh line 30:
+  remote="$d/remote.git"; git init -q --bare "$remote"
+          ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                              ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  remote="${d}/remote.git"; git init -q --bare "${remote}"
+
+
+In opencode/tests/push-branch-test.sh line 31:
+  work="$d/work"; git init -q -b feat/test "$work"
+        ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                            ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  work="${d}/work"; git init -q -b feat/test "${work}"
+
+
+In opencode/tests/push-branch-test.sh line 32:
+  git -C "$work" config user.name Test; git -C "$work" config user.email test@example.invalid
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${work}" config user.name Test; git -C "${work}" config user.email test@example.invalid
+
+
+In opencode/tests/push-branch-test.sh line 33:
+  printf 'ligne 1\nligne 2\nligne 3\n' > "$work/f.txt"
+                                          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  printf 'ligne 1\nligne 2\nligne 3\n' > "${work}/f.txt"
+
+
+In opencode/tests/push-branch-test.sh line 34:
+  git -C "$work" add f.txt; git -C "$work" commit -qm base
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                    ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${work}" add f.txt; git -C "${work}" commit -qm base
+
+
+In opencode/tests/push-branch-test.sh line 35:
+  git -C "$work" push -q "$remote" HEAD:refs/heads/feat/test
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                          ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${work}" push -q "${remote}" HEAD:refs/heads/feat/test
+
+
+In opencode/tests/push-branch-test.sh line 36:
+  git -C "$remote" symbolic-ref HEAD refs/heads/feat/test
+          ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${remote}" symbolic-ref HEAD refs/heads/feat/test
+
+
+In opencode/tests/push-branch-test.sh line 37:
+  base=$(git -C "$work" rev-parse HEAD)
+                 ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  base=$(git -C "${work}" rev-parse HEAD)
+
+
+In opencode/tests/push-branch-test.sh line 38:
+  state="$d/state"; mkdir -p "$state"
+         ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                              ^----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  state="${d}/state"; mkdir -p "${state}"
+
+
+In opencode/tests/push-branch-test.sh line 39:
+  out="$d/out.txt"
+       ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  out="${d}/out.txt"
+
+
+In opencode/tests/push-branch-test.sh line 43:
+  printf 'ligne 1\n%s\nligne 3\n' "$1" > "$work/f.txt"
+                                          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  printf 'ligne 1\n%s\nligne 3\n' "$1" > "${work}/f.txt"
+
+
+In opencode/tests/push-branch-test.sh line 44:
+  git -C "$work" add f.txt; git -C "$work" commit -qm "$2"
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                    ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${work}" add f.txt; git -C "${work}" commit -qm "$2"
+
+
+In opencode/tests/push-branch-test.sh line 48:
+  local o="$d/other"
+           ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  local o="${d}/other"
+
+
+In opencode/tests/push-branch-test.sh line 49:
+  rm -rf "$o"; git clone -q "$remote" "$o"
+          ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                             ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                       ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  rm -rf "${o}"; git clone -q "${remote}" "${o}"
+
+
+In opencode/tests/push-branch-test.sh line 50:
+  git -C "$o" config user.name Autre; git -C "$o" config user.email autre@example.invalid
+          ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                              ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${o}" config user.name Autre; git -C "${o}" config user.email autre@example.invalid
+
+
+In opencode/tests/push-branch-test.sh line 51:
+  git -C "$o" checkout -q -B feat/test origin/feat/test
+          ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${o}" checkout -q -B feat/test origin/feat/test
+
+
+In opencode/tests/push-branch-test.sh line 52:
+  printf '%s\n' "$2" > "$o/$1"
+                        ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  printf '%s\n' "$2" > "${o}/$1"
+
+
+In opencode/tests/push-branch-test.sh line 53:
+  git -C "$o" add "$1"; git -C "$o" commit -qm "$3"
+          ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${o}" add "$1"; git -C "${o}" commit -qm "$3"
+
+
+In opencode/tests/push-branch-test.sh line 54:
+  git -C "$o" push -q origin feat/test
+          ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${o}" push -q origin feat/test
+
+
+In opencode/tests/push-branch-test.sh line 55:
+  git -C "$o" rev-parse HEAD
+          ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${o}" rev-parse HEAD
+
+
+In opencode/tests/push-branch-test.sh line 60:
+  printf 'sauvegarde\n' > "$work/wip.txt"
+                           ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  printf 'sauvegarde\n' > "${work}/wip.txt"
+
+
+In opencode/tests/push-branch-test.sh line 61:
+  git -C "$work" add wip.txt; git -C "$work" commit -qm "wip(autosave): arbre de travail"
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                      ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${work}" add wip.txt; git -C "${work}" commit -qm "wip(autosave): arbre de travail"
+
+
+In opencode/tests/push-branch-test.sh line 62:
+  a=$(git -C "$work" rev-parse HEAD)
+              ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  a=$(git -C "${work}" rev-parse HEAD)
+
+
+In opencode/tests/push-branch-test.sh line 63:
+  git -C "$work" push -q "$remote" HEAD:refs/heads/feat/test
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                          ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${work}" push -q "${remote}" HEAD:refs/heads/feat/test
+
+
+In opencode/tests/push-branch-test.sh line 64:
+  printf '%s\n' "$a" > "$state/pushed"
+                 ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                        ^----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  printf '%s\n' "${a}" > "${state}/pushed"
+
+
+In opencode/tests/push-branch-test.sh line 65:
+  printf '%s\n' "$a" >> "$state/pushed.log"
+                 ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                         ^----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  printf '%s\n' "${a}" >> "${state}/pushed.log"
+
+
+In opencode/tests/push-branch-test.sh line 69:
+  git -C "$work" reset -q --soft "$base"
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                  ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${work}" reset -q --soft "${base}"
+
+
+In opencode/tests/push-branch-test.sh line 75:
+  bash "$PB" --repo "$work" --branch feat/test --base "$base" --remote "file://$remote" \
+        ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                     ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                       ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                                               ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  bash "${PB}" --repo "${work}" --branch feat/test --base "${base}" --remote "file://${remote}" \
+
+
+In opencode/tests/push-branch-test.sh line 76:
+    --state-dir "$state" --backup-branch "$backup" --repo-name testrepo \
+                 ^----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                          ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+    --state-dir "${state}" --backup-branch "${backup}" --repo-name testrepo \
+
+
+In opencode/tests/push-branch-test.sh line 77:
+    --guard "$guard" --gitleaks "$gl" "$@" > "$out" 2>&1 || rc=$?
+             ^----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                 ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                              ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+    --guard "${guard}" --gitleaks "${gl}" "$@" > "${out}" 2>&1 || rc=$?
+
+
+In opencode/tests/push-branch-test.sh line 80:
+remote_tip() { git -C "$remote" rev-parse refs/heads/feat/test; }
+                       ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+remote_tip() { git -C "${remote}" rev-parse refs/heads/feat/test; }
+
+
+In opencode/tests/push-branch-test.sh line 85:
+h=$(git -C "$work" rev-parse HEAD)
+            ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+h=$(git -C "${work}" rev-parse HEAD)
+
+
+In opencode/tests/push-branch-test.sh line 87:
+[ "$rc" -eq 0 ] || ko "1. code $rc : $(cat "$out")"
+^-------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+   ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                               ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                       ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                                            ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "${rc}" -eq 0 ]] || ko "1. code ${rc} : $(cat "${out}")"
+
+
+In opencode/tests/push-branch-test.sh line 88:
+[ "$(remote_tip)" = "$h" ] || ko "1. le commit de l'agent n'est pas sur le distant"
+^------------------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                     ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(remote_tip)" = "${h}" ]] || ko "1. le commit de l'agent n'est pas sur le distant"
+
+
+In opencode/tests/push-branch-test.sh line 96:
+[ "$rc" -eq 0 ] || ko "2. code $rc : $(cat "$out")"
+^-------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+   ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                               ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                       ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                                            ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "${rc}" -eq 0 ]] || ko "2. code ${rc} : $(cat "${out}")"
+
+
+In opencode/tests/push-branch-test.sh line 98:
+git -C "$remote" merge-base --is-ancestor "$r1" "$rt" || ko "2. le commit distant n'est plus ancêtre"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                           ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                 ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" merge-base --is-ancestor "${r1}" "${rt}" || ko "2. le commit distant n'est plus ancêtre"
+
+
+In opencode/tests/push-branch-test.sh line 99:
+git -C "$remote" log --format=%s "$rt" | grep -qx "agent: autre zone" || ko "2. commit de l'agent absent du distant"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                  ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" log --format=%s "${rt}" | grep -qx "agent: autre zone" || ko "2. commit de l'agent absent du distant"
+
+
+In opencode/tests/push-branch-test.sh line 100:
+[ "$(git -C "$remote" rev-list --count --merges "$base..$rt")" = 0 ] || ko "2. rebase attendu, fusion trouvée"
+^-- SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^-- SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+             ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                 ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                        ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(git -C "${remote}" rev-list --count --merges "${base}..${rt}")" = 0 ]] || ko "2. rebase attendu, fusion trouvée"
+
+
+In opencode/tests/push-branch-test.sh line 107:
+a1=$(git -C "$work" rev-parse HEAD)
+             ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+a1=$(git -C "${work}" rev-parse HEAD)
+
+
+In opencode/tests/push-branch-test.sh line 109:
+c2=$(git -C "$work" rev-parse HEAD)
+             ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+c2=$(git -C "${work}" rev-parse HEAD)
+
+
+In opencode/tests/push-branch-test.sh line 110:
+tree2=$(git -C "$work" rev-parse 'HEAD^{tree}')
+                ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+tree2=$(git -C "${work}" rev-parse 'HEAD^{tree}')
+
+
+In opencode/tests/push-branch-test.sh line 112:
+[ "$rc" -eq 0 ] || ko "3. code $rc : $(cat "$out")"
+^-------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+   ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                               ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                       ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                                            ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "${rc}" -eq 0 ]] || ko "3. code ${rc} : $(cat "${out}")"
+
+
+In opencode/tests/push-branch-test.sh line 114:
+[ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "3. arbre final de l'agent altéré"
+^-- SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^-- SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+             ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                 ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                  ^----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(git -C "${remote}" rev-parse "${rt}^{tree}")" = "${tree2}" ]] || ko "3. arbre final de l'agent altéré"
+
+
+In opencode/tests/push-branch-test.sh line 115:
+git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "3. commit de l'agent absent du distant"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                              ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" cat-file -e "${c2}^{commit}" 2>/dev/null || ko "3. commit de l'agent absent du distant"
+
+
+In opencode/tests/push-branch-test.sh line 116:
+git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "3. historique sauvegardé perdu ou force-push"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                           ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                 ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" merge-base --is-ancestor "${a1}" "${rt}" || ko "3. historique sauvegardé perdu ou force-push"
+
+
+In opencode/tests/push-branch-test.sh line 117:
+git -C "$remote" log --format=%s | grep -qx "wip(autosave): arbre de travail" || ko "3. sauvegarde invisible"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" log --format=%s | grep -qx "wip(autosave): arbre de travail" || ko "3. sauvegarde invisible"
+
+
+In opencode/tests/push-branch-test.sh line 124:
+a1=$(git -C "$work" rev-parse HEAD)
+             ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+a1=$(git -C "${work}" rev-parse HEAD)
+
+
+In opencode/tests/push-branch-test.sh line 125:
+git -C "$work" reset -q --soft HEAD~1
+        ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${work}" reset -q --soft HEAD~1
+
+
+In opencode/tests/push-branch-test.sh line 126:
+printf 'ligne 1\nligne 2 agent v2\nligne 3\n' > "$work/f.txt"
+                                                 ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+printf 'ligne 1\nligne 2 agent v2\nligne 3\n' > "${work}/f.txt"
+
+
+In opencode/tests/push-branch-test.sh line 127:
+git -C "$work" add f.txt
+        ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${work}" add f.txt
+
+
+In opencode/tests/push-branch-test.sh line 128:
+git -C "$work" commit -q --amend -m "agent: c2 amendé"
+        ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${work}" commit -q --amend -m "agent: c2 amendé"
+
+
+In opencode/tests/push-branch-test.sh line 129:
+c2=$(git -C "$work" rev-parse HEAD)
+             ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+c2=$(git -C "${work}" rev-parse HEAD)
+
+
+In opencode/tests/push-branch-test.sh line 130:
+tree2=$(git -C "$work" rev-parse 'HEAD^{tree}')
+                ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+tree2=$(git -C "${work}" rev-parse 'HEAD^{tree}')
+
+
+In opencode/tests/push-branch-test.sh line 132:
+[ "$rc" -eq 0 ] || ko "4. code $rc : $(cat "$out")"
+^-------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+   ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                               ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                       ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                                            ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "${rc}" -eq 0 ]] || ko "4. code ${rc} : $(cat "${out}")"
+
+
+In opencode/tests/push-branch-test.sh line 134:
+[ "$(git -C "$remote" rev-parse "$rt^{tree}")" = "$tree2" ] || ko "4. arbre final de l'agent altéré"
+^-- SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^-- SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+             ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                 ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                  ^----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(git -C "${remote}" rev-parse "${rt}^{tree}")" = "${tree2}" ]] || ko "4. arbre final de l'agent altéré"
+
+
+In opencode/tests/push-branch-test.sh line 135:
+git -C "$remote" cat-file -e "$c2^{commit}" 2>/dev/null || ko "4. commit de l'agent absent du distant"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                              ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" cat-file -e "${c2}^{commit}" 2>/dev/null || ko "4. commit de l'agent absent du distant"
+
+
+In opencode/tests/push-branch-test.sh line 136:
+git -C "$remote" merge-base --is-ancestor "$a1" "$rt" || ko "4. historique sauvegardé perdu ou force-push"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                           ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                 ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" merge-base --is-ancestor "${a1}" "${rt}" || ko "4. historique sauvegardé perdu ou force-push"
+
+
+In opencode/tests/push-branch-test.sh line 147:
+h=$(git -C "$work" rev-parse HEAD)
+            ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+h=$(git -C "${work}" rev-parse HEAD)
+
+
+In opencode/tests/push-branch-test.sh line 149:
+[ "$rc" -ne 0 ] || ko "5. conflit étranger accepté (code 0)"
+^-------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+   ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "${rc}" -ne 0 ]] || ko "5. conflit étranger accepté (code 0)"
+
+
+In opencode/tests/push-branch-test.sh line 150:
+[ "$(remote_tip)" = "$f1" ] || ko "5. le distant a été écrasé"
+^-------------------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                     ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(remote_tip)" = "${f1}" ]] || ko "5. le distant a été écrasé"
+
+
+In opencode/tests/push-branch-test.sh line 151:
+[ "$(git -C "$remote" rev-parse -q --verify "refs/heads/$backup")" = "$h" ] || ko "5. branche de secours absente ou incohérente"
+^-- SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^-- SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+             ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                                      ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(git -C "${remote}" rev-parse -q --verify "refs/heads/${backup}")" = "${h}" ]] || ko "5. branche de secours absente ou incohérente"
+
+
+In opencode/tests/push-branch-test.sh line 163:
+[ "$rc" -ne 0 ] || ko "6. un message imité a suffi pour une fusion"
+^-------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+   ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "${rc}" -ne 0 ]] || ko "6. un message imité a suffi pour une fusion"
+
+
+In opencode/tests/push-branch-test.sh line 164:
+[ "$(remote_tip)" = "$f1" ] || ko "6. le distant a été écrasé"
+^-------------------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                     ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(remote_tip)" = "${f1}" ]] || ko "6. le distant a été écrasé"
+
+
+In opencode/tests/push-branch-test.sh line 165:
+git -C "$remote" rev-parse -q --verify "refs/heads/$backup" >/dev/null || ko "6. branche de secours absente"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                   ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" rev-parse -q --verify "refs/heads/${backup}" >/dev/null || ko "6. branche de secours absente"
+
+
+In opencode/tests/push-branch-test.sh line 174:
+printf 'ligne 1\nexport GITHUB_TOKEN=%s\nligne 3\n' "$sec" > "$work/f.txt"
+                                                     ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                              ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+printf 'ligne 1\nexport GITHUB_TOKEN=%s\nligne 3\n' "${sec}" > "${work}/f.txt"
+
+
+In opencode/tests/push-branch-test.sh line 175:
+git -C "$work" add f.txt; git -C "$work" commit -qm "agent: jeton"
+        ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                  ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${work}" add f.txt; git -C "${work}" commit -qm "agent: jeton"
+
+
+In opencode/tests/push-branch-test.sh line 177:
+[ "$rc" -ne 0 ] || ko "7. un secret a été accepté (code 0)"
+^-------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+   ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "${rc}" -ne 0 ]] || ko "7. un secret a été accepté (code 0)"
+
+
+In opencode/tests/push-branch-test.sh line 178:
+[ "$(remote_tip)" = "$f1" ] || ko "7. le distant a bougé"
+^-------------------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                     ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(remote_tip)" = "${f1}" ]] || ko "7. le distant a bougé"
+
+
+In opencode/tests/push-branch-test.sh line 179:
+git -C "$remote" rev-parse -q --verify "refs/heads/$backup" >/dev/null && ko "7. branche de secours poussée malgré le secret"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                   ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" rev-parse -q --verify "refs/heads/${backup}" >/dev/null && ko "7. branche de secours poussée malgré le secret"
+
+
+In opencode/tests/push-branch-test.sh line 180:
+grep -qaF -- "$sec" "$out" && ko "7. valeur du secret dans la sortie"
+              ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                     ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+grep -qaF -- "${sec}" "${out}" && ko "7. valeur du secret dans la sortie"
+
+
+In opencode/tests/push-branch-test.sh line 181:
+[ -e "$work/f.txt" ] || ko "7. fichier qui fuit supprimé de l'arbre"
+^------------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+      ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ -e "${work}/f.txt" ]] || ko "7. fichier qui fuit supprimé de l'arbre"
+
+
+In opencode/tests/push-branch-test.sh line 187:
+printf '%s' "$key" > "$d/isa.key"
+             ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                      ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+printf '%s' "${key}" > "${d}/isa.key"
+
+
+In opencode/tests/push-branch-test.sh line 191:
+printf 'ligne 1\nempreinte %s\nligne 3\n' "$key" > "$work/f.txt"
+                                           ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                    ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+printf 'ligne 1\nempreinte %s\nligne 3\n' "${key}" > "${work}/f.txt"
+
+
+In opencode/tests/push-branch-test.sh line 192:
+git -C "$work" add f.txt; git -C "$work" commit -qm "agent: empreinte"
+        ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                  ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${work}" add f.txt; git -C "${work}" commit -qm "agent: empreinte"
+
+
+In opencode/tests/push-branch-test.sh line 193:
+pb --isa-key-file "$d/isa.key"
+                   ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+pb --isa-key-file "${d}/isa.key"
+
+
+In opencode/tests/push-branch-test.sh line 194:
+[ "$rc" -ne 0 ] || ko "8. la clé ISA a été acceptée (code 0)"
+^-------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+   ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "${rc}" -ne 0 ]] || ko "8. la clé ISA a été acceptée (code 0)"
+
+
+In opencode/tests/push-branch-test.sh line 195:
+[ "$(remote_tip)" = "$f1" ] || ko "8. le distant a bougé"
+^-------------------------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+     ^--------^ SC2312 (info): Consider invoking this command separately to avoid masking its return value (or use '|| true' to ignore).
+                     ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ "$(remote_tip)" = "${f1}" ]] || ko "8. le distant a bougé"
+
+
+In opencode/tests/push-branch-test.sh line 196:
+git -C "$remote" rev-parse -q --verify "refs/heads/$backup" >/dev/null && ko "8. branche de secours poussée malgré la clé ISA"
+        ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                   ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+git -C "${remote}" rev-parse -q --verify "refs/heads/${backup}" >/dev/null && ko "8. branche de secours poussée malgré la clé ISA"
+
+
+In opencode/tests/push-branch-test.sh line 197:
+grep -qaF -- "$key" "$out" && ko "8. clé ISA dans la sortie"
+              ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                     ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+grep -qaF -- "${key}" "${out}" && ko "8. clé ISA dans la sortie"
+
+For more information:
+  https://www.shellcheck.net/wiki/SC2312 -- Consider invoking this command se...
+  https://www.shellcheck.net/wiki/SC2250 -- Prefer putting braces around vari...
+  https://www.shellcheck.net/wiki/SC2292 -- Prefer [[ ]] over [ ] for tests i...
+rc=1
+---
+
