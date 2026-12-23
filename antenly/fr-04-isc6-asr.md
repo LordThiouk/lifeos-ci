@@ -1,6 +1,6 @@
 # Antenly fr-04 — ISC-6 : essai par le texte de la parole (Papa, 2026-12-23)
 
-Dépôt antenly, branche `isa/fr-04-v2-2026-12-21`, tête attendue `8d6158a` ou un descendant. ISA : `MEMORY/WORK/2026-11-02-fr-04-segmentation/ISA.md`. Un seul sujet : ISC-6, type d'émission des segments `parole`. ISC-6 est classé Phase 2 ; Papa autorise cet ESSAI, pas une mise en production : ne modifie pas `api/src`. Aucun écran, tout est `code`.
+Dépôt antenly, branche `isa/fr-04-v2-2026-12-21`, tête attendue `8d6158a` ou un descendant. ISA : `MEMORY/WORK/2026-11-02-fr-04-segmentation/ISA.md`. Un seul sujet : ISC-6, type d'émission des segments `parole`. Décision de Papa (2026-12-23) : la transcription sort de « Out of Scope » et ISC-6 revient dans le plan actif. C'est un ESSAI, pas une mise en production : ne modifie pas `api/src`. L'ISA reste au build : ne repars pas de vera, ne change pas `phase`. Aucun écran, tout est `code`.
 
 ## Point de départ (mesuré, validation croisée sur l'entraînement)
 - Type majoritaire de la station : 49,6 % (129/260). Modèle actuel : 46,2 %. Embeddings audio : 45,4 %. Avec le contexte du fichier : 53,1 %, meilleur résultat par le son.
@@ -18,9 +18,10 @@ Dépôt antenly, branche `isa/fr-04-v2-2026-12-21`, tête attendue `8d6158a` ou 
 Lis UNIQUEMENT la section de ton rôle, puis « Règles communes ». N'exécute jamais le travail d'un autre rôle.
 
 ### Architect (Serena) — étape plan
-Aucun code, aucun fichier hors `ISA.md`. Ajoute au plan, via ISATool, l'essai ISC-6 en petites tâches : fichiers à créer sous `scripts/corpus/`, modèles retenus et licence, budget CPU chiffré (4 cœurs, 90 min au total), protocole sans fuite, critère d'arrêt, test de preuve, responsable. Fixe AVANT la mesure ce qui ferait continuer ou abandonner la piste. Termine par « PLAN: COMPLET ».
+Aucun code, aucun fichier hors `ISA.md`. D'abord, via `ISATool.ts replace` : retire la ligne « Transcription complète » de « Out of Scope », puis reprends ISC-6 dans le plan actif partout où il est reporté en Phase 2 (reports, vagues, tableau de preuves, Dispatch Map). Laisse ISC-4, ISC-12 et le seuil `jingle` en Phase 2. Consigne la décision datée de Papa dans Decisions, sans réécrire les anciennes. Ajoute ensuite au plan, via ISATool, l'essai ISC-6 en petites tâches : fichiers à créer sous `scripts/corpus/`, modèles retenus et licence, budget CPU chiffré (4 cœurs, 90 min au total), protocole sans fuite, critère d'arrêt, test de preuve, responsable. Fixe AVANT la mesure ce qui ferait continuer ou abandonner la piste. Termine par « PLAN: COMPLET ».
 
 ### Engineer / Forge — étape build
+**Contrôle avant tout travail :** dans `ISA.md`, « Transcription complète » ne figure plus dans « Out of Scope » et le plan actif contient l'essai ISC-6. Sinon, ne code rien et ne corrige pas le plan toi-même : c'est le travail de Serena. Écris `/tmp/task_done.md` avec `{"status":"fail"}` et la raison « plan ISC-6 absent », puis arrête-toi.
 **Interdits absolus :** lire, transcrire ou prédire un des 36 fichiers de test (assertion au début du script, `data/annotation/fr04-lots/split.json`) ; utiliser le label humain d'un autre segment, même voisin ; utiliser `reserve-banc.json`.
 1. Données : segments `parole` d'entraînement de `fr04-lots/manifest-review-750-r2.json` (les 260 notés) et de `fr04-lots/train-extra/` (entraînement seulement, si `emission_type` est renseigné).
 2. Mêmes 5 plis par fichier que la mesure audio, pour comparer : fonction `folds` de `tools/mesures/cv.py`, à lire avec `git show origin/tools/mesures-cv:tools/mesures/cv.py`.
