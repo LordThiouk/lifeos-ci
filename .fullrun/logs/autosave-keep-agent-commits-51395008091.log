@@ -4573,3 +4573,42 @@ bash /tmp/pbtest.sh
 FETCH_FILE_OK
 git version 2.56.1
 
+Now I have a clear picture. Let me write the tests first, as required.
+← Write opencode/tests/push-branch-test.sh
+Wrote file successfully.
+
+$ bash opencode/tests/push-branch-test.sh; echo "rc=$?"
+FAIL push-branch.sh absent : la réconciliation de branche n'existe pas encore
+rc=1
+
+The test fails as expected on the current code. Let me also demonstrate specifically that the test-3 scenario breaks with the current rebase-only logic:
+$ cat > /tmp/repro-actuel.sh <<'EOF'
+set -uo pipefail
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+remote="$d/remote.git"; git init -q --bare "$remote"
+work="$d/work"; git init -q -b feat/test "$work"
+git -C "$work" config user.name T; git -C "$work" config user.email t@e.invalid
+printf 'ligne 1\nligne 2\nligne 3\n' > "$work/f.txt"; git -C "$work" add f.txt; git -C "$work" commit -qm base
+git -C "$work" push -q "$remote" HEAD:refs/heads/feat/test; base=$(git -C "$work" rev-parse HEAD)
+# commit agent, puis sauvegarde automatique poussée par le démon
+printf 'ligne 1\nligne 2 agent v1\nligne 3\n' > "$work/f.txt"; git -C "$work" commit -qam "agent: c1"
+printf 's\n' > "$work/wip.txt"; git -C "$work" add wip.txt; git -C "$work" commit -qm "wip(autosave)"
+git -C "$work" push -q "$remote" HEAD:refs/heads/feat/test
+# l'agent réécrit son historique
+git -C "$work" reset -q --soft "$base"
+printf 'ligne 1\nligne 2 agent v2\nligne 3\n' > "$work/f.txt"; git -C "$work" add f.txt; git -C "$work" commit -qm "agent: c2"
+c2=$(git -C "$work" rev-parse HEAD)
+# logique ACTUELLE de push_branch : fetch + rebase, sinon "push annulé"
+git -C "$work" fetch -q --no-tags "$remote" feat/test
+if git -C "$work" rebase FETCH_HEAD >/dev/null 2>&1; then echo "rebase ok"; else
+  git -C "$work" rebase --abort >/dev/null 2>&1 || true
+  echo "ECHEC (comportement actuel) : rebase en conflit -> push annulé, runner effacé"
+  echo "commit de l'agent conservé ? $(git -C "$work" cat-file -e "$c2^{commit}" 2>/dev/null && echo oui || echo non)"
+  exit 1
+fi
+EOF
+bash /tmp/repro-actuel.sh; echo "rc=$?"
+ECHEC (comportement actuel) : rebase en conflit -> push annulé, runner effacé
+commit de l'agent conservé ? oui
+rc=1
+
