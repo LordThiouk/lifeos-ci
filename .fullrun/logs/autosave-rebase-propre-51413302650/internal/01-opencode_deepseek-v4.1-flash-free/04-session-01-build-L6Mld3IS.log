@@ -1,0 +1,1789 @@
+=== session ses_d5bb8df7affeZTsaADL6Mld3IS agent=build parent=- profondeur=0 ===
+--- message msg_2a44720b1001l8v7bVSwNfTKBY role=user agent=build
+texte: "Lis /home/runner/work/_temp/oc/prompt.md et exécute-le complètement."
+--- message msg_2a44722b2001aNIkLVn9uPLo2V role=assistant agent=build
+raisonnement: [239 car.]
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/_temp/oc/prompt.md"}
+  sortie: <path>/home/runner/work/_temp/oc/prompt.md</path>
+<type>file</type>
+<content>
+1: # Contexte d exécution lifeos-ci
+2: 
+3: - Job : autosave-rebase-propre
+4: - Agent : task
+5: - Dépôt cible : LordThiouk/lifeos-ci
+6: - Branche : fix/autosave-keep-agent-commits
+7: - lifeos_write : false
+8: - lifeos de référence : main
+9: 
+10: ## Règles
+11: 
+12: - Travaille uniquement dans les dépôts fournis ; committe ton travail validé sur la branche courante.
+13: - Jamais de push, jamais de merge, jamais gh/ssh/scp ; le workflow pousse et ouvre la PR.
+14: - Jamais de secret ni de clé en dur. Ne modifie pas main/master.
+15: - Écris un court résumé factuel (SHA, tests, résultats) dans /tmp/task_done.md.
+16: - lifeos de référence : lifeos/ (lecture seule si lifeos_write=false).
+17: - lifeos est en lecture seule : ne tente jamais de le modifier.
+18: 
+19: ## Exécution directe (obligatoire)
+20: 
+21: - Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.
+22: - Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.
+23: - Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.
+24: - Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.
+25: 
+26: ## Prompt
+27: 
+28: # lifeos-ci — un rebase propre ne doit pas faire revenir du code retiré par l'agent (Papa, 2026-12-23)
+29: 
+30: Dépôt lifeos-ci (public), branche existante `fix/autosave-keep-agent-commits` (PR #129, brouillon), tête attendue `7352e67` ou un descendant. Continue sur cette branche. Correctif **générique** : aucun nom de produit, dossier métier ni identifiant de critère, ni dans le code, ni dans les tests, ni dans les messages.
+31: 
+32: ## Le trou, reproduit
+33: Dans `opencode/push-branch.sh`, le script tente d'abord un rebase sur le distant et accepte l'arbre rebasé s'il réussit. L'origine des commits distants n'est vérifiée qu'en cas de conflit. Or :
+34: 1. la sauvegarde automatique de ce run committe `wip.txt` et le pousse ;
+35: 2. l'agent fait `git reset --soft` vers la base, retire `wip.txt` et recommitte autre chose ;
+36: 3. le rebase réussit sans conflit, et `wip.txt` revient dans l'arbre poussé, sans avertissement.
+37: 
+38: ## Règle voulue
+39: 1. Distant déjà ancêtre de HEAD : avance rapide, inchangé.
+40: 2. Sinon, décide de l'origine **avant** tout rebase. Si TOUS les commits présents seulement sur le distant sont des sauvegardes connues de ce run (SHA notés dans l'état du démon, jamais un message de commit), l'arbre final de l'agent fait foi, que le rebase puisse réussir ou non : pas de rebase, fusion `-s ours` déjà utilisée en cas de conflit, puis push en avance rapide.
+41: 3. Sinon (au moins un commit étranger présent seulement sur le distant) : rebase comme aujourd'hui. S'il réussit, on le garde ; s'il échoue, branche de secours comme aujourd'hui.
+42: 4. État du démon absent, vide ou illisible : l'origine n'est pas prouvée, donc traitement du point 3.
+43: Jamais de force-push. Mêmes contrôles qu'avant sur tous les chemins : gitleaks, garde de destination, ancêtre du SHA de départ, clé ISA. L'arbre poussé au point 2 doit être identique à l'arbre de l'agent : vérifie-le dans le script avant le push et refuse sinon. Mets à jour les commentaires d'en-tête et la ligne de journal pour qu'ils disent la nouvelle règle.
+44: 
+45: ## Tests, écrits d'abord, dans `opencode/tests/push-branch-test.sh`
+46: - **Nouveau cas 9** : le scénario ci-dessus. Vérifie d'abord dans le test que le rebase serait propre (sur une copie), puis que l'arbre poussé est exactement celui de l'agent (`wip.txt` absent), que le commit de l'agent est présent sous son SHA d'origine, et que la sauvegarde reste un ancêtre du distant. Montre qu'il ÉCHOUE sur `7352e67` avant le correctif, et note la sortie.
+47: - **Nouveau cas 10** : une sauvegarde de ce run ET un commit étranger sur un autre fichier, tous deux seulement sur le distant : le commit étranger est conservé.
+48: - Les huit …[+1826]
+--- message msg_2a4472e0a001QqWFqYAA9bWVa5 role=assistant agent=build
+raisonnement: [128 car.]
+outil=bash statut=completed
+  entrée: {"command": "pwd; ls -la; git status; git log --oneline -10"}
+  sortie: /home/runner/work/lifeos-ci/lifeos-ci/target
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 23 19:00 .
+drwxr-xr-x 5 runner runner   4096 Dec 23 19:00 ..
+drwxr-xr-x 7 runner runner   4096 Dec 23 19:00 .git
+drwxr-xr-x 3 runner runner   4096 Dec 23 19:00 .github
+-rw-r--r-- 1 runner runner   3308 Dec 23 19:00 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 23 19:00 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 23 19:00 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 23 19:00 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 23 19:00 README.md
+-rw-r--r-- 1 runner runner 145083 Dec 23 19:00 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec 23 19:00 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec 23 19:00 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec 23 19:00 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec 23 19:00 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec 23 19:00 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec 23 19:00 TESTS-DIAG.md
+drwxr-xr-x 5 runner runner   4096 Dec 23 19:00 docs
+-rw-r--r-- 1 runner runner    929 Dec 23 19:00 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec 23 19:00 opencode
+drwxr-xr-x 2 runner runner   4096 Dec 23 19:00 prompts
+drwxr-xr-x 2 runner runner   4096 Dec 23 19:00 targets
+On branch fix/autosave-keep-agent-commits
+Your branch is up to date with 'origin/fix/autosave-keep-agent-commits'.
+
+nothing to commit, working tree clean
+7352e672 wip(autosave): arbre de travail
+73426482 wip(autosave): arbre de travail
+9588c328 fix(fullrun): propager hf_corpus et corpus_repo dans fr-fullrun et ses relances (#128)
+be01a2dd feat(isa-pipeline): corpus HF privé générique (build, verify, max) + retrait des noms de produit (#127)
+3d6f631e fix(internal-logs): trap EXIT sur variable globale (w: unbound variable) (#126)
+a90f9403 fix(build): sauter aditi-ui quand l'ISA déclare 0 claim UI (générique) (#125)
+12103c09 feat(ci): sous-agents dédiés obligatoires, porte fail-closed et journaux des sous-agents (#124)
+4de9a912 fix(ci): stabilité du runner et CI générique (#123)
+bc09c2a1 lifeos-ci task fix-internal-logs-roles (fix/internal-logs-and-role-guards) (#122)
+6df55469 lifeos-ci task fix-http-timeout-watchdog (fix/http-timeout-silence-watchdog) (#121)
+
+--- message msg_2a447354c001IBDFb9t7pKnMHa role=assistant agent=build
+raisonnement: [142 car.]
+outil=bash statut=completed
+  entrée: {"command": "ls -R opencode | head -80; echo ---; cat opencode/push-branch.sh"}
+  sortie: opencode:
+agent-trace.py
+allowed-repos.sh
+autosave-deny.txt
+autosave.sh
+autostop-watch.sh
+bench-capped
+build-merge-back.sh
+build-parallel-plan.sh
+build-sign-post-merge.sh
+check-agent.sh
+checkpoint.sh
+ci-preamble.md
+config
+done-check-call.sh
+done_check.sh
+emu-e2e.sh
+ensure-completeness-pre.sh
+extra-repos.sh
+feature-overlap.sh
+hf-corpus.sh
+human-tick-pr.sh
+install-hook-profile.sh
+internal-logs.sh
+isa-features.sh
+isa-pipeline-advance.sh
+isa-pipeline-close-prep.sh
+isa-pipeline-dash-refresh.sh
+isa-pipeline-dashboard.sh
+isa-pipeline-router.sh
+isa-pipeline-stop.sh
+isa-pipeline-timeout.sh
+isa-pipeline-wake.sh
+isa-ui-scope.sh
+leaklog.sh
+lifeos-guard.sh
+list-stale-build-branches.sh
+livelog.sh
+log-recipient.txt
+max-global-preflight-gate.sh
+max-parallel-plan.sh
+merge-agents.sh
+merge-signed-carry.sh
+notify.sh
+oc-wrap.sh
+pr-review-comment.sh
+preannot.sh
+progress.sh
+push-branch.sh
+quota.sh
+raw-test-patterns.txt
+redact-log.sh
+reject-cache-hit.sh
+role-guard.sh
+run-fullrun.sh
+sign-completeness-pre.mjs
+sign-vera-carry.mjs
+silence-watch.sh
+split-diff.sh
+step-agents.sh
+subagent-watch.sh
+test-cmd-validate.sh
+tests
+verify-mech-checks.sh
+verify-parallel-plan.sh
+verify-raw-tests.sh
+verify-status-gate.sh
+verify-verdict.sh
+wippush.sh
+
+opencode/config:
+opencode.json
+
+opencode/tests:
+agent-autostop-test.sh
+agent-run-build-reanchor-test.sh
+agent-run-concurrency-test.sh
+agent-run-flutter-test.sh
+agent-run-livelog-test.sh
+agent-run-preflight-test.sh
+---
+#!/usr/bin/env bash
+# Réconciliation d'une branche d'agent avec son distant avant push, puis push (jamais de force).
+#
+#   push-branch.sh --repo DIR --branch BR --base SHA --remote URL --backup-branch BR2 [options]
+#
+# Cas :
+#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;
+#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de
+#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent
+#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste
+#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;
+#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une
+#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la
+#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de
+#    départ, clé ISA), et la commande sort en échec en nommant cette branche.
+#
+# Options :
+#   --repo DIR            dépôt de travail
+#   --branch BR           branche de travail (déjà courante dans le dépôt)
+#   --base SHA            SHA de départ du run (ancêtre attendu de HEAD)
+#   --remote URL          distant (jamais un jeton dans l'URL)
+#   --backup-branch BR2   branche de secours (nom du job et identifiant du run dedans)
+#   --refspec R           défaut HEAD:refs/heads/<branche>
+#   --state-dir DIR       état du démon wip (pushed, pushed.log) : preuve d'origine
+#   --repo-name NOM       défaut : nom du dossier du dépôt (garde de destination)
+#   --lifeos-write BOOL   défaut false
+#   --guard CHEMIN        lifeos-guard.sh (garde de destination)
+#   --gitleaks CHEMIN     binaire gitleaks
+#   --gl-config FICHIER   config gitleaks optionnelle
+#   --gl-ignore DIR       ignores gitleaks optionnels
+#   --isa-key-file F      clé ISA à ne jamais retrouver dans les commits
+#   --ctl-timeout SEC     borne des contrôles (défaut 180)
+#
+# Codes de sortie : 0 push fait ; 1 contrôle ou push refusé ; 10 conflit étranger et
+# secours poussé ; 11 secours bloqué par un contrôle ; 12 push du secours refusé.
+# Aucun secret, jeton, contenu ni nom de fichier n'est affiché ; le jeton de push n'est
+# jamais un argument ni dans une URL (il passe par l'environnement git de l'appelant,
+# variables GIT_CONFIG_*, seules transmises au git réseau).
+set +x
+set -uo pipefail
+
+repo="" branch="" base="" remote="" backup="" refspec="" state_dir=""
+repo_name="" lifeos_write=false guard="" gl="" gl_config="" gl_ignore=""
+isa_key_file="" ct…[+9538]
+--- message msg_2a4486250001avzSbp6Bp73EG7 role=assistant agent=build
+raisonnement: [110 car.]
+outil=bash statut=completed
+  entrée: {"command": "cat opencode/tests/push-branch-test.sh"}
+  sortie: #!/usr/bin/env bash
+# Tests locaux de la réconciliation de branche avant push (opencode/push-branch.sh), sur de vrais
+# dépôts git temporaires, sans réseau :
+#  1. avance rapide simple ;
+#  2. rebase propre (le commit distant reste ancêtre, aucune fusion) ;
+#  3. sauvegarde automatique poussée puis `reset --soft` et nouveaux commits sur les mêmes lignes :
+#     arbre final de l'agent intact, tous ses commits présents à distance, aucun force-push ;
+#  4. même chose avec `commit --amend` ;
+#  5. commit étranger en conflit : rien d'écrasé, branche de secours créée, code de sortie non nul ;
+#  6. commit étranger dont le message imite `wip(autosave)` : traité comme étranger ;
+#  7. secret détecté : aucun push, secours compris ;
+#  8. clé ISA dans les commits : secours bloqué aussi.
+#   opencode/tests/push-branch-test.sh
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+PB="$here/push-branch.sh"
+[ -f "$PB" ] || ko "push-branch.sh absent : la réconciliation de branche n'existe pas encore"
+guard="$here/lifeos-guard.sh"
+backup="rescue/testjob-42"
+
+d=""; remote=""; work=""; state=""; base=""; out=""; rc=0
+
+setup() { # $1 = cas
+  d="$tmp/$1"; mkdir -p "$d"
+  remote="$d/remote.git"; git init -q --bare "$remote"
+  work="$d/work"; git init -q -b feat/test "$work"
+  git -C "$work" config user.name Test; git -C "$work" config user.email test@example.invalid
+  printf 'ligne 1\nligne 2\nligne 3\n' > "$work/f.txt"
+  git -C "$work" add f.txt; git -C "$work" commit -qm base
+  git -C "$work" push -q "$remote" HEAD:refs/heads/feat/test
+  git -C "$remote" symbolic-ref HEAD refs/heads/feat/test
+  base=$(git -C "$work" rev-parse HEAD)
+  state="$d/state"; mkdir -p "$state"
+  out="$d/out.txt"
+}
+
+commit_line() { # $1 = 2e ligne, $2 = message
+  printf 'ligne 1\n%s\nligne 3\n' "$1" > "$work/f.txt"
+  git -C "$work" add f.txt; git -C "$work" commit -qm "$2"
+}
+
+other_push() { # $1 = fichier, $2 = contenu, $3 = message : commit d'une autre personne, poussé
+  local o="$d/other"
+  rm -rf "$o"; git clone -q "$remote" "$o"
+  git -C "$o" config user.name Autre; git -C "$o" config user.email autre@example.invalid
+  git -C "$o" checkout -q -B feat/test origin/feat/test
+  printf '%s\n' "$2" > "$o/$1"
+  git -C "$o" add "$1"; git -C "$o" commit -qm "$3"
+  git -C "$o" push -q origin feat/test
+  git -C "$o" rev-parse HEAD
+}
+
+autosave_push() { # simule le démon : commit wip(autosave) puis push et état WIP_STATE
+  local a
+  printf 'sauvegarde\n' > "$work/wip.txt"
+  git -C "$work" add wip.txt; git -C "$work" commit -qm "wip(autosave): arbre de travail"
+  a=$(git -C "$work" rev-parse HEAD)
+  git -C "$work" push -q "$remote" HEAD:refs/heads/feat/test
+  printf '%s\n' "$a" > "$state/pushed"
+  printf '%s\n' "$a" >> "$state/pushed.log"
+}
+
+rewrite_agent() { # $1 = 2e ligne, $2 = message : l'agent réécrit son historique local
+  git -C "$work" reset -q --soft "$base"
+  commit_line "$1" "$2"
+}
+
+pb() {
+  rc=0
+  bash "$PB" --repo "$work" --branch feat/test --base "$base" --remote "file://$remote" \
+    --state-dir "$state" --backup-branch "$backup" --repo-name testrepo \
+    --guard "$guard" --gitleaks "$gl" "$@" > "$out" 2>&1 || rc=$?
+}
+
+remote_tip() { git -C "$remote" rev-parse refs/heads/feat/test; }
+
+# --- 1. avance rapide simple -------------------------------------------------------------------
+setup ff
+commit_line "ligne 2 agent" "agent: modification"
+h=$(git -C "$work" rev-parse HEAD)
+pb
+[ "$rc" -eq 0 ] || ko "1. code $rc : $(cat "$out")"
+[ "$(remote_tip)" = "$h" ] || ko "1. le commit de l'agent n'est pas sur le distant"
+ok "1. avance rapide simple : commit de l'agent poussé"
+
+# --- 2. rebase propre : le commit distant reste ancêtre, aucune fusion --------------------------
+setup rebase
+r1=$(other_push g.txt "distant" "distant: autre fichier")
+commit_line "ligne 2 agent" "agent: autre zon…[+5353]
+--- message msg_2a44868b0001MooeyA76ya2Y39 role=assistant agent=build
+raisonnement: [262 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"state\\|pushed\\|push-branch\\|WIP_STATE\" opencode/autosave.sh | head -60; echo ---; command -v shellcheck && shellcheck opencode/tests/push-branch-test.sh opencode/push-branch.sh; echo \"sc rc=$?\"; echo ---; cat opencode/tests/lib.sh | head -80"}
+  sortie: ---
+/usr/bin/shellcheck
+
+In opencode/tests/push-branch-test.sh line 17:
+. "$here/tests/lib.sh"
+  ^------------------^ SC1091 (info): Not following: opencode/tests/lib.sh was not specified as input (see shellcheck -x).
+
+For more information:
+  https://www.shellcheck.net/wiki/SC1091 -- Not following: opencode/tests/lib...
+sc rc=1
+---
+# shellcheck shell=bash
+# Outils communs aux tests locaux (sourcé). gitleaks : binaire du PATH, sinon version épinglée
+# téléchargée et vérifiée (sha256), comme dans le workflow.
+ok() { printf 'OK   %s\n' "$*"; }
+ko() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+# Faux jetons générés à l'exécution : jamais de valeur fixe dans le dépôt. Les clés AWS
+# « EXAMPLE » de la doc sont sur la liste blanche de gitleaks : inutilisables ici.
+rand_alnum() { head -c 256 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+fake_ghp() { printf 'ghp_%s' "$(rand_alnum 36)"; }
+fake_glpat() { printf 'glpat-%s' "$(rand_alnum 20)"; }
+find_gitleaks() {
+  local v="${GITLEAKS_VERSION:-8.30.1}" sum="${GITLEAKS_SHA256:-[REDACTED:hex64]}" d="$1"
+  if command -v gitleaks >/dev/null 2>&1; then command -v gitleaks; return; fi
+  curl -sSfL -o "$d/gitleaks.tgz" \
+    "https://github.com/gitleaks/gitleaks/releases/download/v${v}/gitleaks_${v}_linux_x64.tar.gz" || return 1
+  echo "${sum}  $d/gitleaks.tgz" | sha256sum -c --quiet >/dev/null || return 1
+  tar -xzf "$d/gitleaks.tgz" -C "$d" gitleaks && printf '%s\n' "$d/gitleaks"
+}
+
+--- message msg_2a44870b60015teQd85jJozHzS role=assistant agent=build
+raisonnement: [666 car.]
+outil=bash statut=completed
+  entrée: {"command": "shellcheck -x opencode/tests/push-branch-test.sh opencode/push-branch.sh; echo \"sc rc=$?\"; echo ---; grep -rn \"push-branch\\|state-dir\\|pushed.log\" opencode --include=*.sh --include=*.yml --include=*.yaml -l; echo ---; grep -n \"state\\|pushed\" opencode/autosave.sh | head -40"}
+  sortie: sc rc=0
+---
+opencode/push-branch.sh
+opencode/tests/push-branch-test.sh
+opencode/tests/agent-run-wippush-test.sh
+opencode/tests/agent-trace-test.sh
+opencode/tests/critical-git-isolation-test.sh
+opencode/tests/run-all.sh
+opencode/subagent-watch.sh
+---
+
+--- message msg_2a4487ecc001DzSmb5EdlQYR47 role=assistant agent=build
+raisonnement: [838 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"SC2337\\|shellcheck\" opencode/tests/run-all.sh .github -n | head -40; echo ---; sed -n '1,160p' opencode/autosave.sh; echo ---; sed -n '1,160p' opencode/wippush.sh"}
+  sortie: .github/workflows/_agent-run.yml:1170:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:1212:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:2354:              # shellcheck disable=SC2086
+.github/workflows/ci.yml:44:          if ! command -v shellcheck >/dev/null 2>&1; then
+.github/workflows/ci.yml:46:            sudo apt-get install -y --no-install-recommends shellcheck
+.github/workflows/ci.yml:48:          shellcheck --version | head -2
+.github/workflows/ci.yml:53:          shellcheck -x opencode/*.sh targets/*.sh
+.github/workflows/opencode-fullrun.yml:615:          # shellcheck disable=SC2153 # IN_BRANCH vient de l'env du job
+.github/workflows/opencode-fullrun.yml:641:          # shellcheck disable=SC2016 # liste de variables pour envsubst, pas une expansion
+.github/workflows/opencode-fullrun.yml:1050:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1092:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1210:          # shellcheck disable=SC2016 # $OC_LOG est évalué par le shell interne de la sonde
+.github/workflows/opencode-fullrun.yml:1664:          # shellcheck disable=SC1091
+.github/workflows/opencode-fullrun.yml:1737:          # shellcheck disable=SC1091
+---
+#!/usr/bin/env bash
+# Sauvegarde automatique du travail d'un FullRun, appelée par wippush.sh avant chaque push : un
+# runner qui tombe (annulation, panne, quota) ne perd plus le report ISA, le point de reprise ni
+# l'arbre de code non commité.
+#
+#   autosave.sh once        un passage (commits locaux `wip(carry)` puis `wip(autosave)`)
+#
+# Deux groupes, deux commits :
+#  1. carry/checkpoint : MEMORY/WORK/<slug>/fullrun-carry.json (limité à l'ISA du run quand
+#     AS_ISA_PATH ou AS_ISA_SCOPED=1 est défini) et .fullrun/<job>_checkpoint.json
+#     (de simples indices de reprise, JSON valide, taille bornée). Message `wip(carry)`.
+#  2. arbre de code : tout le reste modifié ou nouveau, SAUF la liste d'exclusion
+#     (opencode/autosave-deny.txt : .env, clés et keystores, google-services, comptes de service,
+#     secrets PSP, builds et dépendances…), les liens symboliques, les binaires et les fichiers trop gros.
+#     Message `wip(autosave)`.
+# Règles fixes :
+#  - jamais `git add -A` ni `git add .` : seuls des chemins nommés un à un, déjà filtrés, sont ajoutés ;
+#  - gitleaks (config et ignores du run) scanne le contenu INDEXÉ avant le commit ; un fichier qui fuit
+#    est retiré de l'index et reste non commité, le reste est sauvé ; un contrôle impossible = rien commité ;
+#  - le commit ne prend que ces chemins (`git commit -- chemins`) : l'index de l'agent n'est pas touché ;
+#  - aucun passage si l'agent tient l'index (index.lock), si une fusion/un rebase est en cours, ou si la
+#    branche courante n'est pas la branche de travail ;
+#  - exécuté comme propriétaire du dépôt (setpriv) quand le démon est root : aucun fichier root dans .git ;
+#  - les messages ne contiennent aucun mot de la porte de clôture (verdict, isa, phase, complete…) et le
+#    commit part hors d'opencode : aucune porte ni hook n'est contourné ou modifié.
+# Sortie : une ligne de suivi par fait (jamais un secret, un contenu, ni un chemin hors liste assainie).
+set +x
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+: "${AS_REPO:?}" "${AS_BRANCH:?}" "${AS_TMP:?}"
+GL="${AS_GITLEAKS:-gitleaks}"
+CTL="${AS_CTL_TIMEOUT:-120}"
+MAXB="${AS_MAX_BYTES:-5242880}"
+DENY="${AS_DENY_FILE:-$HERE/autosave-deny.txt}"
+[[ "$CTL" =~ ^[0-9]{1,4}$ ]] || CTL=120
+[[ "$MAXB" =~ ^[0-9]{1,9}$ ]] || MAXB=5242880
+
+[ -d "$AS_REPO/.git" ] || exit 0
+[ -f "$DENY" ] || { echo "autosave : liste d'exclusion introuvable, rien commité"; exit 0; }
+OWNER_UID=$(stat -c %u "$AS_REPO/.git" 2>/dev/null || echo 0)
+OWNER_GID=$(stat -c %g "$AS_REPO/.git" 2>/dev/null || echo 0)
+
+as_git() {
+  local base=(env -i PATH="$PAT…[+13105]
+--- message msg_2a4488bed001ljXgof5rMyLfhC role=assistant agent=build
+raisonnement: [25582 car.]
+outil=bash statut=completed
+  entrée: {"command": "shellcheck --version; echo ---; shellcheck -s bash -x opencode/tests/push-branch-test.sh; echo rc=$?; echo ---; shellcheck -s bash -x --enable=all opencode/tests/push-branch-test.sh; echo rc=$?; echo ---; grep -n \"\\[.*\\].*\\[\" opencode/tests/push-branch-test.sh"}
+  sortie: ShellCheck - shell script analysis tool
+version: 0.11.0
+license: GNU General Public License, version 3
+website: https://www.shellcheck.net
+---
+rc=0
+---
+
+In opencode/tests/push-branch-test.sh line 17:
+. "$here/tests/lib.sh"
+   ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+. "${here}/tests/lib.sh"
+
+
+In opencode/tests/push-branch-test.sh line 20:
+gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+                    ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+gl=$(find_gitleaks "${tmp}") || ko "gitleaks introuvable"
+
+
+In opencode/tests/push-branch-test.sh line 21:
+PB="$here/push-branch.sh"
+    ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+PB="${here}/push-branch.sh"
+
+
+In opencode/tests/push-branch-test.sh line 22:
+[ -f "$PB" ] || ko "push-branch.sh absent : la réconciliation de branche n'existe pas encore"
+^----------^ SC2292 (style): Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox.
+      ^-^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+[[ -f "${PB}" ]] || ko "push-branch.sh absent : la réconciliation de branche n'existe pas encore"
+
+
+In opencode/tests/push-branch-test.sh line 23:
+guard="$here/lifeos-guard.sh"
+       ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+guard="${here}/lifeos-guard.sh"
+
+
+In opencode/tests/push-branch-test.sh line 29:
+  d="$tmp/$1"; mkdir -p "$d"
+     ^--^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                         ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  d="${tmp}/$1"; mkdir -p "${d}"
+
+
+In opencode/tests/push-branch-test.sh line 30:
+  remote="$d/remote.git"; git init -q --bare "$remote"
+          ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                              ^-----^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  remote="${d}/remote.git"; git init -q --bare "${remote}"
+
+
+In opencode/tests/push-branch-test.sh line 31:
+  work="$d/work"; git init -q -b feat/test "$work"
+        ^-- SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                            ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  work="${d}/work"; git init -q -b feat/test "${work}"
+
+
+In opencode/tests/push-branch-test.sh line 32:
+  git -C "$work" config user.name Test; git -C "$work" config user.email test@example.invalid
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                                ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  git -C "${work}" config user.name Test; git -C "${work}" config user.email test@example.invalid
+
+
+In opencode/tests/push-branch-test.sh line 33:
+  printf 'ligne 1\nligne 2\nligne 3\n' > "$work/f.txt"
+                                          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+
+Did you mean:
+  printf 'ligne 1\nligne 2\nligne 3\n' > "${work}/f.txt"
+
+
+In opencode/tests/push-branch-test.sh line 34:
+  git -C "$work" add f.txt; git -C "$work" commit -qm base
+          ^---^ SC2250 (style): Prefer putting braces around variable references even when not strictly required.
+                                    ^---^ SC2250 (style): Prefer putting braces around variable references even when not st…[+34565]
+--- message msg_2a4495f47001XiWUOf3UdxGN1Q role=assistant agent=build
+raisonnement: [923 car.]
+outil=bash statut=completed
+  entrée: {"command": "strings /usr/bin/shellcheck | grep -n -A6 -B2 \"SC2337\" | head -40; echo ---; ls /usr/share/doc/shellcheck 2>/dev/null; dpkg -L shellcheck 2>/dev/null | head -30"}
+  sortie: ---
+changelog.Debian.gz
+copyright
+/.
+/usr
+/usr/bin
+/usr/bin/shellcheck
+/usr/share
+/usr/share/doc
+/usr/share/doc/shellcheck
+/usr/share/doc/shellcheck/changelog.Debian.gz
+/usr/share/doc/shellcheck/copyright
+/usr/share/man
+/usr/share/man/man1
+/usr/share/man/man1/shellcheck.1.gz
+
+--- message msg_2a4496edf001Hvyb19r5LFnmBR role=assistant agent=build
+raisonnement: [24 car.]
+outil=webfetch statut=completed
+  entrée: {"format": "text", "url": "https://www.shellcheck.net/wiki/SC2337"}
+  sortie: ShellCheck: SC2337 – In pipefail mode, the exit code of grep -q/-m/-L is subject to a race. Use a non-pipe input like '< <(cmd)' or '<<<' instead.
+    
+  
+  
+    SC2337 – ShellCheck Wiki
+    See this page on GitHub
+    Sitemap
+    
+    In
+pipefail mode, the exit code of grep -q/-m/-L is subject to a race. Use
+a non-pipe input like '< <(cmd)' or '<<<' instead.
+Problematic code:
+set -o pipefail
+# This precommit check appears to work when tested, but sporadically allows TODOs into the codebase
+if git diff --staged | grep -q TODO
+then
+  echo "No TODOs allowed"
+  exit 1
+fi
+Correct code:
+set -o pipefail
+# This precommit check works as intended
+if grep -q TODO < <(git diff --staged)
+then
+  echo "No TODOs allowed"
+  exit 1
+fi
+Rationale:
+You are relying on the exit code of grep -q (or
+--quiet, --silent, -m,
+-L) in a pipeline while pipefail is
+enabled.
+This is subject to a race condition, which can give wrong or
+non-deterministic results.
+If grep exits early, the producing command may --
+consistently or sporadically -- be terminated by a SIGPIPE. When it does
+so under pipefail, the exit status of the pipeline as whole
+be false, whether or not grep found a match.
+In practice, the problematic example is likely to work on small test
+commits, while failing for larger commits when the TODO is early.
+Exceptions:
+ShellCheck does not currently track pipefail per
+command, so it will still warn if you did set +o pipefail
+immediately before it. In such cases you can disable the warning with a
+directive.
+Related resources:
+
+Original
+GitHub Issue
+
+    
+    ShellCheck is a static analysis tool for shell scripts. This page is part of its documentation.
+--- message msg_2a449772b001r1gvW193cQ09AH role=assistant agent=build
+raisonnement: [22254 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"grep -q\\|set -uo\\|PASS push-branch\\|^#  \\|^# ---\" opencode/tests/push-branch-test.sh | head -40"}
+  sortie: 4:#  1. avance rapide simple ;
+5:#  2. rebase propre (le commit distant reste ancêtre, aucune fusion) ;
+6:#  3. sauvegarde automatique poussée puis `reset --soft` et nouveaux commits sur les mêmes lignes :
+7:#     arbre final de l'agent intact, tous ses commits présents à distance, aucun force-push ;
+8:#  4. même chose avec `commit --amend` ;
+9:#  5. commit étranger en conflit : rien d'écrasé, branche de secours créée, code de sortie non nul ;
+10:#  6. commit étranger dont le message imite `wip(autosave)` : traité comme étranger ;
+11:#  7. secret détecté : aucun push, secours compris ;
+12:#  8. clé ISA dans les commits : secours bloqué aussi.
+13:#   opencode/tests/push-branch-test.sh
+14:set -uo pipefail
+82:# --- 1. avance rapide simple -------------------------------------------------------------------
+91:# --- 2. rebase propre : le commit distant reste ancêtre, aucune fusion --------------------------
+99:git -C "$remote" log --format=%s "$rt" | grep -qx "agent: autre zone" || ko "2. commit de l'agent absent du distant"
+103:# --- 3. reset --soft après une sauvegarde poussée : rien de perdu, pas de force -----------------
+117:git -C "$remote" log --format=%s | grep -qx "wip(autosave): arbre de travail" || ko "3. sauvegarde invisible"
+120:# --- 4. commit --amend après une sauvegarde poussée : même garantie ----------------------------
+139:# --- 5. commit étranger en conflit : secours, rien d'écrasé, code non nul ----------------------
+154:# --- 6. message imité : la preuve vient de l'état du démon, jamais du message ------------------
+168:# --- 7. secret dans les commits de l'agent : aucun push, secours compris -----------------------
+180:grep -qaF -- "$sec" "$out" && ko "7. valeur du secret dans la sortie"
+184:# --- 8. clé ISA dans les commits : le secours est bloqué aussi ---------------------------------
+197:grep -qaF -- "$key" "$out" && ko "8. clé ISA dans la sortie"
+200:echo "PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA"
+
+--- message msg_2a44a22f50011OsWf6YnLadBMs role=assistant agent=build
+raisonnement: [433 car.]
+outil=bash statut=completed
+  entrée: {"command": "python3 - <<'PY'\nfrom pathlib import Path\np = Path('opencode/tests/push-branch-test.sh')\ns = p.read_text()\ns = s.replace('''#  7. secret détecté : aucun push, secours compris ;\n#  8. clé ISA dans les commits : secours bloqué aussi.\n''', '''#  7. secret détecté : aucun push, secours compris ;\n#  8. clé ISA dans les commits : secours bloqué aussi ;\n#  9. sauvegarde poussée puis retirée par l'agent (rebase propre possible) : pas de rebase,\n#     arbre final de l'agent poussé tel quel, sauvegarde conservée comme ancêtre ;\n# 10. sauvegarde de ce run ET commit étranger sur un autre fichier, tous deux seulement sur le\n#     distant : rebase, commit étranger conservé.\n''')\ns = s.replace('''git -C \"$remote\" log --format=%s \"$rt\" | grep -qx \"agent: autre zone\" || ko \"2. commit de l'agent absent du distant\"''', '''grep -qx \"agent: autre zone\" < <(git -C \"$remote\" log --format=%s \"$rt\") || ko \"2. commit de l'agent absent du distant\"''')\ns = s.replace('''git -C \"$remote\" log --format=%s | grep -qx \"wip(autosave): arbre de travail\" || ko \"3. sauvegarde invisible\"''', '''grep -qx \"wip(autosave): arbre de travail\" < <(git -C \"$remote\" log --format=%s) || ko \"3. sauvegarde invisible\"''')\ns = s.replace('''\necho \"PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA\"\n''', '''\n# --- 9. sauvegarde retirée par l'agent : le rebase serait propre, l'arbre de l'agent fait foi -----\nsetup retrait\ncommit_line \"ligne 2 agent v1\" \"agent: c1\"\nautosave_push\na1=$(git -C \"$work\" rev-parse HEAD)\ngit -C \"$work\" reset -q --soft \"$base\"\ngit -C \"$work\" rm -q wip.txt\nprintf 'ligne 1\\\\nligne 2 agent v2\\\\nligne 3\\\\n' > \"$work/f.txt\"\ngit -C \"$work\" add f.txt\ngit -C \"$work\" commit -qm \"agent: c2\"\nc2=$(git -C \"$work\" rev-parse HEAD)\ntree2=$(git -C \"$work\" rev-parse 'HEAD^{tree}')\ngit -C \"$work\" cat-file -e \"$c2:wip.txt\" 2>/dev/null && ko \"9. wip.txt encore présent dans l'arbre de l'agent\"\ncopy=\"$d/copie\"\ngit clone -q --no-hardlinks \"$work\" \"$copy\"\ngit -C \"$copy\" config user.name Test; git -C \"$copy\" config user.email test@example.invalid\ngit -C \"$copy\" config commit.gpgsign false\ngit -C \"$copy\" fetch -q \"$remote\" \"+refs/heads/feat/test:refs/remotes/orig/feat/test\"\ngit -C \"$copy\" rebase -q refs/remotes/orig/feat/test || ko \"9. le rebase aurait dû être propre (scénario invalide)\"\ngit -C \"$copy\" cat-file -e \"HEAD:wip.txt\" 2>/dev/null || ko \"9. le rebase propre aurait dû réintroduire wip.txt (scénario invalide)\"\npb\n[ \"$rc\" -eq 0 ] || ko \"9. code $rc : $(cat \"$out\")\"\nrt=$(remote_tip)\n[ \"$(git -C \"$remote\" rev-parse \"$rt^{tree}\")\" = \"$tree2\" ] || ko \"9. l'arbre poussé diffère de celui de l'agent\"\ngit -C \"$remote\" cat-file -e \"$rt:wip.txt\" 2>/dev/null && ko \"9. wip.txt réintroduit à distance\"\ngit -C \"$remote\" cat-file -e \"$c2^{commit}\" 2>/dev/null || ko \"9. commit de l'agent absent sous son SHA d'origine\"\ngit -C \"$remote\" merge-base --is-ancestor \"$a1\" \"$rt\" || ko \"9. la sauvegarde du run n'est plus ancêtre du distant\"\nok \"9. sauvegarde retirée : pas de rebase, arbre de l'agent poussé tel quel, sauvegarde ancêtre\"\n\n# --- 10. sauvegarde du run ET commit étranger sur un autre fichier, seulement sur le distant ----\nsetup mixte\nautosave_push\na1=$(git -C \"$work\" rev-parse HEAD)\nf1=$(other_push g.txt \"étranger\" \"distant: autre fichier\")\ngit -C \"$work\" reset -q --soft \"$base\"\ngit -C \"$work\" rm -q wip.txt\nprintf 'ligne 1\\\\nligne 2 agent v2\\\\nligne 3\\\\n' > \"$work/f.txt\"\ngit -C \"$work\" add f.txt\ngit -C \"$work\" commit -qm \"agent: c2\"\npb\n[ \"$rc\" -eq 0 ] || ko \"10. code $rc : $(cat \"$out\")\"\nrt=$(remote_tip)\ngit -C \"$remote\" merge-base --is-ancestor \"$f1\" \"$rt\" || ko \"10. commit étranger perdu\"\ngit -C \"$remote\" merge-base --is-ancestor \"$a1\" \"$rt\" || ko \"10. sauvegarde du run perdue\"\ngit -C \…[+546]
+  sortie: syntax-ok
+
+--- message msg_2a44a4678001C0RCw5FloOAwSk role=assistant agent=build
+raisonnement: [86 car.]
+outil=bash statut=completed
+  entrée: {"command": "bash opencode/tests/push-branch-test.sh > /tmp/case9_before.txt 2>&1; rc=$?; echo \"rc=$rc\"; cat /tmp/case9_before.txt", "timeout": 120000}
+  sortie: rc=1
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+error: the following file has changes staged in the index:
+    wip.txt
+(use --cached to keep the file, or -f to force removal)
+FAIL 9. wip.txt encore présent dans l'arbre de l'agent
+
+--- message msg_2a44a61720012IMwwXSzYkwYNJ role=assistant agent=build
+raisonnement: [708 car.]
+outil=bash statut=completed
+  entrée: {"command": "python3 - <<'PY'\nfrom pathlib import Path\np = Path('opencode/tests/push-branch-test.sh')\ns = p.read_text().replace('git -C \"$work\" rm -q wip.txt', 'git -C \"$work\" rm -q -f wip.txt')\np.write_text(s)\nPY\nbash -n opencode/tests/push-branch-test.sh && bash opencode/tests/push-branch-test.sh > /tmp/case9_before.txt 2>&1; rc=$?; echo \"rc=$rc\"; cat /tmp/case9_before.txt", "timeout": 120000}
+  sortie: rc=1
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+Auto-merging f.txt
+CONFLICT (content): Merge conflict in f.txt
+error: could not apply 3bfa5ee... agent: c2
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+hint: Disable this message with "git config set advice.mergeConflict false"
+Could not apply 3bfa5ee... # agent: c2
+FAIL 9. le rebase aurait dû être propre (scénario invalide)
+
+--- message msg_2a44a80cd001ad62N9byxI5YC0 role=assistant agent=build
+raisonnement: [2503 car.]
+outil=bash statut=completed
+  entrée: {"command": "python3 - <<'PY'\nfrom pathlib import Path\np = Path('opencode/tests/push-branch-test.sh')\ns = p.read_text()\ns = s.replace('''setup retrait\ncommit_line \"ligne 2 agent v1\" \"agent: c1\"\nautosave_push''', '''setup retrait\nautosave_push''')\np.write_text(s)\nPY\nbash -n opencode/tests/push-branch-test.sh && bash opencode/tests/push-branch-test.sh > /tmp/case9_before.txt 2>&1; rc=$?; echo \"rc=$rc\"; cat /tmp/case9_before.txt", "timeout": 120000}
+  sortie: rc=1
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+FAIL 9. l'arbre poussé diffère de celui de l'agent
+
+--- message msg_2a44ab1ad001Tyy1BGYVquQO6z role=assistant agent=build
+raisonnement: [487 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"\" opencode/push-branch.sh | sed -n '1,35p;150,235p'"}
+  sortie: 1:#!/usr/bin/env bash
+2:# Réconciliation d'une branche d'agent avec son distant avant push, puis push (jamais de force).
+3:#
+4:#   push-branch.sh --repo DIR --branch BR --base SHA --remote URL --backup-branch BR2 [options]
+5:#
+6:# Cas :
+7:#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;
+8:#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de
+9:#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent
+10:#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste
+11:#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;
+12:#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une
+13:#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la
+14:#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de
+15:#    départ, clé ISA), et la commande sort en échec en nommant cette branche.
+16:#
+17:# Options :
+18:#   --repo DIR            dépôt de travail
+19:#   --branch BR           branche de travail (déjà courante dans le dépôt)
+20:#   --base SHA            SHA de départ du run (ancêtre attendu de HEAD)
+21:#   --remote URL          distant (jamais un jeton dans l'URL)
+22:#   --backup-branch BR2   branche de secours (nom du job et identifiant du run dedans)
+23:#   --refspec R           défaut HEAD:refs/heads/<branche>
+24:#   --state-dir DIR       état du démon wip (pushed, pushed.log) : preuve d'origine
+25:#   --repo-name NOM       défaut : nom du dossier du dépôt (garde de destination)
+26:#   --lifeos-write BOOL   défaut false
+27:#   --guard CHEMIN        lifeos-guard.sh (garde de destination)
+28:#   --gitleaks CHEMIN     binaire gitleaks
+29:#   --gl-config FICHIER   config gitleaks optionnelle
+30:#   --gl-ignore DIR       ignores gitleaks optionnels
+31:#   --isa-key-file F      clé ISA à ne jamais retrouver dans les commits
+32:#   --ctl-timeout SEC     borne des contrôles (défaut 180)
+33:#
+34:# Codes de sortie : 0 push fait ; 1 contrôle ou push refusé ; 10 conflit étranger et
+35:# secours poussé ; 11 secours bloqué par un contrôle ; 12 push du secours refusé.
+150:      gitq log -p --binary --no-ext-diff --no-textconv --format= "$base..$h" > "$work/run.diff" 2>/dev/null \
+151:        || { rm -f "$work/run.diff"; err "contrôle de clé ISA incomplet : rien n'est poussé"; return 1; }
+152:      if grep -qiF -- "$key" "$work/run.diff" 2>/dev/null; then
+153:        rm -f "$work/run.diff"
+154:        err "la clé ISA apparaît dans les commits : rien n'est poussé"
+155:        return 1
+156:      fi
+157:      rm -f "$work/run.diff"
+158:    fi
+159:  fi
+160:  return 0
+161:}
+162:
+163:# --- Push depuis une copie nue : aucune config ni hook du dépôt de l'agent --------------------
+164:push_refspec() { # $1 = refspec
+165:  local b="$work/repo.git" h
+166:  h=$(gitq rev-parse HEAD) || return 1
+167:  rm -rf "$b"
+168:  git init -q --bare "$b" || return 1
+169:  net_git -C "$b" -c protocol.file.allow=always fetch -q --no-tags "file://$repo_abs" \
+170:    "+refs/heads/$branch:refs/heads/$branch" || return 1
+171:  [ "$(git -C "$b" rev-parse -q --verify "refs/heads/$branch")" = "$h" ] || return 1
+172:  git -C "$b" symbolic-ref HEAD "refs/heads/$branch" || return 1
+173:  net_git -C "$b" push --no-verify --porcelain "$remote" "$1"
+174:}
+175:
+176:# --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du
+177:#     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.
+178:from_run() { # $1 = référence distante
+179:  local f c
+180:  local -a rec=()
+181:  [ -n "$state_dir" ] && [ -d "$state_dir" ] || return 1
+182:  for f in "$state_dir/pushed" "$state_dir/pushed.log"; do
+183:    [ -r "$f" ] || continue
+184:    while IFS= read -r c; do
+185:      c=$(printf '%s' "$c" | tr -dc '0-9a-fA-F' | tr 'A-F' 'a-f')
+186:      [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+187:      gitq…[+2546]
+--- message msg_2a44abb17001xp5FktbKWz7tcl role=assistant agent=build
+outil=bash statut=completed
+  entrée: {"command": "sed -n '224,270p' opencode/push-branch.sh"}
+  sortie:   if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
+    log "distant déjà contenu dans HEAD : avance rapide"
+  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
+    log "rebase sur le distant réussi"
+  else
+    gitq rebase --abort >/dev/null 2>&1 || true
+    if from_run refs/push-branch/remote; then
+      if gitq -c user.name="Papa Diop" \
+              -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+              merge -s ours --no-edit \
+              -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
+              refs/push-branch/remote >/dev/null 2>&1; then
+        log "conflit limité aux sauvegardes du run : arbre de l'agent conservé, historique distant gardé"
+      else
+        gitq merge --abort >/dev/null 2>&1 || true
+        log "fusion de conservation impossible : passage par la branche de secours"
+        backup_push
+        exit $?
+      fi
+    else
+      backup_push
+      exit $?
+    fi
+  fi
+fi
+
+h=$(gitq rev-parse HEAD) || { err "HEAD illisible"; exit 1; }
+range_checks "$h" "$branch" || exit 1
+if ! push_refspec "$refspec"; then
+  err "push refusé (branche avancée ailleurs ou droit insuffisant), rien n'a été forcé"
+  exit 1
+fi
+log "push OK : $branch (${h:0:7})"
+exit 0
+
+--- message msg_2a44ac0f8001ZUBNZcvkEYQ3gy role=assistant agent=build
+raisonnement: [3415 car.]
+outil=bash statut=completed
+  entrée: {"command": "python3 - <<'PY'\nfrom pathlib import Path\np = Path('opencode/push-branch.sh')\ns = p.read_text()\nold_header = '''# Cas :\n#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;\n#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de\n#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent\n#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste\n#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;\n#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une\n#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la\n#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de\n#    départ, clé ISA), et la commande sort en échec en nommant cette branche.\n'''\nnew_header = '''# Cas :\n#  - la branche distante est un ancêtre de HEAD : avance rapide, rien ne change ;\n#  - sinon, l'origine est décidée AVANT tout rebase : si TOUS les commits présents seulement\n#    à distance sont connus du démon de sauvegarde de CE run (SHA notés dans son état, jamais\n#    un message de commit qu'un agent peut imiter), l'arbre final de l'agent fait foi, que le\n#    rebase puisse réussir ou non : pas de rebase, fusion `-s ours` du distant dans HEAD —\n#    l'historique sauvegardé reste visible —, arbre vérifié identique à celui de l'agent\n#    (refus sinon), puis push en avance rapide ;\n#  - sinon (au moins un commit étranger présent seulement à distance, ou état du démon absent,\n#    vide ou illisible : l'origine n'est pas prouvée) : rebase sur le distant ; s'il réussit\n#    on le garde, sinon rien n'est écrasé et les commits de l'agent partent sur une branche\n#    de secours après les MÊMES contrôles que le push normal (gitleaks sur la plage complète,\n#    garde de destination, main/master interdits, ancêtre du SHA de départ, clé ISA), et la\n#    commande sort en échec en nommant cette branche.\n'''\nassert old_header in s\ns = s.replace(old_header, new_header)\n\nold_comment = '''# --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du\n#     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.\n'''\nnew_comment = '''# --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du\n#     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.\n#     Décidée avant tout rebase : l'arbre de l'agent fait foi dès que l'origine est prouvée.\n'''\nassert old_comment in s\ns = s.replace(old_comment, new_comment)\n\nold_main = '''  if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then\n    log \"distant déjà contenu dans HEAD : avance rapide\"\n  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then\n    log \"rebase sur le distant réussi\"\n  else\n    gitq rebase --abort >/dev/null 2>&1 || true\n    if from_run refs/push-branch/remote; then\n      if gitq -c user.name=\"Papa Diop\" \\\\\n              -c user.email=\"76528706+LordThiouk@users.noreply.github.com\" \\\\\n              merge -s ours --no-edit \\\\\n              -m \"merge: conserve l'arbre de l'agent (sauvegardes du run)\" \\\\\n              refs/push-branch/remote >/dev/null 2>&1; then\n        log \"conflit limité aux sauvegardes du run : arbre de l'agent conservé, historique distant gardé\"\n      else\n        gitq merge --abort >/dev/null 2>&1 || true\n        log \"fusion de conservation impossible : passage par la branche de secours\"\n        backup_push\n        exit $?\n      fi\n    else\n      backup_push\n      exit $?\n    fi\n  fi\n'''\nnew_main = '''  if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then\n    log \"distant déjà contenu dans HEAD : avance rapide\"\n  elif from_run refs/push-branch/remote; then\n    agent_head=$(gitq rev-parse HEAD) || { er…[+1404]
+  sortie: syntax-ok
+
+--- message msg_2a44afcd6001rxNNWTO1qmnzex role=assistant agent=build
+raisonnement: [25 car.]
+outil=bash statut=completed
+  entrée: {"command": "bash opencode/tests/push-branch-test.sh > /tmp/case9_after.txt 2>&1; rc=$?; echo \"rc=$rc\"; cat /tmp/case9_after.txt", "timeout": 120000}
+  sortie: rc=0
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+OK   9. sauvegarde retirée : pas de rebase, arbre de l'agent poussé tel quel, sauvegarde ancêtre
+OK   10. sauvegarde et commit étranger : rebase, commit étranger conservé
+PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA, sauvegarde retirée, sauvegarde et étranger
+
+--- message msg_2a44b1b090011vQyD75ZDCldZU role=assistant agent=build
+raisonnement: [1608 car.]
+outil=bash statut=completed
+  entrée: {"command": "shellcheck -x opencode/push-branch.sh opencode/tests/push-branch-test.sh; echo \"shellcheck rc=$?\"; echo ---; grep -n \"| grep -q\" opencode/tests/push-branch-test.sh || echo \"no pipe-to-grep-q\"; echo ---; sed -n '1,60p' opencode/tests/run-all.sh"}
+  sortie: shellcheck rc=0
+---
+no pipe-to-grep-q
+---
+#!/usr/bin/env bash
+# Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+# un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+#   bash opencode/tests/run-all.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+TESTS=(
+  agent-run-concurrency-test.sh
+  hf-corpus-test.sh
+  agent-run-flutter-test.sh
+  agent-autostop-test.sh
+  agent-run-livelog-test.sh
+  agent-run-preflight-test.sh
+  agent-run-build-reanchor-test.sh
+  agent-run-wippush-test.sh
+  agent-run-silence-test.sh
+  silence-watch-test.sh
+  http-timeout-silence-test.sh
+  agents-load-test.sh
+  allowed-repos-test.sh
+  allowed-repos-lifeos-test.sh
+  autosave-test.sh
+  push-branch-test.sh
+  critical-state-isolation-test.sh
+  critical-frozen-tools-test.sh
+  critical-git-isolation-test.sh
+  internals-test.sh
+  internal-logs-test.sh
+  role-guards-test.sh
+  agent-trace-test.sh
+  lifeos-chain-test.sh
+  lifeos-guard-test.sh
+  memcap-livelog-test.sh
+  memcap-test.sh
+  notify-test.sh
+  quota-test.sh
+  redact-test.sh
+  isa-features-test.sh
+  build-parallel-plan-test.sh
+  isa-ui-scope-test.sh
+  build-parallel-e2e-harness-test.sh
+  human-tick-pr-test.sh
+  isa-pipeline-concurrency-test.sh
+  isa-pipeline-advance-test.sh
+  isa-pipeline-wake-test.sh
+  isa-pipeline-prompt-guard-test.sh
+  isa-pipeline-timeout-test.sh
+  isa-pipeline-bricks-test.sh
+  isa-pipeline-close-prep-test.sh
+  isa-pipeline-stop-test.sh
+  verify-verdict-test.sh
+  verify-status-gate-test.sh
+  verify-raw-tests-test.sh
+  verify-mech-checks-test.sh
+  verify-workflow-test.sh
+  reject-cache-hit-test.sh
+  sign-vera-carry-test.sh
+  ensure-completeness-pre-test.sh
+
+--- message msg_2a44b30f1001J2JoVAf5PSnfY3 role=assistant agent=build
+raisonnement: [1138 car.]
+outil=bash statut=completed
+  entrée: {"command": "rm -f /tmp/run-all.log /tmp/run-all.pid /tmp/run-all.done; nohup bash -c 'bash opencode/tests/run-all.sh; rc=$?; echo \"EXIT:$rc\" >> /tmp/run-all.log; echo \"$rc\" > /tmp/run-all.done' > /tmp/run-all.log 2>&1 & echo $! > /tmp/run-all.pid; echo \"started pid $(cat /tmp/run-all.pid)\""}
+  sortie: started pid 9979
+
+--- message msg_2a44b40d2001q2OF63zFhPc3Hx role=assistant agent=build
+raisonnement: [157 car.]
+outil=bash statut=completed
+  entrée: {"command": "sleep 60; if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running\"; fi; wc -l /tmp/run-all.log; tail -n 12 /tmp/run-all.log", "timeout": 80000}
+  sortie: running
+174 /tmp/run-all.log
+OK   step : chaque étape n'accepte que ses sous-agents dédiés
+OK   workflow : rôle validé, permissions plan restreintes, guard avant commit/push
+OK   wippush : garde-fou de rôle aussi sur les pushes périodiques
+OK   workflows : Serena/Architect, Vera, verify/max en lecture seule
+PASS role-guards : garde-fous de rôle par étape
+<== ok role-guards-test.sh
+==> agent-trace-test.sh
+OK   porte : racine dédiée + sous-agent enfant acceptés, tableau des sous-agents
+OK   porte : agent principal par défaut refusé (fail-closed)
+OK   porte : enfant générique interdit refusé
+OK   porte : mauvais agent, base absente, aucune session, métadonnées absentes refusés
+OK   colonne agent vide : repli sur l'agent du message
+
+--- message msg_2a44c34e5001XPlMX2JWY4H1eG role=assistant agent=build
+raisonnement: [27 car.]
+outil=bash statut=completed
+  entrée: {"command": "sleep 75; if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running\"; fi; wc -l /tmp/run-all.log; tail -n 12 /tmp/run-all.log", "timeout": 90000}
+  sortie: running
+971 /tmp/run-all.log
+ok 6 manifest.txt présent et nomme les fichiers du morceau
+ok 7 --source fichier fonctionne (pas seulement stdin)
+ok 7b --source introuvable -> 64
+résumé : 11 ok, 0 ko
+<== ok split-diff-test.sh
+==> subagent-fail-test.sh
+OK   2 sous-agents en échec : passe coupée en 2s, reprise sur opencode/b-free
+OK   la reprise passe --model opencode/b-free
+OK   le modèle des sous-agents (Max.md) est réécrit
+OK   la reprise conclut (PASS vérifié)
+OK   l'échec est tracé (agent-error timeout)
+OK   1 seul échec de sous-agent : pas de coupure par ce motif
+
+--- message msg_2a44d6112001Gu0ZTZdd780Cl8 role=assistant agent=build
+raisonnement: [83 car.]
+outil=bash statut=completed
+  entrée: {"command": "sleep 75; if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running\"; fi; wc -l /tmp/run-all.log; tail -n 12 /tmp/run-all.log", "timeout": 90000}
+  sortie: running
+971 /tmp/run-all.log
+ok 6 manifest.txt présent et nomme les fichiers du morceau
+ok 7 --source fichier fonctionne (pas seulement stdin)
+ok 7b --source introuvable -> 64
+résumé : 11 ok, 0 ko
+<== ok split-diff-test.sh
+==> subagent-fail-test.sh
+OK   2 sous-agents en échec : passe coupée en 2s, reprise sur opencode/b-free
+OK   la reprise passe --model opencode/b-free
+OK   le modèle des sous-agents (Max.md) est réécrit
+OK   la reprise conclut (PASS vérifié)
+OK   l'échec est tracé (agent-error timeout)
+OK   1 seul échec de sous-agent : pas de coupure par ce motif
+
+--- message msg_2a44e8ca1001oe4IJfLgvW1Wce role=assistant agent=build
+raisonnement: [90 car.]
+outil=bash statut=completed
+  entrée: {"command": "if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running pid $(cat /tmp/run-all.pid)\"; ps -o pid,etime,cmd --ppid \"$(cat /tmp/run-all.pid)\" 2>/dev/null || true; ps -o pid,etime,cmd -p \"$(cat /tmp/run-all.pid)\" 2>/dev/null || true; fi; wc -l /tmp/run-all.log; tail -n 5 /tmp/run-all.log", "timeout": 15000}
+  sortie: running pid 9979
+    PID     ELAPSED CMD
+   9981       03:39 bash opencode/tests/run-all.sh
+    PID     ELAPSED CMD
+   9979       03:39 bash -c bash opencode/tests/run-all.sh; rc=$?; echo "EXIT:$rc" >> /tmp/run-all.log; echo "$rc" > /tmp/run-all.done
+971 /tmp/run-all.log
+OK   la reprise passe --model opencode/b-free
+OK   le modèle des sous-agents (Max.md) est réécrit
+OK   la reprise conclut (PASS vérifié)
+OK   l'échec est tracé (agent-error timeout)
+OK   1 seul échec de sous-agent : pas de coupure par ce motif
+
+--- message msg_2a44e98ac001ahrLyR8TUIC0ab role=assistant agent=build
+raisonnement: [152 car.]
+outil=bash statut=completed
+  entrée: {"command": "sleep 75; if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running\"; fi; wc -l /tmp/run-all.log; tail -n 12 /tmp/run-all.log", "timeout": 90000}
+  sortie: running
+1111 /tmp/run-all.log
+OK   safe_raw : aucune workflow command injectée en début de ligne (newlines repliées)
+OK   garde : chain_count=19 < chain_max=20 accepté
+OK   garde : hors-un corrigé — chain_count==chain_max refusé (strict <)
+OK   garde : chain_count=1000 toujours refusé (format rejeté, >3 chiffres)
+<== ok upstream-fullrun/chain-step-test.sh
+==> upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+ok 1.a saut d'étape (3 → 6) refusé
+ok 1.b première écriture à l'étape 4 refusée
+ok 1.c blocage après l'étape 3 → la reprise redémarre à l'étape 4 (pas à 1)
+ok 1.d sans checkpoint : texte neutre
+ok 1.e caractères de contrôle neutralisés
+ok 2.a enfant actif 9 s (seuil 3 s) : aucune coupure
+
+--- message msg_2a44fc693001n16Pw9s35jBH1D role=assistant agent=build
+raisonnement: [9 car.]
+outil=bash statut=completed
+  entrée: {"command": "sleep 75; if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running\"; fi; wc -l /tmp/run-all.log; tail -n 12 /tmp/run-all.log", "timeout": 90000}
+  sortie: running
+1506 /tmp/run-all.log
+ok 2 ordre de priorité respecté (89 < 90 < 91)
+ok 3 aucune consigne ne finit par un point d'interrogation
+ok 4 contrôle négatif : une consigne interrogative est détectée
+ok 5 le préambule est concaténé au prompt du job par le workflow
+ok 6 le préambule porte la règle « fin de tour ≠ fin de run »
+<== ok upstream-fullrun/prompt-contract-test.sh
+==> upstream-fullrun/stall-resume-test.sh
+[memcap] mécanisme=cgroupv2 limite=10G
+ok 1 silence puis reprise réussie
+[memcap] mécanisme=cgroupv2 limite=10G
+ok 2 reprises bornées puis arrêt silence
+[memcap] mécanisme=cgroupv2 limite=10G
+
+--- message msg_2a450f35c0010gXINbNVTJs9xA role=assistant agent=build
+raisonnement: [9 car.]
+outil=bash statut=completed
+  entrée: {"command": "sleep 75; if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running\"; fi; wc -l /tmp/run-all.log; tail -n 12 /tmp/run-all.log", "timeout": 90000}
+  sortie: running
+1647 /tmp/run-all.log
+[memcap] mécanisme=cgroupv2 limite=10G
+ok 5 réponse vide -> rc 126 (précédence sur 127)
+ok 6 workflow : 127 -> tour, « terminé » conditionné au PASS, barrière intacte
+<== ok upstream-fullrun/turn-end-test.sh
+==> upstream-fullrun/unit-contract-test.sh
+OK   schéma step : exit/code/reason (next facultatif, chaîne)
+OK   schéma task : exit/code/reason (next facultatif, chaîne)
+OK   schéma agent : exit/code/reason (next facultatif, chaîne)
+OK   task sans tâche enregistrée ⇒ echec sans next (le chain doit s'arrêter)
+OK   agent sans résultat verify ⇒ echec sans next
+OK   plan : next=1 après l'init
+OK   après l'étape 1 : next=2 (suite_a_faire)
+
+--- message msg_2a4521f5d001oO1lYiH57VuGpP role=assistant agent=build
+raisonnement: [20 car.]
+outil=bash statut=completed
+  entrée: {"command": "sleep 75; if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running\"; fi; wc -l /tmp/run-all.log; tail -n 12 /tmp/run-all.log", "timeout": 90000}
+  sortie: running
+1695 /tmp/run-all.log
+OK   prompt-block / append-prompt : outil distant, sans secret
+OK   resolve-refs : branche de travail ou main, sans fuite
+OK   resolve-refs : emu_ref résolu (branche de travail ou main)
+OK   run : déclenchement *-free, verdict et extrait court, pas de fuite
+OK   run : succès sans extrait de logs
+OK   run : timeout borné (124)
+OK   attente : run déjà terminé → sortie immédiate (1 lecture, 1s)
+OK   attente : appel gh qui pend → borné (4s, rc 124)
+OK   attente : 2 erreurs de lecture transitoires tolérées, puis verdict
+OK   attente : lecture cassée → abandon après 5 échecs consécutifs
+OK   gh bloqué et sourd à TERM : tué par KILL, sortie 124 en 7s
+OK   sondages : une ligne datée par lecture (4 lignes en 4 s)
+
+--- message msg_2a4534d6c001AMQ5muR1ODETum role=assistant agent=build
+raisonnement: [9 car.]
+outil=bash statut=completed
+  entrée: {"command": "sleep 75; if [ -f /tmp/run-all.done ]; then echo \"done rc=$(cat /tmp/run-all.done)\"; else echo \"running\"; fi; wc -l /tmp/run-all.log; tail -n 12 /tmp/run-all.log", "timeout": 90000}
+  sortie: done rc=1
+1762 /tmp/run-all.log
+19:14:25 sondage 52/65 (+53s) run=9 status=in_progress conclusion=-
+19:14:26 sondage 53/65 (+54s) run=9 status=in_progress conclusion=-
+19:14:27 sondage 54/65 (+55s) run=9 status=in_progress conclusion=-
+19:14:28 sondage 55/65 (+56s) run=9 status=in_progress conclusion=-
+19:14:29 sondage 56/65 (+57s) run=9 status=in_progress conclusion=-
+19:14:30 sondage 57/65 (+58s) run=9 status=in_progress conclusion=-
+19:14:31 sondage 58/65 (+59s) run=9 status=in_progress conclusion=-
+verdict=timeout status=in_progress run=9
+timeout : le run 9 n'a pas fini en 60s
+::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/with-emulators-test.sh
+ECHEC : au moins un test a échoué
+EXIT:1
+
+--- message msg_2a45478f0001Pr7ucNh2778YMS role=assistant agent=build
+raisonnement: [2552 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"OK:\\|ECHEC\\|==>\\|<==\\|test échoué\\|EXIT:\" /tmp/run-all.log | tail -n 20; echo ---; grep -c \"^<== ok \" /tmp/run-all.log; grep -c \"^<== ECHEC\\|^ECHEC\\|test échoué\" /tmp/run-all.log; echo ---; sed -n '1690,1770p' /tmp/run-all.log | head -90"}
+  sortie: 1493:==> upstream-fullrun/prompt-contract-test.sh
+1500:<== ok upstream-fullrun/prompt-contract-test.sh
+1501:==> upstream-fullrun/stall-resume-test.sh
+1552:<== ok upstream-fullrun/stall-resume-test.sh
+1553:==> upstream-fullrun/start-step-test.sh
+1566:<== ok upstream-fullrun/start-step-test.sh
+1567:==> upstream-fullrun/stop-after-step-test.sh
+1607:<== ok upstream-fullrun/stop-after-step-test.sh
+1608:==> upstream-fullrun/stop-step-target-agent-test.sh
+1626:<== ok upstream-fullrun/stop-step-target-agent-test.sh
+1627:==> upstream-fullrun/turn-end-test.sh
+1639:<== ok upstream-fullrun/turn-end-test.sh
+1640:==> upstream-fullrun/unit-contract-test.sh
+1667:<== ok upstream-fullrun/unit-contract-test.sh
+1668:==> upstream-fullrun/wippush-test.sh
+1681:<== ok upstream-fullrun/wippush-test.sh
+1682:==> upstream-fullrun/with-emulators-test.sh
+1760:::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/with-emulators-test.sh
+1761:ECHEC : au moins un test a échoué
+1762:EXIT:1
+---
+83
+4
+---
+OK   attente : run déjà terminé → sortie immédiate (1 lecture, 1s)
+OK   attente : appel gh qui pend → borné (4s, rc 124)
+OK   attente : 2 erreurs de lecture transitoires tolérées, puis verdict
+OK   attente : lecture cassée → abandon après 5 échecs consécutifs
+OK   gh bloqué et sourd à TERM : tué par KILL, sortie 124 en 7s
+OK   sondages : une ligne datée par lecture (4 lignes en 4 s)
+FAIL signal HUP : 'verdict=interrompu signal=HUP' absent du log : déclenchement : LordThiouk/galass-emu-actions-pub artemis-staging-e2e.yml
+rider_ref=feat/multi driver_ref=feat/multi emu_ref=feat/multi model=opencode/deepseek-v4.1-flash-free
+/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/emu-e2e.sh: line 483: /opt/fullrun-live/emu-run: Permission denied
+run=9 https://github.com/LordThiouk/galass-emu-actions-pub/actions/runs/9
+19:13:32 sondage 1/65 (+0s) run=9 status=in_progress conclusion=-
+19:13:33 sondage 2/65 (+1s) run=9 status=in_progress conclusion=-
+19:13:34 sondage 3/65 (+2s) run=9 status=in_progress conclusion=-
+19:13:35 sondage 4/65 (+3s) run=9 status=in_progress conclusion=-
+19:13:36 sondage 5/65 (+4s) run=9 status=in_progress conclusion=-
+19:13:37 sondage 6/65 (+5s) run=9 status=in_progress conclusion=-
+19:13:38 sondage 7/65 (+6s) run=9 status=in_progress conclusion=-
+19:13:39 sondage 8/65 (+7s) run=9 status=in_progress conclusion=-
+19:13:40 sondage 9/65 (+8s) run=9 status=in_progress conclusion=-
+19:13:42 sondage 10/65 (+10s) run=9 status=in_progress conclusion=-
+19:13:43 sondage 11/65 (+11s) run=9 status=in_progress conclusion=-
+19:13:44 sondage 12/65 (+12s) run=9 status=in_progress conclusion=-
+19:13:45 sondage 13/65 (+13s) run=9 status=in_progress conclusion=-
+19:13:46 sondage 14/65 (+14s) run=9 status=in_progress conclusion=-
+19:13:47 sondage 15/65 (+15s) run=9 status=in_progress conclusion=-
+19:13:48 sondage 16/65 (+16s) run=9 status=in_progress conclusion=-
+19:13:49 sondage 17/65 (+17s) run=9 status=in_progress conclusion=-
+19:13:50 sondage 18/65 (+18s) run=9 status=in_progress conclusion=-
+19:13:51 sondage 19/65 (+19s) run=9 status=in_progress conclusion=-
+19:13:52 sondage 20/65 (+20s) run=9 status=in_progress conclusion=-
+19:13:53 sondage 21/65 (+21s) run=9 status=in_progress conclusion=-
+19:13:54 sondage 22/65 (+22s) run=9 status=in_progress conclusion=-
+19:13:55 sondage 23/65 (+23s) run=9 status=in_progress conclusion=-
+19:13:56 sondage 24/65 (+24s) run=9 status=in_progress conclusion=-
+19:13:57 sondage 25/65 (+25s) run=9 status=in_progress conclusion=-
+19:13:58 sondage 26/65 (+26s) run=9 status=in_progress conclusion=-
+19:13:59 sondage 27/65 (+27s) run=9 status=in_progress conclusion=-
+19:14:00 sondage 28/65 (+28s) run=9 status=in_progress conclusion=-
+19:14:01 sondage 29/65 (+29s) run=9 status=in_progress conclusion=-
+19:14:02 sondage 30/65 (+30s) run=9 status=in_progress conclusion=-
+19:14:03 sondage 31/65 (+31s) run=9 status=in_progress conclusion=-
+19:14:04 sondage 32/65 (+32s) run=9 status=in_progress con…[+2022]
+--- message msg_2a45492af0019A3HCBuIcQZYYZ role=assistant agent=build
+raisonnement: [745 car.]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '60,220p' opencode/tests/run-all.sh"}
+  sortie:   ensure-completeness-pre-test.sh
+  verify-parallel-plan-test.sh
+  max-parallel-plan-test.sh
+  isa-pipeline-router-test.sh
+  isa-pipeline-dashboard-test.sh
+  isa-pipeline-dash-refresh-test.sh
+  max-global-preflight-feature-test.sh
+  max-global-preflight-gate-test.sh
+  split-diff-test.sh
+  subagent-fail-test.sh
+  watchdog-test.sh
+  upstream-fullrun/agent-idle-test.sh
+  upstream-fullrun/allowed-repos-cwd-test.sh
+  upstream-fullrun/chain-step-test.sh
+  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+  upstream-fullrun/done-check-test.sh
+  upstream-fullrun/extra-repos-test.sh
+  upstream-fullrun/ffmpeg-install-test.sh
+  upstream-fullrun/first-link-prompt-test.sh
+  upstream-fullrun/hmac-state-test.sh
+  upstream-fullrun/hook-profile-install-test.sh
+  upstream-fullrun/leaklog-test.sh
+  upstream-fullrun/livelog-test.sh
+  upstream-fullrun/merge-signed-carry-test.sh
+  upstream-fullrun/oc-deadline-test.sh
+  upstream-fullrun/preannot-test.sh
+  upstream-fullrun/preflight-test.sh
+  upstream-fullrun/prompt-contract-test.sh
+  upstream-fullrun/stall-resume-test.sh
+  upstream-fullrun/start-step-test.sh
+  upstream-fullrun/stop-after-step-test.sh
+  upstream-fullrun/stop-step-target-agent-test.sh
+  upstream-fullrun/turn-end-test.sh
+  upstream-fullrun/unit-contract-test.sh
+  upstream-fullrun/wippush-test.sh
+  upstream-fullrun/with-emulators-test.sh
+)
+
+failed=0
+ran=0
+for name in "${TESTS[@]}"; do
+  t="$here/$name"
+  if [ ! -f "$t" ]; then
+    echo "::error::test listé mais absent : $t"
+    failed=1
+    continue
+  fi
+  ran=$((ran + 1))
+  echo "==> $name"
+  if bash "$t"; then
+    echo "<== ok $name"
+  else
+    echo "::error::test échoué : $t"
+    failed=1
+  fi
+done
+
+# Complétude : tout fichier *-test.sh présent doit figurer dans TESTS.
+for t in "$here"/*-test.sh; do
+  [ -f "$t" ] || continue
+  base=$(basename "$t")
+  found=0
+  for name in "${TESTS[@]}"; do
+    [ "$name" = "$base" ] && { found=1; break; }
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "::error::test non listé dans run-all.sh : $base"
+    failed=1
+  fi
+done
+
+if [ "$ran" -eq 0 ]; then
+  echo "::error::aucun test trouvé dans $here"
+  exit 1
+fi
+if [ "$failed" -ne 0 ]; then
+  echo "ECHEC : au moins un test a échoué"
+  exit 1
+fi
+echo "PASS : $ran suite(s) de tests"
+
+--- message msg_2a4549c84001RB9ctmCT94BAfP role=assistant agent=build
+raisonnement: [1880 car.]
+outil=bash statut=completed
+  entrée: {"command": "ls -l /opt/fullrun-live/emu-run 2>&1; id; sed -n '1,80p' opencode/tests/upstream-fullrun/with-emulators-test.sh"}
+  sortie: ls: cannot access '/opt/fullrun-live/emu-run': No such file or directory
+uid=1001(runner) gid=1001(runner) groups=1001(runner),4(adm),100(users),112(docker),999(systemd-journal)
+#!/usr/bin/env bash
+# Option with_emulators du FullRun : entrée (défaut false), outil emu-e2e.sh
+# (déclenchement distant sur galass-emu-actions-pub), pas de secrets e2e sur
+# galass-ci, pas de FreeLLM ni d'appel HTTP direct à un modèle.
+#   opencode/tests/with-emulators-test.sh
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+# shellcheck source=opencode/allowed-repos.sh
+. "$here/allowed-repos.sh"
+
+wf="$here/../.github/workflows/opencode-fullrun.yml"
+sh="$here/emu-e2e.sh"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+[ -x "$sh" ] || ko "emu-e2e.sh introuvable ou non exécutable"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# --- 1. liste blanche inchangée ----------------------------------------------
+allowed_repo galass-emu-actions-pub || ko "galass-emu-actions-pub doit rester dans la liste blanche"
+allowed_repo Galass_Rider || ko "Galass_Rider doit rester dans la liste blanche"
+allowed_repo Galass_Driver || ko "Galass_Driver doit rester dans la liste blanche"
+ok "liste blanche : dépôts Galass et emu inchangés"
+
+# --- 2. prompt : chemin figé, pas de secret, pas de FreeLLM / HTTP modèle -----
+blk=$("$sh" prompt-block)
+printf '%s' "$blk" | grep -q '/opt/fullrun-tools/emu-e2e.sh' || ko "prompt sans le chemin figé emu-e2e.sh"
+printf '%s' "$blk" | grep -q 'artemis-staging-e2e.yml' || ko "prompt sans le workflow emu"
+printf '%s' "$blk" | grep -q 'galass-emu-actions-pub' || ko "prompt sans le dépôt emu"
+printf '%s' "$blk" | grep -qi 'pas de FreeLLM' || ko "prompt doit interdire FreeLLM"
+printf '%s' "$blk" | grep -q 'opencode/deepseek-v4.1-flash-free' || ko "prompt sans le modèle opencode/*-free par défaut"
+printf '%s' "$blk" | grep -q 'opencode/\*-free' || ko "prompt doit rappeler les modèles opencode/*-free"
+printf '%s' "$blk" | grep -qE 'https?://opencode.ai|OPENAI_API_KEY|OPENAI_BASE_URL|FREELLMAPI|GALASS_STAGING_URL|GALASS_E2E_|DEBUG_KEYSTORE' \
+  && ko "prompt ne doit pas contenir d'URL d'API modèle ni de nom de secret e2e"
+mkdir -p "$tmp/oc"
+printf 'preamble\n' > "$tmp/oc/prompt.md"
+OC_WORK="$tmp/oc" "$sh" append-prompt >/dev/null
+grep -q '/opt/fullrun-tools/emu-e2e.sh' "$tmp/oc/prompt.md" || ko "append-prompt n'a pas écrit le bloc"
+ok "prompt-block / append-prompt : outil distant, sans secret"
+
+# --- 3. resolve-refs et run : gh mocké, jeton jamais affiché ------------------
+tok="e2e-tok-$(rand_alnum 24)"
+printf '%s\n' "$tok" > "$tmp/token"
+chmod 600 "$tmp/token"
+: > "$tmp/gh.log"
+# Branches simulées : Rider a la branche de travail, Driver non → main.
+cat > "$tmp/mock-gh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "${EMU_E2E_GH_LOG:?}"
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  api)
+    silent=0 path=""
+    for a in "$@"; do
+      case "$a" in
+        --silent) silent=1 ;;
+        repos/*) path="$a" ;;
+      esac
+    done
+    case "$path" in
+      repos/LordThiouk/Galass_Rider/branches/feat%2Fmulti) exit 0 ;;
+      repos/LordThiouk/Galass_Driver/branches/feat%2Fmulti) exit 1 ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  workflow)
+    [ "${1:-}" = run ] || exit 2
+    printf '%s\n' "$*" >> "${EMU_E2E_GH_LOG}.dispatch"
+    exit 0
+    ;;
+  run)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      list)
+        # Un run créé juste après le since du script. headBranch=main : galass-emu-actions-pub
+        # n'a pas la branche de travail dans ce mock (emu_ref retombe sur main).
+        printf '%s\n' '[{"databaseId":4242,"createdAt":"2099-01-01T00:00:00Z","status":"in_progress","conclusion":"","url":"https://example.test/4242","headBranch":"main"}]'
+
+--- message msg_2a454b04a001h63UyU9ADeQ7Jm role=assistant agent=build
+raisonnement: [1025 car.]
+outil=bash statut=completed
+  entrée: {"command": "bash opencode/tests/upstream-fullrun/with-emulators-test.sh > /tmp/with-emulators-current.txt 2>&1; rc=$?; echo \"current rc=$rc\"; tail -n 8 /tmp/with-emulators-current.txt", "timeout": 120000}
+  sortie: current rc=0
+OK   --ref : branche de travail absente sur emu → fallback --ref=main, note explicite
+OK   head_branch erroné (run 44238051634) : verdict=FAIL ref_erronee explicite, jamais lu comme un échec de test
+OK   find_new_run filtre sur headBranch : le run de la bonne branche est choisi, pas le plus récent au hasard
+OK   régression : list=feat/multi mais view=main (run réutilisé/API en retard) → FAIL mauvais ref/ref_erronee, jamais lu comme un succès
+OK   chaînage : run e2e 4242 repris (aucun workflow run), marqueur de reprise consommé, marqueur en vol effacé au verdict
+OK   chaînage : run non terminé à la fin du lien ⇒ id inscrit (transmis au lien suivant)
+OK   chaînage : fichier de reprise non numérique ignoré (run normal)
+tous les contrôles with_emulators sont passés
+
+--- message msg_2a4553994001m1IgoGsAAn94zM role=assistant agent=build
+raisonnement: [850 car.]
+outil=bash statut=error
+  entrée: {"command": "rm -rf /tmp/old7352 && mkdir -p /tmp/old7352 && git archive 7352e67 | tar -x -C /tmp/old7352 && bash opencode/tests/upstream-fullrun/with-emulators-test.sh > /tmp/with-emulators-7352.txt 2>&1; rc=$?; echo \"7352e67 rc=$rc\"; tail -n 12 /tmp/with-emulators-7352.txt", "timeout": 120000, "workdir": "/tmp/old7352"}
+  erreur: NotFound: FileSystem.access (/tmp/old7352)
+--- message msg_2a45545fc001crEK3bqrDULLeh role=assistant agent=build
+raisonnement: [723 car.]
+outil=bash statut=completed
+  entrée: {"command": "rm -rf /tmp/old7352 && mkdir -p /tmp/old7352 && git archive 7352e67 | tar -x -C /tmp/old7352 && ls /tmp/old7352 | head", "timeout": 30000}
+  sortie: FIX-CI.md
+FIX-SERENA.md
+FIX-VERA-AUDIT.md
+INVENTAIRE.md
+README.md
+REPORT.md
+REVIEW-AGENTS-LOAD.md
+REVIEW-ASSEMBLE.md
+REVIEW-PR1.md
+REVIEW-PR20.md
+
+--- message msg_2a4554f96001HcYChGjgbq0zoJ role=assistant agent=build
+outil=bash statut=completed
+  entrée: {"command": "bash opencode/tests/upstream-fullrun/with-emulators-test.sh > /tmp/with-emulators-7352.txt 2>&1; rc=$?; echo \"7352e67 rc=$rc\"; tail -n 12 /tmp/with-emulators-7352.txt", "timeout": 120000, "workdir": "/tmp/old7352"}
+  sortie: 7352e67 rc=0
+OK   status : lecture seule, id numérique (rc 2 sinon), illisible → rc 1, autorisé via sudoers sans wildcard large
+OK   prompt : lancement détaché et vérification d'état après 2 cycles sans mouvement
+OK   workflow : input false par défaut, e2e distant, gardes FullRun intactes
+OK   --ref : branche de travail présente sur emu → --ref=$emu_ref transmis au dispatch
+OK   --ref : branche de travail absente sur emu → fallback --ref=main, note explicite
+OK   head_branch erroné (run 44238051634) : verdict=FAIL ref_erronee explicite, jamais lu comme un échec de test
+OK   find_new_run filtre sur headBranch : le run de la bonne branche est choisi, pas le plus récent au hasard
+OK   régression : list=feat/multi mais view=main (run réutilisé/API en retard) → FAIL mauvais ref/ref_erronee, jamais lu comme un succès
+OK   chaînage : run e2e 4242 repris (aucun workflow run), marqueur de reprise consommé, marqueur en vol effacé au verdict
+OK   chaînage : run non terminé à la fin du lien ⇒ id inscrit (transmis au lien suivant)
+OK   chaînage : fichier de reprise non numérique ignoré (run normal)
+tous les contrôles with_emulators sont passés
+
+--- message msg_2a455c563001HXJayIkkp0FeMV role=assistant agent=build
+raisonnement: [4540 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"/opt/fullrun-live\\|signal HUP\\|verdict=interrompu\" opencode/tests/upstream-fullrun/with-emulators-test.sh opencode/emu-e2e.sh | head -60; echo ---; sed -n '440,510p' opencode/emu-e2e.sh"}
+  sortie: opencode/tests/upstream-fullrun/with-emulators-test.sh:356:    *)    want="verdict=interrompu signal=$sig"; want_rc=$(( 128 + $(kill -l "$sig") )) ;;
+opencode/emu-e2e.sh:20:CANON_TOKEN="/opt/fullrun-live/emu-e2e.token"
+opencode/emu-e2e.sh:25:EMU_INFLIGHT_FILE="${EMU_E2E_INFLIGHT_FILE:-/opt/fullrun-live/emu-run}"
+opencode/emu-e2e.sh:26:EMU_RESUME_FILE="${EMU_E2E_RESUME_FILE:-/opt/fullrun-live/emu-resume}"
+opencode/emu-e2e.sh:415:  trap 'echo "verdict=interrompu signal=TERM run=${RUN_ID_CUR:-?}"; exit 143' TERM
+opencode/emu-e2e.sh:416:  trap 'echo "verdict=interrompu signal=INT run=${RUN_ID_CUR:-?}"; exit 130' INT
+opencode/emu-e2e.sh:417:  trap 'echo "verdict=interrompu signal=HUP run=${RUN_ID_CUR:-?}"; exit 129' HUP
+---
+  if [ -f "$EMU_RESUME_FILE" ]; then
+    resume_id=$(tr -d '[:space:]' < "$EMU_RESUME_FILE" 2>/dev/null || true)
+    rm -f "$EMU_RESUME_FILE"
+    [[ "$resume_id" =~ ^[0-9]{1,20}$ ]] || resume_id=""
+  fi
+
+  since=$(iso_minus 15)
+  # --ref="$emu_ref" : sans lui, le dispatch exécute toujours le harnais (e2e/*.sh, workflow) de la
+  # branche par défaut du dépôt emu, même quand rider_ref/driver_ref pointent la branche de travail
+  # (run 44238051634 : head_branch=main, échec immédiat sur du code que la branche de travail ne contient
+  # plus). --ref ne change pas rider_ref/driver_ref, qui restent des inputs du workflow.
+  if [ -n "$resume_id" ]; then
+    echo "reprise du run e2e ${resume_id} (lien précédent) : aucun nouveau déclenchement"
+  elif ! gh_cmd workflow run "$EMU_WORKFLOW" -R "$EMU_REPO" --ref "$emu_ref" \
+      -f "rider_ref=${rider_ref}" -f "driver_ref=${driver_ref}" \
+      -f "model=${EMU_E2E_MODEL}"; then
+    fail "échec du déclenchement : le jeton GALASS_TOKEN a-t-il le droit actions:write sur ${EMU_REPO} ?"
+  fi
+
+  deadline=$(( $(date +%s) + EMU_E2E_TIMEOUT_SEC ))
+  run_id=""
+  run_branch=""
+  if [ -n "$resume_id" ]; then
+    # le head_branch est revérifié à chaque lecture par la boucle de sondage plus bas
+    run_id="$resume_id"; run_branch="$emu_ref"
+  fi
+  while [ -z "$resume_id" ] && [ "$(date +%s)" -lt "$deadline" ]; do
+    # find_new_run filtre désormais par branche (emu_ref) : un run plus récent
+    # mais sur une autre branche (ex. un autre job sur main) ne doit jamais être
+    # pris pour celui qu'on vient de déclencher, s'il en existe un sur la bonne.
+    if found=$(find_new_run "$since" "$emu_ref" 2>/dev/null); then
+      run_id=$(printf '%s\n' "$found" | sed -n '1p')
+      run_branch=$(printf '%s\n' "$found" | sed -n '2p')
+      [ -n "$run_id" ] && break
+    fi
+    run_id=""
+    finds=$(( finds + 1 ))
+    echo "$(date -u +%H:%M:%S) attente du démarrage du run : sondage ${finds} (+$(( $(date +%s) - t_start ))s)"
+    [ "$EMU_E2E_POLL_SEC" -gt 0 ] && sleep "$EMU_E2E_POLL_SEC"
+    [ "$EMU_E2E_POLL_SEC" -eq 0 ] && sleep 1
+  done
+  [ -n "$run_id" ] || fail "aucun run e2e trouvé avant le délai sur la branche ${emu_ref} (déclenchement peut-être refusé ou mauvais ref)"
+  RUN_ID_CUR="$run_id"
+  printf '%s\n' "$run_id" > "$EMU_INFLIGHT_FILE" 2>/dev/null || true
+  echo "run=${run_id} https://github.com/${EMU_REPO}/actions/runs/${run_id}"
+
+  # Première garde, bon marché (aucun appel gh : headBranch vient du `run list` déjà fait
+  # dans find_new_run) : le run choisi est revérifié avant de laisser son verdict se lire
+  # comme un test. Jamais un faux FAIL de test : le message nomme explicitement la cause
+  # (« mauvais ref »). Elle ne suffit pas seule : `run list` et `run view` peuvent diverger
+  # (API en retard, run réutilisé) — c'est pourquoi la boucle d'attente plus bas revérifie
+  # aussi le head_branch sur chaque lecture via `run view`, sans appel gh supplémentaire ni
+  # changement des bornes déjà calibrées (done/flaky/broken).
+  if [ -z "$run_branch" ] || [ "$run_branch" != "$emu_ref" ]; then
+    echo "verdict=FAIL ref_erronee run=${run_id} attendu=${emu_ref} obtenu=${run_branch:-?}"
+    fail "mauvais ref : run ${run_id} déclenché sur head_branch=${run_branch:-?} au lieu de ${emu_ref} (jamais l…[+676]
+--- message msg_2a455eae0001zGXvjI3ITjtAjT role=assistant agent=build
+raisonnement: [117 car.]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '300,390p' opencode/tests/upstream-fullrun/with-emulators-test.sh"}
+  sortie: wait_run hang EMU_E2E_TIMEOUT_SEC=4 EMU_E2E_POLL_SEC=0 EMU_E2E_GH_TIMEOUT_SEC=1
+[ "$wait_rc" -eq 124 ] || ko "gh qui pend : rc=$wait_rc (attendu 124) : $wait_out"
+printf '%s' "$wait_out" | grep -q 'verdict=timeout' || ko "gh qui pend : verdict timeout manquant"
+[ "$wait_elapsed" -lt 20 ] || ko "gh qui pend : ${wait_elapsed}s, l'attente n'est pas bornée"
+ok "attente : appel gh qui pend → borné (${wait_elapsed}s, rc 124)"
+
+# Erreurs transitoires de lecture : tolérées puis résolues.
+wait_run flaky EMU_E2E_TIMEOUT_SEC=60 EMU_E2E_POLL_SEC=0
+[ "$wait_rc" -eq 0 ] || ko "lectures instables : rc=$wait_rc (attendu 0) : $wait_out"
+[ "$wait_views" -eq 3 ] || ko "lectures instables : $wait_views lectures (attendu 3)"
+ok "attente : 2 erreurs de lecture transitoires tolérées, puis verdict"
+
+# Lecture définitivement cassée : abandon après MAX_VIEW_FAILS, pas de boucle infinie.
+wait_run broken EMU_E2E_TIMEOUT_SEC=600 EMU_E2E_POLL_SEC=0
+[ "$wait_rc" -eq 1 ] || ko "lecture cassée : rc=$wait_rc (attendu 1) : $wait_out"
+printf '%s' "$wait_out" | grep -q 'impossible de lire le run' || ko "lecture cassée : message manquant : $wait_out"
+[ "$wait_views" -le 5 ] || ko "lecture cassée : $wait_views lectures (max 5)"
+ok "attente : lecture cassée → abandon après ${wait_views} échecs consécutifs"
+
+# --- 3c. cause du log figé (run 44163682423) : appels bloqués, sortie garantie --
+# Mode deaf : gh ignore TERM (et ses enfants aussi) → seul KILL le libère.
+sed 's|hang)   sleep 30;|hang)   trap "" TERM; sleep 30;|' "$tmp/mock-gh-wait" > "$tmp/mock-gh-deaf"
+chmod +x "$tmp/mock-gh-deaf"
+: > "$tmp/view.count"
+start=$SECONDS
+set +e
+deaf_out=$(MOCK_MODE=hang MOCK_COUNT="$tmp/view.count" EMU_E2E_GH="$tmp/mock-gh-deaf" \
+  EMU_E2E_TIMEOUT_SEC=3 EMU_E2E_POLL_SEC=0 EMU_E2E_GH_TIMEOUT_SEC=1 "$sh" run 2>&1)
+deaf_rc=$?
+set -e
+deaf_elapsed=$(( SECONDS - start ))
+[ "$deaf_rc" -eq 124 ] || ko "gh sourd à TERM : rc=$deaf_rc (attendu 124) : $deaf_out"
+[ "$deaf_elapsed" -lt 25 ] || ko "gh sourd à TERM : ${deaf_elapsed}s, KILL de secours absent (timeout -k)"
+grep -q 'timeout -k' "$sh" || ko "gh_cmd doit utiliser timeout -k (KILL après TERM)"
+ok "gh bloqué et sourd à TERM : tué par KILL, sortie 124 en ${deaf_elapsed}s"
+
+# Une ligne datée à chaque sondage : un log qui ne bouge plus est un processus mort/bloqué.
+set +e
+beat_out=$(EMU_E2E_GH="$tmp/mock-gh-hang" EMU_E2E_TIMEOUT_SEC=4 EMU_E2E_POLL_SEC=1 "$sh" run 2>&1)
+set -e
+beats=$(printf '%s\n' "$beat_out" | grep -cE '^[0-9]{2}:[0-9]{2}:[0-9]{2} sondage [0-9]+/[0-9]+ .*status=in_progress')
+[ "$beats" -ge 2 ] || ko "heartbeat : $beats ligne(s) de sondage datée(s) (attendu >= 2) : $beat_out"
+ok "sondages : une ligne datée par lecture ($beats lignes en 4 s)"
+
+# Sortie garantie : TERM, HUP et USR1 (chien de garde) laissent un verdict= dans le log.
+# INT est ignoré par construction pour un job lancé en arrière-plan (for sig in TERM INT HUP USR1; do) : non testable ici.
+for sig in TERM HUP USR1; do
+  : > "$tmp/bg.log"
+  EMU_E2E_GH="$tmp/mock-gh-hang" EMU_E2E_TIMEOUT_SEC=60 EMU_E2E_POLL_SEC=0 "$sh" run > "$tmp/bg.log" 2>&1 < /dev/null &
+  bgpid=$!
+  for _ in $(seq 1 40); do grep -q '^run=' "$tmp/bg.log" 2>/dev/null && break; sleep 0.25; done
+  grep -q '^run=' "$tmp/bg.log" || { kill -9 "$bgpid" 2>/dev/null; ko "signal $sig : le script n'a pas atteint l'attente : $(cat "$tmp/bg.log")"; }
+  kill -"$sig" "$bgpid"
+  set +e; wait "$bgpid"; bg_rc=$?; set -e
+  case "$sig" in
+    USR1) want='verdict=timeout watchdog'; want_rc=124 ;;
+    *)    want="verdict=interrompu signal=$sig"; want_rc=$(( 128 + $(kill -l "$sig") )) ;;
+  esac
+  grep -q "$want" "$tmp/bg.log" || ko "signal $sig : '$want' absent du log : $(cat "$tmp/bg.log")"
+  [ "$bg_rc" -eq "$want_rc" ] || ko "signal $sig : rc=$bg_rc (attendu $want_rc)"
+done
+grep -q 'watchdog_start' "$sh" || ko "chien de garde absent"
+ok "sortie garantie : TERM/HUP/chien de garde laissent un verdict= dans le log"
+
+# status : lecture seule d'un run, pour ne pas dormir sur un log figé.
+: > "$tmp/view.count"
+st=$(M…[+1828]
+--- message msg_2a455f0b6001goM6jY7H8QUVc7 role=assistant agent=build
+raisonnement: [7703 car.]
+outil=bash statut=completed
+  entrée: {"command": "git status --short; echo ---; git diff --stat; echo ---; git diff -- opencode/push-branch.sh opencode/tests/push-branch-test.sh"}
+  sortie:  M opencode/push-branch.sh
+ M opencode/tests/push-branch-test.sh
+---
+ opencode/push-branch.sh            | 61 ++++++++++++++++++++++----------------
+ opencode/tests/push-branch-test.sh | 59 +++++++++++++++++++++++++++++++++---
+ 2 files changed, 91 insertions(+), 29 deletions(-)
+---
+diff --git a/opencode/push-branch.sh b/opencode/push-branch.sh
+index 1f55594f..0bdc683e 100755
+--- a/opencode/push-branch.sh
++++ b/opencode/push-branch.sh
+@@ -4,15 +4,19 @@
+ #   push-branch.sh --repo DIR --branch BR --base SHA --remote URL --backup-branch BR2 [options]
+ #
+ # Cas :
+-#  - la branche distante est un ancêtre de HEAD, ou un rebase dessus passe : push normal ;
+-#  - conflit, et TOUS les commits présents seulement à distance sont connus du démon de
+-#    sauvegarde de CE run (SHA notés dans son état, jamais un message de commit qu'un agent
+-#    peut imiter) : fusion `-s ours` du distant dans HEAD — l'historique sauvegardé reste
+-#    visible, l'arbre final de l'agent fait foi — puis push en avance rapide ;
+-#  - tout autre conflit : rien n'est écrasé ; les commits de l'agent partent sur une
+-#    branche de secours après les MÊMES contrôles que le push normal (gitleaks sur la
+-#    plage complète, garde de destination, main/master interdits, ancêtre du SHA de
+-#    départ, clé ISA), et la commande sort en échec en nommant cette branche.
++#  - la branche distante est un ancêtre de HEAD : avance rapide, rien ne change ;
++#  - sinon, l'origine est décidée AVANT tout rebase : si TOUS les commits présents seulement
++#    à distance sont connus du démon de sauvegarde de CE run (SHA notés dans son état, jamais
++#    un message de commit qu'un agent peut imiter), l'arbre final de l'agent fait foi, que le
++#    rebase puisse réussir ou non : pas de rebase, fusion `-s ours` du distant dans HEAD —
++#    l'historique sauvegardé reste visible —, arbre vérifié identique à celui de l'agent
++#    (refus sinon), puis push en avance rapide ;
++#  - sinon (au moins un commit étranger présent seulement à distance, ou état du démon absent,
++#    vide ou illisible : l'origine n'est pas prouvée) : rebase sur le distant ; s'il réussit
++#    on le garde, sinon rien n'est écrasé et les commits de l'agent partent sur une branche
++#    de secours après les MÊMES contrôles que le push normal (gitleaks sur la plage complète,
++#    garde de destination, main/master interdits, ancêtre du SHA de départ, clé ISA), et la
++#    commande sort en échec en nommant cette branche.
+ #
+ # Options :
+ #   --repo DIR            dépôt de travail
+@@ -175,6 +179,7 @@ push_refspec() { # $1 = refspec
+ 
+ # --- Preuve d'origine : les commits présents seulement à distance sont-ils tous connus du
+ #     démon de sauvegarde (SHA qu'il a poussés, notés dans son état) ? Jamais un message.
++#     Décidée avant tout rebase : l'arbre de l'agent fait foi dès que l'origine est prouvée.
+ from_run() { # $1 = référence distante
+   local f c
+   local -a rec=()
+@@ -223,27 +228,33 @@ if [ -n "$remote_sha" ]; then
+     || { err "référence distante illisible : rien n'est poussé"; exit 1; }
+   if gitq merge-base --is-ancestor refs/push-branch/remote HEAD; then
+     log "distant déjà contenu dans HEAD : avance rapide"
+-  elif gitq rebase refs/push-branch/remote >/dev/null 2>&1; then
+-    log "rebase sur le distant réussi"
+-  else
+-    gitq rebase --abort >/dev/null 2>&1 || true
+-    if from_run refs/push-branch/remote; then
+-      if gitq -c user.name="Papa Diop" \
+-              -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+-              merge -s ours --no-edit \
+-              -m "merge: conserve l'arbre de l'agent (sauvegardes du run)" \
+-              refs/push-branch/remote >/dev/null 2>&1; then
+-        log "conflit limité aux sauvegardes du run : arbre de l'agent conservé, historique distant gardé"
+-      else
+-        gitq merge --abort >/dev/null 2>&1 || true
+-        log "fusion de conservation impossible : passage par la branche de secours"
+-        backup_push
+-        exit $?
++  e…[+6954]
+--- message msg_2a456269b0018TqJ6nzMkDcTiK role=assistant agent=build
+raisonnement: [4563 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"PUSHED\\|pushed\" opencode/wippush.sh | head -80"}
+  sortie: 76:PUSHED="$WIP_STATE/pushed"
+173:  [ -s "$PUSHED" ] && last=$(tr -dc '0-9a-f' < "$PUSHED" 2>/dev/null)
+246:    printf '%s\n' "$head" > "$PUSHED.tmp" 2>/dev/null && mv -f "$PUSHED.tmp" "$PUSHED" 2>/dev/null || true
+249:    printf '%s\n' "$head" >> "$PUSHED.log" 2>/dev/null || true
+
+--- message msg_2a45647a0001chgvtYT9XhxsNz role=assistant agent=build
+raisonnement: [7115 car.]
+outil=bash statut=completed
+  entrée: {"command": "git add opencode/push-branch.sh opencode/tests/push-branch-test.sh && git -c user.name=\"Papa Diop\" -c user.email=\"76528706+LordThiouk@users.noreply.github.com\" commit -m \"fix(push-branch): décider l'origine avant rebase et préserver l'arbre de l'agent\" -m \"Quand tous les commits distants sont des sauvegardes connues de ce run, ne pas rebaser : fusion -s ours, vérification de l'arbre de l'agent puis avance rapide. Ajoute les cas 9 et 10 et corrige les SC2337 du test.\" && git log -1 --format='%H%n%an <%ae>%n%cn <%ce>%n%s' && git status --short"}
+  sortie: [fix/autosave-keep-agent-commits f041bbfc] fix(push-branch): décider l'origine avant rebase et préserver l'arbre de l'agent
+ 2 files changed, 91 insertions(+), 29 deletions(-)
+f041bbfc812171b5813e509f597e2b802860782a
+Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+Papa Diop <76528706+LordThiouk@users.noreply.github.com>
+fix(push-branch): décider l'origine avant rebase et préserver l'arbre de l'agent
+
+--- message msg_2a4567e68001cUpytUyWM95aV8 role=assistant agent=build
+raisonnement: [720 car.]
+outil=bash statut=completed
+  entrée: {"command": "python3 - <<'PY'\nimport re\ns=open('opencode/tests/run-all.sh').read()\nbody=s.split('TESTS=(',1)[1].split('\\n)',1)[0]\nnames=[l.strip() for l in body.splitlines() if l.strip() and not l.strip().startswith('#')]\nprint('TESTS count:', len(names))\nPY\ngrep -c '^<== ok ' /tmp/run-all.log; grep -c '^==> ' /tmp/run-all.log; echo \"--- before\"; cat /tmp/case9_before.txt; echo \"--- after\"; cat /tmp/case9_after.txt; echo \"--- suite tail\"; tail -n 3 /tmp/run-all.log"}
+  sortie: TESTS count: 86
+83
+86
+--- before
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+FAIL 9. l'arbre poussé diffère de celui de l'agent
+--- after
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+OK   9. sauvegarde retirée : pas de rebase, arbre de l'agent poussé tel quel, sauvegarde ancêtre
+OK   10. sauvegarde et commit étranger : rebase, commit étranger conservé
+PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA, sauvegarde retirée, sauvegarde et étranger
+--- suite tail
+::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/with-emulators-test.sh
+ECHEC : au moins un test a échoué
+EXIT:1
+
+--- message msg_2a4568c21001gCV7dniNFCa92F role=assistant agent=build
+raisonnement: [1911 car.]
+outil=bash statut=completed
+  entrée: {"command": "python3 - <<'PY'\nimport re\ns=open('opencode/tests/run-all.sh').read()\nbody=s.split('TESTS=(',1)[1].split('\\n)',1)[0]\nnames=[l.strip() for l in body.splitlines() if l.strip() and not l.strip().startswith('#')]\nlog=open('/tmp/run-all.log', errors='replace').read().splitlines()\nran=[l[4:] for l in log if l.startswith('==> ')]\nprint('names',len(names),'ran',len(ran))\nprint('missing:', [n for n in names if n not in ran])\nprint('extra:', [n for n in ran if n not in names])\nprint('last names', names[-5:])\nprint('last ran', ran[-5:])\nPY\nwc -l opencode/tests/run-all.sh; sed -n '14,100p' opencode/tests/run-all.sh | nl -ba | tail -30"}
+  sortie: names 86 ran 86
+missing: []
+extra: []
+last names ['upstream-fullrun/stop-step-target-agent-test.sh', 'upstream-fullrun/turn-end-test.sh', 'upstream-fullrun/unit-contract-test.sh', 'upstream-fullrun/wippush-test.sh', 'upstream-fullrun/with-emulators-test.sh']
+last ran ['upstream-fullrun/stop-step-target-agent-test.sh', 'upstream-fullrun/turn-end-test.sh', 'upstream-fullrun/unit-contract-test.sh', 'upstream-fullrun/wippush-test.sh', 'upstream-fullrun/with-emulators-test.sh']
+139 opencode/tests/run-all.sh
+    58	  upstream-fullrun/agent-idle-test.sh
+    59	  upstream-fullrun/allowed-repos-cwd-test.sh
+    60	  upstream-fullrun/chain-step-test.sh
+    61	  upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+    62	  upstream-fullrun/done-check-test.sh
+    63	  upstream-fullrun/extra-repos-test.sh
+    64	  upstream-fullrun/ffmpeg-install-test.sh
+    65	  upstream-fullrun/first-link-prompt-test.sh
+    66	  upstream-fullrun/hmac-state-test.sh
+    67	  upstream-fullrun/hook-profile-install-test.sh
+    68	  upstream-fullrun/leaklog-test.sh
+    69	  upstream-fullrun/livelog-test.sh
+    70	  upstream-fullrun/merge-signed-carry-test.sh
+    71	  upstream-fullrun/oc-deadline-test.sh
+    72	  upstream-fullrun/preannot-test.sh
+    73	  upstream-fullrun/preflight-test.sh
+    74	  upstream-fullrun/prompt-contract-test.sh
+    75	  upstream-fullrun/stall-resume-test.sh
+    76	  upstream-fullrun/start-step-test.sh
+    77	  upstream-fullrun/stop-after-step-test.sh
+    78	  upstream-fullrun/stop-step-target-agent-test.sh
+    79	  upstream-fullrun/turn-end-test.sh
+    80	  upstream-fullrun/unit-contract-test.sh
+    81	  upstream-fullrun/wippush-test.sh
+    82	  upstream-fullrun/with-emulators-test.sh
+    83	)
+    84	
+    85	failed=0
+    86	ran=0
+    87	for name in "${TESTS[@]}"; do
+
+--- message msg_2a456a2a6001uET7QsBWh2T5br role=assistant agent=build
+raisonnement: [440 car.]
+outil=bash statut=completed
+  entrée: {"command": "python3 - <<'PY'\nlog=open('/tmp/run-all.log', errors='replace').read().splitlines()\noks=[l for l in log if l.startswith('<== ok ')]\nerrs=[l for l in log if l.startswith('::error::test échoué')]\nprint('ran', sum(l.startswith('==> ') for l in log))\nprint('ok', len(oks))\nprint('errors', len(errs))\nfor e in errs: print(e)\nPY\ngrep -n '^<== ok' /tmp/run-all.log | wc -l; grep -n '^==> ' /tmp/run-all.log | tail -n 5"}
+  sortie: ran 86
+ok 83
+errors 3
+::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/sign-vera-carry-test.sh
+::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/preflight-test.sh
+::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/with-emulators-test.sh
+83
+1608:==> upstream-fullrun/stop-step-target-agent-test.sh
+1627:==> upstream-fullrun/turn-end-test.sh
+1640:==> upstream-fullrun/unit-contract-test.sh
+1668:==> upstream-fullrun/wippush-test.sh
+1682:==> upstream-fullrun/with-emulators-test.sh
+
+--- message msg_2a456ade6001nKtwGQVw41Z7XA role=assistant agent=build
+raisonnement: [580 car.]
+outil=bash statut=completed
+  entrée: {"command": "python3 - <<'PY'\nlog=open('/tmp/run-all.log', errors='replace').read().splitlines()\nfor i,l in enumerate(log):\n    if l.startswith('::error::test échoué'):\n        print('===== line',i+1, l)\n        # find preceding ==> tag\n        j=i\n        while j>=0 and not log[j].startswith('==> '): j-=1\n        print(log[j])\n        for x in log[j+1:i+1]:\n            if ('FAIL' in x or 'KO' in x or 'ECHEC' in x or 'ERREUR' in x or 'error' in x.lower() or 'échec' in x.lower() or '::error' in x or 'test ' in x.lower() and False):\n                print('  ', x)\n        print('last 8 before error:')\n        for x in log[max(j+1,i-7):i+1]: print('  ', x[:300])\nPY"}
+  sortie: ===== line 855 ::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/sign-vera-carry-test.sh
+==> sign-vera-carry-test.sh
+   FAIL: _agent-run sans sign_vera_carry_step
+   ::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/sign-vera-carry-test.sh
+last 8 before error:
+   serena step3 rewrite ok
+   ok: step 2 à jour + step 3 périmé → rewrite 3 ; 4–7 droppées
+   ok: étape 3 déjà ancrée → no-op
+   ok: --step 4 refusé (plan-only)
+   ok: ISA sans critère → fail
+   /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/sign-vera-carry-test.sh: line 226: rg: command not found
+   FAIL: _agent-run sans sign_vera_carry_step
+   ::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/sign-vera-carry-test.sh
+===== line 1492 ::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/preflight-test.sh
+==> upstream-fullrun/preflight-test.sh
+   FAIL préflight placé avant la préparation du dépôt
+   FAIL préflight placé après opencode ou après le gel
+   FAIL condition du step: 
+   FAIL ISA_STAMP_KEY absent du préflight
+   FAIL le step référence un secret hors ISA_STAMP_KEY
+   FAIL le step écrit dans GITHUB_ENV
+   FAIL argument manquant au CLI : --isa
+   FAIL message code 2 sans relance : /home/runner/work/_temp/oc-agent/tmp.IlGIX3irFn/h2/bin/bun: line 5: syntax error near unexpected token `(' /home/runner/work/_temp/oc-agent/tmp.IlGIX3irFn/h2/bin/bun: line 5: `[preflight] relance conseillée : start_step=build chain_phase=build next=(vide)' >&2' ::error::préflight code 2 : la porte ne démarrera pas comme ce lien le suppose (voir README, table des codes) ; corriger et relancer, aucune minute opencode dépensée 
+   FAIL résumé sans code
+   FAIL CLI code 3 : rc=1 [preflight] code=3 x ::error::préflight code 3 : la porte ne démarrera pas comme ce lien le suppose (voir README, table des codes) ; corriger et relancer, aucune minute opencode dépensée 
+   FAIL CLI code 4 : rc=1 [preflight] code=4 x ::error::préflight code 4 : la porte ne démarrera pas comme ce lien le suppose (voir README, table des codes) ; corriger et relancer, aucune minute opencode dépensée 
+   FAIL CLI code 5 : rc=1 [preflight] code=5 x ::error::préflight code 5 : la porte ne démarrera pas comme ce lien le suppose (voir README, table des codes) ; corriger et relancer, aucune minute opencode dépensée 
+   FAIL CLI code 64 : rc=1 [preflight] code=64 entrée invalide ::error::préflight code 64 : entrée invalide (ISA, start_step ou chain_phase) ; corriger les paramètres du lancement 
+   FAIL CLI code 70 : rc=0 [preflight] code=70 crash ::error::PRÉFLIGHT EN PANNE (code 70) : le contrôle n'a PAS eu lieu, la porte jugera seule ; ouvrir un ticket lifeos 
+   FAIL CLI code 1 : rc=0 [preflight] code=1 crash ::error::PRÉFLIGHT EN PANNE (code 1) : le contrôle n'a PAS eu lieu, la porte jugera seule ; ouvrir un ticket lifeos 
+   FAIL CLI code 139 : rc=0 [preflight] code=139 crash ::error::PRÉFLIGHT EN PANNE (code 139) : le contrôle n'a PAS eu lieu, la porte jugera seule ; ouvrir un ticket lifeos 
+   FAIL CLI absent : rc=0 ::error::PRÉFLIGHT NON ÉVALUÉ : lifeos_ref sans FullRunPreflight.ts, la porte de départ n'est pas prédite 
+   FAIL README : cause absente
+   FAIL README : règle du périmètre absente
+   FAIL README : paramètres de relance absents
+   FAIL README : table des codes incomplète (manque : 0 2 3 4 5 64 70)
+   ::error::test échoué : /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/preflight-test.sh
+last 8 before error:
+   /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/preflight-test.sh: line 114: rg: command not found
+   /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/preflight-test.sh: line 114: rg: command not found
+   /home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/upstream-fullrun/preflight-test.sh: line 114: rg: command not found
+   /home/runner/work/lifeos-ci…[+1530]
+--- message msg_2a456bb5f001ehVmYBboHhccYn role=assistant agent=build
+raisonnement: [1318 car.]
+outil=bash statut=completed
+  entrée: {"command": "bash opencode/tests/sign-vera-carry-test.sh > /tmp/sign-vera-current.txt 2>&1; echo \"sign-vera current rc=$?\"; tail -n 4 /tmp/sign-vera-current.txt; bash opencode/tests/upstream-fullrun/preflight-test.sh > /tmp/preflight-current.txt 2>&1; echo \"preflight current rc=$?\"; tail -n 4 /tmp/preflight-current.txt", "timeout": 120000}
+  sortie: sign-vera current rc=1
+ok: --step 4 refusé (plan-only)
+ok: ISA sans critère → fail
+opencode/tests/sign-vera-carry-test.sh: line 226: rg: command not found
+FAIL: _agent-run sans sign_vera_carry_step
+preflight current rc=1
+opencode/tests/upstream-fullrun/preflight-test.sh: line 115: rg: command not found
+FAIL README : table des codes incomplète (manque : 0 2 3 4 5 64 70)
+SKIP vrai CLI lifeos absent (lifeos_ref sans FullRunPreflight.ts) : couvert par les tests de lifeos
+résumé : 5 ok, 21 ko
+
+--- message msg_2a456ce1a001r8ih733tSjN9LJ role=assistant agent=build
+raisonnement: [31 car.]
+outil=bash statut=completed
+  entrée: {"command": "bash opencode/tests/sign-vera-carry-test.sh > /tmp/sign-vera-7352.txt 2>&1; echo \"sign-vera 7352 rc=$?\"; tail -n 4 /tmp/sign-vera-7352.txt; bash opencode/tests/upstream-fullrun/preflight-test.sh > /tmp/preflight-7352.txt 2>&1; echo \"preflight 7352 rc=$?\"; tail -n 4 /tmp/preflight-7352.txt", "timeout": 120000, "workdir": "/tmp/old7352"}
+  sortie: sign-vera 7352 rc=1
+ok: --step 4 refusé (plan-only)
+ok: ISA sans critère → fail
+opencode/tests/sign-vera-carry-test.sh: line 226: rg: command not found
+FAIL: _agent-run sans sign_vera_carry_step
+preflight 7352 rc=1
+opencode/tests/upstream-fullrun/preflight-test.sh: line 115: rg: command not found
+FAIL README : table des codes incomplète (manque : 0 2 3 4 5 64 70)
+SKIP vrai CLI lifeos absent (lifeos_ref sans FullRunPreflight.ts) : couvert par les tests de lifeos
+résumé : 5 ok, 21 ko
+
+--- message msg_2a456d8d9001yZqt7sbisVV2cJ role=assistant agent=build
+raisonnement: [3321 car.]
+outil=write statut=completed
+  entrée: {"content": "{\"status\":\"pass\"}\n\nBranche : fix/autosave-keep-agent-commits\nCommit : f041bbfc812171b5813e509f597e2b802860782a (auteur/committer Papa Diop <76528706+LordThiouk@users.noreply.github.com>)\nFichiers modifiés : opencode/push-branch.sh, opencode/tests/push-branch-test.sh\n\nTests ciblés : `bash opencode/tests/push-branch-test.sh` -> rc=0, 10 cas OK (1 à 10).\nShellCheck : `shellcheck -x opencode/push-branch.sh opencode/tests/push-branch-test.sh` -> rc=0.\nactionlint : non lancé (aucun workflow modifié).\n\nCas 9 avant correctif (sur 7352e67) : rc=1\nOK   1. avance rapide simple : commit de l'agent poussé\nOK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion\nOK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force\nOK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force\nOK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul\nOK   6. message imitant wip(autosave) : traité comme étranger\nOK   7. secret détecté : aucun push, secours compris, valeur jamais affichée\nOK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée\nFAIL 9. l'arbre poussé diffère de celui de l'agent\n\nCas 9 après correctif : rc=0\nOK   9. sauvegarde retirée : pas de rebase, arbre de l'agent poussé tel quel, sauvegarde ancêtre\nOK   10. sauvegarde et commit étranger : rebase, commit étranger conservé\n\nSuite complète : `bash opencode/tests/run-all.sh` (journal /tmp/run-all.log) -> rc=1\n83 suites OK sur 86, 3 échecs :\n- sign-vera-carry-test.sh : échoue aussi sur 7352e67 (`rg: command not found`, ligne 226) ;\n- upstream-fullrun/preflight-test.sh : échoue aussi sur 7352e67 (`rg: command not found`, lignes 114-115) ;\n- upstream-fullrun/with-emulators-test.sh : échec transitoire dans la suite (signal HUP/timeout) ; relancé seul il passe (rc=0) sur le correctif ET sur 7352e67.\nAucun de ces trois échecs n'est lié aux fichiers modifiés.\n", "filePath": "/tmp/task_done.md"}
+  sortie: Wrote file successfully.
+--- message msg_2a456ff6b0011R5voV3isuwI4y role=assistant agent=build
+texte: Terminé. Commit `f041bbfc` sur `fix/autosave-keep-agent-commits`, 10 cas de `push-branch-test.sh` verts, ShellCheck propre, et `/tmp/task_done.md` écrit.
