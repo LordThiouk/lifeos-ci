@@ -7107,3 +7107,78 @@ index 49770297..c899958d 100755
      say "wip poussé ${head:0:7}"
    else
 
+# Todos
+[•] Run push-branch-test.sh to verify all 8 test cases pass
+[ ] Run autosave-test.sh and agent-run-wippush-test.sh
+[ ] Run full test suite via run-all.sh
+[ ] Run ShellCheck and actionlint if available
+[ ] Write /tmp/task_done.md with results
+
+Now I understand the state: the `push-branch.sh` script, its tests, and the workflow integration are already implemented in the 2 wip commits on this branch. I need to verify everything passes by running the tests. Let me run the relevant test suites.
+$ bash opencode/tests/push-branch-test.sh 2>&1
+OK   1. avance rapide simple : commit de l'agent poussé
+OK   2. rebase propre : commit distant conservé, commit de l'agent poussé sans fusion
+OK   3. reset --soft : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   4. commit --amend : arbre final intact, commits agent et sauvegarde conservés, sans force
+OK   5. commit étranger : rien d'écrasé, branche de secours créée, code non nul
+OK   6. message imitant wip(autosave) : traité comme étranger
+OK   7. secret détecté : aucun push, secours compris, valeur jamais affichée
+OK   8. clé ISA détectée : aucun push, secours bloqué, clé jamais affichée
+PASS push-branch : avance rapide, rebase, reset --soft, amend, étranger, message imité, secret, clé ISA
+
+# Todos
+[✓] Run push-branch-test.sh to verify all 8 test cases pass
+[•] Run autosave-test.sh and agent-run-wippush-test.sh
+[ ] Run full test suite via run-all.sh
+[ ] Run ShellCheck and actionlint if available
+[ ] Write /tmp/task_done.md with results
+
+All 8 push-branch tests pass. Now let me run the autosave and wippush tests.
+$ bash opencode/tests/agent-run-wippush-test.sh 2>&1
+OK   wippush + OOM + progress branchés avant/pendant opencode
+PASS agent-run-wippush : démons wip/OOM/progress branchés dans _agent-run.yml
+
+$ bash opencode/tests/autosave-test.sh 2>&1
+OK   aucun git add -A / . / --all : seuls des chemins nommés sont ajoutés
+OK   carry + checkpoint commités en wip(carry) ; l'index de l'agent reste tel quel (credentials.json toujours indexé, non commité)
+regex lue dans le plugin LifeOS
+OK   A. les messages wip(carry) et wip(autosave) ne déclenchent pas la porte de clôture
+OK   B. 16 fichiers interdits (.env, clés, keystore, google-services, comptes de service, secrets PSP, logs, vendor, apk, lien, gros, binaire) jamais commités ; 4 autorisés sauvés
+OK   B2. fichiers nommés :(top)*, :(glob)**, :(top), :^src : traités comme des noms ordinaires, keys.json et .env jamais commités
+OK   C. fuite : leak.py ni commité ni poussé (valeur absente partout), clean.py sauvé et poussé
+OK   C. un commit contenant une fuite bloque le push (contrôle de plage de wippush)
+OK   D. index.lock, autre branche, gitleaks absent (index remis), liste d'exclusion absente : rien commité
+OK   E. arbre propre : silence, aucun commit
+OK   F. ignoré (pas root ou setpriv absent)
+OK   G. périmètre ISA strict : un run sur l'ISA lot ne modifie ni ne commite jamais le carry du multistop (ni avec ISA vide)
+
+# Todos
+[✓] Run push-branch-test.sh to verify all 8 test cases pass
+[✓] Run autosave-test.sh and agent-run-wippush-test.sh
+[•] Run full test suite via run-all.sh
+[ ] Run ShellCheck and actionlint if available
+[ ] Write /tmp/task_done.md with results
+
+All tests pass. Now let me run the full test suite and check for ShellCheck/actionlint.
+→ Read opencode/tests/run-all.sh
+
+$ command -v gitleaks 2>/dev/null && gitleaks version || echo "gitleaks not in PATH"
+/usr/local/bin/gitleaks
+8.30.1
+
+$ command -v shellcheck 2>/dev/null || echo "shellcheck not found"; command -v actionlint 2>/dev/null || echo "actionlint not found"; command -v python3 2>/dev/null && python3 -c "import yaml; print('yaml ok')" 2>/dev/null || echo "python3 yaml not found"
+/usr/bin/shellcheck
+actionlint not found
+/usr/bin/python3
+yaml ok
+
+Good, gitleaks 8.30.1 and shellcheck are available. Let me run ShellCheck on the key scripts and then the full test suite.
+$ shellcheck opencode/push-branch.sh opencode/tests/push-branch-test.sh opencode/wippush.sh opencode/autosave.sh 2>&1
+In opencode/tests/push-branch-test.sh line 17:
+. "$here/tests/lib.sh"
+  ^------------------^ SC1091 (info): Not following: opencode/tests/lib.sh was not specified as input (see shellcheck -x).
+
+For more information:
+  https://www.shellcheck.net/wiki/SC1091 -- Not following: opencode/tests/lib...
+
+ShellCheck passes cleanly (only an info-level SC1091 for sourced lib, which is expected). Now let me run the full test suite.
