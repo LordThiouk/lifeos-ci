@@ -5846,3 +5846,65 @@ OK   E. arbre propre : silence, aucun commit
 OK   F. ignoré (pas root ou setpriv absent)
 OK   G. périmètre ISA strict : un run sur l'ISA lot ne modifie ni ne commite jamais le carry du multistop (ni avec ISA vide)
 
+← Write /tmp/prefix-test3-demo.sh
+Wrote file successfully.
+
+$ tar -xzf /tmp/actionlint.tgz -C /tmp actionlint && /tmp/actionlint --version | head -1
+1.7.7
+
+The work is partially in place from an earlier pass. I'll verify it end to end. First, the required demonstration that scenario 3 fails with the pre-fix logic:
+$ bash /tmp/prefix-test3-demo.sh; echo "demo exit=$?"
+REPRODUIT : rebase sur origin/feat/test impossible (conflit), push annulé.
+Avec le code d'origine, le job échoue ici : le runner est effacé et les
+commits de l'agent (c2, arbre final) ne sont poussés nulle part.
+demo exit=0
+
+$ /tmp/actionlint -ignore 'SC2129' .github/workflows/*.yml; echo "actionlint exit=$?"
+.github/workflows/fr-build-aditi-ui.yml:6:3: maximum number of inputs for "workflow_dispatch" event is 10 but 16 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+6 |   workflow_dispatch:
+  |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/fr-build-anvil.yml:6:3: maximum number of inputs for "workflow_dispatch" event is 10 but 16 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+6 |   workflow_dispatch:
+  |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/fr-build-engineer.yml:6:3: maximum number of inputs for "workflow_dispatch" event is 10 but 16 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+6 |   workflow_dispatch:
+  |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/fr-build-forge-code.yml:6:3: maximum number of inputs for "workflow_dispatch" event is 10 but 16 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+6 |   workflow_dispatch:
+  |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/fr-build-parallel.yml:10:3: maximum number of inputs for "workflow_dispatch" event is 10 but 13 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+   |
+10 |   workflow_dispatch:
+   |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/fr-close-max.yml:6:3: maximum number of inputs for "workflow_dispatch" event is 10 but 16 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+6 |   workflow_dispatch:
+  |   ^~~~~~~~~~~~~~~~~~
+.github/workflows/fr-fullrun.yml:5:3: maximum number of inputs for "workflow_dispatch" event is 10 but 17 inputs are provided. see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#providing-inputs [events]
+  |
+5 |   workflow_dispatch:
+  |
+
+$ shellcheck -x opencode/*.sh targets/*.sh; echo "shellcheck exit=$?"
+shellcheck exit=0
+
+$ grep -n "ACTIONLINT_VERSION" .github/workflows/ci.yml; /tmp/actionlint -ignore 'SC2129' .github/workflows/_agent-run.yml; echo "agent-run exit=$?"; git diff --stat HEAD -- .github/workflows/ ; git status --porcelain .github/workflows/
+62:          ACTIONLINT_VERSION: "1.7.12"
+65:          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+66:          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+67:          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+agent-run exit=0
+ .github/workflows/_agent-run.yml | 75 ++++++++++++++--------------------------
+ 1 file changed, 26 insertions(+), 49 deletions(-)
+ M .github/workflows/_agent-run.yml
+
+$ curl -sSfL -m 20 -o /tmp/al12.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz && mkdir -p /tmp/al12 && tar -xzf /tmp/al12.tgz -C /tmp/al12 actionlint && /tmp/al12/actionlint -ignore 'SC2129' .github/workflows/*.yml > /tmp/al12.out 2>&1; echo "exit=$?"; grep -c "" /tmp/al12.out; grep "_agent-run" /tmp/al12.out || echo "aucune erreur dans _agent-run.yml"
+exit=0
+0
+aucune erreur dans _agent-run.yml
+
+Lint is green (actionlint 1.7.12, the CI-pinned version: exit 0). Now the full test suite:
