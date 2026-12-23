@@ -4,6 +4,7 @@ Dépôt antenly, branche `isa/fr-04-v2-2026-12-21`, tête attendue `8d6158a` ou 
 
 ## Point de départ (mesuré, validation croisée sur l'entraînement)
 - Type majoritaire de la station : 49,6 % (129/260). Modèle actuel : 46,2 %. Embeddings audio : 45,4 %. Avec le contexte du fichier : 53,1 %, meilleur résultat par le son.
+- Mise à jour avec le lot B à l'entraînement (mêmes 260 segments, mêmes plis) : type majoritaire de la station 54,6 % (142/260) ; meilleur résultat par le son 54,2 % (141/260), prière 8 sur 31. Un essai qui s'entraîne avec `train-extra` se compare à ces deux chiffres-ci, pas aux précédents.
 - Répartition des 260 segments notés : débat 119, journal 81, prière 31, magazine 18, musique 10, publicité 1. Prière : 0 sur 31 reconnue, et seulement 4 fichiers en contiennent.
 - Langue jamais annotée : le corpus mêle sans doute français, wolof et arabe. À vérifier, pas à supposer.
 - Seuil ISC-6 : 85 %. Rien ne dit que le texte y suffira.
@@ -29,7 +30,7 @@ Aucun code, aucun fichier hors `ISA.md`. D'abord, via `ISATool.ts replace` : si 
 3. Chronomètre d'abord 10 segments, puis choisis la taille de modèle qui tient dans 45 min. Limite à 20 s par segment si besoin, et dis-le. Le texte reste dans `/tmp`, jamais dans le dépôt ni dans les journaux.
 4. Publie l'utilisable : part de segments sans texte, langue détectée (répartition), débit de mots. La probabilité de langue est elle-même un indice pour `priere`.
 5. Variantes, réglages choisis dans le pli : T1 n-grammes de caractères + régression logistique ; T2 représentation de phrase + régression logistique ; T3 meilleure variante + langue et débit ; T4 T3 + texte des autres segments du MÊME fichier, sans leurs labels. Ensuite seulement, s'il reste du temps, un modèle wolof sur les segments non reconnus en français ou en arabe.
-6. Pour chacune : exactitude (k/n, IC Wilson 95 %), rappel par type, écart apparié avec 49,6 % et 53,1 %, temps CPU par heure d'audio.
+6. Pour chacune : exactitude (k/n, IC Wilson 95 %), rappel par type, écart apparié avec les références de même entraînement (49,6 et 53,1 % sans le lot B ; 54,6 et 54,2 % avec), temps CPU par heure d'audio.
 Rapport : `MEMORY/WORK/2026-11-02-fr-04-segmentation/asr-isc6-2026-12-23.md`, chiffres agrégés seulement, committé après chaque variante. Conclus : continuer, changer de modèle ou abandonner, selon le critère fixé au plan.
 
 ### Verify et Max — relecture
