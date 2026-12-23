@@ -68,6 +68,16 @@ on:
         required: false
         type: string
         default: "45"
+      hf_corpus:
+        description: "Corpus HF privé (chemin de liste, transmis au lien suivant s'il le déclare)"
+        required: false
+        type: string
+        default: ""
+      corpus_repo:
+        description: "Dataset HF privé « propriétaire/nom »"
+        required: false
+        type: string
+        default: ""
       chain:
         description: "Propager l'enchaînement au lien suivant (défaut false)"
         required: false
@@ -100,6 +110,8 @@ jobs:
           IN_PROMPT: ${{ inputs.prompt_path }}
           IN_ISA: ${{ inputs.isa_path }}
           IN_FEATURE: ${{ inputs.feature }}
+          IN_HF_CORPUS: ${{ inputs.hf_corpus }}
+          IN_CORPUS_REPO: ${{ inputs.corpus_repo }}
           READ_ONLY_TARGET: ${{ inputs.read_only_target }}
           IN_JOB: ${{ inputs.job_name }}
           LIFEOS_REF: ${{ inputs.lifeos_ref }}
@@ -178,6 +190,10 @@ jobs:
           wf_declares chain && declares_chain=1
           declares_feature=0
           wf_declares feature && declares_feature=1
+          declares_hf=0
+          wf_declares hf_corpus && declares_hf=1
+          declares_corpus_repo=0
+          wf_declares corpus_repo && declares_corpus_repo=1
           declares_readonly=0
           wf_declares read_only_target && declares_readonly=1
           dispatch_args=(
@@ -198,6 +214,13 @@ jobs:
           fi
           if [ "$declares_feature" -eq 1 ] && [ -n "$IN_FEATURE" ]; then
             dispatch_args+=(-f feature="$IN_FEATURE")
+          fi
+          # Corpus HF privé : seulement si le lien suivant déclare l'entrée (sinon 422) et si renseigné.
+          if [ "$declares_hf" -eq 1 ] && [ -n "${IN_HF_CORPUS:-}" ]; then
+            dispatch_args+=(-f hf_corpus="$IN_HF_CORPUS")
+          fi
+          if [ "$declares_corpus_repo" -eq 1 ] && [ -n "${IN_CORPUS_REPO:-}" ]; then
+            dispatch_args+=(-f corpus_repo="$IN_CORPUS_REPO")
           fi
           if [ "$declares_readonly" -eq 1 ]; then
             dispatch_args+=(-F read_only_target="$READ_ONLY_TARGET")

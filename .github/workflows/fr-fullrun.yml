@@ -4,21 +4,20 @@ run-name: FullRun ${{ inputs.job_name }} → ${{ inputs.target_repo }}@${{ input
 on:
   workflow_dispatch:
     inputs:
+      hf_corpus:
+        description: "Optionnel : chemin relatif, sur la branche cible, d'un fichier listant des chemins d'un dataset HF privé à télécharger avant l'agent (probes réelles). Vide = rien."
+        type: string
+        required: false
+        default: ""
+      corpus_repo:
+        description: "Dataset HF privé « propriétaire/nom » (requis si hf_corpus est renseigné)"
+        type: string
+        required: false
+        default: ""
       target_repo:
-        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
-        type: choice
+        description: "Dépôt cible « propriétaire/dépôt » sans le propriétaire (validé par la liste blanche targets/allowed-repos.sh dans _agent-run)"
+        type: string
         required: true
-        default: antenly
-        options:
-          - antenly
-          - antenly-ci
-          - galass-ci
-          - Galass_Rider
-          - Galass_Driver
-          - Galass_backend
-          - galass-emu-actions-pub
-          - lifeos
-          - lifeos-ci
       extra_repos:
         description: "Dépôts supplémentaires, séparés par des virgules ou espaces (vide = aucun)"
         type: string
@@ -147,6 +146,8 @@ jobs:
     uses: ./.github/workflows/fr-build-aditi-ui.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
       branch: ${{ inputs.branch }}
@@ -168,6 +169,8 @@ jobs:
     uses: ./.github/workflows/fr-build-engineer.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
       branch: ${{ inputs.branch }}
@@ -189,6 +192,8 @@ jobs:
     uses: ./.github/workflows/fr-build-anvil.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
       branch: ${{ inputs.branch }}
@@ -210,6 +215,8 @@ jobs:
     uses: ./.github/workflows/fr-build-forge-code.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
       branch: ${{ inputs.branch }}
@@ -233,6 +240,8 @@ jobs:
     uses: ./.github/workflows/fr-build-parallel.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       branch: ${{ inputs.branch }}
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ inputs.prompt_path }}
@@ -259,6 +268,8 @@ jobs:
     uses: ./.github/workflows/fr-verify-parallel.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       branch: ${{ inputs.branch }}
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ inputs.prompt_path }}
@@ -282,6 +293,8 @@ jobs:
     uses: ./.github/workflows/fr-verify-code-review.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
       branch: ${{ inputs.branch }}
@@ -308,6 +321,8 @@ jobs:
     uses: ./.github/workflows/fr-verify-forge-audit.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
       branch: ${{ inputs.branch }}
@@ -335,6 +350,8 @@ jobs:
     uses: ./.github/workflows/fr-verify-silas.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
       branch: ${{ inputs.branch }}
@@ -364,6 +381,8 @@ jobs:
     uses: ./.github/workflows/fr-close-max.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       extra_repos: ${{ inputs.extra_repos }}
       lifeos_write: ${{ inputs.lifeos_write }}
       branch: ${{ inputs.branch }}
@@ -393,6 +412,8 @@ jobs:
     uses: ./.github/workflows/fr-max-parallel.yml
     with:
       target_repo: ${{ inputs.target_repo }}
+      hf_corpus: ${{ inputs.hf_corpus }}
+      corpus_repo: ${{ inputs.corpus_repo }}
       branch: ${{ inputs.branch }}
       isa_path: ${{ inputs.isa_path }}
       prompt_path: ${{ inputs.prompt_path }}
@@ -479,6 +500,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IN_TARGET: ${{ inputs.target_repo }}
+          IN_HF_CORPUS: ${{ inputs.hf_corpus }}
+          IN_CORPUS_REPO: ${{ inputs.corpus_repo }}
           IN_EXTRA: ${{ inputs.extra_repos }}
           LIFEOS_WRITE: ${{ inputs.lifeos_write }}
           IN_BRANCH: ${{ inputs.branch }}
@@ -531,6 +554,9 @@ jobs:
             -f attempt="$next"
             -f max_attempts="$IN_MAX"
           )
+          # Corpus HF privé : transmis tel quel à la reprise (vide = aucun argument ajouté).
+          if [ -n "${IN_HF_CORPUS:-}" ]; then dispatch_args+=(-f hf_corpus="$IN_HF_CORPUS"); fi
+          if [ -n "${IN_CORPUS_REPO:-}" ]; then dispatch_args+=(-f corpus_repo="$IN_CORPUS_REPO"); fi
           if [ "$declares_model" -ne 1 ]; then
             echo "model non transmis à fr-fullrun.yml (entrée absente sur $GITHUB_REF_NAME)"
           elif [ -n "$IN_MODEL" ]; then
