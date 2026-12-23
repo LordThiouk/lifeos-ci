@@ -22,6 +22,7 @@ Aucun code, aucun fichier hors `ISA.md`. D'abord, via `ISATool.ts replace` : si 
 
 ### Engineer / Forge — étape build
 **Autorisation de Papa (2026-12-23) :** le plan de Serena autorise l'essai ISC-6 par le texte. La ligne « Transcription complète », si elle figure encore dans « Out of Scope », ne bloque ni cet essai ni sa relecture : Serena la corrigera à sa prochaine étape. Ne modifie pas le plan toi-même.
+**Reprise :** un agent de build précédent a pu s'arrêter sans rien produire, à cause d'un ancien contrôle depuis retiré. Regarde ce qui est déjà committé sur la branche. S'il n'y a ni script d'essai ni rapport ISC-6, fais l'essai complet décrit ci-dessous. S'il est commencé, continue-le sans le refaire. Ne termine pas en `pass` si aucune variante n'a été mesurée.
 **Interdits absolus :** lire, transcrire ou prédire un des 36 fichiers de test (assertion au début du script, `data/annotation/fr04-lots/split.json`) ; utiliser le label humain d'un autre segment, même voisin ; utiliser `reserve-banc.json`.
 1. Données : segments `parole` d'entraînement de `fr04-lots/manifest-review-750-r2.json` (les 260 notés) et de `fr04-lots/train-extra/` (entraînement seulement, si `emission_type` est renseigné).
 2. Mêmes 5 plis par fichier que la mesure audio, pour comparer : fonction `folds` de `tools/mesures/cv.py`, à lire avec `git show origin/tools/mesures-cv:tools/mesures/cv.py`.
