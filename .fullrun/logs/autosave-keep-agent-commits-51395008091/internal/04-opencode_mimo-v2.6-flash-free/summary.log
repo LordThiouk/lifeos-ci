@@ -1,0 +1,112 @@
+=== journaux internes opencode : 04-opencode_mimo-v2.6-flash-free (raison=silence) ===
+fichiers archivés (5) :
+  - 01-opencode.log
+  - 02-agents.json
+  - 03-agents.table.log
+  - 04-session-01-build-P2531Uyy.log
+  - 05-session-02-build-puFvlE6R.log
+
+--- sous-agents (sessions principale et enfants) ---
+  sous-agents opencode de l'étape (session -> agent) :
+    R3P2531Uyy | agent=build | parent=- | messages=1 | outils=0
+    A9puFvlE6R | agent=build | parent=- | messages=23 | outils=37
+
+--- extrait synthétique (erreurs/avertissements/timeout/statuts) ---
+  timestamp=2026-12-23T17:31:20.770Z level=INFO run=2dd6c6ac message=evaluated permission=bash pattern="git status" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T17:34:56.617Z level=INFO run=2dd6c6ac message=evaluated permission=bash pattern="git -C \"$work\" rebase --abort >/dev/null 2>&1" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T17:38:38.881Z level=ERROR run=2dd6c6ac message=process session.id=ses_d5c0af041ffePXK4LAey3KLY61 messageID=msg_2a3f9fbcb001A3D1yoE5qot718 error="The operation timed out." stack=""
+  timestamp=2026-12-23T17:38:45.872Z level=INFO run=b216d6fc message=evaluated permission=bash pattern="git status" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T17:46:51.086Z level=INFO run=b216d6fc message=evaluated permission=bash pattern="cat > /tmp/repro-actuel.sh <<'EOF'\nset -uo pipefail\nd=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT\nremote=\"$d/remote.git\"; git init -q --bare \"$remote\"\nwork=\"$d/work\"; git init -q -b feat/test \"$work\"\ngit -C \"$work\" config user.name T; git -C \"$work\" config user.email t@e.invalid\nprintf 'ligne 1\\nligne 2\\nligne 3\\n' > \"$work/f.txt\"; git -C \"$work\" add f.txt; git -C \"$work\" commit -qm base\ngit -C \"$work\" push -q \"$remote\" HEAD:refs/heads/feat/test; base=$(git -C \"$work\" rev-parse HEAD)\n# commit agent, puis sauvegarde automatique poussée par le démon\nprintf 'ligne 1\\nligne 2 agent v1\\nligne 3\\n' > \"$work/f.txt\"; git -C \"$work\" commit -qam \"agent: c1\"\nprintf 's\\n' > \"$work/wip.txt\"; git -C \"$work\" add wip.txt; git -C \"$work\" commit -qm \"wip(autosave)\"\ngit -C \"$work\" push -q \"$remote\" HEAD:refs/heads/feat/test\n# l'agent réécrit son historique\ngit -C \"$work\" reset -q --soft \"$base\"\nprintf 'ligne 1\\nligne 2 agent v2\\nligne 3\\n' > \"$work/f.txt\"; git -C \"$work\" add f.txt; git -C \"$work\" commit -qm \"agent: c2\"\nc2=$(git -C \"$work\" rev-parse HEAD)\n# logique ACTUELLE de push_branch : fetch + rebase, sinon \"push annulé\"\ngit -C \"$work\" fetch -q --no-tags \"$remote\" feat/test\nif git -C \"$work\" rebase FETCH_HEAD >/dev/null 2>&1; then echo \"rebase ok\"; else\n  git -C \"$work\" rebase --abort >/dev/null 2>&1 || true\n  echo \"ECHEC (comportement actuel) : rebase en conflit -> push annulé, runner effacé\"\n  echo \"commit de l'agent conservé ? $(git -C \"$work\" cat-file -e \"$c2^{commit}\" 2>/dev/null && echo oui || echo non)\"\n  exit 1\nfi\nEOF" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T17:56:02.751Z level=INFO run=39172e79 message=evaluated permission=bash pattern="git status 2>&1" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T18:00:53.961Z level=INFO run=39172e79 message=evaluated permission=bash pattern="git status --porcelain .github/workflows/" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T18:01:08.291Z level=INFO run=39172e79 message=evaluated permission=bash pattern="grep -n \"::error::\" /tmp/run-all.out" action.permission=bash action.pattern=* action.action=allow
+    entrée: {"command": "pwd; ls -la; git status 2>&1 | head -20; git log --oneline -5 2>&1; git branch -a 2>&1 | head -20"}
+  -rwxr-xr-x 1 runner runner 14439 Dec 23 17:30 isa-pipeline-timeout.sh
+  -rwxr-xr-x 1 runner runner  6093 Dec 23 17:30 quota.sh
+  32: #   --ctl-timeout SEC     borne des contrôles (défaut 180)
+  69:     --ctl-timeout) ctl_timeout="${2-}"; shift 2 ;;
+               [ -d "$dir/.git" ] || fail "$r : dépôt absent"
+                 || fail "$r : branche $branch modifiée par l'agent"
+  -                || fail "$r : fetch origin $branch impossible"
+  -                gclean -C "$dir" rebase --abort >/dev/null 2>&1 || true
+  -                fail "$r : rebase sur origin/$branch impossible (conflit), push annulé"
+  -              || fail "$r : historique réécrit depuis le SHA de départ"
+  -              || fail "$r : copie locale incohérente"
+  outil=bash statut=error
+  20:   http-timeout-silence-test.sh
+  38:   quota-test.sh
+  49:   isa-pipeline-timeout-test.sh
+  54:   verify-status-gate-test.sh
+  69:   subagent-fail-test.sh
+  98: failed=0
+  103:     echo "::error::test listé mais absent : $t"
+  104:     failed=1
+  112:     echo "::error::test échoué : $t"
+  113:     failed=1
+    entrée: {"command": "bash opencode/tests/push-branch-test.sh 2>&1 | tail -20", "timeout": 180000}
+    entrée: {"command": "bash opencode/tests/agent-run-wippush-test.sh 2>&1 | tail -5; bash opencode/tests/critical-git-isolation-test.sh 2>&1 | tail -5", "timeout": 120000}
+  864:          [ -n "${ISA_STAMP_KEY:-}" ] || { echo "::error::secret ISA_STAMP_KEY absent (acte Papa requis)"; exit 1; }
+  870:          [ "$(tr -d '\n' < "$K" | wc -c)" -ge 64 ] || { echo "::error::ISA_STAMP_KEY trop courte (64 hex attendus)"; exit 1; }
+  2067:              echo "::error::ISA_STAMP_KEY absente : signature du carry impossible, run en échec (jamais un carry signé sans clé pour le vérifier)"
+  2142:              echo "::error::ISA_STAMP_KEY absente : rewrite carry plan impossible, run en échec"
+    entrée: {"command": "curl -sSfL -m 10 -o /tmp/actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz && echo DL_OK || echo DL_FAIL", "timeout": 20000}
+  1920:           OC_STATUS: ${{ steps.oc.outputs.status }}
+  1935:           fail() { echo "::error::$1"; exit 1; }
+  1953:             [ -n "$(wipgit -C "$dir" status --porcelain)" ] || return 0
+  1960:                 || fail "$r : commit du travail partiel impossible"
+    sortie: 15:# $WIP_STATE/status pour l'étape de contrôle.
+  77:STATUS="$WIP_STATE/status"
+  122:      timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+  128:      timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+  150:  timeout -k 5 "${WIP_AUTOSAVE_TIMEOUT:-60}" env -i PATH="${PATH}" HOME="$WIP_STATE" AS_REPO="$WIP_REPO" AS_BRANCH="$WIP_BRANCH" \
+  180:  if ! timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+  289:          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+    timeout -k 5 "${WIP_AUTOSAVE_TIMEOUT:-60}" env -i PATH="${PATH}" HOME="$WIP_STATE" AS_REPO="$WIP_REPO" AS_BRANCH="$WIP_BRANCH" \
+    if ! timeout -k 5 "$TMO" env -i PATH="${PATH}" HOME="$WIP_STATE" GIT_CONFIG_GLOBAL=/dev/null \
+  1202:             || { echo "::warning::job ou run invalide : pas de push périodique"; exit 0; }
+  1203:           [ -n "${PUSH_TOKEN:-}" ] || { echo "::warning::CI_TOKEN absent : pas de push périodique"; exit 0; }
+  1205:             || { echo "::warning::wippush/gitleaks absents : pas de push périodique"; exit 0; }
+  1206:           [ -f "$STATE_DIR/bases" ] || { echo "::warning::bases absent : pas de push périodique"; exit 0; }
+  1208:           [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::warning::BASE_SHA invalide : pas de push périodique"; exit 0; }
+  1211:             || { echo "::warning::dossier wip root inaccessible"; exit 0; }
+  2201:                 || fail "$r : lecture de la référence distante $IN_BRANCH impossible"
+  2203:                 fail "$r : référence distante $IN_BRANCH modifiée (extra en lecture seule)"
+  2216:             # fail-closed avant le commit du travail partiel et le push.
+  2221:                   || fail "$r : garde-fou de rôle ${IN_AGENT} — modifications hors ISA/plan/doc refusées, aucun commit/push"
+  2230:               sign_carry_step "$dir" || fail "$r : signature du carry (build) échouée"
+  2231:               sign_vera_carry_step "$dir" || fail "$r : signature carry plan (completeness_pre/scope_fp) échouée"
+  2338:                 || fail "$TARGET_REPO : push $state_branch impossible après $max_attempts tentatives (non-fast-forward persistant), push annulé"
+  2367:           OC_STATUS: ${{ steps.oc.outputs.status }}
+  2277:               # légitime) d'une vraie erreur de fetch/ls-remote (réseau, auth → fail-closed,
+  2294:                   fail "$TARGET_REPO : ls-remote $state_branch impossible (réseau/auth), push annulé"
+  2304:                     || fail "$TARGET_REPO : fetch $state_branch impossible (branche distante existe mais fetch en erreur), push annulé"
+    entrée: {"command": "bash opencode/tests/autosave-test.sh 2>&1 | tail -3", "timeout": 120000}
+    entrée: {"content": "#!/usr/bin/env bash\n# Démonstration : le scénario du test 3 échoue avec la logique d'origine de push_branch\n# (rebase origin/<branche> avant push, telle qu'elle était dans _agent-run.yml sur main).\nset -uo pipefail\ntmp=$(mktemp -d) || exit 1\ntrap 'rm -rf \"$tmp\"' EXIT\nd=\"$tmp/d\"; mkdir -p \"$d\"\nremote=\"$d/remote.git\"; git init -q --bare \"$remote\"\nwork=\"$d/work\"; git init -q -b feat/test \"$work\"\ngit -C \"$work\" config user.name Test; git -C \"$work\" config user.email test@example.invalid\nprintf 'ligne 1\\nligne 2\\nligne 3\\n' > \"$work/f.txt\"\ngit -C \"$work\" add f.txt; git -C \"$work\" commit -qm base\ngit -C \"$work\" push -q \"$remote\" HEAD:refs/heads/feat/test\nbase=$(git -C \"$work\" rev-parse HEAD)\n\n# Commit de l'agent, puis sauvegarde automatique du démon poussée (état WIP_STATE).\nprintf 'ligne 1\\nligne 2 agent v1\\nligne 3\\n' > \"$work/f.txt\"\ngit -C \"$work\" add f.txt; git -C \"$work\" commit -qm \"agent: c1\"\nprintf 'sauvegarde\\n' > \"$work/wip.txt\"\ngit -C \"$work\" add wip.txt; git -C \"$work\" commit -qm \"wip(autosave): arbre de travail\"\ngit -C \"$work\" push -q \"$remote\" HEAD:refs/heads/feat/test\n\n# L'agent réécrit son historique local (reset --soft) puis recommence sur les mêmes lignes.\ngit -C \"$work\" reset -q --soft \"$base\"\nprintf 'ligne 1\\nligne 2 agent v2\\nligne 3\\n' > \"$work/f.txt\"\ngit -C \"$work\" add f.txt; git -C \"$work\" commit -qm \"agent: c2\"\n\n# --- Logique d'origine de push_branch (main, avant le correctif) ---\ngit -C \"$work\" fetch -q --no-tags \"$remote\" \"+refs/heads/feat/test:refs/remotes/origin/feat/test\"\nif git -C \"$work\" rebase refs/remotes/origin/feat/test >/dev/null 2>&1; then\n  echo \"INATTENDU : le rebase a passé, le scénario n'est pas reproduct ici\"\n  exit 1\nelse\n  git -C \"$work\" rebase --abort >/dev/null 2>&1 || true\n  echo \"REPRODUIT : rebase sur origin/feat/test impossible (conflit), push annulé.\"\n  echo \"Avec le code d'origine, le job échoue ici : le runner est effacé et les\"\n  echo \"commits de l'agent (c2, arbre final) ne sont poussés nulle part.\"\n  exit 0\nfi\n", "filePath": "/tmp/prefix-test3-demo.sh"}
+    entrée: {"command": "bash /tmp/prefix-test3-demo.sh; echo \"demo exit=$?\"", "timeout": 60000}
+    entrée: {"command": "shellcheck -x opencode/*.sh targets/*.sh; echo \"shellcheck exit=$?\"", "timeout": 180000}
+    entrée: {"command": "/tmp/actionlint -ignore 'SC2129' .github/workflows/*.yml; echo \"actionlint exit=$?\"", "timeout": 60000}
+    entrée: {"command": "grep -n \"ACTIONLINT_VERSION\" .github/workflows/ci.yml; /tmp/actionlint -ignore 'SC2129' .github/workflows/_agent-run.yml; echo \"agent-run exit=$?\"; git diff --stat HEAD -- .github/workflows/ ; git status --porcelain .github/workflows/"}
+    entrée: {"command": "curl -sSfL -m 20 -o /tmp/al12.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz && mkdir -p /tmp/al12 && tar -xzf /tmp/al12.tgz -C /tmp/al12 actionlint && /tmp/al12/actionlint -ignore 'SC2129' .github/workflows/*.yml > /tmp/al12.out 2>&1; echo \"exit=$?\"; grep -c \"\" /tmp/al12.out; grep \"_agent-run\" /tmp/al12.out || echo \"aucune erreur dans _agent-run.yml\"", "timeout": 60000}
+    entrée: {"command": "bash opencode/tests/run-all.sh > /tmp/run-all.out 2>&1; rc=$?; echo \"run-all exit=$rc\"; tail -5 /tmp/run-all.out; grep -c \"^<== ok\" /tmp/run-all.out; grep -n \"::error::\" /tmp/run-all.out | head -20 || true", "timeout": 600000}
+
+--- dernières lignes ---
+  66:          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+  67:          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+  agent-run exit=0
+   .github/workflows/_agent-run.yml | 75 ++++++++++++++--------------------------
+   1 file changed, 26 insertions(+), 49 deletions(-)
+   M .github/workflows/_agent-run.yml
+  
+  --- message msg_2a410321b001p6vwx6Bf06tzl2 role=assistant agent=build
+  raisonnement: [278 car.]
+  outil=bash statut=completed
+    entrée: {"command": "curl -sSfL -m 20 -o /tmp/al12.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz && mkdir -p /tmp/al12 && tar -xzf /tmp/al12.tgz -C /tmp/al12 actionlint && /tmp/al12/actionlint -ignore 'SC2129' .github/workflows/*.yml > /tmp/al12.out 2>&1; echo \"exit=$?\"; grep -c \"\" /tmp/al12.out; grep \"_agent-run\" /tmp/al12.out || echo \"aucune erreur dans _agent-run.yml\"", "timeout": 60000}
+    sortie: exit=0
+  0
+  aucune erreur dans _agent-run.yml
+  
+  --- message msg_2a41051d1001G7JNLJ9bPrTVdZ role=assistant agent=build
+  raisonnement: [246 car.]
+  texte: Lint is green (actionlint 1.7.12, the CI-pinned version: exit 0). Now the full test suite:
+  outil=bash statut=running
+    entrée: {"command": "bash opencode/tests/run-all.sh > /tmp/run-all.out 2>&1; rc=$?; echo \"run-all exit=$rc\"; tail -5 /tmp/run-all.out; grep -c \"^<== ok\" /tmp/run-all.out; grep -n \"::error::\" /tmp/run-all.out | head -20 || true", "timeout": 600000}

@@ -1,0 +1,2100 @@
+=== session ses_d5c0af041ffePXK4LAey3KLY61 agent=build parent=- profondeur=0 ===
+--- message msg_2a3f50fd2001NOQlQwmUTMHESI role=user agent=build
+texte: "Lis /home/runner/work/_temp/oc/prompt.md et exécute-le complètement."
+--- message msg_2a3f511da001CyKOZx28g7NW90 role=assistant agent=build
+raisonnement: [81 car.]
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/_temp/oc/prompt.md"}
+  sortie: <path>/home/runner/work/_temp/oc/prompt.md</path>
+<type>file</type>
+<content>
+1: # Contexte d exécution lifeos-ci
+2: 
+3: - Job : autosave-keep-agent-commits
+4: - Agent : task
+5: - Dépôt cible : LordThiouk/lifeos-ci
+6: - Branche : fix/autosave-keep-agent-commits
+7: - lifeos_write : false
+8: - lifeos de référence : main
+9: 
+10: ## Règles
+11: 
+12: - Travaille uniquement dans les dépôts fournis ; committe ton travail validé sur la branche courante.
+13: - Jamais de push, jamais de merge, jamais gh/ssh/scp ; le workflow pousse et ouvre la PR.
+14: - Jamais de secret ni de clé en dur. Ne modifie pas main/master.
+15: - Écris un court résumé factuel (SHA, tests, résultats) dans /tmp/task_done.md.
+16: - lifeos de référence : lifeos/ (lecture seule si lifeos_write=false).
+17: - lifeos est en lecture seule : ne tente jamais de le modifier.
+18: 
+19: ## Exécution directe (obligatoire)
+20: 
+21: - Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.
+22: - Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.
+23: - Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.
+24: - Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.
+25: 
+26: ## Prompt
+27: 
+28: # lifeos-ci — la sauvegarde automatique ne doit plus faire perdre les commits d'un agent (Papa, 2026-12-23)
+29: 
+30: Dépôt lifeos-ci (public), branche `fix/autosave-keep-agent-commits`, créée depuis `main` (`9588c32`). Correctif **générique** : aucun nom de produit, de branche métier ni chemin métier en dur, ni dans le code ni dans les tests. PR en brouillon, jamais mergée par toi.
+31: 
+32: ## Cause constatée
+33: 1. `opencode/wippush.sh` (démon) appelle `opencode/autosave.sh`, qui committe `wip(autosave)` ou `wip(carry)` sur la branche de travail, puis pousse cette branche.
+34: 2. L'agent réécrit ensuite son historique local (`git reset --soft`, `commit --amend`) : le commit déjà poussé n'est plus un ancêtre de HEAD.
+35: 3. À la fin, `push_branch` dans `.github/workflows/_agent-run.yml` fait `git rebase origin/<branche>`. Les deux côtés touchent les mêmes lignes : conflit, « push annulé », et le runner est effacé. Tous les commits de l'agent sont perdus alors que son travail était valide.
+36: 
+37: ## Comportement attendu
+38: - **Cas normal inchangé** : la branche distante est un ancêtre de HEAD, ou le rebase passe.
+39: - **Conflit, et tous les commits présents seulement à distance viennent de la sauvegarde automatique de CE run** : garde les commits de l'agent et son arbre final exact, sans `--force`. Par exemple une fusion `-s ours` de la branche distante dans HEAD : l'historique sauvegardé reste visible et le push reste en avance rapide. La preuve d'origine vient des SHA notés par le démon dans son état (`WIP_STATE`), jamais du seul message de commit, qu'un agent peut imiter. Attention : un commit de l'agent poussé par le démon est aussi dans ce cas, l'arbre final de l'agent fait foi.
+40: - **Tout autre conflit** (commit d'une autre personne ou d'un autre run à distance) : n'écrase rien. Pousse les commits de l'agent sur une branche de secours distincte et valide, contenant le nom du job et l'identifiant du run, puis termine le job en échec avec un message qui nomme cette branche.
+41: - La branche de secours passe par les MÊMES contrôles que le push normal : gitleaks sur la plage complète, garde de destination, `main`/`master` interdits, ancêtre du SHA de départ, contrôle de clé ISA. Un contrôle en échec bloque aussi le secours.
+42: - Jamais de force-push. Aucun secret, jeton, contenu ni nom de fichier dans les journaux. Le jeton n'est jamais en argument ni dans une URL.
+43: - Extrais la logique dans un script testable sous `opencode/` plutôt que de l'écrire dans le YAML. Vérifie que tous les appels de `push_branch` restent couverts.
+44: 
+45: ## Tests, écrits d'abord
+46: Dépôts git locaux temporaires, sans réseau. Vois `opencode/tests/autosave-…[+1547]
+--- message msg_2a3f5198b001vnRX1VP0gQ37Ex role=assistant agent=build
+raisonnement: [138 car.]
+outil=bash statut=completed
+  entrée: {"command": "pwd && ls -la && git status && git branch -a && git log --oneline -10"}
+  sortie: /home/runner/work/lifeos-ci/lifeos-ci/target
+total 316
+drwxr-xr-x 8 runner runner   4096 Dec 23 17:30 .
+drwxr-xr-x 5 runner runner   4096 Dec 23 17:30 ..
+drwxr-xr-x 7 runner runner   4096 Dec 23 17:31 .git
+drwxr-xr-x 3 runner runner   4096 Dec 23 17:30 .github
+-rw-r--r-- 1 runner runner   3308 Dec 23 17:30 FIX-CI.md
+-rw-r--r-- 1 runner runner   1046 Dec 23 17:30 FIX-SERENA.md
+-rw-r--r-- 1 runner runner   5457 Dec 23 17:30 FIX-VERA-AUDIT.md
+-rw-r--r-- 1 runner runner  36081 Dec 23 17:30 INVENTAIRE.md
+-rw-r--r-- 1 runner runner  11801 Dec 23 17:30 README.md
+-rw-r--r-- 1 runner runner 145083 Dec 23 17:30 REPORT.md
+-rw-r--r-- 1 runner runner   4880 Dec 23 17:30 REVIEW-AGENTS-LOAD.md
+-rw-r--r-- 1 runner runner   1317 Dec 23 17:30 REVIEW-ASSEMBLE.md
+-rw-r--r-- 1 runner runner  12386 Dec 23 17:30 REVIEW-PR1.md
+-rw-r--r-- 1 runner runner   4480 Dec 23 17:30 REVIEW-PR20.md
+-rw-r--r-- 1 runner runner  26243 Dec 23 17:30 REVIEW.md
+-rw-r--r-- 1 runner runner   5457 Dec 23 17:30 TESTS-DIAG.md
+drwxr-xr-x 5 runner runner   4096 Dec 23 17:30 docs
+-rw-r--r-- 1 runner runner    929 Dec 23 17:30 models.txt
+drwxr-xr-x 4 runner runner   4096 Dec 23 17:30 opencode
+drwxr-xr-x 2 runner runner   4096 Dec 23 17:30 prompts
+drwxr-xr-x 2 runner runner   4096 Dec 23 17:30 targets
+On branch fix/autosave-keep-agent-commits
+Your branch is up to date with 'origin/fix/autosave-keep-agent-commits'.
+
+nothing to commit, working tree clean
+* fix/autosave-keep-agent-commits
+  remotes/origin/cursor/agent-idle-push-e410
+  remotes/origin/cursor/agent-run-parallel-plan-8312
+  remotes/origin/cursor/build-nominal-reanchor-evidence-5465
+  remotes/origin/cursor/close-prep-claim-id-only-d865
+  remotes/origin/cursor/close-prep-phase2-exclude-d865
+  remotes/origin/cursor/driver-f5-19-prompt-e410
+  remotes/origin/cursor/driver-f6-prompts-e410
+  remotes/origin/cursor/e3-accel-forge-e410
+  remotes/origin/cursor/e3-backend-carry-e410
+  remotes/origin/cursor/e3-carry-build-papa-e410
+  remotes/origin/cursor/e3-disable-wip-carry-e410
+  remotes/origin/cursor/e3-disable-wip-on-fix-e410
+  remotes/origin/cursor/e3-forge-ms-mimo-e410
+  remotes/origin/cursor/e3-isa-stamp-seed-e410
+  remotes/origin/cursor/e3-lot-carry-pf2-e410
+  remotes/origin/cursor/e3-serena-key-hint-e410
+  remotes/origin/cursor/essai5-smoke-prep-e410
+  remotes/origin/cursor/etape-a-isa-replace-e410
+  remotes/origin/cursor/etape-a-slice-a1a8-e410
+  remotes/origin/cursor/f0-corpus-measure-8577
+  remotes/origin/cursor/f4-21-forge-prompt-e410
+  remotes/origin/cursor/f4-23-forge-prompt-e410
+  remotes/origin/cursor/f4-24-forge-prompt-e410
+  remotes/origin/cursor/f421-finish-prompt-e410
+  remotes/origin/cursor/f427-verify-prompt-e410
+  remotes/origin/cursor/f428-finish-prompt-e410
+  remotes/origin/cursor/f428-prompt-e410
+  remotes/origin/cursor/f430-finish-prompt-e410
+  remotes/origin/cursor/f6-run-1113a93-5e1f
+  remotes/origin/cursor/features-chain-propagation-1e7c
+  remotes/origin/cursor/fix-f6-hash-verify-cmds-8189
+  remotes/origin/cursor/fix-max-global-dash-f30c
+  remotes/origin/cursor/fix-serena-stop-step-618d
+  remotes/origin/cursor/fix-sign-verify-carry-2033
+  remotes/origin/cursor/fix-venv-relocate-scripts-8189
+  remotes/origin/cursor/fr-completeness-pre-618d
+  remotes/origin/cursor/fr01-build-maison-serena-618d
+  remotes/origin/cursor/fr01-s12-and-verify-prompts-618d
+  remotes/origin/cursor/fullrun-ci-token-secrets-618d
+  remotes/origin/cursor/galass-prompts-e410
+  remotes/origin/cursor/isa-human-tick-f078
+  remotes/origin/cursor/isa-pipeline-assembler-plan-b11a
+  remotes/origin/cursor/isa-pipeline-e2e-fixes-7b01
+  remotes/origin/cursor/l5-backend-review-prompt-e410
+  remotes/origin/cursor/lifeos-clone-hang-e410
+  remotes/origin/cursor/lot-b-build-parallel-6af7
+  remotes/origin/cursor/lot-bugs-tests-prompt-e410
+  remotes/origin/cursor/lot-c-verify-parallel-a030
+  remotes/origin/cursor/lot-d-max-parallel-9b4b
+  remotes/origin/cursor/lot-isc10-etape2-prompt-e410
+  remotes/origin/cursor/lot-isc10-prompts-e410
+  remotes/or…[+12495]
+outil=bash statut=completed
+  entrée: {"command": "ls -la /home/runner/work/lifeos-ci/lifeos-ci/"}
+  sortie: total 20
+drwxr-xr-x  5 runner runner 4096 Dec 23 17:30 .
+drwxr-xr-x  3 runner runner 4096 Dec 23 17:30 ..
+drwxr-xr-x  8 runner runner 4096 Dec 23 17:30 ci
+dr-xr-xr-x 16 runner runner 4096 Dec 23 17:30 lifeos
+drwxr-xr-x  8 runner runner 4096 Dec 23 17:30 target
+
+--- message msg_2a3f52189001vttJ5PiifchsVR role=assistant agent=build
+raisonnement: [187 car.]
+outil=bash statut=completed
+  entrée: {"command": "ls -la opencode opencode/tests .github/workflows && wc -l opencode/*.sh opencode/tests/*.sh .github/workflows/*.yml", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: .github/workflows:
+total 608
+drwxr-xr-x 2 runner runner   4096 Dec 23 17:30 .
+drwxr-xr-x 3 runner runner   4096 Dec 23 17:30 ..
+-rw-r--r-- 1 runner runner 129709 Dec 23 17:30 _agent-run.yml
+-rw-r--r-- 1 runner runner   8934 Dec 23 17:30 _next.yml
+-rw-r--r-- 1 runner runner   8114 Dec 23 17:30 ci.yml
+-rw-r--r-- 1 runner runner   7876 Dec 23 17:30 fr-build-aditi-ui.yml
+-rw-r--r-- 1 runner runner   7882 Dec 23 17:30 fr-build-anvil.yml
+-rw-r--r-- 1 runner runner   7759 Dec 23 17:30 fr-build-engineer.yml
+-rw-r--r-- 1 runner runner   5955 Dec 23 17:30 fr-build-feature.yml
+-rw-r--r-- 1 runner runner   7951 Dec 23 17:30 fr-build-forge-code.yml
+-rw-r--r-- 1 runner runner  24900 Dec 23 17:30 fr-build-parallel.yml
+-rw-r--r-- 1 runner runner   8207 Dec 23 17:30 fr-close-max.yml
+-rw-r--r-- 1 runner runner   8042 Dec 23 17:30 fr-completeness-pre.yml
+-rw-r--r-- 1 runner runner  30177 Dec 23 17:30 fr-fullrun.yml
+-rw-r--r-- 1 runner runner  24792 Dec 23 17:30 fr-max-parallel.yml
+-rw-r--r-- 1 runner runner   5810 Dec 23 17:30 fr-plan-serena.yml
+-rw-r--r-- 1 runner runner   6017 Dec 23 17:30 fr-plan-vera.yml
+-rw-r--r-- 1 runner runner   8207 Dec 23 17:30 fr-sign-verify.yml
+-rw-r--r-- 1 runner runner   7322 Dec 23 17:30 fr-verify-code-review.yml
+-rw-r--r-- 1 runner runner   7318 Dec 23 17:30 fr-verify-forge-audit.yml
+-rw-r--r-- 1 runner runner  20573 Dec 23 17:30 fr-verify-parallel.yml
+-rw-r--r-- 1 runner runner   7339 Dec 23 17:30 fr-verify-silas.yml
+-rw-r--r-- 1 runner runner   9169 Dec 23 17:30 inventory-opencode-free-models.yml
+-rw-r--r-- 1 runner runner  18023 Dec 23 17:30 isa-human-tick.yml
+-rw-r--r-- 1 runner runner  33978 Dec 23 17:30 isa-pipeline.yml
+-rw-r--r-- 1 runner runner   2286 Dec 23 17:30 list-stale-build-branches.yml
+-rw-r--r-- 1 runner runner 150581 Dec 23 17:30 opencode-fullrun.yml
+-rw-r--r-- 1 runner runner   1621 Dec 23 17:30 pipeline.yml
+-rw-r--r-- 1 runner runner   2833 Dec 23 17:30 task.yml
+
+opencode:
+total 700
+drwxr-xr-x 4 runner runner  4096 Dec 23 17:30 .
+drwxr-xr-x 8 runner runner  4096 Dec 23 17:30 ..
+-rwxr-xr-x 1 runner runner 12128 Dec 23 17:30 agent-trace.py
+-rwxr-xr-x 1 runner runner   905 Dec 23 17:30 allowed-repos.sh
+-rw-r--r-- 1 runner runner  1200 Dec 23 17:30 autosave-deny.txt
+-rwxr-xr-x 1 runner runner 13617 Dec 23 17:30 autosave.sh
+-rwxr-xr-x 1 runner runner  5321 Dec 23 17:30 autostop-watch.sh
+-rwxr-xr-x 1 runner runner  6310 Dec 23 17:30 bench-capped
+-rwxr-xr-x 1 runner runner  7588 Dec 23 17:30 build-merge-back.sh
+-rwxr-xr-x 1 runner runner  9198 Dec 23 17:30 build-parallel-plan.sh
+-rwxr-xr-x 1 runner runner  6424 Dec 23 17:30 build-sign-post-merge.sh
+-rwxr-xr-x 1 runner runner  1134 Dec 23 17:30 check-agent.sh
+-rwxr-xr-x 1 runner runner  9449 Dec 23 17:30 checkpoint.sh
+-rw-r--r-- 1 runner runner  6906 Dec 23 17:30 ci-preamble.md
+drwxr-xr-x 2 runner runner  4096 Dec 23 17:30 config
+-rw-r--r-- 1 runner runner   823 Dec 23 17:30 done-check-call.sh
+-rwxr-xr-x 1 runner runner 17498 Dec 23 17:30 done_check.sh
+-rwxr-xr-x 1 runner runner 27597 Dec 23 17:30 emu-e2e.sh
+-rwxr-xr-x 1 runner runner  2747 Dec 23 17:30 ensure-completeness-pre.sh
+-rwxr-xr-x 1 runner runner 21296 Dec 23 17:30 extra-repos.sh
+-rwxr-xr-x 1 runner runner  6315 Dec 23 17:30 feature-overlap.sh
+-rw-r--r-- 1 runner runner  6288 Dec 23 17:30 hf-corpus.sh
+-rwxr-xr-x 1 runner runner  8021 Dec 23 17:30 human-tick-pr.sh
+-rwxr-xr-x 1 runner runner  2862 Dec 23 17:30 install-hook-profile.sh
+-rwxr-xr-x 1 runner runner 11568 Dec 23 17:30 internal-logs.sh
+-rwxr-xr-x 1 runner runner 26007 Dec 23 17:30 isa-features.sh
+-rwxr-xr-x 1 runner runner 12901 Dec 23 17:30 isa-pipeline-advance.sh
+-rwxr-xr-x 1 runner runner  8260 Dec 23 17:30 isa-pipeline-close-prep.sh
+-rwxr-xr-x 1 runner runner  3467 Dec 23 17:30 isa-pipeline-dash-refresh.sh
+-rwxr-xr-x 1 runner runner 10492 Dec 23 17:30 isa-pipeline-dashboard.sh
+-rwxr-xr-x 1 runner runner 17643 Dec 23 17:30 isa-pipeline-router.sh
+-rwxr-xr-x 1 runner runner  4711 Dec 23 17:30 isa-pipeline-stop.sh
+-rwxr-xr-x 1 runner…[+13188]
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/wippush.sh"}
+  sortie: <path>/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/wippush.sh</path>
+<type>file</type>
+<content>
+1: #!/usr/bin/env bash
+2: # Push périodique des commits wip pendant un FullRun : un commit local n'est plus perdu si le run
+3: # est annulé ou si le contrôle final refuse le push. Modèle du journal en direct (livelog.sh) :
+4: # démon root lancé AVANT opencode, jeton sur stdin (jamais dans l'environnement d'opencode, un
+5: # fichier, une URL ou un argument), outils figés en root.
+6: #   wippush.sh once    un passage (tests, et appelé par daemon)
+7: #   wippush.sh daemon  passages toutes les IN_WIP_PUSH_MIN minutes (défaut 30) jusqu'à SIGTERM
+8: # Chaque passage : si la branche de travail a de nouveaux commits depuis le dernier push, scanner
+9: # la plage dernier-poussé..HEAD avec gitleaks (copie figée, config et ignores du BASE_SHA) puis avec
+10: # le contrôle de clé ISA ; si propre, pousser la branche seulement (jamais main, jamais force, un
+11: # non-fast-forward est refusé par git) ; sinon écrire une ligne [suivi] et réessayer au passage
+12: # suivant. Ne sort jamais de valeur de secret. N'échoue jamais le run : tout échec est une ligne
+13: # [suivi] et le prochain passage rattrape.
+14: # Sortie : uniquement des lignes [suivi] (heure, SHA court, nom de fichier assaini), ajoutées à
+15: # $WIP_STATE/status pour l'étape de contrôle.
+16: set +x
+17: set -uo pipefail
+18: here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+19: allowed="$here/allowed-repos.sh"
+20: [ -f "$allowed" ] || allowed="$here/../targets/allowed-repos.sh"
+21: if [ ! -f "$allowed" ]; then
+22:   echo "allowed-repos.sh introuvable : $allowed" >&2
+23:   exit 1
+24: fi
+25: # shellcheck source=opencode/allowed-repos.sh
+26: # shellcheck disable=SC1091
+27: . "$allowed"
+28: set +e -u -o pipefail
+29: type allowed_repo >/dev/null 2>&1 || { echo "allowed-repos.sh incomplet" >&2; exit 1; }
+30: : "${WIP_STATE:?}" "${WIP_REPO:?}" "${WIP_BRANCH:?}" "${WIP_JOB:?}" "${WIP_RUN:?}"
+31: if [ -n "${WIP_REMOTE:-}" ]; then
+32:   REMOTE="$WIP_REMOTE"
+33: elif [ -n "${TARGET_REPO:-}" ]; then
+34:   allowed_repo "$TARGET_REPO" || { echo "TARGET_REPO invalide" >&2; exit 2; }
+35:   REMOTE="https://github.com/LordThiouk/${TARGET_REPO}.git"
+36: else
+37:   echo "WIP_REMOTE ou TARGET_REPO requis" >&2
+38:   exit 2
+39: fi
+40: GL="${WIP_GITLEAKS:-gitleaks}"
+41: MIN="${IN_WIP_PUSH_MIN:-30}"
+42: TRIES="${WIP_TRIES:-2}"; TMO="${WIP_TIMEOUT:-60}"
+43: # Passage borné (défaut 120 s) et contrôles (gitleaks, diff de clé ISA) bornés à 180 s : un
+44: # blocage du passage ou d'un contrôle ne fige jamais le superviseur.
+45: PASS_TMO="${WIP_PASS_TIMEOUT:-120}"
+46: CTL_TMO="${WIP_CTL_TIMEOUT:-180}"
+47: RETRY="${WIP_RETRY_SEC:-15}"
+48: [[ "$MIN" =~ ^[0-9]{1,3}$ && "$MIN" -ge 1 && "$MIN" -le 720 ]] || MIN=30
+49: [[ "$PASS_TMO" =~ ^[0-9]{1,4}$ && "$PASS_TMO" -ge 1 ]] || PASS_TMO=120
+50: [[ "$CTL_TMO" =~ ^[0-9]{1,4}$ && "$CTL_TMO" -ge 1 ]] || CTL_TMO=180
+51: [[ "$RETRY" =~ ^[0-9]{1,3}$ && "$RETRY" -ge 1 && "$RETRY" -le 300 ]] || RETRY=15
+52: self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
+53: INTERVAL=$(( MIN * 60 ))
+54: # Tests locaux seulement (comme LIVE_INTERVAL de livelog.sh) : intervalle en secondes.
+55: if [[ "${WIP_INTERVAL_SEC:-}" =~ ^[0-9]{1,4}$ ]] && [ "${WIP_INTERVAL_SEC}" -ge 1 ]; then
+56:   INTERVAL="$WIP_INTERVAL_SEC"
+57: fi
+58: FIRST="${WIP_FIRST:-120}"
+59: [[ "$FIRST" =~ ^[0-9]{1,4}$ ]] || FIRST=120
+60: [[ "$TRIES" =~ ^[1-5]$ ]] || TRIES=2
+61: [[ "$TMO" =~ ^[0-9]{1,3}$ && "$TMO" -ge 5 ]] || TMO=60
+62: [[ "$WIP_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "job invalide" >&2; exit 2; }
+63: [[ "$WIP_RUN" =~ ^[0-9]{1,20}$ ]] || { echo "run invalide" >&2; exit 2; }
+64: 
+65: # Mêmes règles que la garde d'entrée du workflow : une seule branche de fonctionnalité.
+66: valid_branch() {
+67:   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || return 1
+68:   case "${1,,}" in
+69:     main|master|head|refs/*|*..*|*/|*.lock|fullrun-logs/*|fullrun-prompts|fullrun-pr…[+12600]
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/autosave.sh"}
+  sortie: <path>/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/autosave.sh</path>
+<type>file</type>
+<content>
+1: #!/usr/bin/env bash
+2: # Sauvegarde automatique du travail d'un FullRun, appelée par wippush.sh avant chaque push : un
+3: # runner qui tombe (annulation, panne, quota) ne perd plus le report ISA, le point de reprise ni
+4: # l'arbre de code non commité.
+5: #
+6: #   autosave.sh once        un passage (commits locaux `wip(carry)` puis `wip(autosave)`)
+7: #
+8: # Deux groupes, deux commits :
+9: #  1. carry/checkpoint : MEMORY/WORK/<slug>/fullrun-carry.json (limité à l'ISA du run quand
+10: #     AS_ISA_PATH ou AS_ISA_SCOPED=1 est défini) et .fullrun/<job>_checkpoint.json
+11: #     (de simples indices de reprise, JSON valide, taille bornée). Message `wip(carry)`.
+12: #  2. arbre de code : tout le reste modifié ou nouveau, SAUF la liste d'exclusion
+13: #     (opencode/autosave-deny.txt : .env, clés et keystores, google-services, comptes de service,
+14: #     secrets PSP, builds et dépendances…), les liens symboliques, les binaires et les fichiers trop gros.
+15: #     Message `wip(autosave)`.
+16: # Règles fixes :
+17: #  - jamais `git add -A` ni `git add .` : seuls des chemins nommés un à un, déjà filtrés, sont ajoutés ;
+18: #  - gitleaks (config et ignores du run) scanne le contenu INDEXÉ avant le commit ; un fichier qui fuit
+19: #    est retiré de l'index et reste non commité, le reste est sauvé ; un contrôle impossible = rien commité ;
+20: #  - le commit ne prend que ces chemins (`git commit -- chemins`) : l'index de l'agent n'est pas touché ;
+21: #  - aucun passage si l'agent tient l'index (index.lock), si une fusion/un rebase est en cours, ou si la
+22: #    branche courante n'est pas la branche de travail ;
+23: #  - exécuté comme propriétaire du dépôt (setpriv) quand le démon est root : aucun fichier root dans .git ;
+24: #  - les messages ne contiennent aucun mot de la porte de clôture (verdict, isa, phase, complete…) et le
+25: #    commit part hors d'opencode : aucune porte ni hook n'est contourné ou modifié.
+26: # Sortie : une ligne de suivi par fait (jamais un secret, un contenu, ni un chemin hors liste assainie).
+27: set +x
+28: set -uo pipefail
+29: HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+30: : "${AS_REPO:?}" "${AS_BRANCH:?}" "${AS_TMP:?}"
+31: GL="${AS_GITLEAKS:-gitleaks}"
+32: CTL="${AS_CTL_TIMEOUT:-120}"
+33: MAXB="${AS_MAX_BYTES:-5242880}"
+34: DENY="${AS_DENY_FILE:-$HERE/autosave-deny.txt}"
+35: [[ "$CTL" =~ ^[0-9]{1,4}$ ]] || CTL=120
+36: [[ "$MAXB" =~ ^[0-9]{1,9}$ ]] || MAXB=5242880
+37: 
+38: [ -d "$AS_REPO/.git" ] || exit 0
+39: [ -f "$DENY" ] || { echo "autosave : liste d'exclusion introuvable, rien commité"; exit 0; }
+40: OWNER_UID=$(stat -c %u "$AS_REPO/.git" 2>/dev/null || echo 0)
+41: OWNER_GID=$(stat -c %g "$AS_REPO/.git" 2>/dev/null || echo 0)
+42: 
+43: as_git() {
+44:   local base=(env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+45:               GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+46:               git -C "$AS_REPO" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false
+47:                   -c core.quotepath=false)
+48:   if [ "$(id -u)" = 0 ] && [ "$OWNER_UID" != 0 ]; then
+49:     setpriv --reuid="$OWNER_UID" --regid="$OWNER_GID" --clear-groups "${base[@]}" "$@"
+50:   else
+51:     "${base[@]}" "$@"
+52:   fi
+53: }
+54: 
+55: # --- Conditions de passage --------------------------------------------------------------------
+56: G="$AS_REPO/.git"
+57: [ -e "$G/index.lock" ] && { echo "autosave : index occupé par l'agent, on réessaie au prochain passage"; exit 0; }
+58: for m in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+59:   [ -e "$G/$m" ] && { echo "autosave : opération git en cours ($m), rien commité"; exit 0; }
+60: done
+61: cur=$(as_git symbolic-ref -q --short HEAD 2>/dev/null || true)
+62: [ "$cur" = "$AS_BRANCH" ] || { echo "autosave : branche courante différente de la branche de travail, rien commité"…[+11095]
+--- message msg_2a3f5dd6c0011cCSlwCFcKDeq7 role=assistant agent=build
+raisonnement: [223 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"push_branch\\|WIP_STATE\\|wippush\\|gitleaks\\|ISA_KEY\\|dry_run\\|allowed_repo\\|DEST\" .github/workflows/_agent-run.yml | head -200", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: 246:          # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
+250:            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+267:          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+701:      - name: Installer opencode et gitleaks
+707:          f="$RUNNER_TEMP/gitleaks.tgz"
+708:          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+710:          mkdir -p "$RUNNER_TEMP/gl" && tar -xzf "$f" -C "$RUNNER_TEMP/gl" gitleaks
+711:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+713:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+716:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /opt/fullrun-tools/gitleaks
+717:          gitleaks version
+719:      # Chiffrement des instantanés du journal en direct quand gitleaks trouve encore
+1156:          [ -x "$T/livelog.sh" ] && [ -x "$T/gitleaks" ] \
+1161:          if git -C target cat-file -e "HEAD:.gitleaks.toml" 2>/dev/null; then
+1162:            git -C target show "HEAD:.gitleaks.toml" | sudo tee "$T/gitleaks.toml" >/dev/null
+1163:            sudo chmod 0644 "$T/gitleaks.toml"
+1164:            gcfg="$T/gitleaks.toml"
+1174:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+1204:          [ -x "$T/wippush.sh" ] && [ -x "$T/gitleaks" ] \
+1205:            || { echo "::warning::wippush/gitleaks absents : pas de push périodique"; exit 0; }
+1209:          gcfg=""; [ -f "$T/gitleaks.toml" ] && gcfg="$T/gitleaks.toml"
+1214:            WIP_STATE="$L" WIP_REPO="$GITHUB_WORKSPACE/target" WIP_BRANCH="$IN_BRANCH" \
+1216:            WIP_BASE_SHA="$BASE_SHA" WIP_GITLEAKS="$T/gitleaks" WIP_GL_CONFIG="$gcfg" \
+1217:            WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+1223:            setsid -f nice -n 0 "$T/wippush.sh" daemon > "$RUNNER_TEMP/wip.out" 2>&1 &
+1230:          [ "$ok" = 1 ] || { echo "::warning::démon wippush non démarré : le run continue sans"; exit 0; }
+1232:          echo "- Push wip : branche \`$IN_BRANCH\` toutes les 15 min (autosave + gitleaks)" >> "$GITHUB_STEP_SUMMARY"
+1510:            # par la collecte (masquage redact-log.sh + gitleaks au push).
+1516:            OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+1543:              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+1644:              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+1848:      # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
+1912:      - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+1979:          push_branch() {
+2012:            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+2042:            [ -s /opt/fullrun-tools/gitleaks.toml ] && glcfg=/opt/fullrun-tools/gitleaks.toml
+2045:                 --token-stdin --gitleaks "$TOOLS_DIR/opencode/gitleaks" \
+2046:                 ${glcfg:+--gitleaks-config "$glcfg"}; then
+2263:            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+2379:              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-wippush-test.sh"}
+  sortie: <path>/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/agent-run-wippush-test.sh</path>
+<type>file</type>
+<content>
+1: #!/usr/bin/env bash
+2: # Vérifie wippush + OOM + progress branchés dans _agent-run.yml (mini FullRun).
+3: #   opencode/tests/agent-run-wippush-test.sh
+4: set -euo pipefail
+5: here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+6: # shellcheck source=opencode/tests/lib.sh
+7: . "$here/tests/lib.sh"
+8: 
+9: wf="$here/../.github/workflows/_agent-run.yml"
+10: [ -f "$wf" ] || ko "workflow introuvable : $wf"
+11: 
+12: python3 - "$wf" <<'PY' || exit 1
+13: import sys
+14: import yaml
+15: 
+16: y = yaml.safe_load(open(sys.argv[1]))
+17: steps = y["jobs"]["run"]["steps"]
+18: names = [s.get("name", "") for s in steps]
+19: 
+20: def idx(needle):
+21:     for i, n in enumerate(names):
+22:         if needle in n:
+23:             return i
+24:     raise AssertionError("step introuvable : %s" % needle)
+25: 
+26: i_live = idx("Journal en direct")
+27: i_wip = idx("Push périodique des wip")
+28: i_oom = idx("Protection mémoire")
+29: i_oc = idx("Exécuter opencode")
+30: assert i_live < i_wip < i_oom < i_oc, "wippush/OOM doivent être entre livelog et opencode"
+31: 
+32: wip = steps[i_wip]
+33: assert wip.get("id") == "wip", "l'étape wippush doit exposer id=wip"
+34: assert wip.get("continue-on-error") is True, "l'échec wippush ne doit jamais arrêter le run"
+35: env = wip.get("env", {})
+36: assert "CI_TOKEN" in str(env.get("PUSH_TOKEN")), "wippush doit utiliser CI_TOKEN"
+37: 
+38: run = wip.get("run", "")
+39: for needle in (
+40:     'setsid -f nice -n 0 "$T/wippush.sh" daemon',
+41:     "WIP_TOKEN_STDIN=1",
+42:     'WIP_REPO="$GITHUB_WORKSPACE/target"',
+43:     'TARGET_REPO="$TARGET_REPO"',
+44:     "WIP_AUTOSAVE_DENY=",
+45:     'WIP_ISA_PATH="${IN_ISA:-}"',
+46:     "WIP_ISA_SCOPED=1",
+47:     "IN_WIP_PUSH_MIN=15",
+48:     "STATE_DIR/bases",
+49:     "sudo -n env -i",
+50: ):
+51:     assert needle in run, "démon wippush incomplet : %r absent" % needle
+52: 
+53: oom = steps[i_oom].get("run", "")
+54: assert "oom_score_adj" in oom, "protection OOM absente"
+55: assert "/opt/fullrun-wip/pid" in oom, "OOM ne protège pas wippush"
+56: assert "/opt/fullrun-live/pid" in oom, "OOM ne protège pas livelog"
+57: 
+58: oc = steps[i_oc].get("run", "")
+59: for needle in (
+60:     "/opt/fullrun-tools/progress.sh start",
+61:     "/opt/fullrun-tools/progress.sh loop",
+62:     "progress.sh once fin",
+63:     "OC_PROGRESS_INTERVAL=120",
+64: ):
+65:     assert needle in oc, "progress.sh non branché pendant opencode : %r" % needle
+66: 
+67: print("OK   wippush + OOM + progress branchés avant/pendant opencode")
+68: PY
+69: 
+70: echo "PASS agent-run-wippush : démons wip/OOM/progress branchés dans _agent-run.yml"
+
+(End of file - total 70 lines)
+</content>
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/autosave-test.sh"}
+  sortie: <path>/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/autosave-test.sh</path>
+<type>file</type>
+<content>
+1: #!/usr/bin/env bash
+2: # Test local de la sauvegarde automatique (autosave.sh, via wippush.sh) sur de vrais dépôts git et un
+3: # vrai gitleaks. Prouve en particulier :
+4: #  A. un commit `wip(carry)` / `wip(autosave)` ne déclenche pas la porte de clôture (aucun de ses mots
+5: #     n'est dans la regex de la porte, lue dans le plugin LifeOS quand il est présent) ;
+6: #  B. un fichier interdit (.env, clés, keystores, google-services, comptes de service, secrets PSP, builds,
+7: #     dépendances…) n'est jamais commité, jamais poussé, et reste intact dans l'arbre ;
+8: #  C. une fuite (faux jeton généré à l'exécution) n'est ni commitée ni poussée, sa valeur n'apparaît nulle part.
+9: # + jamais `git add -A`, index de l'agent intact, verrou d'index, mauvaise branche, gitleaks absent = rien commité.
+10: #   opencode/tests/autosave-test.sh
+11: set -uo pipefail
+12: here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+13: # shellcheck source=opencode/tests/lib.sh
+14: . "$here/tests/lib.sh"
+15: tmp=$(mktemp -d) || exit 1
+16: trap 'rm -rf "$tmp"' EXIT
+17: gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+18: AS="$here/autosave.sh"
+19: export AS_GITLEAKS="$gl" AS_TMP="$tmp" AS_DENY_FILE="$here/autosave-deny.txt" AS_BRANCH=feat/test
+20: 
+21: newrepo() { # $1 = dossier
+22:   rm -rf "$1"; git init -q -b feat/test "$1"
+23:   git -C "$1" config user.name Test; git -C "$1" config user.email test@example.invalid
+24:   mkdir -p "$1/MEMORY/WORK/s" "$1/.fullrun" "$1/src" "$1/docs"
+25:   printf -- '---\nphase: climbing\n---\n' > "$1/MEMORY/WORK/s/ISA.md"
+26:   printf 'v1\n' > "$1/src/mod.py"; printf 'gone\n' > "$1/src/old.py"
+27:   git -C "$1" add -A && git -C "$1" commit -qm base
+28: }
+29: run_as() { AS_REPO="$1" bash "$AS" > "$tmp/out.txt" 2>&1; }
+30: files_ever() { git -C "$1" log --all --name-only --format= | sort -u; }
+31: 
+32: # --- 0. jamais git add -A / add . / add --all -------------------------------------------------
+33: grep -nE 'git[^#]*\badd\b[^#]*(-A\b|--all\b|[[:space:]]\.([[:space:]]|$))' "$AS" | grep -v '^[0-9]*:#' && ko "autosave.sh contient un git add aveugle"
+34: grep -nE 'as_git add -- "\$\{LP\[@\]\}"' "$AS" >/dev/null || ko "git add nominatif littéral (:(literal)) attendu"
+35: ok "aucun git add -A / . / --all : seuls des chemins nommés sont ajoutés"
+36: 
+37: # --- A. carry + checkpoint : commit wip(carry), index de l'agent intact, porte de clôture muette -------
+38: R="$tmp/a"; newrepo "$R"
+39: printf '{"payload":{"v":1,"isa":"s","head":"","steps":{}},"sig":"x"}\n' > "$R/MEMORY/WORK/s/fullrun-carry.json"
+40: printf '{"version":1,"job":"j","steps":{"1":{"status":"done"}},"verdicts":[]}\n' > "$R/.fullrun/j_checkpoint.json"
+41: printf '{"k":"v"}\n' > "$R/credentials.json"; git -C "$R" add -f credentials.json   # indexé par l'agent, interdit pour l'autosave
+42: h0=$(git -C "$R" rev-parse HEAD)
+43: run_as "$R"
+44: h1=$(git -C "$R" rev-parse HEAD)
+45: [ "$h1" != "$h0" ] || ko "aucun commit wip(carry) : $(cat "$tmp/out.txt")"
+46: msg=$(git -C "$R" log -1 --format=%s)
+47: [ "$msg" = "wip(carry): reprise du run" ] || ko "message inattendu : $msg"
+48: got=$(git -C "$R" show --name-only --format= HEAD | sort | tr '\n' ' ')
+49: [ "$got" = ".fullrun/j_checkpoint.json MEMORY/WORK/s/fullrun-carry.json " ] || ko "fichiers du commit wip(carry) : $got"
+50: [ "$(git -C "$R" diff --cached --name-only)" = "credentials.json" ] || ko "l'index de l'agent a été touché : $(git -C "$R" diff --cached --name-only)"
+51: files_ever "$R" | grep -qx credentials.json && ko "credentials.json indexé par l'agent a été commité par l'autosave"
+52: ok "carry + checkpoint commités en wip(carry) ; l'index de l'agent reste tel quel (credentials.json toujours indexé, non commité)"
+53: 
+54: # Porte de clôture du plugin LifeOS : regex lue dans le plugin si présent, sinon copie de référence.
+55: plugin="${LIFEOS_PLUGIN:-$here/../../lifeos/opencode/…[+16100]
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh"}
+  sortie: <path>/home/runner/work/lifeos-ci/lifeos-ci/target/opencode/tests/run-all.sh</path>
+<type>file</type>
+<content>
+1: #!/usr/bin/env bash
+2: # Lance tous les tests de ce dépôt. Code de sortie non nul si un test échoue ou si
+3: # un fichier *-test.sh présent n'est pas explicitement listé ci-dessous.
+4: #   bash opencode/tests/run-all.sh
+5: set -euo pipefail
+6: here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+7: 
+8: # Liste explicite : la preuve que chaque test du socle est lancé (aucun oubli).
+9: TESTS=(
+10:   agent-run-concurrency-test.sh
+11:   hf-corpus-test.sh
+12:   agent-run-flutter-test.sh
+13:   agent-autostop-test.sh
+14:   agent-run-livelog-test.sh
+15:   agent-run-preflight-test.sh
+16:   agent-run-build-reanchor-test.sh
+17:   agent-run-wippush-test.sh
+18:   agent-run-silence-test.sh
+19:   silence-watch-test.sh
+20:   http-timeout-silence-test.sh
+21:   agents-load-test.sh
+22:   allowed-repos-test.sh
+23:   allowed-repos-lifeos-test.sh
+24:   autosave-test.sh
+25:   critical-state-isolation-test.sh
+26:   critical-frozen-tools-test.sh
+27:   critical-git-isolation-test.sh
+28:   internals-test.sh
+29:   internal-logs-test.sh
+30:   role-guards-test.sh
+31:   agent-trace-test.sh
+32:   lifeos-chain-test.sh
+33:   lifeos-guard-test.sh
+34:   memcap-livelog-test.sh
+35:   memcap-test.sh
+36:   notify-test.sh
+37:   quota-test.sh
+38:   redact-test.sh
+39:   isa-features-test.sh
+40:   build-parallel-plan-test.sh
+41:   isa-ui-scope-test.sh
+42:   build-parallel-e2e-harness-test.sh
+43:   human-tick-pr-test.sh
+44:   isa-pipeline-concurrency-test.sh
+45:   isa-pipeline-advance-test.sh
+46:   isa-pipeline-wake-test.sh
+47:   isa-pipeline-prompt-guard-test.sh
+48:   isa-pipeline-timeout-test.sh
+49:   isa-pipeline-bricks-test.sh
+50:   isa-pipeline-close-prep-test.sh
+51:   isa-pipeline-stop-test.sh
+52:   verify-verdict-test.sh
+53:   verify-status-gate-test.sh
+54:   verify-raw-tests-test.sh
+55:   verify-mech-checks-test.sh
+56:   verify-workflow-test.sh
+57:   reject-cache-hit-test.sh
+58:   sign-vera-carry-test.sh
+59:   ensure-completeness-pre-test.sh
+60:   verify-parallel-plan-test.sh
+61:   max-parallel-plan-test.sh
+62:   isa-pipeline-router-test.sh
+63:   isa-pipeline-dashboard-test.sh
+64:   isa-pipeline-dash-refresh-test.sh
+65:   max-global-preflight-feature-test.sh
+66:   max-global-preflight-gate-test.sh
+67:   split-diff-test.sh
+68:   subagent-fail-test.sh
+69:   watchdog-test.sh
+70:   upstream-fullrun/agent-idle-test.sh
+71:   upstream-fullrun/allowed-repos-cwd-test.sh
+72:   upstream-fullrun/chain-step-test.sh
+73:   upstream-fullrun/checkpoint-watchdog-verdict-test.sh
+74:   upstream-fullrun/done-check-test.sh
+75:   upstream-fullrun/extra-repos-test.sh
+76:   upstream-fullrun/ffmpeg-install-test.sh
+77:   upstream-fullrun/first-link-prompt-test.sh
+78:   upstream-fullrun/hmac-state-test.sh
+79:   upstream-fullrun/hook-profile-install-test.sh
+80:   upstream-fullrun/leaklog-test.sh
+81:   upstream-fullrun/livelog-test.sh
+82:   upstream-fullrun/merge-signed-carry-test.sh
+83:   upstream-fullrun/oc-deadline-test.sh
+84:   upstream-fullrun/preannot-test.sh
+85:   upstream-fullrun/preflight-test.sh
+86:   upstream-fullrun/prompt-contract-test.sh
+87:   upstream-fullrun/stall-resume-test.sh
+88:   upstream-fullrun/start-step-test.sh
+89:   upstream-fullrun/stop-after-step-test.sh
+90:   upstream-fullrun/stop-step-target-agent-test.sh
+91:   upstream-fullrun/turn-end-test.sh
+92:   upstream-fullrun/unit-contract-test.sh
+93:   upstream-fullrun/wippush-test.sh
+94:   upstream-fullrun/with-emulators-test.sh
+95: )
+96: 
+97: failed=0
+98: ran=0
+99: for name in "${TESTS[@]}"; do
+100:   t="$here/$name"
+101:   if [ ! -f "$t" ]; then
+102:     echo "::error::test listé mais absent : $t"
+103:     failed=1
+104:     continue
+105:   fi
+106:   ran=$((ran + 1))
+107:   echo "==> $name"
+108:   if bash "$t"; then
+109:     echo "<== ok $name"
+110:   else
+111:     echo "::error::test échoué : $t"
+112:     failed=1
+113:   fi
+114: done
+115: 
+116: # Complétude : tout fichier *-test.sh présent doit figurer dans…[+659]
+--- message msg_2a3f5e953001a62EZDfh5dI9mJ role=assistant agent=build
+raisonnement: [80 car.]
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml", "limit": 500, "offset": 1900}
+  sortie: <path>/home/runner/work/lifeos-ci/lifeos-ci/target/.github/workflows/_agent-run.yml</path>
+<type>file</type>
+<content>
+1900:           fi
+1901:           oc_model=""
+1902:           if [ -s "$STATE_DIR/oc-result" ]; then
+1903:             oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+1904:           fi
+1905:           bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+1906:             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+1907:             --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+1908:             --verdict "$verdict" --reason "$reason" --sha "$(git -C target rev-parse HEAD)" \
+1909:             --model "$oc_model" >/dev/null
+1910:           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+1911: 
+1912:       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
+1913:         id: push
+1914:         if: always() && !cancelled()
+1915:         env:
+1916:           CI_TOKEN: ${{ secrets.CI_TOKEN }}
+1917:           GH_TOKEN: ${{ secrets.CI_TOKEN }}
+1918:           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
+1919:           READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+1920:           OC_STATUS: ${{ steps.oc.outputs.status }}
+1921:           ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+1922:           RUN_ID: ${{ github.run_id }}
+1923:           GIT_CONFIG_GLOBAL: /dev/null
+1924:           GIT_CONFIG_NOSYSTEM: "1"
+1925:         run: |
+1926:           set -euo pipefail
+1927:           pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+1928:           head_sha=""
+1929:           [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
+1930:           auth=$(printf 'x-access-token:[REDACTED]' "$CI_TOKEN" | base64 -w0)
+1931:           echo "::add-mask::$auth"
+1932:           work=$(mktemp -d "$RUNNER_TEMP/push.XXXXXX")
+1933:           trap 'rm -rf "$work"' EXIT
+1934: 
+1935:           fail() { echo "::error::$1"; exit 1; }
+1936:           gclean() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+1937: 
+1938:           # Conserve le travail partiel de l'agent avant toute rebase : sans commit,
+1939:           # `git rebase` refuse un arbre non propre (« cannot rebase: You have unstaged
+1940:           # changes ») et le runner effacé perd tout. `git add -A` respecte .gitignore ;
+1941:           # .fullrun (checkpoints, journaux, secrets) n'est jamais ajouté.
+1942:           wipgit() {
+1943:             env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent \
+1944:               GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+1945:               GIT_ASKPASS=/bin/false \
+1946:               git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+1947:                   -c commit.gpgsign=false "$@"
+1948:           }
+1949:           wip_commit() {
+1950:             local r="$1" dir="$2" branch="$3"
+1951:             [ -d "$dir/.git" ] || return 0
+1952:             [ "$(wipgit -C "$dir" rev-parse --abbrev-ref HEAD)" = "$branch" ] || return 0
+1953:             [ -n "$(wipgit -C "$dir" status --porcelain)" ] || return 0
+1954:             wipgit -C "$dir" add -A
+1955:             wipgit -C "$dir" reset -q -- .fullrun 2>/dev/null || true
+1956:             if ! wipgit -C "$dir" diff --cached --quiet; then
+1957:               wipgit -C "$dir" -c user.name="Papa Diop" \
+1958:                 -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+1959:                 commit --no-verify -q -m "wip(${IN_JOB}): partial work (agent stopped)" \
+1960:                 || fail "$r : commit du travail partiel impossible"
+1961:               echo "$r : travail partiel conservé dans wip(${IN_JOB})"
+1962:             fi
+1963:           }
+1964: 
+1965:           # Référence distante réelle d'une branche (vide si absente). Sert aux
+1966:           # dépôts extra en lecture seule : on compare le remote, jamais le HEAD
+1967:           # local que l'agent peut…[+27966]
+--- message msg_2a3f5f1f000155MLA2UT3DLKB7 role=assistant agent=build
+raisonnement: [5005 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"WIP_STATE\\|WIP.*pushed\\|/pushed\\|push_branch\\|lifeos-guard.sh destination\\|ISA_KEY_FILE\" --exclude-dir=.git . | head -200", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: ./REPORT.md:2152:wippush-test.sh: line 29: /tmp/tmp.GhFM5kZQ13/state/pushed: No such file or directory
+./REPORT.md:2161:wippush-test.sh: line 29: /tmp/tmp.GhFM5kZQ13/state/pushed: No such file or directory
+./.github/workflows/_agent-run.yml:1174:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+./.github/workflows/_agent-run.yml:1214:            WIP_STATE="$L" WIP_REPO="$GITHUB_WORKSPACE/target" WIP_BRANCH="$IN_BRANCH" \
+./.github/workflows/_agent-run.yml:1217:            WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+./.github/workflows/_agent-run.yml:1516:            OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+./.github/workflows/_agent-run.yml:1543:              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+./.github/workflows/_agent-run.yml:1644:              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+./.github/workflows/_agent-run.yml:1979:          push_branch() {
+./.github/workflows/_agent-run.yml:2263:            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+./.github/workflows/_agent-run.yml:2378:              bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+./.github/workflows/_agent-run.yml:2379:              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+./.github/workflows/opencode-fullrun.yml:1053:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+./.github/workflows/opencode-fullrun.yml:1094:            WIP_STATE="$L" WIP_REPO="$ANTENLY_DIR" WIP_BRANCH="$IN_BRANCH" WIP_JOB="$IN_JOB" WIP_RUN="$RUN_ID" \
+./.github/workflows/opencode-fullrun.yml:1096:            WIP_GL_IGNORE="$T/gitleaks-ignore" WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+./.github/workflows/opencode-fullrun.yml:1335:            t=$(sudo -n cat /opt/fullrun-wip/pushed 2>/dev/null | tr -dc '0-9a-f' || true)
+./.github/workflows/opencode-fullrun.yml:1354:              OC_ISA_KEY_FILE="$K" "$T/redact-log.sh" "$OC_WORK/opencode.log" "$red" || return 0
+./.github/workflows/opencode-fullrun.yml:1430:          if [ -s "$OC_WORK/opencode.log" ] && OC_ISA_KEY_FILE="$K" "$T/redact-log.sh" "$OC_WORK/opencode.log" "$OC_WORK/log.redacted"; then
+./.github/workflows/opencode-fullrun.yml:1523:            if OC_ISA_KEY_FILE="$K" "$T/redact-log.sh" "$meta" "$OC_WORK/meta.redacted" \
+./.github/workflows/opencode-fullrun.yml:1647:          WIP_PUSHED: ${{ steps.check.outputs.wip_pushed }}
+./opencode/lifeos-guard.sh:4:#   opencode/lifeos-guard.sh destination <true|false> <repo|url> <branche>
+./opencode/lifeos-guard.sh:135:       lifeos-guard.sh destination <true|false> <repo|url> <branche>
+./opencode/extra-repos.sh:287:    if [ -n "${EXTRA_ISA_KEY_FILE:-}" ] && [ -s "${EXTRA_ISA_KEY_FILE}" ]; then
+./opencode/extra-repos.sh:290:      if grep -qiF -- "$(tr -d '\n' < "$EXTRA_ISA_KEY_FILE")" "$work/run-$r.diff"; then
+./opencode/extra-repos.sh:444:    st="${EXTRA_WIP_STATE:-${EXTRA_STATE}/wip}/$r"
+./opencode/extra-repos.sh:456:        WIP_STATE="$st" WIP_REPO="$dir" WIP_BRANCH="$IN_BRANCH" \
+./opencode/extra-repos.sh:462:        WIP_ISA_KEY_FILE="${EXTRA_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+./opencode/extra-repos.sh:468:        WIP_STATE="$st" WIP_REPO="$dir" WIP_BRANCH="$IN_BRANCH" \
+./opencode/extra-repos.sh:474:        WIP_ISA_KEY_FILE="${EXTRA_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+./opencode/merge-signed-carry.sh:133:for c in "${OC_ISA_KEY_FILE:-}" "${EXTRA_ISA_KEY_FILE:-}" "${LIVE_ISA_KEY_FILE:-}" "${WIP_ISA_KEY_FILE:-}"; do
+./opencode/internal-logs.sh:82:    if OC_ISA_KEY_FILE="$key" OC_LOG_MAX="$max_bytes" \
+./opencode/internal-logs.sh:129:  if ! OC_ISA_KEY_FILE="$key" OC_LOG_MAX="$max_bytes" \
+./opencode/wippush.sh:15:# $WIP_STATE/status pour l'étape de contrôle.
+./opencode/wippush.sh:30:: "${WIP_STATE:?}" "${WIP_REPO:?}" "${WIP_BRANCH:?}" "${WIP_JOB:?}" "${WIP_RUN:?}"
+./openco…[+10720]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"shellcheck\\|actionlint\\|run-all.sh\" .github/workflows/*.yml | head -100", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: .github/workflows/_agent-run.yml:1170:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:1212:          # shellcheck disable=SC2024
+.github/workflows/_agent-run.yml:1464:            # évite bash -c '…$1…' (SC2016 actionlint).
+.github/workflows/_agent-run.yml:2377:              # shellcheck disable=SC2086
+.github/workflows/ci.yml:44:          if ! command -v shellcheck >/dev/null 2>&1; then
+.github/workflows/ci.yml:46:            sudo apt-get install -y --no-install-recommends shellcheck
+.github/workflows/ci.yml:48:          shellcheck --version | head -2
+.github/workflows/ci.yml:53:          shellcheck -x opencode/*.sh targets/*.sh
+.github/workflows/ci.yml:60:      - name: Installer actionlint (binaire officiel épinglé)
+.github/workflows/ci.yml:65:          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+.github/workflows/ci.yml:66:          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+.github/workflows/ci.yml:67:          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+.github/workflows/ci.yml:70:          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" actionlint
+.github/workflows/ci.yml:71:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+.github/workflows/ci.yml:72:          actionlint --version
+.github/workflows/ci.yml:77:          actionlint -ignore 'SC2129' .github/workflows/*.yml
+.github/workflows/ci.yml:132:          bash opencode/tests/run-all.sh
+.github/workflows/opencode-fullrun.yml:615:          # shellcheck disable=SC2153 # IN_BRANCH vient de l'env du job
+.github/workflows/opencode-fullrun.yml:641:          # shellcheck disable=SC2016 # liste de variables pour envsubst, pas une expansion
+.github/workflows/opencode-fullrun.yml:1050:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1092:          # shellcheck disable=SC2024 # sortie d'état du démon dans un fichier du runner : voulu
+.github/workflows/opencode-fullrun.yml:1210:          # shellcheck disable=SC2016 # $OC_LOG est évalué par le shell interne de la sonde
+.github/workflows/opencode-fullrun.yml:1664:          # shellcheck disable=SC1091
+.github/workflows/opencode-fullrun.yml:1737:          # shellcheck disable=SC1091
+
+outil=bash statut=completed
+  entrée: {"command": "ls -la opencode/tests/upstream-fullrun | head -50 && sed -n '1,160p' opencode/tests/upstream-fullrun/wippush-test.sh", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: total 396
+drwxr-xr-x 2 runner runner  4096 Dec 23 17:30 .
+drwxr-xr-x 4 runner runner  4096 Dec 23 17:30 ..
+-rwxr-xr-x 1 runner runner  7410 Dec 23 17:30 agent-idle-test.sh
+-rwxr-xr-x 1 runner runner  7139 Dec 23 17:30 allowed-repos-cwd-test.sh
+-rwxr-xr-x 1 runner runner 20250 Dec 23 17:30 chain-step-test.sh
+-rwxr-xr-x 1 runner runner 12138 Dec 23 17:30 checkpoint-watchdog-verdict-test.sh
+-rwxr-xr-x 1 runner runner 61954 Dec 23 17:30 done-check-test.sh
+-rwxr-xr-x 1 runner runner 23836 Dec 23 17:30 extra-repos-test.sh
+-rwxr-xr-x 1 runner runner  2987 Dec 23 17:30 ffmpeg-install-test.sh
+-rw-r--r-- 1 runner runner  6904 Dec 23 17:30 first-link-prompt-test.sh
+-rwxr-xr-x 1 runner runner 20484 Dec 23 17:30 hmac-state-test.sh
+-rwxr-xr-x 1 runner runner  3685 Dec 23 17:30 hook-profile-install-test.sh
+-rwxr-xr-x 1 runner runner  5930 Dec 23 17:30 leaklog-test.sh
+-rwxr-xr-x 1 runner runner 10591 Dec 23 17:30 livelog-test.sh
+-rwxr-xr-x 1 runner runner 26262 Dec 23 17:30 merge-signed-carry-test.sh
+-rwxr-xr-x 1 runner runner  7440 Dec 23 17:30 oc-deadline-test.sh
+-rwxr-xr-x 1 runner runner 13629 Dec 23 17:30 preannot-test.sh
+-rwxr-xr-x 1 runner runner 11212 Dec 23 17:30 preflight-test.sh
+-rwxr-xr-x 1 runner runner  4588 Dec 23 17:30 prompt-contract-test.sh
+-rwxr-xr-x 1 runner runner 21470 Dec 23 17:30 stall-resume-test.sh
+-rwxr-xr-x 1 runner runner  3588 Dec 23 17:30 start-step-test.sh
+-rwxr-xr-x 1 runner runner 14208 Dec 23 17:30 stop-after-step-test.sh
+-rwxr-xr-x 1 runner runner  4296 Dec 23 17:30 stop-step-target-agent-test.sh
+-rwxr-xr-x 1 runner runner  5567 Dec 23 17:30 turn-end-test.sh
+-rwxr-xr-x 1 runner runner  9001 Dec 23 17:30 unit-contract-test.sh
+-rw-r--r-- 1 runner runner  1223 Dec 23 17:30 verdict-cli.lib
+-rwxr-xr-x 1 runner runner 10872 Dec 23 17:30 wippush-test.sh
+-rwxr-xr-x 1 runner runner 32185 Dec 23 17:30 with-emulators-test.sh
+#!/usr/bin/env bash
+# Test local du push périodique des wip (wippush.sh) contre un dépôt nu local, sans réseau réel :
+# cas propre (push normal), rien de neuf (silence), secret factice ghp_ bloqué (aucun push, nom de
+# fichier seulement), clé ISA bloquée, non-fast-forward refusé (jamais de force), jeton jamais dans
+# les arguments ni la sortie, démon arrêté par SIGTERM, main refusée. gitleaks réel (version épinglée
+# du workflow) ; si absent, téléchargé et vérifié par tests/lib.sh.
+#   opencode/tests/wippush-test.sh
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+remote="$tmp/remote.git"; git init -q --bare "$remote"
+work="$tmp/work"; git init -q -b feat/test "$work"
+git -C "$work" config user.name Test; git -C "$work" config user.email test@example.invalid
+printf 'depart\n' > "$work/README.md"
+git -C "$work" add README.md && git -C "$work" commit -qm "base"
+base=$(git -C "$work" rev-parse HEAD)
+git -C "$work" push -q "$remote" "HEAD:refs/heads/feat/test"
+git -C "$remote" symbolic-ref HEAD refs/heads/feat/test
+export WIP_STATE="$tmp/state" WIP_REPO="$work" WIP_BRANCH=feat/test WIP_JOB=testjob WIP_RUN=42 \
+       WIP_REMOTE="file://$remote" WIP_GITLEAKS="$gl" WIP_BASE_SHA="$base" WIP_TRIES=1 WIP_TIMEOUT=10
+fake_token="TESTPUSHTOKEN$(rand_alnum 24)"
+out="$tmp/out.txt"
+remote_head() { git -C "$remote" rev-parse -q --verify "refs/heads/feat/test"; }
+run_once() { printf '%s\n' "$fake_token" | WIP_TOKEN_STDIN=1 "$here/wippush.sh" once > "$out" 2>&1; }
+line() { tr -dc '0-9a-f' < "$WIP_STATE/pushed"; }
+
+# --- 1. cas propre : le commit du run est poussé, ligne [suivi], état mis à jour --------------
+printf 'travail\n' > "$work/a.txt"; git -C "$work" add a.txt; git -C "$work" commit -qm "wip: a"
+h1=$(git -C "$work" rev-parse HEAD)
+run_once
+[ "$(remote_head)" = "$h1" ] || ko "commit non poussé : $(cat "$out")"
+grep -qF "[suivi] wip poussé ${h1:0:7}" "$out" || ko "ligne [suivi] de push absente : $(cat "$out")"
+[ …[+7439]
+--- message msg_2a3f625ad001XKNallpzuEw34x role=assistant agent=build
+raisonnement: [63 car.]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '160,260p' opencode/tests/upstream-fullrun/wippush-test.sh && sed -n '1,190p' .github/workflows/ci.yml", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: env -u WIP_REMOTE TARGET_REPO=lifeos WIP_STATE="$tmp/state-x" \
+  "$here/wippush.sh" once > "$out" 2>&1 && ko "lifeos accepté comme TARGET_REPO"
+grep -q 'TARGET_REPO invalide' "$out" || ko "refus lifeos non signalé : $(cat "$out")"
+printf 'emu\n' > "$work/e.txt"; git -C "$work" add e.txt; git -C "$work" commit -qm "wip: e"
+printf '%s\n' "$fake_token" | PATH="$shim:$PATH" WIP_TOKEN_STDIN=1 WIP_STATE="$tmp/state-emu" \
+  env -u WIP_REMOTE TARGET_REPO=galass-emu-actions-pub \
+  "$here/wippush.sh" once > "$out" 2>&1
+grep -q 'wip poussé' "$out" || ko "galass-emu-actions-pub refusé comme TARGET_REPO : $(cat "$out")"
+grep -q 'https://github.com/LordThiouk/galass-emu-actions-pub.git' "$tmp/push.argv" || ko "URL emu inattendue"
+ok "TARGET_REPO : galass-emu-actions-pub accepté, lifeos refusé"
+
+# --- 9. le jeton n'apparaît nulle part -------------------------------------------------------
+grep -rqaF -- "$fake_token" "$tmp/state" "$tmp/state-h" "$tmp/state2" "$dout" "$out" "$remote" "$remote2" \
+  && ko "jeton retrouvé dans la sortie, l'état ou un dépôt"
+ok "jeton absent des sorties, de l'état et des dépôts"
+
+echo "PASS wippush : propre, silence, secret bloqué, clé ISA, non-fast-forward, jeton caché, démon, main refusée"
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AGE_VERSION: "1.2.1"
+  AGE_SHA256: "[REDACTED:hex64]"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # done_check.sh lit le verdict via le CLI lifeos (source unique, LIFEOS/TOOLS/FullRunVerdict.ts) :
+      # les tests qui font tourner le vrai done_check.sh en ont besoin. Dépôt privé : CI_TOKEN, lecture seule.
+      - name: Checkout LifeOS (lecture seule, CLI de verdict)
+        uses: actions/checkout@v4
+        with:
+          repository: LordThiouk/lifeos
+          # Épinglé : lifeos#24 mergée (4fac2d5 : préflight + CLI de verdict de #23). Un `main` mouvant changerait le verdict sous nos pieds.
+          ref: 4fac2d59de94bf6a5fa6c68c7f09874a2f9cd634
+          token: ${{ secrets.CI_TOKEN }}
+          path: lifeos
+          persist-credentials: false
+
+      - name: Installer ShellCheck si absent
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+          shellcheck --version | head -2
+
+      - name: ShellCheck
+        run: |
+          set -euo pipefail
+          shellcheck -x opencode/*.sh targets/*.sh
+
+      # ripgrep n'est plus fourni par l'image ubuntu-latest : les tests shell l'appellent (rg -q), et le step
+      # extrait par preflight-test.sh tourne avec PATH=/usr/bin:/bin, d'où apt (binaire dans /usr/bin).
+      - name: Installer ripgrep (tests shell)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep && rg --version | head -1
+
+      - name: Installer actionlint (binaire officiel épinglé)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+        run: |
+          set -euo pipefail
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          curl -sSfL -o "$RUNNER_TEMP/${archive}" "${base}/${archive}"
+          (cd "$RUNNER_TEMP" && grep " ${archive}\$" checksums.txt | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP" actionlint
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/actionlint" /usr/local/bin/actionlint
+          actionlint --version
+
+    …[+5288]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '1,220p' opencode/lifeos-guard.sh && sed -n '1,120p' opencode/allowed-repos.sh && cat opencode/tests/lib.sh", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: #!/usr/bin/env bash
+# Garde-fou lifeos_write.
+#   opencode/lifeos-guard.sh writes <true|false> <target_repo> [extra_repos]
+#   opencode/lifeos-guard.sh destination <true|false> <repo|url> <branche>
+#   opencode/lifeos-guard.sh readonly <répertoire>
+#
+# Règles :
+#  - lifeos_write=false : target_repo=lifeos et tout lifeos en extra_repos sont
+#    refusés ; aucune destination LordThiouk/lifeos n'est acceptée.
+#  - lifeos_write=true  : push sur une branche de fonctionnalité puis PR vers
+#    lifeos autorisés (jamais main/master).
+#  - Dans tous les cas, main/master/HEAD sont des destinations interdites.
+set -euo pipefail
+
+lg_error() { printf '::error::%s\n' "$1" >&2; }
+
+# Normalise une destination (URL https, git@github.com:, owner/repo, .git,
+# casse indifférente) en "owner/repo" minuscule.
+lg_norm_repo() {
+  local s="${1-}"
+  s="${s,,}"
+  s="${s%.git}"
+  s="${s#https://github.com/}"
+  s="${s#http://github.com/}"
+  s="${s#ssh://git@github.com/}"
+  s="${s#ssh://github.com/}"
+  s="${s#git@github.com:}"
+  s="${s#github.com/}"
+  s="${s#/}"
+  s="${s%/}"
+  printf '%s\n' "$s"
+}
+
+lg_is_lifeos() {
+  local n
+  n=$(lg_norm_repo "${1-}")
+  case "$n" in
+    lifeos|lordthiouk/lifeos) return 0 ;;
+  esac
+  return 1
+}
+
+lg_forbidden_branch() {
+  local b="${1-}"
+  [ -n "$b" ] || return 0
+  b="${b,,}"
+  b="${b#refs/heads/}"
+  case "$b" in
+    main|master|head|refs/*) return 0 ;;
+  esac
+  return 1
+}
+
+lg_valid_write() {
+  case "${1-}" in
+    true|false) return 0 ;;
+  esac
+  return 1
+}
+
+lg_extra_tokens() {
+  local raw="${1-}" token
+  local IFS=$', \t\n'
+  # shellcheck disable=SC2086
+  for token in $raw; do
+    [ -n "$token" ] || continue
+    printf '%s\n' "$token"
+  done
+}
+
+# Vérifie la cohérence lifeos_write / target_repo / extra_repos.
+lg_check_writes() {
+  local write="${1-}" target="${2-}" extra="${3-}" token
+  if ! lg_valid_write "$write"; then
+    lg_error "lifeos_write invalide : $write (attendu true ou false)"
+    return 1
+  fi
+  [ -n "$target" ] || { lg_error "target_repo vide"; return 1; }
+  [[ "$target" =~ ^[A-Za-z0-9._-]+$ && "$target" != *..* ]] \
+    || { lg_error "target_repo invalide : $target"; return 1; }
+
+  if [ "$write" = false ]; then
+    if lg_is_lifeos "$target"; then
+      lg_error "lifeos_write=false : target_repo=lifeos est interdit (lifeos en lecture seule)"
+      return 1
+    fi
+    while IFS= read -r token; do
+      [ -n "$token" ] || continue
+      [[ "$token" =~ ^[A-Za-z0-9._-]+$ && "$token" != *..* ]] \
+        || { lg_error "extra_repos invalide : $token"; return 1; }
+      if lg_is_lifeos "$token"; then
+        lg_error "lifeos_write=false : lifeos ne peut pas être dans extra_repos en écriture"
+        return 1
+      fi
+    done < <(lg_extra_tokens "$extra")
+  fi
+  return 0
+}
+
+# Vérifie une destination de push/PR avant toute action.
+lg_check_destination() {
+  local write="${1-}" repo="${2-}" branch="${3-}"
+  if ! lg_valid_write "$write"; then
+    lg_error "lifeos_write invalide : $write (attendu true ou false)"
+    return 1
+  fi
+  [ -n "$repo" ] || { lg_error "destination vide"; return 1; }
+  [ -n "$branch" ] || { lg_error "branche de destination vide"; return 1; }
+  if lg_forbidden_branch "$branch"; then
+    lg_error "destination interdite : push/PR sur main/master est toujours refusé ($branch)"
+    return 1
+  fi
+  if [ "$write" = false ] && lg_is_lifeos "$repo"; then
+    lg_error "lifeos_write=false : destination LordThiouk/lifeos interdite"
+    return 1
+  fi
+  return 0
+}
+
+# Vérifie qu'un clone lifeos est réellement en lecture seule (aucun bit d'écriture).
+lg_check_readonly() {
+  local dir="${1-}"
+  [ -n "$dir" ] || { lg_error "répertoire lifeos vide"; return 1; }
+  [ -d "$dir" ] || { lg_error "répertoire lifeos absent : $dir"; return 1; }
+  if find "$dir" -xdev ! -type l -perm /222 -print -quit 2>/dev/null | grep -q .; then
+    lg_error "lifeos_write=false : $dir n'est pas en lecture seule"
+    return 1
+  fi
+  return 0
+}
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: lifeos-guard.sh writes <true|false> <target_repo> [extra_r…[+2662]
+--- message msg_2a3f6300d001DWf7cZdHVopGib role=assistant agent=build
+raisonnement: [1695 car.]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '1,140p' opencode/tests/agent-autostop-test.sh && sed -n '100,190p' opencode/tests/verify-workflow-test.sh && sed -n '1,120p' opencode/tests/agent-run-concurrency-test.sh", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: #!/usr/bin/env bash
+# Arrêt automatique du run dès que l'agent a fini :
+#  - statique : autostop-watch.sh branché dans _agent-run.yml, status ok (pas timeout),
+#    étapes de fin après l'arrêt, préambule « exécution directe » ;
+#  - runtime : agent factice qui écrit task_done.md puis se bloque → coupé < 2 min,
+#    flag posé, statut ok, étapes de fin exécutées ;
+#  - runtime : agent qui n'écrit rien → aucun arrêt prématuré (timeout inchangé).
+#   opencode/tests/agent-autostop-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+wf="$here/../.github/workflows/_agent-run.yml"
+watch="$here/autostop-watch.sh"
+preamble="$here/ci-preamble.md"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+[ -x "$watch" ] || ko "autostop-watch.sh manquant ou non exécutable"
+[ -f "$preamble" ] || ko "ci-preamble.md introuvable"
+
+python3 - "$wf" "$watch" "$preamble" <<'PY' || exit 1
+import sys
+import yaml
+
+wf, watch, preamble = sys.argv[1:4]
+y = yaml.safe_load(open(wf))
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_oc = idx("Exécuter opencode")
+i_push = idx("Porte gitleaks")
+i_final = idx("Statut final")
+assert i_oc < i_push < i_final, "push/verdict/statut final doivent suivre l'arrêt opencode"
+
+oc = steps[i_oc].get("run", "")
+for needle in (
+    'autostop-watch.sh',
+    '--task-done /tmp/task_done.md',
+    '--pid-file "$pid_file"',
+    '--flag "$autostop_flag"',
+    '--grace "$AUTOSTOP_GRACE"',
+    "AUTOSTOP_GRACE",
+    "AUTOSTOP_IDLE",
+    'autostop_hit=1',
+    'status="ok"',
+    'Fin de l\'agent (task_done.md valide)',
+):
+    assert needle in oc, "autostop incomplet : %r absent" % needle
+
+# Le signal de fin doit être traité AVANT la lecture quota/rc (sinon une coupure
+# volontaire serait classée timeout/erreur et le run basculerait de modèle).
+i_autostop = oc.index("autostop_hit=1")
+i_quota = oc.index('quota.sh" next')
+assert i_autostop < i_quota, "le contrôle autostop doit précéder quota.sh next"
+assert "timeout) stop_prog=plafond" in oc, "le comportement timeout doit rester inchangé"
+assert 'if [ "$rc" -eq 124 ]' in oc, "le chemin timeout rc=124 doit rester présent"
+
+freeze = steps[idx("Outils de confiance figés")].get("run", "")
+assert "autostop-watch.sh" in freeze, "autostop-watch.sh doit être figé hors de portée de l'agent"
+
+prompt = steps[idx("Préparer le prompt")].get("run", "")
+for needle in ("Exécution directe", "tout de suite", "arrête-toi immédiatement"):
+    assert needle in prompt, "préambule workflow sans consigne directe : %r" % needle
+assert 'if [ "${CHAIN_PHASE:-}" = build ]; then' in prompt, \
+    "préambule build : re-ancrage conditionné à CHAIN_PHASE=build"
+assert "ISATool.ts tick --evidence" in prompt, \
+    "préambule build : ISATool tick --evidence obligatoire après tests rejoués"
+
+# Un seul step opencode, partagé par tous les rôles (task/build/fix/close/verify) :
+# l'arrêt auto s'applique donc identiquement, quel que soit chain_phase/target_agent.
+assert len([n for n in names if n.startswith("Exécuter opencode")]) == 1, \
+    "un seul step opencode attendu : l'arrêt auto doit s'appliquer à tous les rôles"
+
+push_step = steps[i_push]
+assert push_step.get("if", "") == "always() && !cancelled()", \
+    "le push/verdict doit s'exécuter même si l'arrêt auto a coupé opencode avant"
+push = push_step.get("run", "")
+# Écriture (build/fix/task/close) : wip_commit (filet de sécurité si l'arrêt a coupé
+# avant un commit propre) précède toujours push_branch.
+i_wip = push.index('wip_commit "$r" "$dir" "$IN_BRANCH"')
+i_pushbranch = push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+assert i_wip < i_pushbranch, \
+    "wip_commit (filet de sécurité post-arrêt) doit précéder push_branch"
+# Lecture seule (verify) : la garde read_only_target doit sauter (conti…[+10509]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"push_branch\\|wip_commit\\|STATE_DIR/bases\" opencode/tests .github/workflows | head -100", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: opencode/tests/agent-autostop-test.sh:84:# Écriture (build/fix/task/close) : wip_commit (filet de sécurité si l'arrêt a coupé
+opencode/tests/agent-autostop-test.sh:85:# avant un commit propre) précède toujours push_branch.
+opencode/tests/agent-autostop-test.sh:86:i_wip = push.index('wip_commit "$r" "$dir" "$IN_BRANCH"')
+opencode/tests/agent-autostop-test.sh:87:i_pushbranch = push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+opencode/tests/agent-autostop-test.sh:89:    "wip_commit (filet de sécurité post-arrêt) doit précéder push_branch"
+opencode/tests/agent-autostop-test.sh:91:# wip_commit/push_branch, pas les exécuter — rien n'est jamais poussé sur la
+opencode/tests/agent-autostop-test.sh:95:    "la garde read_only_target doit précéder wip_commit/push_branch (verify = aucun push)"
+opencode/tests/agent-autostop-test.sh:98:    "read_only_target doit sauter wip_commit/push_branch (continue), jamais les exécuter"
+opencode/tests/verify-workflow-test.sh:96:assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt, \
+opencode/tests/verify-workflow-test.sh:152:assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+opencode/tests/agent-run-wippush-test.sh:48:    "STATE_DIR/bases",
+opencode/tests/role-guards-test.sh:146:i_wip = push.index('wip_commit "$r" "$dir" "$IN_BRANCH"')
+opencode/tests/critical-state-isolation-test.sh:56:assert 'sudo install -o root -g root -m 0644 "$tmp" "$STATE_DIR/bases"' in bases
+opencode/tests/critical-state-isolation-test.sh:62:assert '"$STATE_DIR/bases"' in push.get("run", ""), "le push ne relit pas l'état root"
+.github/workflows/_agent-run.yml:472:          sudo install -o root -g root -m 0644 "$tmp" "$STATE_DIR/bases"
+.github/workflows/_agent-run.yml:480:          sudo chmod 0644 "$STATE_DIR/bases"
+.github/workflows/_agent-run.yml:676:            base=$(awk -F'\t' '$2=="target"{print $3; exit}' "$STATE_DIR/bases" 2>/dev/null || true)
+.github/workflows/_agent-run.yml:1206:          [ -f "$STATE_DIR/bases" ] || { echo "::warning::bases absent : pas de push périodique"; exit 0; }
+.github/workflows/_agent-run.yml:1207:          BASE_SHA=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+.github/workflows/_agent-run.yml:1593:            done < "$STATE_DIR/bases"
+.github/workflows/_agent-run.yml:1929:          [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
+.github/workflows/_agent-run.yml:1949:          wip_commit() {
+.github/workflows/_agent-run.yml:1979:          push_branch() {
+.github/workflows/_agent-run.yml:1985:            wip_commit "$r" "$dir" "$branch"
+.github/workflows/_agent-run.yml:2247:            wip_commit "$r" "$dir" "$IN_BRANCH"
+.github/workflows/_agent-run.yml:2263:            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+.github/workflows/_agent-run.yml:2269:          done < "$STATE_DIR/bases"
+.github/workflows/_agent-run.yml:2371:            wip_commit "lifeos" "lifeos" "$lifeos_branch"
+.github/workflows/_agent-run.yml:2379:              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+
+--- message msg_2a3f647fc001U9agBBw6rCYklX role=assistant agent=build
+raisonnement: [1117 car.]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '1140,1245p' .github/workflows/_agent-run.yml && sed -n '1080,1110p' .github/workflows/opencode-fullrun.yml && sed -n '1320,1345p' .github/workflows/opencode-fullrun.yml", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie:       # Journal en direct : démon root ; mini FullRun = intervalle 2 min (fullrun reste 10).
+      - name: Journal en direct (démon root, jeton hors d'opencode)
+        id: live
+        if: inputs.read_only_target != true
+        continue-on-error: true
+        env:
+          PUSH_TOKEN: ${{ secrets.CI_TOKEN }}
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+          RUN_ID: ${{ github.run_id }}
+          OC_LOG: ${{ runner.temp }}/oc/opencode.log
+        run: |
+          set +x
+          T=/opt/fullrun-tools; L=/opt/fullrun-live
+          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] \
+            || { echo "::warning::job ou run invalide : pas de journal en direct"; exit 0; }
+          [ -n "${PUSH_TOKEN:-}" ] || { echo "::warning::CI_TOKEN absent : pas de journal en direct"; exit 0; }
+          [ -x "$T/livelog.sh" ] && [ -x "$T/gitleaks" ] \
+            || { echo "::warning::outils du journal en direct absents : pas de journal en direct"; exit 0; }
+          mkdir -p "$RUNNER_TEMP/oc"
+          : > "$OC_LOG"
+          gcfg=""
+          if git -C target cat-file -e "HEAD:.gitleaks.toml" 2>/dev/null; then
+            git -C target show "HEAD:.gitleaks.toml" | sudo tee "$T/gitleaks.toml" >/dev/null
+            sudo chmod 0644 "$T/gitleaks.toml"
+            gcfg="$T/gitleaks.toml"
+          fi
+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+            printf '%s' "$ISA_STAMP_KEY" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+          fi
+          LOGB="fullrun-logs/${IN_JOB}-${RUN_ID}"
+          # shellcheck disable=SC2024
+          printf '%s\n' "$PUSH_TOKEN" | sudo -n env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$L" \
+            LIVE_STATE="$L" LIVE_LOG="$OC_LOG" LIVE_JOB="$IN_JOB" LIVE_RUN="$RUN_ID" \
+            TARGET_REPO="$TARGET_REPO" \
+            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+            LIVE_READ_UID="$(id -u)" LIVE_READ_GID="$(id -g)" LIVE_TOKEN_STDIN=1 \
+            LIVE_FIRST=30 LIVE_INTERVAL=120 \
+            setsid -f nice -n 0 "$T/livelog.sh" daemon > "$RUNNER_TEMP/live.out" 2>&1 &
+          ok=0
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            pid=$(sudo -n cat "$L/pid" 2>/dev/null || true)
+            if [[ "$pid" =~ ^[0-9]{1,9}$ ]] && sudo -n kill -0 "$pid" 2>/dev/null; then ok=1; break; fi
+            sleep 1
+          done
+          [ "$ok" = 1 ] || { echo "::warning::démon du journal en direct non démarré : le run continue sans"; exit 0; }
+          echo -500 | sudo -n tee "/proc/$pid/oom_score_adj" >/dev/null 2>&1 || true
+          echo "branch=$LOGB" >> "$GITHUB_OUTPUT"
+          echo "- Journal en direct : branche \`$LOGB\` de $TARGET_REPO, instantané toutes les 2 min" >> "$GITHUB_STEP_SUMMARY"
+          echo "Journal en direct démarré → $TARGET_REPO@$LOGB"
+
+      # Push périodique wip + autosave (comme opencode-fullrun) : un timeout ne perd plus les commits.
+      - name: Push périodique des wip (démon root, jeton hors d'opencode)
+        id: wip
+        if: inputs.read_only_target != true
+        continue-on-error: true
+        env:
+          PUSH_TOKEN: ${{ secrets.CI_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set +x
+          T=/opt/fullrun-tools; L=/opt/fullrun-wip
+          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] \
+            || { echo "::warning::job ou run invalide : pas de push périodique"; exit 0; }
+          [ -n "${PUSH_TOKEN:-}" ] || { echo "::warning::CI_TOKEN absent : pas de push périodique"; exit 0; }
+          [ -x "$T/wippush.sh" ] && [ -x "$T/gitleaks" ] \
+            || { echo "::warning::wippush/gitleaks absents : pas de push périodique"; exit 0; }
+          [ -f "$STATE_DIR/bases" ] || { echo "::warning::bases absent : pas de push périodique"; exit 0; }
+          BASE_SHA=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40…[+6660]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"STATE_DIR\\|L=\\|opt/fullrun-live\\|opt/fullrun-wip\" .github/workflows/_agent-run.yml | head -100", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: 172:  STATE_DIR: /opt/lifeos-ci-state
+236:          sudo rm -rf "$T" "$STATE_DIR"
+237:          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+244:          FT=/opt/fullrun-tools; FL=/opt/fullrun-live
+263:          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+264:          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+387:          export GIT_CONFIG_GLOBAL=/dev/null
+431:          if ! GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+437:            GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+453:      # C3 : les SHA de départ sont écrits en root dans STATE_DIR avant opencode.
+472:          sudo install -o root -g root -m 0644 "$tmp" "$STATE_DIR/bases"
+477:            sudo install -o root -g root -m 0644 "$ltmp" "$STATE_DIR/lifeos-base"
+480:          sudo chmod 0644 "$STATE_DIR/bases"
+481:          echo "État de départ figé (root) dans $STATE_DIR"
+547:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-task-done.md" "$STATE_DIR/task-done"
+549:              sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
+676:            base=$(awk -F'\t' '$2=="target"{print $3; exit}' "$STATE_DIR/bases" 2>/dev/null || true)
+691:            sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
+755:          if [ "$used" = false ] && [ -f "$STATE_DIR/verify-test-cmds.txt" ] \
+756:             && grep -Eq '(^|[[:space:]])uv([[:space:]]|$)' "$STATE_DIR/verify-test-cmds.txt" 2>/dev/null; then
+1152:          T=/opt/fullrun-tools; L=/opt/fullrun-live
+1167:            printf '%s' "$ISA_STAMP_KEY" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+1176:            LIVE_FIRST=30 LIVE_INTERVAL=120 \
+1200:          T=/opt/fullrun-tools; L=/opt/fullrun-wip
+1206:          [ -f "$STATE_DIR/bases" ] || { echo "::warning::bases absent : pas de push périodique"; exit 0; }
+1207:          BASE_SHA=$(awk -F'\t' -v r="$TARGET_REPO" '$1==r {print $3; exit}' "$STATE_DIR/bases")
+1217:            WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+1242:          for f in /opt/fullrun-live/pid /opt/fullrun-wip/pid; do
+1252:      # STATE_DIR ; le statut est publié par l'étape suivante, hors de sa portée.
+1366:          export OC_PROGRESS_INTERVAL=120
+1379:          SILENCE_POLL="${OC_SILENCE_POLL:-15}"
+1385:          AUTOSTOP_POLL="${OC_AUTOSTOP_POLL:-5}"
+1527:              sudo install -d -o root -g root -m 0700 "$STATE_DIR/internal-logs" || true
+1528:              sudo rm -rf "$STATE_DIR/internal-logs/$attempt_label" || true
+1529:              sudo cp -a "$internal_root/$attempt_label" "$STATE_DIR/internal-logs/$attempt_label" || true
+1530:              sudo chown -R root:root "$STATE_DIR/internal-logs/$attempt_label" 2>/dev/null || true
+1531:              sudo chmod -R go-w "$STATE_DIR/internal-logs/$attempt_label" 2>/dev/null || true
+1593:            done < "$STATE_DIR/bases"
+1594:            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+1596:                -C lifeos rev-list --count "$(cat "$STATE_DIR/lifeos-base")..HEAD" 2>/dev/null || echo 0)
+1628:                sudo install -o root -g root -m 0644 "$trace_dir/agents.json" "$STATE_DIR/agents.json" || true
+1646:                sudo install -o root -g root -m 0644 "$agent_tmp/task_done.redacted.md" "$STATE_DIR/task-done" || true
+1662:            sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
+1664:            sudo rm -f "$STATE_DIR/oc-tail"
+1668:          sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
+1680:          if res=$(sudo cat "$STATE_DIR/oc-result" 2>/dev/null); then
+1703:            if td=$(sudo cat "$STATE_DIR/task-done" 2>/dev/null); then
+1711:              verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
+1728:            if [ -s "$STATE_DIR/oc-tail" ]; then
+1730:              sudo cat "$STATE_DIR/oc-tail" || true
+1741:          if { [ "$gate…[+2192]
+--- message msg_2a3f65b61001tLS0B4dRLvKvh3 role=assistant agent=build
+raisonnement: [5272 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"user.name\\|user.email\\|git config\\|safe.directory\\|IN_JOB\\|RUN_ID\" .github/workflows/_agent-run.yml | head -120", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: 204:      IN_JOB: ${{ inputs.job_name }}
+289:          [[ "$IN_JOB" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "job_name invalide"
+571:            printf -- '- Job : %s\n' "$IN_JOB"
+695:          if [ -s "target/.fullrun/${IN_JOB}_checkpoint.json" ] \
+697:            && [ ! -L "target/.fullrun/${IN_JOB}_checkpoint.json" ]; then
+698:            { echo; bash /opt/fullrun-tools/checkpoint.sh resume-text --job "$IN_JOB" --repo "$GITHUB_WORKSPACE/target" | head -c 6000; } >> "$pfile" || true
+967:          git -C target config user.name "Papa Diop"
+968:          git -C target config user.email "76528706+LordThiouk@users.noreply.github.com"
+973:            git -C "extra/$r" config user.name "Papa Diop"
+974:            git -C "extra/$r" config user.email "76528706+LordThiouk@users.noreply.github.com"
+977:            git -C lifeos config user.name "Papa Diop"
+978:            git -C lifeos config user.email "76528706+LordThiouk@users.noreply.github.com"
+1148:          RUN_ID: ${{ github.run_id }}
+1153:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] \
+1169:          LOGB="fullrun-logs/${IN_JOB}-${RUN_ID}"
+1172:            LIVE_STATE="$L" LIVE_LOG="$OC_LOG" LIVE_JOB="$IN_JOB" LIVE_RUN="$RUN_ID" \
+1197:          RUN_ID: ${{ github.run_id }}
+1201:          [[ "$IN_JOB" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] \
+1215:            WIP_JOB="$IN_JOB" WIP_RUN="$RUN_ID" TARGET_REPO="$TARGET_REPO" \
+1922:          RUN_ID: ${{ github.run_id }}
+1957:              wipgit -C "$dir" -c user.name="Papa Diop" \
+1958:                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+1959:                commit --no-verify -q -m "wip(${IN_JOB}): partial work (agent stopped)" \
+1961:              echo "$r : travail partiel conservé dans wip(${IN_JOB})"
+2044:                 --archive "$il_dir" --repo "$TARGET_REPO" --job "$IN_JOB" --run "$RUN_ID" \
+2047:              echo "- Journaux internes opencode : branche \`fullrun-logs/${IN_JOB}-${RUN_ID}-internal\`" \
+2066:                --title "lifeos-ci ${IN_AGENT} ${IN_JOB} (${branch})" \
+2135:              gclean -C "$dir" -c user.name="Papa Diop" \
+2136:                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+2137:                commit --no-verify -q -m "fullrun(${IN_JOB}): signature carry build [skip ci]"
+2207:              gclean -C "$dir" -c user.name="Papa Diop" \
+2208:                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+2209:                commit --no-verify -q -m "fullrun(${IN_JOB}): signature carry ${IN_AGENT} (completeness_pre+scope_fp) [skip ci]"
+2335:                  gclean -C "$state_repo" -c user.name="Papa Diop" \
+2336:                    -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+2337:                    commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+2368:            lifeos_branch="lifeos-ci/$(printf '%s' "$IN_JOB" | tr -c 'A-Za-z0-9_-' '-')"
+
+outil=bash statut=completed
+  entrée: {"command": "sed -n '1,190p' .github/workflows/_agent-run.yml", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: name: Agent run (lifeos-ci)
+
+# Workflow réutilisable : toute la logique commune d'un run opencode lifeos-ci.
+# Appelé par task.yml (agent: task) et par les workflows fr-*.yml (agents FullRun).
+on:
+  workflow_call:
+    inputs:
+      agent:
+        description: "Agent logique (task, vera, serena, ...)"
+        required: true
+        type: string
+      target_repo:
+        description: "Dépôt cible (liste blanche targets/allowed-repos.sh)"
+        required: true
+        type: string
+      extra_repos:
+        description: "Dépôts supplémentaires, séparés par des virgules ou espaces"
+        required: false
+        type: string
+        default: ""
+      lifeos_write:
+        description: "Autoriser l'écriture (branche + PR) vers LordThiouk/lifeos"
+        required: false
+        type: boolean
+        default: false
+      branch:
+        description: "Branche de fonctionnalité du dépôt cible (jamais main/master)"
+        required: true
+        type: string
+      prompt_path:
+        description: "prompts:<chemin sur fullrun-prompts de lifeos-ci> ou target:<chemin sur la branche cible>"
+        required: true
+        type: string
+      isa_path:
+        description: "Chemin optionnel de l'ISA sur la branche cible"
+        required: false
+        type: string
+        default: ""
+      feature:
+        description: "Feature ISA à vérifier (F2, F2.1, F2+F2.1 ; vide = ISA entière)"
+        required: false
+        type: string
+        default: ""
+      preflight_feature:
+        description: "Feature pour FullRunPreflight seulement (Max global : F1+F2 alors que feature='' pour le prompt ISA entière). Vide = même valeur que feature."
+        required: false
+        type: string
+        default: ""
+      read_only_target:
+        description: "Lecture seule : aucun push de la branche cible ; état verify/* ou max/<isa>/<feature>"
+        required: false
+        type: boolean
+        default: false
+      no_cache:
+        description: "Verify : ignorer le cache des verdicts (le nouveau verdict est écrit quand même)"
+        required: false
+        type: boolean
+        default: false
+      reject_cache_hit:
+        description: "vera/verify/max : échouer si model=cache, vide ou inconnu (porte cache lot A′)"
+        required: false
+        type: boolean
+        default: false
+      skip_sign_carry:
+        description: "Build parallèle (lot B) : ne pas signer le carry mid-flight (signature après merge-back)"
+        required: false
+        type: boolean
+        default: false
+      sign_vera_carry:
+        description: "Vera/Serena : réécrire fullrun-carry étape 2 (vera) ou 3 (serena) si scope_fp périmé/absent (après PASS, 0 modèle)"
+        required: false
+        type: boolean
+        default: false
+      skip_pr:
+        description: "Build parallèle (lot B) : ne pas créer de PR draft sur build/*"
+        required: false
+        type: boolean
+        default: false
+      job_name:
+        description: "Nom court du job (lettres, chiffres, - _ .)"
+        required: true
+        type: string
+      lifeos_ref:
+        description: "Réf lifeos cloné en référence (lecture seule si lifeos_write=false)"
+        required: false
+        type: string
+        default: "main"
+      timeout_minutes:
+        description: "Durée max d'exécution opencode en minutes (10 à 90)"
+        required: false
+        type: string
+        default: "45"
+      verify_raw_timeout_minutes:
+        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+        required: false
+        type: string
+        default: "15"
+      silence_seconds:
+        description: "Seuil de silence watchdog opencode en secondes (défaut 360)"
+        required: false
+        type: string
+        default: "360"
+      timeout_margin_minutes:
+        description: "Marge sous timeout_minutes pour la deadline interne opencode (défaut 5)"
+        required: false
+        type: string
+        default: "5"
+      model:
+        description: "Modèle ope…[+3077]
+--- message msg_2a3f69002001ftRr4iD721216Z role=assistant agent=build
+raisonnement: [3057 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"Push OK\\|rebase sur\\|push annulé\\|envoi refusé\\|branche de secours\\|rescue\" opencode/tests .github/workflows | head -100", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: opencode/tests/upstream-fullrun/allowed-repos-cwd-test.sh:116:echo "$out" | grep -q 'Push OK : Galass_Driver@feat/ms' || ko "ligne Push OK absente : $out"
+opencode/tests/upstream-fullrun/extra-repos-test.sh:111:grep -q "Push OK : Galass_Driver@feat/ms" "$out" || ko "ligne de push absente"
+opencode/tests/upstream-fullrun/extra-repos-test.sh:209:grep -q 'Push OK : Galass_Rider@feat/ms' "$out" || ko "push https non signalé : $(cat "$out")"
+opencode/tests/upstream-fullrun/wippush-test.sh:100:grep -q 'non poussé : envoi refusé' "$out" || ko "refus non fast-forward non signalé : $(cat "$out")"
+.github/workflows/_agent-run.yml:2004:                fail "$r : rebase sur origin/$branch impossible (conflit), push annulé"
+.github/workflows/_agent-run.yml:2034:            echo "Push OK : $r@$branch (${h:0:7})"
+.github/workflows/_agent-run.yml:2317:                  fail "$TARGET_REPO : ls-remote $state_branch impossible (réseau/auth), push annulé"
+.github/workflows/_agent-run.yml:2327:                    || fail "$TARGET_REPO : fetch $state_branch impossible (branche distante existe mais fetch en erreur), push annulé"
+.github/workflows/_agent-run.yml:2361:                || fail "$TARGET_REPO : push $state_branch impossible après $max_attempts tentatives (non-fast-forward persistant), push annulé"
+.github/workflows/opencode-fullrun.yml:1702:            work=1; echo "Push OK : antenly@$IN_BRANCH → ${HEAD_SHA:0:7}"
+.github/workflows/fr-completeness-pre.yml:190:          echo "Push OK : ${TARGET_REPO}@${IN_BRANCH} → ${head_sha:0:7}"
+
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"push_branch\\|TOOLS_DIR.*opencode\\|cp.*opencode\\|opencode/\\*\" .github/workflows/_agent-run.yml | head -100", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: 238:          sudo cp -a ci/opencode "$T/opencode"
+327:              opencode/*) ;;
+332:            list=$(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" | tr '\n' ' ')
+336:            bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt" \
+344:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+346:          bash "$TOOLS_DIR/opencode/role-guard.sh" step \
+349:          bash "$TOOLS_DIR/opencode/quota.sh" validate "$TOOLS_DIR/models.txt" >/dev/null \
+366:          bash "$TOOLS_DIR/opencode/hf-corpus.sh" check
+449:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" readonly lifeos
+535:            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+538:            verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
+542:            if bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" >/dev/null 2>&1; then
+643:            bash "$TOOLS_DIR/opencode/isa-features.sh" extract \
+647:            files=$(bash "$TOOLS_DIR/opencode/isa-features.sh" files \
+655:            evidence=$(bash "$TOOLS_DIR/opencode/isa-features.sh" evidence \
+684:              test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+713:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+798:          bash "$TOOLS_DIR/opencode/hf-corpus.sh" fetch "$GITHUB_WORKSPACE/target" "$HF_CORPUS_LIST" "$dest"
+836:          cp -a lifeos/opencode/nix-lifeos.prompt.md \
+848:            bash "$TOOLS_DIR/opencode/install-hook-profile.sh" "$GITHUB_WORKSPACE/lifeos" "$oc_cfg" \
+923:              "$TOOLS_DIR/opencode/config/opencode.json")
+941:            bash "$TOOLS_DIR/opencode/merge-agents.sh" \
+942:              "$TOOLS_DIR/opencode/config/opencode.json" \
+1034:            gate="$TOOLS_DIR/opencode/max-global-preflight-gate.sh"
+1114:          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+1278:            bash "$TOOLS_DIR/opencode/check-agent.sh" \
+1289:              { jq -r '.default_agent // empty' "$TOOLS_DIR/opencode/config/opencode.json" 2>/dev/null
+1326:          mapfile -t models < <(bash "$TOOLS_DIR/opencode/quota.sh" list "$TOOLS_DIR/models.txt")
+1428:            bash "$TOOLS_DIR/opencode/silence-watch.sh" \
+1439:            bash "$TOOLS_DIR/opencode/autostop-watch.sh" \
+1453:              bash "$TOOLS_DIR/opencode/subagent-watch.sh" \
+1456:                --redact "$TOOLS_DIR/opencode/redact-log.sh" \
+1474:              bash "$TOOLS_DIR/opencode/oc-wrap.sh" "$pid_file" "$remaining" \
+1511:            python3 -I "$TOOLS_DIR/opencode/agent-trace.py" export \
+1517:              bash "$TOOLS_DIR/opencode/internal-logs.sh" collect \
+1520:                --redact "$TOOLS_DIR/opencode/redact-log.sh" \
+1544:                 bash "$TOOLS_DIR/opencode/redact-log.sh" "$log" "$agent_tmp/redacted.log"; then
+1554:            bash "$TOOLS_DIR/opencode/quota.sh" next "$TOOLS_DIR/models.txt" "$m" \
+1616:              python3 -I "$TOOLS_DIR/opencode/agent-trace.py" gate \
+1645:                 bash "$TOOLS_DIR/opencode/redact-log.sh" /tmp/task_done.md "$agent_tmp/task_done.redacted.md" 2>/dev/null; then
+1757:          out=$(bash "$TOOLS_DIR/opencode/reject-cache-hit.sh" \
+1790:          bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
+1814:          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+1834:          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+1859:          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
+1867:          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+1877:            if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
+1905:          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+1979:          push_branch() {
+2010:            bash "$TOOLS_DIR/opencode/lifeos-guard.sh" destination \
+2012:            "$TOOLS_DIR/opencode/gitleaks" det…[+805]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '220,290p' .github/workflows/_agent-run.yml && sed -n '90,140p' opencode/tests/critical-frozen-tools-test.sh", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie:           fetch-depth: 0
+          persist-credentials: false
+
+      # C1 : on fige une copie root-owned des outils de confiance AVANT opencode.
+      # L'agent peut éditer ci/ ; les étapes post-opencode n'exécutent plus rien de ci/.
+      # Modèle repris du step « Outils de contrôle figés (root, avant opencode) » du
+      # workflow opencode-fullrun.yml historique.
+      - name: Outils de confiance figés (root, avant opencode)
+        run: |
+          set -euo pipefail
+          T="$TOOLS_DIR"
+          # /opt est 0777 sur les runners hébergés : sans cela l'agent (même UID) pourrait
+          # renommer /opt/lifeos-ci-tools et y placer sa propre copie.
+          sudo chmod go-w /opt
+          [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
+            || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          sudo rm -rf "$T" "$STATE_DIR"
+          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          sudo cp -a ci/opencode "$T/opencode"
+          sudo cp -a ci/targets "$T/targets"
+          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+          # Journal en direct : copie root dans /opt/fullrun-tools, même modèle que
+          # opencode-fullrun.yml. allowed-repos.sh vient de targets/ (liste lifeos-ci,
+          # TARGET_REPO du run) et non de opencode/ (liste historique).
+          FT=/opt/fullrun-tools; FL=/opt/fullrun-live
+          sudo install -d -o root -g root -m 0755 "$FT" "$FL"
+          # Même jeu d'outils figés que opencode-fullrun (mini FullRun) : livelog, wippush/autosave,
+          # progress, checkpoint, done_check, emu-e2e — hors de portée de l'agent.
+          sudo install -o root -g root -m 0755 \
+            ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
+            ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
+            ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
+            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+            ci/opencode/internal-logs.sh ci/opencode/role-guard.sh \
+            ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
+            ci/opencode/bench-capped \
+            ci/targets/allowed-repos.sh "$FT/"
+          sudo install -o root -g root -m 0644 \
+            ci/opencode/log-recipient.txt ci/opencode/autosave-deny.txt "$FT/"
+          # Visible dans le PATH d'opencode (préambule : `bench-capped` sans chemin).
+          sudo install -o root -g root -m 0755 "$FT/bench-capped" /usr/local/bin/bench-capped
+          command -v bench-capped >/dev/null \
+            || { echo "::error::bench-capped absent du PATH"; exit 1; }
+          sudo chown -R root:root "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo chmod -R go-w "$T" "$STATE_DIR" "$FT" "$FL"
+          sudo find "$T" -type f -exec chmod 0644 {} +
+          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+          sudo find "$T" -type f \( -name bench-capped -o -name gitleaks \) -exec chmod 0755 {} +
+          # Preuve : aucun fichier de confiance n'appartient à l'utilisateur du runner.
+          [ -z "$(find "$T" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils figés appartiennent encore au runner"; exit 1; }
+          [ -z "$(find "$FT" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils du journal en direct appartiennent encore au runner"; exit 1; }
+          echo "Outils figés dans $T et $FT (root, non modifiables par opencode)"
+
+      - name: Validation des entrées
+        id: validate
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "${CI_TOKEN:-}" ] || fail "secret CI_TOKEN absent"
+          [[ "$IN_AGENT" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || fail "agent invalide"
+          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || fail "branche invalide"…[+419]
+--- message msg_2a3f6b7f8001CGkNF3e11G69cp role=assistant agent=build
+raisonnement: [19511 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"clé ISA\\|ISA_KEY\\|isa.key\\|keylen\\|grep.*isa\" .github/workflows/_agent-run.yml .github/workflows/opencode-fullrun.yml opencode | head -200", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: .github/workflows/_agent-run.yml:1167:            printf '%s' "$ISA_STAMP_KEY" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+.github/workflows/_agent-run.yml:1174:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+.github/workflows/_agent-run.yml:1217:            WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+.github/workflows/_agent-run.yml:1516:            OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+.github/workflows/_agent-run.yml:1543:              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+.github/workflows/_agent-run.yml:1644:              if OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+.github/workflows/opencode-fullrun.yml:516:      # ISA_STAMP_KEY) puis signé HMAC (clé ISA_STAMP_KEY déjà sur disque, étape précédente) et à
+.github/workflows/opencode-fullrun.yml:962:          printf '%s' "${ISA_STAMP_KEY:-}" | sudo sh -c 'umask 077; cat > /opt/fullrun-live/isa.key'
+.github/workflows/opencode-fullrun.yml:1053:            LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
+.github/workflows/opencode-fullrun.yml:1070:      # IN_WIP_PUSH_MIN minutes, après gitleaks (copie figée) et le contrôle de clé ISA sur la
+.github/workflows/opencode-fullrun.yml:1096:            WIP_GL_IGNORE="$T/gitleaks-ignore" WIP_ISA_KEY_FILE=/opt/fullrun-live/isa.key WIP_TOKEN_STDIN=1 \
+.github/workflows/opencode-fullrun.yml:1109:          echo "- Push des wip : branche \`$IN_BRANCH\` toutes les ${IN_WIP_PUSH_MIN} min (gitleaks + clé ISA avant chaque envoi)" >> "$GITHUB_STEP_SUMMARY"
+.github/workflows/opencode-fullrun.yml:1354:              OC_ISA_KEY_FILE="$K" "$T/redact-log.sh" "$OC_WORK/opencode.log" "$red" || return 0
+.github/workflows/opencode-fullrun.yml:1393:          # $CI_DIR, modifiable par opencode, alors que la clé ISA est déjà sur disque), sans la clé dans l'env.
+.github/workflows/opencode-fullrun.yml:1430:          if [ -s "$OC_WORK/opencode.log" ] && OC_ISA_KEY_FILE="$K" "$T/redact-log.sh" "$OC_WORK/opencode.log" "$OC_WORK/log.redacted"; then
+.github/workflows/opencode-fullrun.yml:1469:          # scan <branche> <sha attendu> <plage> : 0 = propre, 1 = gitleaks, 2 = clé ISA, 3 = copie impossible.
+.github/workflows/opencode-fullrun.yml:1482:            case "$1" in 2) echo "la clé ISA apparaît" ;; 3) echo "copie de contrôle impossible" ;; *) echo "gitleaks a trouvé un secret probable" ;; esac
+.github/workflows/opencode-fullrun.yml:1493:              2) fail_check cle "la clé ISA apparaît dans les commits du run : push refusé" ;;
+.github/workflows/opencode-fullrun.yml:1523:            if OC_ISA_KEY_FILE="$K" "$T/redact-log.sh" "$meta" "$OC_WORK/meta.redacted" \
+.github/workflows/opencode-fullrun.yml:1976:          # est fourni). Un artefact REFUSÉ (signature invalide, clé ISA_STAMP_KEY absente, archive
+opencode/extra-repos.sh:5:#   extra-repos.sh check     garde-fous + gitleaks + clé ISA ; écrit l'état (dépôt modifié ou non)
+opencode/extra-repos.sh:261:    # gitleaks + clé ISA sur les seuls commits du run, dans un dépôt nu neuf.
+opencode/extra-repos.sh:287:    if [ -n "${EXTRA_ISA_KEY_FILE:-}" ] && [ -s "${EXTRA_ISA_KEY_FILE}" ]; then
+opencode/extra-repos.sh:290:      if grep -qiF -- "$(tr -d '\n' < "$EXTRA_ISA_KEY_FILE")" "$work/run-$r.diff"; then
+opencode/extra-repos.sh:294:        fail "$r : la clé ISA apparaît dans les commits, push refusé"
+opencode/extra-repos.sh:418:# clé ISA, jamais main, jamais --force). Les échecs sont des lignes [suivi], jamais fatals.
+opencode/extra-repos.sh:462:        WIP_ISA_KEY_FILE="${EXTRA_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+opencode/extra-repos.sh:474:        WIP_ISA_KEY_FILE="${EXTRA_ISA_KEY_FILE:-${WIP_ISA_KEY_FILE:-}}" \
+opencode/merge-signed-carry.sh:133:for c in "${OC_ISA_KEY_FILE:-}" "${EXTRA_ISA_KEY_FILE:-}" "${LIVE_ISA_KEY_FILE:-}" "${WIP_ISA_KEY_FILE:-}"; do
+opencode/internal-logs.sh:82:    i…[+14004]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"gitleaks.*detect\\|gitleaks.*--log-opts\\|gitleaks.*git\" .github/workflows/_agent-run.yml .github/workflows/opencode-fullrun.yml opencode/*.sh | head -100", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: .github/workflows/_agent-run.yml:708:          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+.github/workflows/_agent-run.yml:711:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+.github/workflows/_agent-run.yml:713:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+.github/workflows/_agent-run.yml:716:          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /opt/fullrun-tools/gitleaks
+.github/workflows/_agent-run.yml:1162:            git -C target show "HEAD:.gitleaks.toml" | sudo tee "$T/gitleaks.toml" >/dev/null
+.github/workflows/_agent-run.yml:1209:          gcfg=""; [ -f "$T/gitleaks.toml" ] && gcfg="$T/gitleaks.toml"
+.github/workflows/_agent-run.yml:2012:            "$TOOLS_DIR/opencode/gitleaks" detect --source "$dir" \
+.github/workflows/_agent-run.yml:2042:            [ -s /opt/fullrun-tools/gitleaks.toml ] && glcfg=/opt/fullrun-tools/gitleaks.toml
+.github/workflows/_agent-run.yml:2045:                 --token-stdin --gitleaks "$TOOLS_DIR/opencode/gitleaks" \
+.github/workflows/opencode-fullrun.yml:906:          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+.github/workflows/opencode-fullrun.yml:952:            git show "$BASE_SHA:.gitleaks.toml" | sudo tee "$T/gitleaks.toml" >/dev/null
+.github/workflows/opencode-fullrun.yml:958:            git show "$BASE_SHA:.gitleaksignore" | sudo tee "$T/gitleaks-ignore/.gitleaksignore" >/dev/null
+.github/workflows/opencode-fullrun.yml:959:            sudo chmod 0644 "$T/gitleaks-ignore/.gitleaksignore"
+.github/workflows/opencode-fullrun.yml:1049:          gcfg=""; [ -f "$T/gitleaks.toml" ] && gcfg="$T/gitleaks.toml"
+.github/workflows/opencode-fullrun.yml:1089:          gcfg=""; [ -f "$T/gitleaks.toml" ] && gcfg="$T/gitleaks.toml"
+.github/workflows/opencode-fullrun.yml:1454:            git show "$BASE_SHA:.gitleaks.toml" > "$OC_WORK/gitleaks.toml"; cfg=(--config "$OC_WORK/gitleaks.toml")
+.github/workflows/opencode-fullrun.yml:1458:            git show "$BASE_SHA:.gitleaksignore" > "$OC_WORK/gl-ignore/.gitleaksignore"
+.github/workflows/opencode-fullrun.yml:1472:            "$T/gitleaks" git "${cfg[@]}" --gitleaks-ignore-path "$OC_WORK/gl-ignore" \
+.github/workflows/opencode-fullrun.yml:1495:              *) fail_check gitleaks "gitleaks a trouvé un secret probable dans les commits du run : push refusé" ;;
+opencode/extra-repos.sh:264:      git show "$base:.gitleaks.toml" > "$work/gitleaks.toml"
+opencode/extra-repos.sh:270:      git show "$base:.gitleaksignore" > "$ignore_dir/.gitleaksignore"
+opencode/internal-logs.sh:9:#       [--remote URL] [--token-stdin] [--gitleaks BIN] [--gitleaks-config CFG] [--branch BR]
+opencode/internal-logs.sh:170:      --gitleaks) gitleaks="${2-}"; shift 2 ;;
+opencode/internal-logs.sh:206:  if [ -n "$gitleaks" ] && [ -x "$gitleaks" ]; then
+opencode/verify-mech-checks.sh:379:  gitleaks_bin=$(command -v gitleaks 2>/dev/null || true)
+opencode/verify-mech-checks.sh:384:    if "$gitleaks_bin" detect --source "$repo" --log-opts="$base..HEAD" --no-banner --redact >"$tmp/gitleaks.log" 2>&1; then
+opencode/verify-mech-checks.sh:390:    if "$gitleaks_bin" detect --source "$repo" --no-git --no-banner --redact >"$tmp/gitleaks.log" 2>&1; then
+
+--- message msg_2a3f7600e001w3xD0r4Y2VbO3O role=assistant agent=build
+raisonnement: [91 car.]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '1440,1520p' .github/workflows/opencode-fullrun.yml && sed -n '1630,1710p' .github/workflows/opencode-fullrun.yml", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie:             else
+              log_sha=""; echo "::warning::commit du journal impossible : journal non poussé"
+            fi
+          fi
+          # Instantanés en direct poussés mais chaîne illisible ici : le journal de fin ne pourra pas
+          # s'y poser sans force ; il part aussi chiffré en artefact pour ne pas être perdu.
+          if [[ "$t" =~ ^[0-9a-f]{40}$ ]] && [ -z "$live_tip" ]; then
+            echo "::warning::chaîne du journal en direct illisible : journal de fin aussi chiffré en artefact"
+            archive_log journal-direct
+          fi
+          # Secrets : gitleaks (copie figée avant opencode) sur les seuls commits du run, sortie jamais affichée.
+          # Config et ignores pris au SHA de départ : l'IA ne peut pas assouplir le contrôle.
+          cfg=()
+          if git cat-file -e "$BASE_SHA:.gitleaks.toml" 2>/dev/null; then
+            git show "$BASE_SHA:.gitleaks.toml" > "$OC_WORK/gitleaks.toml"; cfg=(--config "$OC_WORK/gitleaks.toml")
+          fi
+          mkdir -p "$OC_WORK/gl-ignore"
+          if git cat-file -e "$BASE_SHA:.gitleaksignore" 2>/dev/null; then
+            git show "$BASE_SHA:.gitleaksignore" > "$OC_WORK/gl-ignore/.gitleaksignore"
+          fi
+          # Scan dans un dépôt nu neuf : ni .git/config ni attributs du run (diff.external,
+          # textconv…) ne peuvent masquer un contenu à gitleaks ou à la recherche de la clé.
+          S="$RUNNER_TEMP/scan.git"
+          # snap <branche> <sha attendu>
+          snap() {
+            rm -rf "$S" && git init -q --bare "$S" \
+              && git -C "$S" fetch -q --no-tags "file://$ANTENLY_DIR" "+refs/heads/$1:refs/heads/$1" >/dev/null 2>&1 \
+              && [ "$(git -C "$S" rev-parse "refs/heads/$1")" = "$2" ]
+          }
+          # scan <branche> <sha attendu> <plage> : 0 = propre, 1 = gitleaks, 2 = clé ISA, 3 = copie impossible.
+          scan() {
+            snap "$1" "$2" || return 3
+            "$T/gitleaks" git "${cfg[@]}" --gitleaks-ignore-path "$OC_WORK/gl-ignore" \
+              --log-opts="$3" --redact --no-banner \
+              --report-path "$OC_WORK/gitleaks.json" "$S" >/dev/null 2>&1 || return 1
+            if [ -s "$K" ]; then
+              git -C "$S" log -p --binary --no-ext-diff --no-textconv --format= "$3" > "$OC_WORK/run.diff"
+              if grep -qiF -- "$(tr -d '\n' < "$K")" "$OC_WORK/run.diff"; then return 2; fi
+            fi
+            return 0
+          }
+          why() {
+            case "$1" in 2) echo "la clé ISA apparaît" ;; 3) echo "copie de contrôle impossible" ;; *) echo "gitleaks a trouvé un secret probable" ;; esac
+          }
+          # Base du scan : dernier SHA poussé par le démon s'il est bien un ancêtre de HEAD ;
+          # sinon le SHA de départ (aucun commit du run n'échappe au contrôle).
+          scan_base="$BASE_SHA"
+          if [ -n "$wip_tip" ] && git merge-base --is-ancestor "$wip_tip" HEAD 2>/dev/null; then
+            scan_base="$wip_tip"
+          fi
+          src=0; scan "$IN_BRANCH" "$(git rev-parse HEAD)" "$scan_base..refs/heads/$IN_BRANCH" || src=$?
+          if [ "$src" -ne 0 ]; then
+            case "$src" in
+              2) fail_check cle "la clé ISA apparaît dans les commits du run : push refusé" ;;
+              3) fail_check copie "copie de contrôle impossible : push refusé" ;;
+              *) fail_check gitleaks "gitleaks a trouvé un secret probable dans les commits du run : push refusé" ;;
+            esac
+          fi
+          if [ -n "$log_sha" ]; then
+            # Seul le journal de fin est examiné : les instantanés en direct l'ont été avant envoi.
+            rng="refs/heads/$LOGB"; [ -n "$live_tip" ] && rng="$live_tip..refs/heads/$LOGB"
+            src=0; scan "$LOGB" "$log_sha" "$rng" || src=$?
+            if [ "$src" -ne 0 ]; then
+              git update-ref -d "refs/heads/$LOGB" 2>/dev/null || true
+              log_sha=""; log_state="retiré (contrôle anti-secrets)"
+              echo "::warning::$(why "$src") dans le journal : journal non poussé (…[+5667]
+--- message msg_2a3f769a4001susA2SMPRj6SIu role=assistant agent=build
+raisonnement: [29288 car.]
+outil=bash statut=completed
+  entrée: {"command": "set -euo pipefail\nT=$(mktemp -d)\ntrap 'rm -rf \"$T\"' EXIT\nremote=\"$T/remote.git\"; git init -q --bare \"$remote\"\nwork=\"$T/work\"; git init -q -b feat/test \"$work\"\ngit -C \"$work\" config user.name Test; git -C \"$work\" config user.email test@example.invalid\nprintf 'ligne\\n' > \"$work/f.txt\"; git -C \"$work\" add f.txt; git -C \"$work\" commit -qm base\nbase=$(git -C \"$work\" rev-parse HEAD)\ngit -C \"$work\" push -q \"$remote\" HEAD:refs/heads/feat/test\n# sauvegarde automatique poussée\nprintf 'v2\\n' > \"$work/f.txt\"; git -C \"$work\" add f.txt; git -C \"$work\" commit -qm 'wip(autosave): arbre de travail'\nsave=$(git -C \"$work\" rev-parse HEAD)\ngit -C \"$work\" push -q \"$remote\" HEAD:refs/heads/feat/test\n# l'agent réécrit son historique local puis travaille sur les mêmes lignes\ngit -C \"$work\" reset -q --soft \"$base\"\nprintf 'v3\\n' > \"$work/f.txt\"; git -C \"$work\" add f.txt; git -C \"$work\" commit -qm 'agent: vrai travail'\nagent=$(git -C \"$work\" rev-parse HEAD)\ngit -C \"$work\" fetch -q --no-tags \"$remote\" feat/test\necho \"ancien distant: $save  agent: $agent\"\nif git -C \"$work\" rebase FETCH_HEAD >/dev/null 2>&1; then\n  echo \"rebase inattendu OK\"\nelse\n  git -C \"$work\" rebase --abort >/dev/null 2>&1 || true\n  echo \"ECHEC attendu du code actuel : rebase en conflit, push annulé, commits agent absents du distant\"\nfi\necho \"distant inchangé: $(git -C \"$remote\" rev-parse refs/heads/feat/test)\"\ngit -C \"$remote\" merge-base --is-ancestor \"$agent\" refs/heads/feat/test && echo \"agent présent\" || echo \"agent ABSENT du distant (bug reproduit)\"", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: ancien distant: 1d41a1b9757e83d4853d38eafe90e156293ecdf0  agent: e34b29457cfa659556274a693ec0ec9b46c59ab2
+ECHEC attendu du code actuel : rebase en conflit, push annulé, commits agent absents du distant
+distant inchangé: 1d41a1b9757e83d4853d38eafe90e156293ecdf0
+fatal: Not a valid commit name e34b29457cfa659556274a693ec0ec9b46c59ab2
+agent ABSENT du distant (bug reproduit)
+
+--- message msg_2a3f86cd4001L1KGsEX05EzJ2L role=assistant agent=build
+raisonnement: [36220 car.]
+outil=bash statut=completed
+  entrée: {"command": "command -v gitleaks || true; command -v shellcheck || true; command -v actionlint || true; python3 --version; git --version; ls opencode/gitleaks 2>/dev/null || true", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: /usr/local/bin/gitleaks
+/usr/bin/shellcheck
+Python 3.14.4
+git version 2.56.1
+
+--- message msg_2a3f9a57b001sTBCBHkmDNo9Eg role=assistant agent=build
+raisonnement: [384 car.]
+outil=bash statut=completed
+  entrée: {"command": "gitleaks version && gitleaks git --help >/dev/null 2>&1 && echo git-subcommand-ok || echo no-git-subcommand", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: 8.30.1
+git-subcommand-ok
+
+--- message msg_2a3f9b20f001wRRiGo7KebAwPO role=assistant agent=build
+raisonnement: [435 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -n \"LIFEOS_WRITE\" .github/workflows/_agent-run.yml | head -30 && sed -n '185,220p' .github/workflows/_agent-run.yml", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: 192:      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+305:          if [ "$READ_ONLY_TARGET" = true ] && [ "$LIFEOS_WRITE" = true ]; then
+344:          bash "$TOOLS_DIR/opencode/lifeos-guard.sh" writes "$LIFEOS_WRITE" "$TARGET_REPO" "$norm" \
+354:          echo "Entrées valides : $TARGET_REPO@$IN_BRANCH (extra=${norm:-aucun}, lifeos_write=$LIFEOS_WRITE)"
+426:          if [ "$LIFEOS_WRITE" = true ]; then
+447:          if [ "$LIFEOS_WRITE" = false ]; then
+451:          echo "lifeos cloné à $LIFEOS_REF (write=$LIFEOS_WRITE)"
+474:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ]; then
+575:            printf -- '- lifeos_write : %s\n' "$LIFEOS_WRITE"
+583:            if [ "$LIFEOS_WRITE" = false ]; then
+976:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ]; then
+1594:            if [ "$LIFEOS_WRITE" = true ] && [ -f "$STATE_DIR/lifeos-base" ] && [ -d lifeos/.git ]; then
+2011:              "$LIFEOS_WRITE" "LordThiouk/$r" "$branch"
+2367:          if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ] && [ -f "$STATE_DIR/lifeos-base" ]; then
+2378:              bash $TOOLS_DIR/opencode/lifeos-guard.sh destination "$LIFEOS_WRITE" "LordThiouk/lifeos" "$lifeos_branch"
+      status: ${{ steps.oc.outputs.status }}
+      model: ${{ steps.oc.outputs.model }}
+      head_sha: ${{ steps.push.outputs.head_sha }}
+    env:
+      IN_AGENT: ${{ inputs.agent }}
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_EXTRA: ${{ inputs.extra_repos }}
+      LIFEOS_WRITE: ${{ inputs.lifeos_write }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_PROMPT: ${{ inputs.prompt_path }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      PREFLIGHT_FEATURE: ${{ inputs.preflight_feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      NO_CACHE: ${{ inputs.no_cache }}
+      REJECT_CACHE_HIT: ${{ inputs.reject_cache_hit }}
+      SKIP_SIGN_CARRY: ${{ inputs.skip_sign_carry }}
+      SIGN_VERA_CARRY: ${{ inputs.sign_vera_carry }}
+      SKIP_PR: ${{ inputs.skip_pr }}
+      IN_JOB: ${{ inputs.job_name }}
+      LIFEOS_REF: ${{ inputs.lifeos_ref }}
+      IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+      IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
+      IN_TIMEOUT_MARGIN_MIN: ${{ inputs.timeout_margin_minutes }}
+      IN_MODEL: ${{ inputs.model }}
+      STOP_AFTER_STEP: ${{ inputs.stop_after_step }}
+      TARGET_AGENT: ${{ inputs.target_agent }}
+      CHAIN_PHASE: ${{ inputs.chain_phase }}
+      START_STEP: ${{ inputs.start_step }}
+    steps:
+      - name: Checkout lifeos-ci (outils)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+          fetch-depth: 0
+
+--- message msg_2a3f9bea60018PD31BFErdlYI3 role=assistant agent=build
+raisonnement: [3554 car.]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '120,180p' opencode/tests/role-guards-test.sh && grep -rn \"push_branch\\|wip_commit\\|push-branch\\|Push OK\" .github/workflows/_agent-run.yml | sed -n '1,50p'", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: wf="$here/../.github/workflows/_agent-run.yml"
+cfg="$here/config/opencode.json"
+python3 - "$wf" "$cfg" <<'PY' || exit 1
+import sys, json, yaml
+y = yaml.safe_load(open(sys.argv[1]))
+steps = y["jobs"]["run"]["steps"]
+def step(name):
+    for s in steps:
+        if name in s.get("name", ""):
+            return s
+    raise AssertionError("step introuvable : " + name)
+
+val = step("Validation des entrées")["run"]
+assert 'role-guard.sh" step' in val, "validation sans garde-fou de rôle par étape"
+assert 'garde-fou de rôle' in val
+
+cfgrun = step("Configurer opencode et git")["run"]
+assert 'serena|vera)' in cfgrun, "permissions plan non restreintes"
+assert '"*": "deny"' in cfgrun and '**/ISA.md' in cfgrun, \
+    "allowlist edit ISA/plan absente de la config runner"
+
+push = step("Porte gitleaks, garde-fou, push")["run"]
+assert 'role-guard.sh" worktree' in push, "push sans garde-fou de rôle"
+assert '--role "$IN_AGENT"' in push and 'fail "$r : garde-fou de rôle' in push, \
+    "garde-fou push non fail-closed"
+i_guard = push.index('role-guard.sh" worktree')
+i_wip = push.index('wip_commit "$r" "$dir" "$IN_BRANCH"')
+assert i_guard < i_wip, "garde-fou après le commit du travail partiel"
+
+ref = json.load(open(sys.argv[2]))
+arch = ref["agent"]["Architect"]["permission"]["edit"]
+assert isinstance(arch, dict) and arch.get("*") == "deny", \
+    "Architect (Serena) doit garder edit * deny"
+assert arch.get("**/ISA.md") == "allow", "Architect doit pouvoir écrire l'ISA"
+print("OK   workflow : rôle validé, permissions plan restreintes, guard avant commit/push")
+PY
+
+# wippush : le push périodique ne doit pas contourner le garde-fou de rôle.
+grep -q 'WIP_ROLE' "$here/wippush.sh" || { echo "FAIL 4 wippush sans WIP_ROLE"; fail=1; }
+grep -q 'WIP_ROLE_GUARD' "$here/wippush.sh" || { echo "FAIL 4 wippush sans WIP_ROLE_GUARD"; fail=1; }
+grep -q 'role-guard.sh' "$here/../.github/workflows/_agent-run.yml" \
+  || { echo "FAIL 4 waveform sans role-guard"; fail=1; }
+ok "wippush : garde-fou de rôle aussi sur les pushes périodiques"
+
+# Workflows FullRun : cibles cohérentes.
+python3 - "$here/../.github/workflows" <<'PY' || exit 1
+import sys, os, yaml
+base = sys.argv[1]
+def wf(name):
+    return yaml.safe_load(open(os.path.join(base, name)))
+s = wf("fr-plan-serena.yml")["jobs"]["run"]["with"]
+assert s["agent"] == "serena" and s["target_agent"] == "Architect"
+assert s["chain_phase"] == "plan" and s["stop_after_step"] == "serena"
+assert s["sign_vera_carry"] is True
+v = wf("fr-plan-vera.yml")["jobs"]["run"]["with"]
+assert v["agent"] == "vera" and v.get("target_agent") == "Algorithm", "Vera sans sous-agent dédié (target_agent Algorithm obligatoire)"
+for name, agent in (("fr-verify-parallel.yml", "code-review"), ("fr-max-parallel.yml", "max")):
+    jobs = wf(name)["jobs"]
+    assert any(isinstance(j, dict) and isinstance(j.get("with"), dict)
+               and j["with"].get("read_only_target") is True for j in jobs.values()), \
+        name + " : read_only_target absent"
+1949:          wip_commit() {
+1979:          push_branch() {
+1985:            wip_commit "$r" "$dir" "$branch"
+2034:            echo "Push OK : $r@$branch (${h:0:7})"
+2247:            wip_commit "$r" "$dir" "$IN_BRANCH"
+2263:            push_branch "$r" "$dir" "$base" "$IN_BRANCH"
+2371:            wip_commit "lifeos" "lifeos" "$lifeos_branch"
+2379:              push_branch "lifeos" "lifeos" "$base" "$lifeos_branch" \
+
+--- message msg_2a3f9e1ef0012MGKTiLsTO6QW7 role=assistant agent=build
+raisonnement: [541 car.]
+outil=bash statut=completed
+  entrée: {"command": "grep -rn \"gitleaks\\|lifeos-guard.sh destination\\|rebase\\|push_branch\\|debut\\|historique réécrit\" opencode/tests/*.sh opencode/tests/upstream-fullrun/*.sh | head -200", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: opencode/tests/agent-autostop-test.sh:37:i_push = idx("Porte gitleaks")
+opencode/tests/agent-autostop-test.sh:85:# avant un commit propre) précède toujours push_branch.
+opencode/tests/agent-autostop-test.sh:87:i_pushbranch = push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
+opencode/tests/agent-autostop-test.sh:89:    "wip_commit (filet de sécurité post-arrêt) doit précéder push_branch"
+opencode/tests/agent-autostop-test.sh:91:# wip_commit/push_branch, pas les exécuter — rien n'est jamais poussé sur la
+opencode/tests/agent-autostop-test.sh:95:    "la garde read_only_target doit précéder wip_commit/push_branch (verify = aucun push)"
+opencode/tests/agent-autostop-test.sh:98:    "read_only_target doit sauter wip_commit/push_branch (continue), jamais les exécuter"
+opencode/tests/agent-run-concurrency-test.sh:190:    ("push", step_run("Porte gitleaks")),
+opencode/tests/agent-run-livelog-test.sh:29:i_gitleaks = idx("Installer opencode et gitleaks")
+opencode/tests/agent-run-livelog-test.sh:32:assert i_gitleaks < i_live < i_oc, "le démon livelog doit être après gitleaks et avant opencode"
+opencode/tests/agent-trace-test.sh:131:# --- 7. gitleaks sur l'archive (si disponible) ---
+opencode/tests/agent-trace-test.sh:132:if GL=$(find_gitleaks "$T" 2>/dev/null); then
+opencode/tests/agent-trace-test.sh:134:    || ko "7 gitleaks détecte un secret dans l'archive des sous-agents"
+opencode/tests/agent-trace-test.sh:135:  ok "gitleaks : archive des sous-agents propre"
+opencode/tests/agent-trace-test.sh:137:  echo "SKIP 7 gitleaks indisponible dans ce poste (contrôlé en CI)"
+opencode/tests/autosave-test.sh:3:# vrai gitleaks. Prouve en particulier :
+opencode/tests/autosave-test.sh:9:# + jamais `git add -A`, index de l'agent intact, verrou d'index, mauvaise branche, gitleaks absent = rien commité.
+opencode/tests/autosave-test.sh:17:gl=$(find_gitleaks "$tmp") || ko "gitleaks introuvable"
+opencode/tests/autosave-test.sh:80:printf '{"t":"x"}\n' > "$R/core/firebase-adminsdk-abc.json"; printf 'x\n' > "$R/core/config/gateway_parameter.php"
+opencode/tests/autosave-test.sh:91:           core/service-account.json core/firebase-adminsdk-abc.json core/config/gateway_parameter.php storage/logs/laravel.log \
+opencode/tests/autosave-test.sh:162:AS_GITLEAKS=/nonexistent/gitleaks run_as "$R"
+opencode/tests/autosave-test.sh:163:[ "$(git -C "$R" rev-parse HEAD)" = "$h" ] || ko "commit sans contrôle gitleaks"
+opencode/tests/autosave-test.sh:165:grep -q "gitleaks impossible" "$tmp/out.txt" || ko "message fail-closed absent : $(cat "$tmp/out.txt")"
+opencode/tests/autosave-test.sh:168:ok "D. index.lock, autre branche, gitleaks absent (index remis), liste d'exclusion absente : rien commité"
+opencode/tests/critical-frozen-tools-test.sh:49:    '"$TOOLS_DIR/opencode/gitleaks"',
+opencode/tests/critical-git-isolation-test.sh:29:push = step("Porte gitleaks")
+opencode/tests/critical-git-isolation-test.sh:40:    '"$TOOLS_DIR/opencode/gitleaks"',
+opencode/tests/critical-state-isolation-test.sh:33:i_push = idx("Porte gitleaks")
+opencode/tests/internal-logs-test.sh:69:  --remote "$T/remote.git" --gitleaks /bin/true 2>&1) || rc=$?
+opencode/tests/internal-logs-test.sh:95:  --remote "$T/remote2.git" --gitleaks "$T/fakegl" >/dev/null 2>&1 || rc=$?
+opencode/tests/internal-logs-test.sh:98:  && { echo "FAIL 4 branche créée malgré refus gitleaks"; fail=1; }
+opencode/tests/internal-logs-test.sh:101:  --remote "$T/remote2.git" --branch main --gitleaks /bin/true >/dev/null 2>&1 || rc=$?
+opencode/tests/internal-logs-test.sh:103:ok "refus gitleaks et branche hors fullrun-logs/*"
+opencode/tests/internal-logs-test.sh:143:push = step("Porte gitleaks, garde-fou, push")["run"]
+opencode/tests/internal-logs-test.sh:148:    "--gitleaks",
+opencode/tests/internal-logs-test.sh:153:assert "RUN_ID" in step("Porte gitleaks, garde-fou, push").get("env", {}), \
+opencode/tests/isa-features-test.sh:34:printf '%s' "$json" | jq -e '.features[] | select(.id=="F2") | .files | index("test/data/controller/fire…[+7786]
+--- message msg_2a3f9efe3001HFgvc0CIQ8e1lX role=assistant agent=build
+raisonnement: [305 car.]
+outil=bash statut=completed
+  entrée: {"command": "sed -n '1,140p' opencode/tests/critical-frozen-tools-test.sh && sed -n '1,140p' opencode/tests/critical-git-isolation-test.sh && sed -n '1,100p' opencode/tests/internal-logs-test.sh", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: #!/usr/bin/env bash
+# C1 — copie root-owned des outils de confiance avant opencode, puis exécution
+# des étapes post-opencode depuis cette copie (jamais depuis ci/, modifiable).
+# Sans réseau, sans secret : analyse structurelle du workflow publié.
+#   opencode/tests/critical-frozen-tools-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+
+python3 - "$wf" <<'PY' || exit 1
+import sys
+import yaml
+
+wf = sys.argv[1]
+y = yaml.safe_load(open(wf))
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def idx(needle):
+    for i, n in enumerate(names):
+        if needle in n:
+            return i
+    raise AssertionError("step introuvable : %s" % needle)
+
+i_freeze = idx("Outils de confiance figés")
+i_oc = idx("Exécuter opencode")
+assert i_freeze < i_oc, "la copie root doit précéder opencode"
+
+freeze = steps[i_freeze]["run"]
+for needle in (
+    "sudo chmod go-w /opt",
+    'T="$TOOLS_DIR"',
+    "ci/opencode",
+    "ci/targets",
+    "sudo chown -R root:root",
+    'find "$T" -user "$(id -u)"',
+):
+    assert needle in freeze, "copie root incomplète : %r absent" % needle
+assert "/opt/lifeos-ci-tools" in open(wf).read(), "répertoire de confiance absent"
+
+post = steps[i_oc + 1:]
+post_txt = "\n".join(s.get("run", "") for s in post)
+for needle in (
+    '"$TOOLS_DIR/opencode/lifeos-guard.sh"',
+    '"$TOOLS_DIR/opencode/gitleaks"',
+    '"$TOOLS_DIR/opencode/notify.sh"',
+):
+    assert needle in post_txt, "étape post-opencode sans copie figée : %r" % needle
+for forbidden in ("ci/opencode/", "ci/targets/", "ci/opencode", "ci/targets"):
+    assert forbidden not in post_txt, "étape post-opencode exécute encore ci/ : %r" % forbidden
+
+oc = steps[i_oc]["run"]
+assert '"$TOOLS_DIR/opencode/quota.sh"' in oc, "opencode n'utilise pas la copie figée de quota.sh"
+assert "ci/opencode/quota.sh" not in oc, "quota.sh lu depuis ci/ après le début d'opencode"
+
+print("OK   freeze root avant opencode, post-opencode via $TOOLS_DIR uniquement")
+PY
+#!/usr/bin/env bash
+# C2 — aucun hook/filtre/config locale du dépôt de l'agent n'est exécuté avec
+# CI_TOKEN : push depuis une copie nue, git isolé (hooksPath=/dev/null,
+# fsmonitor=false, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1,
+# --no-verify). Sans réseau, sans secret : workflow + dépôts locaux.
+#   opencode/tests/critical-git-isolation-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=opencode/tests/lib.sh
+. "$here/tests/lib.sh"
+
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+
+python3 - "$wf" <<'PY' || exit 1
+import sys
+import yaml
+
+y = yaml.safe_load(open(sys.argv[1]))
+steps = y["jobs"]["run"]["steps"]
+names = [s.get("name", "") for s in steps]
+
+def step(needle):
+    for s in steps:
+        if needle in s.get("name", ""):
+            return s
+    raise AssertionError("step introuvable : %s" % needle)
+
+push = step("Porte gitleaks")
+txt = push.get("run", "")
+for needle in (
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    "GIT_CONFIG_GLOBAL=/dev/null",
+    "GIT_CONFIG_NOSYSTEM=1",
+    "--no-verify",
+    "env -i",
+    "git init -q --bare",
+    "protocol.file.allow",
+    '"$TOOLS_DIR/opencode/gitleaks"',
+):
+    assert needle in txt, "push non isolé : %r absent" % needle
+assert 'git -C "$dir" push' not in txt, "push direct depuis le dépôt de l'agent"
+assert 'git -C lifeos push' not in txt, "push direct depuis lifeos de l'agent"
+assert 'git -C "$dir" commit' not in txt, "commit direct dans le dépôt de l'agent"
+
+env = push.get("env", {})
+assert str(env.get("GIT_CONFIG_GLOBAL")) == "/dev/null", "GIT_CONFIG_GLOBAL du step push"
+assert str(env.get("GIT_CONFIG_NOSYSTEM")) == "1", "GIT_CONFIG_NOSYSTEM du step push"
+
+prompt = step("Préparer le prompt")
+assert "core.hooksPath=/dev/null" in prompt.get("run", "…[+8165]
+--- message msg_2a3f9fbcb001A3D1yoE5qot718 role=assistant agent=build
+raisonnement: [54315 car.]
+texte: J'ai reproduit le bug sur le code actuel (reset --soft + nouveaux commits sur les mêmes lignes : le rebase en conflit annule le push, les commits de l'agent restent absents du distant). J'écris d'abord les tests.
+outil=write statut=error
+  entrée: {}
+  erreur: Tool execution aborted

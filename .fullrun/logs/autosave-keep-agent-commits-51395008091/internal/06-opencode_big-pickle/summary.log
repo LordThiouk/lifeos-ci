@@ -1,0 +1,62 @@
+=== journaux internes opencode : 06-opencode_big-pickle (raison=error) ===
+fichiers archivés (4) :
+  - 01-opencode.log
+  - 02-agents.json
+  - 03-agents.table.log
+  - 04-session-01-build-eUnnu0TT.log
+
+--- sous-agents (sessions principale et enfants) ---
+  sous-agents opencode de l'étape (session -> agent) :
+    n1eUnnu0TT | agent=build | parent=- | messages=11 | outils=14
+
+--- extrait synthétique (erreurs/avertissements/timeout/statuts) ---
+  timestamp=2026-12-23T17:31:20.770Z level=INFO run=2dd6c6ac message=evaluated permission=bash pattern="git status" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T17:34:56.617Z level=INFO run=2dd6c6ac message=evaluated permission=bash pattern="git -C \"$work\" rebase --abort >/dev/null 2>&1" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T17:38:38.881Z level=ERROR run=2dd6c6ac message=process session.id=ses_d5c0af041ffePXK4LAey3KLY61 messageID=msg_2a3f9fbcb001A3D1yoE5qot718 error="The operation timed out." stack=""
+  timestamp=2026-12-23T17:38:45.872Z level=INFO run=b216d6fc message=evaluated permission=bash pattern="git status" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T17:46:51.086Z level=INFO run=b216d6fc message=evaluated permission=bash pattern="cat > /tmp/repro-actuel.sh <<'EOF'\nset -uo pipefail\nd=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT\nremote=\"$d/remote.git\"; git init -q --bare \"$remote\"\nwork=\"$d/work\"; git init -q -b feat/test \"$work\"\ngit -C \"$work\" config user.name T; git -C \"$work\" config user.email t@e.invalid\nprintf 'ligne 1\\nligne 2\\nligne 3\\n' > \"$work/f.txt\"; git -C \"$work\" add f.txt; git -C \"$work\" commit -qm base\ngit -C \"$work\" push -q \"$remote\" HEAD:refs/heads/feat/test; base=$(git -C \"$work\" rev-parse HEAD)\n# commit agent, puis sauvegarde automatique poussée par le démon\nprintf 'ligne 1\\nligne 2 agent v1\\nligne 3\\n' > \"$work/f.txt\"; git -C \"$work\" commit -qam \"agent: c1\"\nprintf 's\\n' > \"$work/wip.txt\"; git -C \"$work\" add wip.txt; git -C \"$work\" commit -qm \"wip(autosave)\"\ngit -C \"$work\" push -q \"$remote\" HEAD:refs/heads/feat/test\n# l'agent réécrit son historique\ngit -C \"$work\" reset -q --soft \"$base\"\nprintf 'ligne 1\\nligne 2 agent v2\\nligne 3\\n' > \"$work/f.txt\"; git -C \"$work\" add f.txt; git -C \"$work\" commit -qm \"agent: c2\"\nc2=$(git -C \"$work\" rev-parse HEAD)\n# logique ACTUELLE de push_branch : fetch + rebase, sinon \"push annulé\"\ngit -C \"$work\" fetch -q --no-tags \"$remote\" feat/test\nif git -C \"$work\" rebase FETCH_HEAD >/dev/null 2>&1; then echo \"rebase ok\"; else\n  git -C \"$work\" rebase --abort >/dev/null 2>&1 || true\n  echo \"ECHEC (comportement actuel) : rebase en conflit -> push annulé, runner effacé\"\n  echo \"commit de l'agent conservé ? $(git -C \"$work\" cat-file -e \"$c2^{commit}\" 2>/dev/null && echo oui || echo non)\"\n  exit 1\nfi\nEOF" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T17:56:02.751Z level=INFO run=39172e79 message=evaluated permission=bash pattern="git status 2>&1" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T18:00:53.961Z level=INFO run=39172e79 message=evaluated permission=bash pattern="git status --porcelain .github/workflows/" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T18:01:08.291Z level=INFO run=39172e79 message=evaluated permission=bash pattern="grep -n \"::error::\" /tmp/run-all.out" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T18:07:20.609Z level=INFO run=90050ba4 message=evaluated permission=bash pattern="git status" action.permission=bash action.pattern=* action.action=allow
+  timestamp=2026-12-23T18:15:37.090Z level=INFO run=5f7579c5 message=evaluated permission=bash pattern="git status --short" action.permission=bash action.pattern=* action.action=allow
+  isa-pipeline-timeout.sh
+  quota.sh
+  verify-status-gate.sh
+  # runner qui tombe (annulation, panne, quota) ne perd plus le report ISA, le point de reprise ni
+  # $WIP_STATE/status pour l'étape de contrôle.
+  STATUS="$WIP_STATE/status"
+  : >>"$STATUS" 2>/dev/null || true
+  #   --ctl-timeout SEC     borne des contrôles (défaut 180)
+      --ctl-timeout) ctl_timeout="${2-}"; shift 2 ;;
+  printf '{"version":1,"job":"j","steps":{"1":{"status":"done"}},"verdicts":[]}\n' > "$R/.fullrun/j_checkpoint.json"
+  assert wip.get("continue-on-error") is True, "l'échec wippush ne doit jamais arrêter le run"
+    sortie:                 || fail "$r : commit du travail partiel impossible"
+              [ -d "$dir/.git" ] || fail "$r : dépôt absent"
+                || fail "$r : branche $branch modifiée par l'agent"
+                10) fail "$r : conflit avec des commits étrangers sur $branch ; commits de l'agent conservés sur la branche de secours $backup" ;;
+                11) fail "$r : conflit avec des commits étrangers sur $branch et contrôle en échec : aucun push, branche de secours comprise" ;;
+                *) fail "$r : push de $branch impossible (code $rc), rien n'a été forcé" ;;
+    entrée: {"command": "cd /home/runner/work/lifeos-ci/lifeos-ci/target && git status --short && echo \"===\" && git log --oneline -5 && echo \"===\" && git branch --show-current"}
+
+--- dernières lignes ---
+  ok "1. avance rapide simple : commit de l'agent poussé"
+  
+  # --- 2. rebase propre : le commit distant reste ancêtre, aucune fusion --------------------------
+  setup rebase
+  r1=$(other_push g.txt "distant" "distant: autre fichier")
+  commit_line "ligne 2 agent" "agent: autre zon…[+5353]
+  --- message msg_2a41d68ea0012IqY36gCCQcvrk role=assistant agent=build
+  raisonnement: [1380 car.]
+  outil=bash statut=completed
+    entrée: {"command": "cd /home/runner/work/lifeos-ci/lifeos-ci/target && git status --short && echo \"===\" && git log --oneline -5 && echo \"===\" && git branch --show-current"}
+    sortie: ===
+  7352e672 wip(autosave): arbre de travail
+  73426482 wip(autosave): arbre de travail
+  9588c328 fix(fullrun): propager hf_corpus et corpus_repo dans fr-fullrun et ses relances (#128)
+  be01a2dd feat(isa-pipeline): corpus HF privé générique (build, verify, max) + retrait des noms de produit (#127)
+  3d6f631e fix(internal-logs): trap EXIT sur variable globale (w: unbound variable) (#126)
+  ===
+  fix/autosave-keep-agent-commits
+  
+  --- message msg_2a41da9c5001nRdcviHAUMg3Od role=assistant agent=build
