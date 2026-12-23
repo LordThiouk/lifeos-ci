@@ -1,0 +1,96 @@
+# Mesure ponctuelle sur dépôt et corpus privés, runners standard. Générique : les cibles sont dans
+# measure.json (branche tools/private-measure seulement, jamais fusionnée).
+# Ne sortent que des JSON de chiffres agrégés, contrôlés avant envoi. Journal du script jamais affiché.
+name: private-measure
+on:
+  push:
+    branches: [tools/private-measure]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.p.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - id: p
+        run: echo "jobs=$(jq -c .jobs measure.json)" >> "$GITHUB_OUTPUT"
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    name: ${{ matrix.job.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, path: ci }
+      - name: Dépôt cible, commit épinglé, sans identifiant résiduel
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          REPO: ${{ matrix.job.repo }}
+          SHA: ${{ matrix.job.sha }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0); echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git clone -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/$REPO" target >/dev/null 2>&1 || { echo "::error::clone impossible"; exit 1; }
+          git -C target checkout -q "$SHA" >/dev/null 2>&1 || { echo "::error::commit introuvable"; exit 1; }
+          ! grep -qi extraheader target/.git/config
+      - name: Corpus privé (jeton limité à cette étape)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CORPUS_REPO: ${{ matrix.job.corpus }}
+          LIST: ${{ matrix.job.list }}
+        run: bash ci/opencode/hf-corpus.sh fetch target "$LIST" "$RUNNER_TEMP/corpus"
+      - uses: astral-sh/setup-uv@v5
+      - run: sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Mesure (sortie masquée, aucun secret dans l'environnement)
+        env:
+          RUN: ${{ matrix.job.run }}
+        run: |
+          set -uo pipefail
+          export CORPUS_DIR="$RUNNER_TEMP/corpus" RESULT_DIR="$RUNNER_TEMP/result"
+          mkdir -p "$RESULT_DIR"
+          log="$RUNNER_TEMP/private.log"
+          ( while sleep 300; do echo "en cours : $(( SECONDS / 60 )) min"; done ) & beat=$!
+          read -ra cmd <<< "$RUN"
+          ( cd target && bash "${cmd[@]}" ) > "$log" 2>&1; rc=$?
+          kill "$beat" 2>/dev/null || true
+          if [ "$rc" -ne 0 ]; then
+            echo "échec, code $rc ; types d'erreur et lignes seulement :"
+            grep -oE '^ *File "[^"]*/[^/"]+\.py", line [0-9]+|^[A-Za-z_.]*(Error|Exception|Interrupt)\b' "$log" | sed -E 's#File ".*/#File "#' | tail -12
+          fi
+          rm -f "$log"; exit "$rc"
+      - name: Contrôle de sortie (chiffres seulement)
+        id: check
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "result"
+          files = [p for p in root.rglob("*") if p.is_file()] if root.exists() else []
+          bad = re.compile(r"\.(opus|wav|mp3|ogg|flac)\b|seg-\d{6}|\d{8}T\d{6}Z|hf_[A-Za-z0-9]{10}|gh[pousr]_|https?://", re.I)
+          for p in files:
+              text = p.read_text(encoding="utf-8")
+              json.loads(text)
+              if p.suffix != ".json" or p.stat().st_size > 200_000 or bad.search(text):
+                  sys.exit("::error::sortie refusée : contenu non agrégé")
+          print(len(files), "fichier(s) de chiffres")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.check.outcome == 'success'
+        with:
+          name: chiffres-${{ matrix.job.name }}
+          path: ${{ runner.temp }}/result/*.json
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Nettoyage
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/result" target /tmp/wd /tmp/feats
