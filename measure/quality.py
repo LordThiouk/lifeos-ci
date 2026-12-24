@@ -12,6 +12,7 @@ CHECKS = [
     ("ruff commande CI", "api", [py, "-m", "ruff", "check", ".", "../scripts/corpus/preannot"]),
     ("pytest moteur", "api", [py, "-m", "pytest", "-q", "../engine/tests"]),
     ("pytest api", "api", [py, "-m", "pytest", "-q"]),
+    *[(f"temps réel {i}", "api", [py, "-m", "pytest", "-q", "tests/ingest/test_worker_v2_realtime.py"]) for i in range(1, 5)],
 ]
 out = []
 for name, cwd, cmd in CHECKS:
@@ -23,6 +24,7 @@ for name, cwd, cmd in CHECKS:
         "comptes": re.findall(r"\b\d+ (?:passed|failed|skipped|errors?|ignored)\b|Found \d+ errors", text)[-8:],
         "fichiers": sorted({f"{Path(a).name} {b}" for a, b in re.findall(r"([\w/.-]+\.py):\d+:\d+: ([A-Z]+\d+)", text)})[:40],
         "echecs": sorted(set(re.findall(r"^(?:FAILED|ERROR) [\w/.-]*?(\w+\.py(?:::\w+)?)", text, re.M)))[:40],
+        "durees": re.findall(r"wall=[\d.]+s", text)[-4:],
         "types": sorted(set(re.findall(r"\b[A-Z]\w*(?:Error|Exception)\b", text)))[:12] if p.returncode else [],
     })
 versions = {c: subprocess.run([c, "--version"], capture_output=True, text=True, check=False).stdout.strip() for c in ("cargo", "rustc")}
