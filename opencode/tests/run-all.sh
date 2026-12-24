@@ -22,6 +22,7 @@ TESTS=(
   allowed-repos-test.sh
   allowed-repos-lifeos-test.sh
   autosave-test.sh
+  push-branch-test.sh
   critical-state-isolation-test.sh
   critical-frozen-tools-test.sh
   critical-git-isolation-test.sh

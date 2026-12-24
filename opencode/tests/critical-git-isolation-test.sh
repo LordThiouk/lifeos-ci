@@ -13,6 +13,7 @@ wf="$here/../.github/workflows/_agent-run.yml"
 [ -f "$wf" ] || ko "workflow introuvable : $wf"
 
 python3 - "$wf" <<'PY' || exit 1
+import os
 import sys
 import yaml
 
@@ -28,6 +29,13 @@ def step(needle):
 
 push = step("Porte gitleaks")
 txt = push.get("run", "")
+# La mécanique de push est extraite dans opencode/push-branch.sh : l'isolation se vérifie
+# sur le texte du step ET sur le script qu'il exécute (jamais affaiblie par l'extraction).
+pb = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])),
+                                  "..", "..", "opencode", "push-branch.sh"))
+assert os.path.isfile(pb), "push-branch.sh absent"
+assert 'bash "$TOOLS_DIR/opencode/push-branch.sh"' in txt, "le step push n'appelle pas push-branch.sh"
+txt = txt + "\n" + open(pb, encoding="utf-8").read()
 for needle in (
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",

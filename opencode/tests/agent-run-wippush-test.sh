@@ -50,6 +50,20 @@ for needle in (
 ):
     assert needle in run, "démon wippush incomplet : %r absent" % needle
 
+# Push final : la réconciliation lit l'état du démon (preuve d'origine), peut créer une
+# branche de secours et passe la clé ISA ; la logique est extraite hors du YAML.
+i_push = idx("Porte gitleaks")
+push = steps[i_push].get("run", "")
+for needle in (
+    'bash "$TOOLS_DIR/opencode/push-branch.sh"',
+    "--state-dir",
+    "--backup-branch",
+    "rescue/",
+    "--isa-key-file",
+):
+    assert needle in push, "push final incomplet : %r absent" % needle
+assert 'git -C "$dir" rebase' not in push, "la réconciliation ne doit pas rester dans le YAML"
+
 oom = steps[i_oom].get("run", "")
 assert "oom_score_adj" in oom, "protection OOM absente"
 assert "/opt/fullrun-wip/pid" in oom, "OOM ne protège pas wippush"
