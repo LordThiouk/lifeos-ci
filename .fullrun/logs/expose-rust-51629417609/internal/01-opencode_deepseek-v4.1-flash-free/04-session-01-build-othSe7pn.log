@@ -1,0 +1,115 @@
+=== session ses_d5703b130ffe5EW8NLothSe7pn agent=build parent=- profondeur=0 ===
+--- message msg_2a8fc4f0e001M2Hm3nFTSGpH6X role=user agent=build
+texte: "Lis /home/runner/work/_temp/oc/prompt.md et exécute-le complètement."
+--- message msg_2a8fc517c001A9BatTMhd7luSe role=assistant agent=build
+raisonnement: [191 car.]
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/_temp/oc/prompt.md"}
+  sortie: <path>/home/runner/work/_temp/oc/prompt.md</path>
+<type>file</type>
+<content>
+1: # Contexte d exécution lifeos-ci
+2: 
+3: - Job : expose-rust
+4: - Agent : task
+5: - Dépôt cible : LordThiouk/lifeos-ci
+6: - Branche : fix/expose-rust-toolchain
+7: - lifeos_write : false
+8: - lifeos de référence : main
+9: 
+10: ## Règles
+11: 
+12: - Travaille uniquement dans les dépôts fournis ; committe ton travail validé sur la branche courante.
+13: - Jamais de push, jamais de merge, jamais gh/ssh/scp ; le workflow pousse et ouvre la PR.
+14: - Jamais de secret ni de clé en dur. Ne modifie pas main/master.
+15: - Écris un court résumé factuel (SHA, tests, résultats) dans /tmp/task_done.md.
+16: - lifeos de référence : lifeos/ (lecture seule si lifeos_write=false).
+17: - lifeos est en lecture seule : ne tente jamais de le modifier.
+18: 
+19: ## Exécution directe (obligatoire)
+20: 
+21: - Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.
+22: - Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.
+23: - Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.
+24: - Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.
+25: 
+26: ## Prompt
+27: 
+28: # lifeos-ci : exposer Rust aux agents et à la porte des tests bruts (2026-12-24)
+29: 
+30: Dépôt lifeos-ci, branche `fix/expose-rust-toolchain`, tête attendue `0534a666a74b4a3f489ed3857047fddce933e88b`.
+31: Une seule action : depuis la racine du dépôt cible, exécuter **exactement** la commande ci-dessous, une fois. Elle extrait le
+32: script de ce prompt, contrôle son empreinte puis le lance. Ne recopie ni le script ni le correctif à la main.
+33: 
+34: ```
+35: export PROMPT=/home/runner/work/_temp/oc/prompt.md; awk '/^#SCRIPT-DEBUT#$/{f=1;next}/^#SCRIPT-FIN#$/{f=0}f' "$PROMPT" > /tmp/maj.sh; echo "[REDACTED:hex64]  /tmp/maj.sh" | sha256sum -c && bash /tmp/maj.sh
+36: ```
+37: 
+38: Interdits : modifier un autre fichier, réécrire l'historique, pousser, merger, afficher un secret. Si la commande s'arrête, ne
+39: corrige rien et ne contourne rien : écris `{"status":"fail"}` puis le message brut dans `/tmp/task_done.md`. Si elle finit par
+40: `SCRIPT TERMINÉ` : écris `{"status":"pass"}` puis la sortie brute. Arrête-toi là.
+41: 
+42: ## Script (extrait automatiquement)
+43: 
+44: #SCRIPT-DEBUT#
+45: set -Eeuo pipefail
+46: BASE=0534a666a74b4a3f489ed3857047fddce933e88b
+47: stop() { echo "ARRÊT : $1"; exit 1; }
+48: cd "$(git rev-parse --show-toplevel)"
+49: [ "$(git rev-parse HEAD)" = "$BASE" ] || stop "tête inattendue"
+50: [ -z "$(git status --porcelain)" ] || stop "dépôt non propre"
+51: P=$(mktemp); awk '/^#PATCH-DEBUT#$/{f=1;next}/^#PATCH-FIN#$/{f=0}f' "$PROMPT" > "$P"
+52: [ "$(sha256sum "$P" | cut -c1-64)" = [REDACTED:hex64] ] || stop "correctif altéré"
+53: git apply --index --check "$P" || stop "correctif inapplicable"
+54: git apply --index "$P"
+55: [ "$(git diff --cached --name-only | sort | tr '\n' ' ')" = ".github/workflows/_agent-run.yml opencode/expose-rust.sh opencode/tests/expose-rust-test.sh opencode/tests/run-all.sh " ] || stop "fichier inattendu"
+56: bash opencode/tests/expose-rust-test.sh
+57: bash opencode/tests/verify-workflow-test.sh | tail -1
+58: bash opencode/tests/verify-raw-tests-test.sh | tail -1
+59: git -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" commit -q -m "fix(ci): exposer Rust aux agents et à la porte des tests bruts
+60: 
+61: Rust vit dans le HOME du runner, invisible du PATH minimal : les tests d'un
+62: projet Cargo étaient sautés et la porte bloquait sans rapport avec le code.
+63: Copie root-owned hors de portée de l'agent, seulement si la cible a un Cargo.toml."
+64: git show --stat --format='%H %an %s' HEAD
+65: echo "SCRIPT TERMINÉ"
+66: #SCRIPT-FIN#
+67: 
+68: ## Correctif
+69: 
+70: #PATCH-DEBUT#
+71: diff --git a/.github/…[+8181]
+--- message msg_2a8fc5bb8001ybcBcceAZu9rPz role=assistant agent=build
+raisonnement: [453 car.]
+outil=bash statut=completed
+  entrée: {"command": "git rev-parse --show-toplevel && git rev-parse HEAD && git status --porcelain"}
+  sortie: /home/runner/work/lifeos-ci/lifeos-ci/target
+0534a666a74b4a3f489ed3857047fddce933e88b
+
+--- message msg_2a8fd82b1001MNdijw8RsL1iZ7 role=assistant agent=build
+raisonnement: [64 car.]
+outil=bash statut=completed
+  entrée: {"command": "export PROMPT=/home/runner/work/_temp/oc/prompt.md; awk '/^#SCRIPT-DEBUT#$/{f=1;next}/^#SCRIPT-FIN#$/{f=0}f' \"$PROMPT\" > /tmp/maj.sh; echo \"[REDACTED:hex64]  /tmp/maj.sh\" | sha256sum -c && bash /tmp/maj.sh", "workdir": "/home/runner/work/lifeos-ci/lifeos-ci/target"}
+  sortie: /tmp/maj.sh: OK
+ok - détection d'un projet Rust
+ok - copie isolée, liens et PATH minimal
+ok - échec clair sans rustup
+ok - étape câblée avant l'agent et la porte des tests bruts
+PASS verify-workflow-test : workflows verify par feature
+résumé : 242 ok, 0 ko
+edcbcec85972fe49d5bcff8573fcda36edc7831b Papa Diop fix(ci): exposer Rust aux agents et à la porte des tests bruts
+
+ .github/workflows/_agent-run.yml   | 10 +++++++
+ opencode/expose-rust.sh            | 58 ++++++++++++++++++++++++++++++++++++++
+ opencode/tests/expose-rust-test.sh | 53 ++++++++++++++++++++++++++++++++++
+ opencode/tests/run-all.sh          |  1 +
+ 4 files changed, 122 insertions(+)
+SCRIPT TERMINÉ
+
+--- message msg_2a8fd9b82001IdKaNtLc31aco5 role=assistant agent=build
+raisonnement: [194 car.]
+outil=write statut=completed
+  entrée: {"content": "{\"status\":\"pass\"}\n\n/tmp/maj.sh: OK\nok - détection d'un projet Rust\nok - copie isolée, liens et PATH minimal\nok - échec clair sans rustup\nok - étape câblée avant l'agent et la porte des tests bruts\nPASS verify-workflow-test : workflows verify par feature\nrésumé : 242 ok, 0 ko\nedcbcec85972fe49d5bcff8573fcda36edc7831b Papa Diop fix(ci): exposer Rust aux agents et à la porte des tests bruts\n\n .github/workflows/_agent-run.yml   | 10 +++++++\n opencode/expose-rust.sh            | 58 ++++++++++++++++++++++++++++++++++++++\n opencode/tests/expose-rust-test.sh | 53 ++++++++++++++++++++++++++++++++++\n opencode/tests/run-all.sh          |  1 +\n 4 files changed, 122 insertions(+)\nSCRIPT TERMINÉ\n", "filePath": "/tmp/task_done.md"}
+  sortie: Wrote file successfully.
+--- message msg_2a8fda5ba001pEB6SKdfXFsaYS role=assistant agent=build
+texte: Tâche exécutée avec succès (`SCRIPT TERMINÉ`), commit `edcbcec` créé sur la branche courante, `/tmp/task_done.md` écrit avec `{"status":"pass"}`.
