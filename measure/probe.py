@@ -45,7 +45,7 @@ else:
     import xml.etree.ElementTree as ET
     cases = [
         {
-            "test": f"{c.get('classname', '').split('.')[-1]}::{c.get('name')}",
+            "test": f"{c.get('classname', '').split('.')[-1]}::{c.get('name', '').split('[')[0]}",
             "etat": next((k.tag for k in c if k.tag in ("failure", "error", "skipped")), "passed"),
             "raison": next((clean((k.get("message") or "")[:500]) for k in c if k.tag in ("failure", "error", "skipped")), None),
         }
