@@ -778,6 +778,16 @@ jobs:
           [ "$v" = "$UV_VERSION" ] || { echo "::error::uv $v au lieu de $UV_VERSION"; exit 1; }
           /usr/local/bin/uv --version
 
+      # Même principe que uv : Rust vit dans le HOME du runner, invisible du PATH minimal
+      # des agents et de verify-raw-tests.sh. Copie root-owned, hors de portée de l'agent.
+      - name: Exposer Rust (Cargo générique)
+        run: |
+          set -euo pipefail
+          used=$(bash "$TOOLS_DIR/opencode/expose-rust.sh" needed target)
+          echo "Rust requis par la cible : $used"
+          [ "$used" = true ] || exit 0
+          bash "$TOOLS_DIR/opencode/expose-rust.sh" install
+
       # Corpus HF privé (hf_corpus + corpus_repo) : téléchargé AVANT opencode, dans $RUNNER_TEMP.
       # Le jeton ne vit que dans l'environnement de cette étape (jamais dans GITHUB_ENV, jamais
       # dans un fichier, jamais dans l'environnement de l'agent sauf expose_hf_token). Les logs
