@@ -53,6 +53,7 @@ TESTS=(
   verify-verdict-test.sh
   verify-status-gate-test.sh
   verify-raw-tests-test.sh
+  expose-rust-test.sh
   verify-mech-checks-test.sh
   verify-workflow-test.sh
   reject-cache-hit-test.sh
