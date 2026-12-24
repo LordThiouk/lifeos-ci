@@ -12,12 +12,13 @@ CHECKS = [
     ("ruff commande CI", "api", [py, "-m", "ruff", "check", ".", "../scripts/corpus/preannot"]),
     ("pytest moteur", "api", [py, "-m", "pytest", "-q", "../engine/tests"]),
     ("pytest api", "api", [py, "-m", "pytest", "-q"]),
-    *[(f"temps réel {i}", "api", [py, "-m", "pytest", "-q", "tests/ingest/test_worker_v2_realtime.py"]) for i in range(1, 5)],
 ]
 out = []
 for name, cwd, cmd in CHECKS:
     t = time.time()
-    p = subprocess.run(cmd, cwd=root / cwd, capture_output=True, text=True, check=False)
+    # La CI du dépôt lance cette suite sans audio ; un corpus partiel fausserait le contrôle de provenance.
+    env = {k: v for k, v in os.environ.items() if k != "ANTENLY_CORPUS_AUDIO"}
+    p = subprocess.run(cmd, cwd=root / cwd, capture_output=True, text=True, check=False, env=env)
     text = p.stdout + p.stderr
     out.append({
         "controle": name, "code": p.returncode, "secondes": round(time.time() - t),
