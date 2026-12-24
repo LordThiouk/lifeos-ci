@@ -1,7 +1,7 @@
 # Moteur d'empreintes : Max global, en lecture seule (accord explicite de Papa, 2026-12-24)
 
-Dépôt antenly, branche `isa/fp-engine-2026-12-21`, PR #101 (brouillon), tête attendue
-`22736e99a9dffa1fe2bc962cc56cdbd17108b455`. ISA : `MEMORY/WORK/2026-11-02-fingerprint-engine/ISA.md`.
+Dépôt antenly, branche `isa/fp-engine-2026-12-21`, PR #101 (brouillon). Tête attendue : le commit
+`isa(fp-engine): 4 références anciennes corrigées, aucun chiffre changé (accord Papa 2026-12-24)`, dont le parent est `22736e9`. ISA : `MEMORY/WORK/2026-11-02-fingerprint-engine/ISA.md`.
 
 Tu es **Max global** : tu juges la **cohérence d'ensemble** avant la clôture. L'ISA n'a qu'une feature, F0, déjà PASS chez Max
 (run 51663826775). Ne refais pas sa revue ligne par ligne : cherche ce qui ne tient pas quand on regarde le tout.
@@ -52,6 +52,7 @@ Une commande muette 360 s est coupée : lance les longues en arrière-plan vers 
 ## 5. Ce que tu dois juger
 1. **ISA** : but, périmètre, critères, anti-critères A1 à A4, décisions et dernières preuves disent-ils la même chose ? Les anciennes
    preuves, datées par commit, sont un historique : seule la dernière par critère compte.
+   Les commits `3607c5f2` et `e2a9bac7`, cités par trois anciens relevés, sont introuvables et signalés comme tels : c'est connu.
 2. **ISA, code et doc** : version `ant-fp-1`, seuil, 6 paires par pic, 4 pics par trame, portée de 12 s : mêmes valeurs partout ?
 3. **Carry** : étapes 1 à 5 `pass`, `scope_fp` commençant par `1f91e0bfe1a2b725`. L'étape 6 n'est pas signée, c'est normal ici.
 4. **PR entière** (`git diff --stat origin/main...HEAD`) : un fichier hors sujet, un secret, un gros binaire ou une dépendance sous GPL ?
