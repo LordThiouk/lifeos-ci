@@ -37,18 +37,21 @@ cmd_install() {
   b=$("$rustup" which cargo) || die "aucune toolchain Rust active"
   root=$(cd "$(dirname "$b")/.." && pwd -P)
   [ -x "$root/bin/rustc" ] || die "rustc absent de la toolchain"
+  # Sans rustdoc, « cargo test » échoue sur les doctests.
+  [ -x "$root/bin/rustdoc" ] || die "rustdoc absent de la toolchain"
   "${sudo_cmd[@]}" rm -rf "$dest"
   "${sudo_cmd[@]}" mkdir -p "$dest" "$links"
   "${sudo_cmd[@]}" cp -a "$root/bin" "$root/lib" "$dest/"
   [ "${#sudo_cmd[@]}" -eq 0 ] || "${sudo_cmd[@]}" chown -R root:root "$dest"
   "${sudo_cmd[@]}" chmod -R go-w "$dest"
-  for b in cargo rustc rustfmt cargo-fmt cargo-clippy clippy-driver; do
+  for b in cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
     [ -x "$dest/bin/$b" ] || continue
     "${sudo_cmd[@]}" ln -sfn "$dest/bin/$b" "$links/$b"
   done
   # Preuve dans l'environnement réduit, HOME vide compris.
   env -i PATH="$links:/usr/bin:/bin" HOME=/nonexistent cargo --version
   env -i PATH="$links:/usr/bin:/bin" HOME=/nonexistent rustc --version
+  env -i PATH="$links:/usr/bin:/bin" HOME=/nonexistent rustdoc --version
 }
 
 case "${1-}" in

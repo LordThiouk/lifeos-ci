@@ -4,8 +4,8 @@
 #   opencode/verify-raw-tests.sh validate-cmd <commande>
 #   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
 #   opencode/verify-raw-tests.sh extract-cmds --cmds-file <fichier>
-#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N]
-#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N]
+#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D]
+#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D]
 #   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
 #   opencode/verify-raw-tests.sh empty-hash <hash>
 #
@@ -17,6 +17,9 @@
 #                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
 #                validate-cmd s'applique à chaque commande, quel que soit le mode
 #                (--cmds-file ou --prompt) : fail-closed sur les deux.
+#                --uv-project : dossier relatif d'un projet uv de --dir, utilisé quand
+#                la commande ne désigne pas elle-même un projet (dépôt à plusieurs
+#                projets). Dossier invalide → échec avant toute commande.
 # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
 # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
 set -euo pipefail
@@ -24,7 +27,7 @@ set -euo pipefail
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -299,8 +302,20 @@ uv_project_hash() {
   printf '%s' "$1" | sha256sum | awk '{print substr($1, 1, 12)}'
 }
 
+# Projet uv déclaré par l'appelant : relatif, sans « .. », réellement sous la cible.
+uv_declared_project() {
+  local dir_real real
+  [[ "$2" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || return 1
+  if tok_dotdot "$2"; then return 1; fi
+  dir_real=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+  real=$(uv_real_dir_in_dir "$dir_real" "$dir_real/$2") || return 1
+  uv_real_path_in_dir "$dir_real" "$real/pyproject.toml" >/dev/null 2>&1 || return 1
+  [ -f "$real/pyproject.toml" ] || return 1
+  printf '%s\n' "$real"
+}
+
 cmd_run() {
-  local prompt="" cmds_file="" dir="" out="" timeout_min=15
+  local prompt="" cmds_file="" dir="" out="" timeout_min=15 uv_project=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
@@ -308,6 +323,7 @@ cmd_run() {
       --dir) [ "$#" -ge 2 ] || die "--dir sans valeur"; dir=$2; shift 2 ;;
       --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
       --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
+      --uv-project) [ "$#" -ge 2 ] || die "--uv-project sans valeur"; uv_project=$2; shift 2 ;;
       -h|--help) usage ;;
       *) die "run : option inconnue : $1" ;;
     esac
@@ -324,6 +340,11 @@ cmd_run() {
   [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
   [ -n "$out" ] || die "run : --out requis"
   [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
+  local uv_project_real=""
+  if [ -n "$uv_project" ]; then
+    uv_project_real=$(uv_declared_project "$dir" "$uv_project") \
+      || die "run : --uv-project invalide (dossier relatif de la cible contenant pyproject.toml attendu)"
+  fi
   mkdir -p "$(dirname "$out")"
   : > "$out"
 
@@ -411,7 +432,7 @@ cmd_run() {
         explicit_real=$explicit_proj
       elif [ "$cmd_uses_uv" -eq 1 ] && [ "$root_pyproject" -eq 0 ]; then
         proj_dir=$(uv_resolve_subproject "$dir_abs" "$cmd") || proj_status=$?
-        if [ "$proj_status" -eq 2 ]; then
+        if [ "$proj_status" -eq 2 ] && [ -z "$uv_project_real" ]; then
           printf '%s\n' '### uv: plusieurs sous-projets possibles, aucun projet imposé' | tee -a "$out"
           proj_dir=""
         elif [ -n "$proj_dir" ]; then
@@ -421,6 +442,12 @@ cmd_run() {
             proj_dir=""
           fi
         fi
+      fi
+      # Projet déclaré : seulement si la commande n'en désigne aucun.
+      if [ -z "$proj_dir" ] && [ "$explicit_status" -ne 0 ] \
+        && [ "$cmd_uses_uv" -eq 1 ] && [ -n "$uv_project_real" ]; then
+        proj_dir=$uv_project_real
+        printf '### uv: projet déclaré %s\n' "$uv_project" | tee -a "$out"
       fi
       if [ -n "$proj_dir" ]; then
         if [ -z "$explicit_real" ]; then

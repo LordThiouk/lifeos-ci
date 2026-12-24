@@ -90,6 +90,11 @@ on:
         required: false
         type: string
         default: "45"
+      uv_project:
+        description: "Optionnel : dossier relatif, dans la cible, du projet Python (pyproject.toml) à utiliser pour les tests bruts verify quand la commande n'en désigne aucun (dépôt à plusieurs projets). Vide = détection automatique."
+        required: false
+        type: string
+        default: ""
       verify_raw_timeout_minutes:
         description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
         required: false
@@ -205,6 +210,7 @@ jobs:
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
       IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+      IN_UV_PROJECT: ${{ inputs.uv_project }}
       IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
       IN_TIMEOUT_MARGIN_MIN: ${{ inputs.timeout_margin_minutes }}
       IN_MODEL: ${{ inputs.model }}
@@ -313,6 +319,10 @@ jobs:
             || fail "timeout_minutes doit être entre 10 et 90"
           [[ "$IN_VERIFY_RAW_TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] && [ "$IN_VERIFY_RAW_TIMEOUT_MIN" -le 110 ] \
             || fail "verify_raw_timeout_minutes doit être entre 1 et 110 (timeout du job)"
+          if [ -n "$IN_UV_PROJECT" ]; then
+            [[ "$IN_UV_PROJECT" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && "$IN_UV_PROJECT" != *..* ]] \
+              || fail "uv_project invalide (dossier relatif attendu)"
+          fi
           [[ "$IN_SILENCE_SEC" =~ ^[0-9]+$ ]] && [ "$IN_SILENCE_SEC" -ge 30 ] && [ "$IN_SILENCE_SEC" -le 3600 ] \
             || fail "silence_seconds doit être entre 30 et 3600"
           [[ "$IN_TIMEOUT_MARGIN_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MARGIN_MIN" -ge 0 ] \
@@ -673,6 +683,9 @@ jobs:
           # Porte raw-tests : commandes générées depuis l'ISA à la base figée,
           # scellées root hors portée de l'agent (jamais lues depuis prompt.md).
           if [ "$READ_ONLY_TARGET" = true ]; then
+            # Projet déclaré absent : échec tout de suite, pas après l'agent.
+            [ -z "$IN_UV_PROJECT" ] || [ -f "target/$IN_UV_PROJECT/pyproject.toml" ] \
+              || { echo "::error::uv_project sans pyproject.toml dans la cible : $IN_UV_PROJECT"; exit 1; }
             base=$(awk -F'\t' '$2=="target"{print $3; exit}' "$STATE_DIR/bases" 2>/dev/null || true)
             [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
             isa_base="$RUNNER_TEMP/oc/isa-base.$$.md"
@@ -1821,7 +1834,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/oc"
           cmds_file="$STATE_DIR/verify-test-cmds.txt"
           [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
-          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run \
+          uv_args=()
+          [ -z "$IN_UV_PROJECT" ] || uv_args=(--uv-project "$IN_UV_PROJECT")
+          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run "${uv_args[@]}" \
             --cmds-file "$cmds_file" --dir target --out "$raw" \
             --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
           echo "::group::Sortie brute des tests"
