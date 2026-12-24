@@ -187,9 +187,20 @@ for section in ("workflow_dispatch", "workflow_call"):
     ins = von[section]["inputs"]
     assert str(ins["verify_raw_timeout_minutes"]["default"]) == "15"
     assert str(ins["silence_seconds"]["default"]) == "360"
+    assert ins["uv_project"]["default"] == "" and ins["uv_project"]["required"] is False
     assert str(ins["timeout_margin_minutes"]["default"]) == "5"
 vwith = vp["jobs"]["verify"]["with"]
 assert vwith["verify_raw_timeout_minutes"] == "${{ inputs.verify_raw_timeout_minutes }}"
+# Projet Python déclaré : facultatif, transmis de bout en bout, générique.
+assert vwith["uv_project"] == "${{ inputs.uv_project }}"
+assert inputs["uv_project"]["default"] == ""
+assert "--uv-project" in raw and "IN_UV_PROJECT" in raw
+ip = yaml.safe_load(open(wf + "/isa-pipeline.yml"))
+for section in ip[True].values():
+    if isinstance(section, dict) and "inputs" in section:
+        assert section["inputs"]["uv_project"]["default"] == ""
+assert ip["jobs"]["isa-verify"]["with"]["uv_project"] == "${{ inputs.uv_project }}"
+assert '--uv-project "$IN_UV_PROJECT"' in open(wf + "/isa-pipeline.yml").read()
 assert vwith["silence_seconds"] == "${{ inputs.silence_seconds }}"
 assert vwith["timeout_margin_minutes"] == "${{ inputs.timeout_margin_minutes }}"
 

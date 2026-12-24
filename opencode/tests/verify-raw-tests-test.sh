@@ -892,5 +892,61 @@ for opt in "--directory service" "-C service" "--project service"; do
   fi
 done
 
+# --- 9. projet uv déclaré (--uv-project) : dépôt à plusieurs projets ---
+# Le test vit hors de tout projet : sans déclaration, aucun projet n'est imposé et
+# un vrai uv ne trouverait pas pytest.
+multi="$T/multi"
+mkdir -p "$multi/engine/tests" "$multi/svc/tests" "$multi/aux/inv"
+printf '[project]\nname = "s"\n' > "$multi/svc/pyproject.toml"
+printf 'version = 1\n' > "$multi/svc/uv.lock"
+printf '[project]\nname = "i"\n' > "$multi/aux/inv/pyproject.toml"
+: > "$multi/engine/tests/test_x.py"
+: > "$multi/svc/tests/test_y.py"
+mkdir -p "$T/dehors"; printf '[project]\nname = "o"\n' > "$T/dehors/pyproject.toml"
+ln -s "$T/dehors" "$multi/evade"
+multi_abs=$(cd "$multi" && pwd -P)
+strict_bin="$T/uv-strict-bin"
+mkdir -p "$strict_bin"
+cat > "$strict_bin/uv" <<'EOF'
+#!/bin/sh
+printf 'uv_project=%s\n' "${UV_PROJECT:-}"
+printf 'uv_venv=%s\n' "${UV_PROJECT_ENVIRONMENT:-}"
+printf 'uv_frozen=%s\n' "${UV_FROZEN:-}"
+case " $* " in *" --project "*) ;; *)
+  [ -n "${UV_PROJECT:-}" ] || { echo 'error: Failed to spawn: `pytest`'; exit 2; } ;;
+esac
+echo "============================= test session starts =============================="
+echo "============================== 1 passed in 0.01s ==============================="
+EOF
+chmod +x "$strict_bin/uv"
+run9() { # <commande> <log> [options…]
+  printf '%s\n' "$1" > "$T/c9"; local log=$2; shift 2
+  VERIFY_RAW_TESTS_BIN="$strict_bin" bash "$S" run --cmds-file "$T/c9" --dir "$multi" --out "$log" "$@" >"$T/o9" 2>&1
+}
+rc=0; run9 'uv run pytest engine/tests/test_x.py' "$T/9a.log" || rc=$?
+eq "$rc" "1" "9a deux projets sans déclaration -> échec (pytest introuvable)"
+rc=0; run9 'uv run pytest engine/tests/test_x.py' "$T/9b.log" --uv-project svc || rc=$?
+eq "$rc" "0" "9b projet déclaré -> code 0"
+eq "$(sed -n 's/^uv_project=//p' "$T/9b.log")" "$multi_abs/svc" "9c UV_PROJECT = projet déclaré"
+eq "$(sed -n 's/^uv_frozen=//p' "$T/9b.log")" "1" "9d uv.lock du projet déclaré respecté"
+case "$(sed -n 's/^uv_venv=//p' "$T/9b.log")" in
+  ""|"$multi_abs"*) ko "9e venv absent ou dans la cible" ;;
+  *) ok "9e venv hors de la cible" ;;
+esac
+eq "$(bash "$S" gate --log "$T/9b.log" 2>&1)" "PASS" "9f porte PASS avec le projet déclaré"
+rc=0; run9 'uv run pytest svc/tests/test_y.py' "$T/9g.log" --uv-project aux/inv || rc=$?
+eq "$(sed -n 's/^uv_project=//p' "$T/9g.log")" "$multi_abs/svc" "9g le chemin de la commande prime"
+rc=0; run9 'uv run --project aux/inv pytest engine/tests/test_x.py' "$T/9h.log" --uv-project svc || rc=$?
+eq "$rc:$(sed -n 's/^uv_project=//p' "$T/9h.log")" "0:" "9h l'option explicite de la commande prime"
+for bad in ../dehors /tmp absent engine evade 'a b' -x; do
+  rc=0; rm -f "$T/9i.log"
+  run9 'uv run pytest engine/tests/test_x.py' "$T/9i.log" --uv-project "$bad" || rc=$?
+  if [ "$rc" -eq 2 ] && [ ! -s "$T/9i.log" ]; then
+    ok "9i projet refusé avant toute commande : $bad"
+  else
+    ko "9i projet accepté : $bad (rc=$rc)"
+  fi
+done
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

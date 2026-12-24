@@ -19,13 +19,14 @@ ok "détection d'un projet Rust"
 
 # --- 2. installation avec une fausse toolchain ------------------------------
 tc="$tmp/home/.rustup/toolchains/t"; mkdir -p "$tc/bin" "$tc/lib"
-for b in cargo rustc rustfmt; do
+for b in cargo rustc rustdoc rustfmt; do
   printf '#!/bin/sh\necho "%s 1.0 (test)"\n' "$b" > "$tc/bin/$b"; chmod 0777 "$tc/bin/$b"
 done
 printf '#!/bin/sh\necho "%s/bin/cargo"\n' "$tc" > "$tmp/rustup"; chmod +x "$tmp/rustup"
 out=$(SUDO='' RUSTUP_BIN="$tmp/rustup" RUST_DEST="$tmp/opt" RUST_LINKS="$tmp/links" bash "$script" install)
 grep -q 'cargo 1.0' <<< "$out" || ko "cargo invisible du PATH minimal : $out"
 grep -q 'rustc 1.0' <<< "$out" || ko "rustc invisible du PATH minimal : $out"
+grep -q 'rustdoc 1.0' <<< "$out" || ko "rustdoc invisible du PATH minimal : $out"
 [ "$(readlink "$tmp/links/cargo")" = "$tmp/opt/bin/cargo" ] || ko "lien hors de la copie isolée"
 [ -z "$(find "$tmp/opt" -type f -perm /022)" ] || ko "copie modifiable par un autre compte"
 [ ! -e "$tmp/links/cargo-clippy" ] || ko "lien créé vers un outil absent"

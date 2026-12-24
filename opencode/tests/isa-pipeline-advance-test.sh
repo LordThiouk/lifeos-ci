@@ -233,6 +233,19 @@ if bash "$ADV" dispatch --repo LordThiouk/lifeos-ci --ref r --target-repo demo-r
 fi
 ok "corpus HF : transmis si renseigné, absent sinon, entrées invalides refusées"
 
+# 3c) projet Python déclaré : même règle
+out=$(bash "$ADV" dispatch --repo LordThiouk/lifeos-ci --ref r --target-repo demo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j --next-step verify-parallel --uv-project svc/app --dry-run)
+grep -q 'uv_project=svc/app' <<< "$out" || ko "uv_project non transmis : $out"
+out=$(bash "$ADV" dispatch --repo LordThiouk/lifeos-ci --ref r --target-repo demo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j --next-step verify-parallel --dry-run)
+! grep -q 'uv_project=' <<< "$out" || ko "uv_project présent sans valeur : $out"
+if bash "$ADV" dispatch --repo LordThiouk/lifeos-ci --ref r --target-repo demo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j --uv-project '../x' --dry-run >/dev/null 2>&1; then
+  ko "uv_project avec .. accepté"
+fi
+ok "uv_project : transmis si renseigné, absent sinon, entrée invalide refusée"
+
 # 4) features invalide → arrêt explicite fail-closed
 if bash "$ADV" normalize-features --features "F0,not-a-feature" >/dev/null 2>&1; then
   ko "cas4 : token invalide doit échouer"
