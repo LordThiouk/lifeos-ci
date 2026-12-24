@@ -34,7 +34,11 @@ JSON
 # Copie intacte : sert à simuler la config d'un run task (aucune fusion .agent).
 cp "$tmp/ci.json" "$tmp/ci-base.json"
 
-agents=(Silas Forge Engineer Designer Architect Anvil Max code-reviewer Vera Serena)
+# Liste réelle du workflow : une copie ici pourrait diverger sans qu'aucun test ne le voie.
+wf="$here/../.github/workflows/_agent-run.yml"
+[ -f "$wf" ] || ko "workflow introuvable : $wf"
+read -r -a agents <<< "$(sed -nE 's/^ *fullrun_agents=\(([^)]*)\)$/\1/p' "$wf")"
+[ "${#agents[@]}" -gt 0 ] || ko "liste fullrun_agents introuvable dans $wf"
 bash "$merge" "$src" "$tmp/ci.json" "${agents[@]}" > "$tmp/merge.out" 2>&1 \
   || ko "merge-agents.sh a échoué : $(cat "$tmp/merge.out")"
 
@@ -100,8 +104,6 @@ ok "fiche absente refusée (exit $rc, ::error::)"
 # La régression B1 venait d'une fusion exécutée aussi pour agent: task, alors
 # que les fiches ~/.claude/agents et le prompt Nix ne sont préparés que pour
 # les FullRun. Le garde-fou doit rester dans le workflow.
-wf="$here/../.github/workflows/_agent-run.yml"
-[ -f "$wf" ] || ko "workflow introuvable : $wf"
 python3 - "$wf" <<'PY' || ko "workflow : fusion .agent non réservée aux runs FullRun"
 import sys
 import yaml
@@ -140,3 +142,36 @@ cp "$tmp/ci-base.json" "$tmp/task.json"
 task_refs=$(jq -r '.. | strings | select(startswith("{file:"))' "$tmp/task.json")
 [ -z "$task_refs" ] || ko "référence de fichier dans la config task : $task_refs"
 ok "chemin task : config sans .agent, aucune référence de fichier (pas de bad file reference)"
+
+# --- 9. chaque agent exigé est chargé --------------------------------------
+# Un workflow peut exiger un agent (target_agent) que _agent-run.yml ne charge
+# pas : le run échoue alors avant de démarrer. Agents exigés = target_agent
+# fixes de tous les workflows + agents autorisés à chaque étape (les grilles
+# passent matrix.target_agent, choisi parmi ces derniers).
+required=$(
+  {
+    python3 - "$here/../.github/workflows" <<'PY'
+import glob
+import os
+import sys
+import yaml
+
+for path in sorted(glob.glob(os.path.join(sys.argv[1], "*.yml"))):
+    jobs = (yaml.safe_load(open(path)) or {}).get("jobs") or {}
+    for job in jobs.values():
+        if str(job.get("uses", "")).endswith("_agent-run.yml"):
+            target = str((job.get("with") or {}).get("target_agent") or "")
+            if target and not target.startswith("${{"):
+                print(target)
+PY
+    for step in 0 1 2 3 4 5 6 7; do
+      bash "$here/step-agents.sh" "$step" | tr ',' '\n'
+    done
+  } | sed 's/^Aditi$/Designer/' | sort -u # Aditi : alias du même agent
+)
+[ "$(printf '%s\n' "$required" | grep -c .)" -ge 5 ] || ko "agents exigés illisibles : $required"
+while read -r a; do
+  grep -qx -- "$a" <<< "$(printf '%s\n' "${agents[@]}")" \
+    || ko "agent $a exigé par un workflow ou une étape, mais absent de fullrun_agents (_agent-run.yml)"
+done <<< "$required"
+ok "chaque agent exigé par un workflow ou une étape est chargé ($(printf '%s\n' "$required" | grep -c .) agents)"
