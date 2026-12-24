@@ -1,0 +1,100 @@
+=== session ses_d56b277ebffeunAAti2zeLPGK4 agent=build parent=- profondeur=0 ===
+--- message msg_2a94d8842001hTBwl7rm2SG86Z role=user agent=build
+texte: "Lis /home/runner/work/_temp/oc/prompt.md et exécute-le complètement."
+--- message msg_2a94d8a77001D4Yuqq6ataHhs1 role=assistant agent=build
+raisonnement: [118 car.]
+outil=read statut=completed
+  entrée: {"filePath": "/home/runner/work/_temp/oc/prompt.md"}
+  sortie: <path>/home/runner/work/_temp/oc/prompt.md</path>
+<type>file</type>
+<content>
+1: # Contexte d exécution lifeos-ci
+2: 
+3: - Job : verify-uv-project
+4: - Agent : task
+5: - Dépôt cible : LordThiouk/lifeos-ci
+6: - Branche : fix/verify-uv-project
+7: - lifeos_write : false
+8: - lifeos de référence : main
+9: 
+10: ## Règles
+11: 
+12: - Travaille uniquement dans les dépôts fournis ; committe ton travail validé sur la branche courante.
+13: - Jamais de push, jamais de merge, jamais gh/ssh/scp ; le workflow pousse et ouvre la PR.
+14: - Jamais de secret ni de clé en dur. Ne modifie pas main/master.
+15: - Écris un court résumé factuel (SHA, tests, résultats) dans /tmp/task_done.md.
+16: - lifeos de référence : lifeos/ (lecture seule si lifeos_write=false).
+17: - lifeos est en lecture seule : ne tente jamais de le modifier.
+18: 
+19: ## Exécution directe (obligatoire)
+20: 
+21: - Exécute la tâche tout de suite : pas de re-planification répétée ni de tour d observation supplémentaire.
+22: - Ne relis pas plusieurs fois les mêmes fichiers : une lecture suffit, puis agis.
+23: - Lance les tests une fois, corrige ce qui échoue ; ne relance que si c est réellement nécessaire.
+24: - Dès que la tâche est finie, écris /tmp/task_done.md puis arrête-toi immédiatement.
+25: 
+26: ## Prompt
+27: 
+28: # lifeos-ci : désigner le projet Python des tests bruts et exposer rustdoc (2026-12-24)
+29: 
+30: Dépôt lifeos-ci, branche `fix/verify-uv-project`, tête attendue `3a25326e5dc740162ac7af10a0e115f7d7841155`.
+31: Une seule action : depuis la racine du dépôt cible, exécuter **exactement** la commande ci-dessous, une fois. Elle extrait le
+32: script de ce prompt, contrôle son empreinte puis le lance. Ne recopie ni le script ni le correctif à la main.
+33: 
+34: ```
+35: export PROMPT=/home/runner/work/_temp/oc/prompt.md; awk '/^#SCRIPT-DEBUT#$/{f=1;next}/^#SCRIPT-FIN#$/{f=0}f' "$PROMPT" > /tmp/maj.sh; echo "[REDACTED:hex64]  /tmp/maj.sh" | sha256sum -c && bash /tmp/maj.sh
+36: ```
+37: 
+38: Interdits : modifier un autre fichier, réécrire l'historique, pousser, merger, afficher un secret. Si la commande s'arrête, ne
+39: corrige rien et ne contourne rien : écris `{"status":"fail"}` puis le message brut dans `/tmp/task_done.md`. Si elle finit par
+40: `SCRIPT TERMINÉ` : écris `{"status":"pass"}` puis la sortie brute. Arrête-toi là.
+41: 
+42: ## Script (extrait automatiquement)
+43: 
+44: #SCRIPT-DEBUT#
+45: set -Eeuo pipefail
+46: BASE=3a25326e5dc740162ac7af10a0e115f7d7841155
+47: stop() { echo "ARRÊT : $1"; exit 1; }
+48: cd "$(git rev-parse --show-toplevel)"
+49: [ "$(git rev-parse HEAD)" = "$BASE" ] || stop "tête inattendue"
+50: [ -z "$(git status --porcelain)" ] || stop "dépôt non propre"
+51: P=$(mktemp); awk '/^#PATCH-DEBUT#$/{f=1;next}/^#PATCH-FIN#$/{f=0}f' "$PROMPT" > "$P"
+52: [ "$(sha256sum "$P" | cut -c1-64)" = [REDACTED:hex64] ] || stop "correctif altéré"
+53: git apply --index --check "$P" || stop "correctif inapplicable"
+54: git apply --index "$P"
+55: [ "$(git diff --cached --name-only | LC_ALL=C sort | tr '\n' ' ')" = ".github/workflows/_agent-run.yml .github/workflows/fr-verify-parallel.yml .github/workflows/isa-pipeline.yml opencode/expose-rust.sh opencode/isa-pipeline-advance.sh opencode/tests/expose-rust-test.sh opencode/tests/isa-pipeline-advance-test.sh opencode/tests/verify-raw-tests-test.sh opencode/tests/verify-workflow-test.sh opencode/verify-raw-tests.sh " ] || stop "fichier inattendu"
+56: for t in expose-rust verify-raw-tests verify-workflow isa-pipeline-advance; do bash "opencode/tests/$t-test.sh" > /tmp/t.log 2>&1 || { tail -20 /tmp/t.log; stop "test $t en échec"; }; echo "$t : $(tail -1 /tmp/t.log)"; done
+57: git -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" commit -q -m "fix(verify): désigner le projet Python des tests bruts et exposer rustdoc
+58: 
+59: Dans un dépôt à plusieurs projets uv, la porte des tests bruts n'en choisiss…[+25997]
+--- message msg_2a94d94d80018fUgIpTWGMOf58 role=assistant agent=build
+raisonnement: [612 car.]
+outil=bash statut=completed
+  entrée: {"command": "export PROMPT=/home/runner/work/_temp/oc/prompt.md; awk '/^#SCRIPT-DEBUT#$/{f=1;next}/^#SCRIPT-FIN#$/{f=0}f' \"$PROMPT\" > /tmp/maj.sh; echo \"[REDACTED:hex64]  /tmp/maj.sh\" | sha256sum -c && bash /tmp/maj.sh", "timeout": 600000}
+  sortie: /tmp/maj.sh: OK
+expose-rust : ok - étape câblée avant l'agent et la porte des tests bruts
+verify-raw-tests : résumé : 257 ok, 0 ko
+verify-workflow : PASS verify-workflow-test : workflows verify par feature
+isa-pipeline-advance : PASS isa-pipeline-advance-test
+9f836094af74e1c524eea18ff5f49f14d422c1e9 Papa Diop fix(verify): désigner le projet Python des tests bruts et exposer rustdoc
+
+ .github/workflows/_agent-run.yml            | 17 ++++++++-
+ .github/workflows/fr-verify-parallel.yml    | 11 ++++++
+ .github/workflows/isa-pipeline.yml          | 15 ++++++++
+ opencode/expose-rust.sh                     |  5 ++-
+ opencode/isa-pipeline-advance.sh            | 10 ++++--
+ opencode/tests/expose-rust-test.sh          |  3 +-
+ opencode/tests/isa-pipeline-advance-test.sh | 13 +++++++
+ opencode/tests/verify-raw-tests-test.sh     | 56 +++++++++++++++++++++++++++++
+ opencode/tests/verify-workflow-test.sh      | 11 ++++++
+ opencode/verify-raw-tests.sh                | 37 ++++++++++++++++---
+ 10 files changed, 168 insertions(+), 10 deletions(-)
+SCRIPT TERMINÉ
+
+--- message msg_2a94edeaf001XnHPrgw4JIzbly role=assistant agent=build
+raisonnement: [172 car.]
+outil=write statut=completed
+  entrée: {"content": "{\"status\":\"pass\"}\nexpose-rust : ok - étape câblée avant l'agent et la porte des tests bruts\nverify-raw-tests : résumé : 257 ok, 0 ko\nverify-workflow : PASS verify-workflow-test : workflows verify par feature\nisa-pipeline-advance : PASS isa-pipeline-advance-test\n9f836094af74e1c524eea18ff5f49f14d422c1e9 Papa Diop fix(verify): désigner le projet Python des tests bruts et exposer rustdoc\n\n .github/workflows/_agent-run.yml            | 17 ++++++++-\n .github/workflows/fr-verify-parallel.yml    | 11 ++++++\n .github/workflows/isa-pipeline.yml          | 15 ++++++++\n opencode/expose-rust.sh                     |  5 ++-\n opencode/isa-pipeline-advance.sh            | 10 ++++--\n opencode/tests/expose-rust-test.sh          |  3 +-\n opencode/tests/isa-pipeline-advance-test.sh | 13 +++++++\n opencode/tests/verify-raw-tests-test.sh     | 56 +++++++++++++++++++++++++++++\n opencode/tests/verify-workflow-test.sh      | 11 ++++++\n opencode/verify-raw-tests.sh                | 37 ++++++++++++++++---\n 10 files changed, 168 insertions(+), 10 deletions(-)\nSCRIPT TERMINÉ\n", "filePath": "/tmp/task_done.md"}
+  sortie: Wrote file successfully.
+--- message msg_2a94eebcd001PDq6HuZp7W64t8 role=assistant agent=build
+texte: Tâche terminée : script exécuté avec succès (`SCRIPT TERMINÉ`), tests verts, commit `9f836094af74e1c524eea18ff5f49f14d422c1e9`, résumé écrit dans `/tmp/task_done.md`.
