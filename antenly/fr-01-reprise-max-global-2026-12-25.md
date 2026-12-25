@@ -1,0 +1,34 @@
+# fr-01, ingestion en direct : Max global, en lecture seule (étape 6)
+
+Dépôt antenly, branche `isa/fr-01-close-2026-12-25`, PR #104 (brouillon). ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
+Tu es **Max global** : tu juges la cohérence d'ensemble avant la clôture. Ce n'est pas la clôture : ne change pas `phase:`. Papa valide lui-même `complete` et le merge ensuite.
+
+## Interdits
+Lecture seule : aucune modification du code, de l'ISA ou du carry, aucune case cochée, aucun commit, push ou merge, aucun workflow lancé, aucune machine distante contactée.
+Journaux publics : aucun secret, IP, e-mail, nom de fichier audio, titre ni URL de flux réelle. N'ouvre pas `models.txt`, `tools/annotation-clips`, `tools/engine-bench`.
+
+## Faits et limites, dits d'avance (ils ne valent pas ton verdict : vérifie-les)
+- L'audit du 2026-12-25 (run 51706196576) avait trouvé que plusieurs classes n'étaient pas branchées au vrai worker. Un critère ne compte que si le comportement
+  passe par `scripts/ingest/run_worker_v2.py`. Cherche en priorité ce qui serait resté débranché.
+- **ISC-1, 2, 3 et 20** portent la signature HUMAIN de Papa. L'endurance de 24 h d'ISC-1, 2 et 3 a été mesurée sur une version antérieure du worker ; les données brutes sont sur une machine
+  hors de portée ici. Pour ISC-20, l'ancienne mesure de coût utilisait un compteur corrigé depuis : une mesure réelle de 24 h avec le nouveau compteur reste à faire. Dis clairement si, selon toi,
+  ces limites interdisent la clôture ; ne fais pas comme si la mesure existait.
+- **ISC-5, 6 et 8** sont `[scope:phase-2]`, ouvertes par décision de Papa. ISC-6 et 8 sont reprises par `MEMORY/WORK/2026-12-25-fr-01-exploitation-pilote/ISA.md`. Leur absence n'est pas un blocage.
+- La bascule par région et la file sont prouvées avec un vrai serveur NATS lancé en conteneur dans la CI, pas sur les machines de production. Aucun déploiement n'a eu lieu.
+- Les fenêtres courtes (0,5 s) et l'horodatage ont été corrigés le 2026-12-25 : paquets de 20 ms avant le découpage, fin de fenêtre calée sur la durée du son.
+
+## À faire, une fois
+Une commande muette 360 s est coupée : lance les longues en arrière-plan vers un fichier et affiche une ligne par minute.
+1. **Branchement** : pour ISC-13, 14, 15, 16, 17 et 23, donne le fichier et la ligne où le vrai worker appelle le comportement, et le test qui le prouve en lançant ce worker.
+2. **Tests** : depuis `api/`, `uv run pytest tests/ingest -q -rs`. Les tests JetStream exigent Docker : un test sauté n'est pas une preuve.
+3. **FFmpeg** : `Dockerfile.ingest-v2` compile une source épinglée sans GPL ni nonfree ; `scripts/ingest/check_ffmpeg_lgpl.sh` le contrôle.
+4. **ISA** : but, critères, anti-critères A1 à A6, décisions et dernières preuves disent-ils la même chose ? Les anciennes preuves datées sont un historique : seule la dernière par critère compte.
+5. **Carry** : étapes 1 à 5 signées ; l'étape 6 ne l'est pas encore, c'est normal.
+6. **PR entière** (`git diff --stat origin/main...HEAD`) : fichier hors sujet, fichier de travail, secret, gros binaire, dépendance GPL ou AGPL ?
+7. Un défaut réel interdit-il la clôture ?
+
+Bloque seulement pour un défaut réel et démontré (fichier, ligne, preuve). Le reste va en « remarques ».
+
+## Verdict
+Écris `/tmp/task_done.md`. Première ligne exactement `{"status":"pass"}` ou `{"status":"fail"}`, puis : sorties finales des tests ; points bloquants ; remarques ; ce que Papa doit décider avant
+`complete` ; **PROUVÉ par moi** séparé de **PAS VÉRIFIÉ par moi**. Puis arrête-toi.

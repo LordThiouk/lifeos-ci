@@ -1,0 +1,37 @@
+# fr-01, ingestion en direct : vérification en lecture seule (étape 5)
+
+Dépôt antenly, branche `isa/fr-01-close-2026-12-25`, PR #104 (brouillon). ISA : `MEMORY/WORK/2026-11-02-fr-01-ingestion-live/ISA.md`.
+Tu tiens **un seul** des trois rôles (relecture de code, sécurité ou audit). Juge par toi-même.
+
+verify-test-cmd: uv run --project api pytest api/tests/ingest -q
+
+## Interdits
+Lecture seule : aucune modification du code, de l'ISA ou du carry, aucune case cochée, aucun commit, push ou merge, aucun workflow lancé, aucune machine distante contactée.
+Journaux publics : aucun secret, IP, e-mail, nom de fichier audio, titre ni URL de flux réelle. N'ouvre pas `models.txt`, `tools/annotation-clips`, `tools/engine-bench`.
+
+## Faits et limites, dits d'avance (ils ne valent pas ton verdict : vérifie-les)
+- L'audit du 2026-12-25 (run 51706196576) avait trouvé que plusieurs classes n'étaient pas branchées au vrai worker. Un critère ne compte que si le comportement
+  passe par `scripts/ingest/run_worker_v2.py`. Cherche en priorité ce qui serait resté débranché.
+- **ISC-1, 2, 3 et 20** portent la signature HUMAIN de Papa. L'endurance de 24 h d'ISC-1, 2 et 3 a été mesurée sur une version antérieure du worker ; les données brutes sont sur une machine
+  hors de portée ici. Pour ISC-20, l'ancienne mesure de coût utilisait un compteur corrigé depuis : une mesure réelle de 24 h avec le nouveau compteur reste à faire. Dis clairement si, selon toi,
+  ces limites interdisent la clôture ; ne fais pas comme si la mesure existait.
+- **ISC-5, 6 et 8** sont `[scope:phase-2]`, ouvertes par décision de Papa. ISC-6 et 8 sont reprises par `MEMORY/WORK/2026-12-25-fr-01-exploitation-pilote/ISA.md`. Leur absence n'est pas un blocage.
+- La bascule par région et la file sont prouvées avec un vrai serveur NATS lancé en conteneur dans la CI, pas sur les machines de production. Aucun déploiement n'a eu lieu.
+- Les fenêtres courtes (0,5 s) et l'horodatage ont été corrigés le 2026-12-25 : paquets de 20 ms avant le découpage, fin de fenêtre calée sur la durée du son.
+
+## À rejouer
+Une commande muette 360 s est coupée : lance les longues en arrière-plan vers un fichier et affiche une ligne par minute.
+- Depuis `api/` : `uv run ruff check .`, puis `uv run pytest tests/ingest -q -rs` (environ 6 à 10 min). Les tests JetStream exigent Docker : s'ils sont **sautés**, dis-le et ne les compte pas comme prouvés.
+- Depuis la racine : `bun ../lifeos/LIFEOS/TOOLS/ISATool.ts verify` sur l'ISA, et `git diff --stat origin/main...HEAD`.
+
+## Ce que chaque rôle regarde
+- **Relecture de code** : branchement réel d'ISC-13, 14, 15, 16, 17 et 23, une seule ligne d'état par fenêtre de 10 s, cinq états, processus orphelins, erreurs avalées, tests qui ne prouvent rien.
+- **Sécurité (Silas)** : accès au réseau interne par une URL ou un manifeste, identifiants NATS, URL ou secret dans un message ou un journal, entrées non bornées, image Docker, licences (FFmpeg LGPL :
+  aucun `--enable-gpl` ni `--enable-nonfree` ; construis l'image et lance `scripts/ingest/check_ffmpeg_lgpl.sh` dedans si Docker est disponible).
+- **Audit (Forge)** : chaque preuve cochée correspond-elle à son critère et à son seuil ? 0 perte et 0 doublon dans la file, bascule en 60 s au plus sans double capture, octets comptés par cadence.
+
+Bloque seulement pour un défaut réel de ce périmètre, avec fichier, ligne et preuve. Le reste va en « remarques ».
+
+## Verdict
+Écris `/tmp/task_done.md`. Première ligne exactement `{"status":"pass"}` ou `{"status":"fail"}`, puis la ligne `verify-test-cmd: uv run --project api pytest api/tests/ingest -q`, les sorties finales des
+tests (passés, échoués, sautés avec raison), points bloquants, remarques, **PROUVÉ par moi** séparé de **PAS VÉRIFIÉ par moi**. Puis arrête-toi.
