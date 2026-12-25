@@ -7,7 +7,14 @@ passe par le vrai worker** (`python3 scripts/ingest/run_worker_v2.py` lancé en 
 c'est le défaut trouvé par l'audit. Tests d'abord, sans toucher aux seuils de l'ISA, sans affaiblir ni sauter un test existant.
 Tous les lots précédents sont commités. Lis `git diff origin/main...HEAD` en entier.
 
+## État à la reprise
+Les lots A, B et C1 sont finis. Deux commits de Nix les suivent (`git log -3`) : paquets de 20 ms et fin de fenêtre calée sur le son, délai d'ouverture de session, fenêtre inachevée notée `offline` à l'arrêt,
+et modules FFmpeg ajoutés à `Dockerfile.ingest-v2` (HLS fMP4 et chiffré, FLV, MP2, AC-3, filtre `asetnsamples`). Relis-les aussi : ils n'ont eu aucun autre relecteur.
+Ton temps est compté (80 min). Relecture : 25 min au plus. L'étape 3 (preuves) est la plus importante : commence-la avant la 45e minute. Commite après chaque point.
+
 ## À faire, dans cet ordre
+0. **Image réelle** (le Dockerfile a changé) : `docker build -f Dockerfile.ingest-v2` en arrière-plan vers un fichier, puis dans l'image : `check_ffmpeg_lgpl.sh`, `ffmpeg -buildconf`, et avec les options du
+   worker (`-af aresample=8000,asetnsamples=n=160:p=0`, muxer `segment`) une capture locale HTTP et une HLS. Vérifie aussi que le protocole `https` est présent. Colle ces sorties dans ton rapport.
 1. **Relecture adverse** des lots A et B : branchement réel, `kill -9`, fuites de processus, deux lignes d'état pour une fenêtre, double capture, URL ou secret dans un message, accès réseau
    interne par manifeste. Corrige ce qui est démontré, avec un test.
 2. Suite complète, puis dernier commit de code. Ensuite seulement, depuis la racine et sur ce commit :
