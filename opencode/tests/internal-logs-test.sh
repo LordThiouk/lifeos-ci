@@ -141,17 +141,15 @@ for tool in ("internal-logs.sh", "role-guard.sh"):
     assert tool in freeze, "outil non figé : " + tool
 
 push = step("Porte gitleaks, garde-fou, push")["run"]
-for needle in (
-    "push_internal_logs",
-    'internal-logs.sh" push',
-    "--token-stdin",
-    "--gitleaks",
-    "fullrun-logs/${IN_JOB}-${RUN_ID}-internal",
-    "role-guard.sh\" worktree",
-):
-    assert needle in push, "push des journaux internes incomplet : %r absent" % needle
-assert "RUN_ID" in step("Porte gitleaks, garde-fou, push").get("env", {}), \
-    "RUN_ID absent de l'env du push"
+assert 'role-guard.sh" worktree' in push, "garde-fou de rôle absent du push"
+arch = step("Archiver le run")
+assert arch.get("if") == "always()" or "always()" in str(arch.get("if")), "archive sautée en cas d'échec"
+assert not arch.get("continue-on-error"), "une archive perdue doit rougir le run"
+for needle in ("archive-private.sh", "internal-logs", "RUN_ID", '--private "${TARGET_PRIVATE:-false}"'):
+    assert needle in arch["run"], "archive privée incomplète : %r absent" % needle
+script = open(sys.argv[1].replace(".github/workflows/_agent-run.yml", "opencode/archive-private.sh")).read()
+for needle in ('internal-logs.sh" push', "--token-stdin", '"$gl" dir --no-banner --redact --exit-code 1', "-internal"):
+    assert needle in script, "push des journaux internes incomplet : %r absent" % needle
 print("OK   _agent-run.yml : capture/masquage/archive/push branchés pour tous les agents")
 PY
 

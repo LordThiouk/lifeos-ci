@@ -385,6 +385,8 @@ jobs:
           IN_DRY: ${{ needs.route.outputs.dry_run }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          . "$GITHUB_WORKSPACE/opencode/public-log.sh"
+          pub_private pause
           echo "pause-human : intervention Papa /human-tick ; wake_pipeline=false par défaut"
           echo "Pour reprendre : isa-human-tick avec wake_pipeline=true (opt-in)"
           echo "run=$RUN_URL"
@@ -401,7 +403,7 @@ jobs:
               ;;
           esac
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone --depth 1 --branch "$IN_BRANCH" \
@@ -424,6 +426,16 @@ jobs:
             --max-parallel "$IN_MAX" \
             --isa-rel "$IN_ISA"
           echo "status=ok" >> "$GITHUB_OUTPUT"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-pause
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE"
 
   isa-close-prep:
     needs: route
@@ -452,9 +464,11 @@ jobs:
           IN_MAX: ${{ needs.route.outputs.max_parallel }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          . "$GITHUB_WORKSPACE/opencode/public-log.sh"
+          pub_private cloture
           [ -n "${IN_PR:-}" ] || { echo "::error::pr_number requis pour close-prep"; exit 1; }
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone --depth 1 --branch "$IN_BRANCH" \
@@ -485,6 +499,16 @@ jobs:
             exit "$rc"
           fi
           echo "status=ok" >> "$GITHUB_OUTPUT"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-close
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE"
 
   collect-status:
     needs:
@@ -538,6 +562,8 @@ jobs:
           IN_ISA: ${{ inputs.isa_path }}
           IN_FEATURES: ${{ needs.route.outputs.features }}
         run: |
+          . "$GITHUB_WORKSPACE/opencode/public-log.sh"
+          pub_private suite
           ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
           map_status() {
             local result=$1 out=${2-}
@@ -584,7 +610,7 @@ jobs:
               && [ -n "${IN_TARGET:-}" ] && [ -n "${IN_BRANCH:-}" ] && [ -n "${IN_ISA:-}" ]; then
               tmpisa=$(mktemp -d)
               auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-              echo "::add-mask::$auth"
+              pub_mask "$auth"
               if git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
                 clone --depth 1 --branch "$IN_BRANCH" \
                 "https://github.com/LordThiouk/${IN_TARGET}.git" "$tmpisa/product" >/dev/null 2>&1; then
@@ -608,7 +634,7 @@ jobs:
                   && [ -n "${IN_TARGET:-}" ] && [ -n "${IN_BRANCH:-}" ] && [ -n "${IN_ISA:-}" ]; then
                   tmpcov=$(mktemp -d)
                   auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-                  echo "::add-mask::$auth"
+                  pub_mask "$auth"
                   if git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
                     clone --depth 1 --branch "$IN_BRANCH" \
                     "https://github.com/LordThiouk/${IN_TARGET}.git" "$tmpcov/product" >/dev/null 2>&1; then
@@ -665,6 +691,8 @@ jobs:
           ADV: ${{ steps.agg.outputs.advance_next }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          . "$GITHUB_WORKSPACE/opencode/public-log.sh"
+          pub_private tableau
           if [ -z "${IN_PR:-}" ]; then
             echo "pas de pr_number — dash skip"
             exit 0
@@ -677,7 +705,7 @@ jobs:
           esac
           [ -n "${GH_TOKEN:-}" ] || { echo "::warning::CI_TOKEN absent — dash skip"; exit 0; }
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           tmp=$(mktemp -d)
@@ -717,6 +745,16 @@ jobs:
             --isa-rel "$IN_ISA"
           rm -rf "$tmp"
           echo "dash rafraîchi : phase=$NEXT brick=$BRICK"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-status
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE"
 
   advance:
     needs:

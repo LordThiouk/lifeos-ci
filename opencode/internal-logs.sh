@@ -184,7 +184,7 @@ cmd_push() {
   [[ "$job" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { il_error "push : job invalide"; return 2; }
   [[ "$run_id" =~ ^[0-9]{1,20}$ ]] || { il_error "push : run invalide"; return 2; }
   [ -n "$branch" ] || branch="fullrun-logs/${job}-${run_id}-internal"
-  [[ "$branch" =~ ^fullrun-logs/[A-Za-z0-9._-]{1,90}$ ]] || { il_error "push : branche interdite"; return 2; }
+  [[ "$branch" =~ ^fullrun-logs/[A-Za-z0-9._-]{1,120}$ ]] || { il_error "push : branche interdite"; return 2; }
   if [ -z "$remote" ]; then
     remote="https://github.com/LordThiouk/${repo}.git"
   fi
@@ -236,8 +236,10 @@ cmd_push() {
 
   local auth=""
   [ -n "${TOKEN:-}" ] && auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-  for _ in 1 2; do
+  local try
+  for try in 1 2 3; do
     local rc=0
+    [ "$try" -eq 1 ] || sleep "${IL_RETRY_SEC:-5}"
     if [ -n "$auth" ]; then
       timeout -k 5 60 env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$w" \
         GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false \

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Suivi en direct des sous-agents opencode (sessions enfants + appels d'outils).
 # Lit la base de sessions d'opencode (agent-trace.py delta), masque chaque nouveauté
-# avec redact-log.sh, puis l'affiche (sortie du step) et l'ajoute au journal en direct
-# lu par livelog.sh. N'écrit QUE lorsqu'il y a du nouveau : un agent muet reste muet
+# avec redact-log.sh, puis l'ajoute au journal en direct PRIVÉ
+# lu par livelog.sh. La sortie standard est publique : elle ne porte que des compteurs par
+# agent (public-log.sh), jamais une commande ni un texte. N'écrit QUE lorsqu'il y a du nouveau : un agent muet reste muet
 # (le watchdog de silence n'est jamais trompé). Si le masquage échoue, rien n'est écrit.
 #   subagent-watch.sh --home DIR --live-log FILE --redact SCRIPT [--since-ms N]
 #                     [--poll SEC] [--state-dir DIR] [--key-file FILE]
@@ -27,16 +28,24 @@ done
 [[ "$since_ms" =~ ^[0-9]{1,16}$ ]] || since_ms=0
 [[ "$poll" =~ ^[0-9]{1,4}$ && "$poll" -ge 1 ]] || poll=20
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=opencode/public-log.sh
+. "$here/public-log.sh"
+PUB_STEP="" PUB_SUMMARY=""
 work=$(mktemp -d "${sdir:-${TMPDIR:-/tmp}}/subagent-watch.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 trap 'exit 0' TERM INT
 
 one_pass() {
   python3 -I "$here/agent-trace.py" delta --home "$home" --state "$work/state.json" \
-    --since-ms "$since_ms" > "$work/raw" 2>/dev/null || return 0
+    --since-ms "$since_ms" --counts "$work/counts" > "$work/raw" 2>/dev/null || return 0
+  if [ -s "$work/counts" ] && ! cmp -s "$work/counts" "$work/counts.last"; then
+    cp "$work/counts" "$work/counts.last"
+    while IFS=$'\t' read -r agent sessions tools errors; do
+      pub "agent=$agent" "sessions=$sessions" "outils=$tools" "erreurs=$errors"
+    done < "$work/counts"
+  fi
   [ -s "$work/raw" ] || return 0
   if OC_ISA_KEY_FILE="$key" bash "$redact" "$work/raw" "$work/red" 2>/dev/null && [ -s "$work/red" ]; then
-    cat "$work/red"
     cat "$work/red" >> "$live" 2>/dev/null || true
   fi
 }

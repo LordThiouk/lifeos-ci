@@ -3,6 +3,7 @@
 # PRIVÉE fullrun-logs/<job>-<run> du dépôt cible (jamais la branche de travail, jamais main, jamais de
 # force). Si gitleaks (ou la clé ISA) trouve encore quelque chose après masquage, l'instantané
 # part chiffré avec age (destinataire de log-recipient.txt) au lieu du clair.
+# LIVE_ENCRYPT_ONLY=1 (cible non confirmée privée) : toujours chiffré.
 #   livelog.sh snapshot   un instantané (tests, et appelé par daemon)
 #   livelog.sh daemon     instantané toutes les LIVE_INTERVAL s jusqu'à SIGTERM
 # En CI, le démon tourne en root (lancé avant opencode) : son état, ses outils et le jeton sont
@@ -135,6 +136,8 @@ snapshot() {
   fi
   if [ "$rc" -eq 0 ] && [ -s "$key" ] && [ "$(tr -d ' \t\r\n' < "$key" | wc -c)" -ge 32 ] \
      && grep -qiF -- "$(tr -d ' \t\r\n' < "$key")" "$red"; then rc=2; fi
+  # Dépôt cible non confirmé privé : jamais d'instantané en clair.
+  if [ "${LIVE_ENCRYPT_ONLY:-0}" = 1 ]; then rc=3; fi
   if [ "$rc" -eq 0 ]; then
     mode="clair"; file="$PLAIN"
     blob=$(g hash-object -w --no-filters "$red") || { rm -rf "$w"; say "échec (git)"; return 0; }
