@@ -148,8 +148,11 @@ assert not arch.get("continue-on-error"), "une archive perdue doit rougir le run
 for needle in ("archive-private.sh", "internal-logs", "RUN_ID", '--private "${TARGET_PRIVATE:-false}"'):
     assert needle in arch["run"], "archive privée incomplète : %r absent" % needle
 script = open(sys.argv[1].replace(".github/workflows/_agent-run.yml", "opencode/archive-private.sh")).read()
-for needle in ('internal-logs.sh" push', "--token-stdin", '"$gl" dir --no-banner --redact --exit-code 1', "-internal"):
+for needle in ('internal-logs.sh" push', "--token-stdin", '"$gl" dir --no-banner --redact --exit-code 42', "-internal"):
     assert needle in script, "push des journaux internes incomplet : %r absent" % needle
+# Le dernier passage de gitleaks suit le masquage et le manifeste, et précède l'envoi.
+assert script.index("mask-findings.py\"") < script.index('} > "$arc/MANIFESTE.txt"') \
+    < script.rindex("scan; rc=$?") < script.index('internal-logs.sh" push'), "archive sans contrôle final"
 print("OK   _agent-run.yml : capture/masquage/archive/push branchés pour tous les agents")
 PY
 
