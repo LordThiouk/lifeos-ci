@@ -37,6 +37,7 @@ Le texte dit la commande, le nom du test, le résultat réel et finit par `[@<sh
 
 Pour les critères déjà cochés, écris quand même la nouvelle preuve. ISC-1, 2, 3 et 20 portent la signature de Papa : n'y touche pas. ISC-5, 6 et 8 restent ouvertes.
 Ajoute dans `Decisions` deux lignes datées : (1) verify 51840920626 : relecture et sécurité PASS, audit BLOCK ; fenêtres manquées désormais écrites `offline` / `worker_absent` à la reprise et à la prise de relais ;
+(1 bis) relecture à blanc 51848105345 : trois cas limites de l'absence (disque plein, doublon, secours démarré après la panne), corrigés et testés ;
 (2) si un seul serveur perd la file, primaire et secours écoutent tous deux un moment : choix assumé (jamais zéro écoute), doublon neutralisé par `message_id` et par la fusion entre serveurs dans la couverture ; à confirmer par Papa avant la clôture.
 Commite les preuves au fur et à mesure (l'ISA seule). Garde ISC-13 pour la fin.
 
