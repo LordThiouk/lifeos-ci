@@ -30,9 +30,9 @@ for m in ("yamnet", "panns", "mn10", "ast", "clap", "whisper", "ecapa"):
     try:
         z = [np.load(W / f"emb/{m}/{s['id']}.npz") for s in S]
         F[m] = np.stack([q["s"] for q in z])
-        if m in ("yamnet", "ecapa"):
+        if m == "yamnet":
             F[m + "_c"] = np.stack([q["c"] for q in z])
-        if m == "whisper":
+        if m in ("whisper", "ecapa"):
             F[m + "_c"] = np.stack([q["c"] if "c" in q.files else np.zeros_like(z[0]["s"]) for q in z])
         MOD.append(m)
     except (FileNotFoundError, KeyError) as e:
@@ -171,7 +171,7 @@ V = {"a+st": ["a", "st"], "x+st": ["x", "st"]}
 for m in MOD:
     V[m] = [m]; V[m + "+x"] = [m, "x"]
     V[m + "+a+x+st"] = [m, "a", "x", "st"]
-for m in ("yamnet", "ecapa"):
+for m in ("yamnet",):
     if m in MOD:
         V[m + "+contexte60+x"] = [m, m + "_c", "x"]
 t = time.time()

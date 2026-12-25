@@ -16,11 +16,14 @@ export PANNS=/tmp/cnn14.pth OMP_NUM_THREADS=1 PYTHONPATH="$ici" HF_HUB_DISABLE_T
 ( curl -sSfL --retry 3 --max-time 5400 -o "$PANNS.part" "https://zenodo.org/records/3987831/files/Cnn14_mAP%3D0.431.pth?download=1" && mv "$PANNS.part" "$PANNS" ) & dl=$!
 etape() { echo "$*" > /tmp/etape; }
 ko=""
-lim=$([ "$MESURE_LIMIT" = 0 ] && echo 100m || echo 8m)
-for m in yamnet mn10 ast clap ecapa whisper panns; do
+lim=$([ "$MESURE_LIMIT" = 0 ] && echo 150m || echo 8m)
+briques=${2:-yamnet,mn10,ast,clap,ecapa,whisper,panns}
+for m in ${briques//,/ }; do
   if [ $m = panns ]; then etape attente poids panns; [ "$MESURE_LIMIT" = 0 ] || kill $dl 2>/dev/null || true; wait $dl || true; fi
   etape chrono $m
   { timeout $lim $P -W ignore "$ici/modeles.py" $m chrono && etape calcul $m && timeout $lim $P -W ignore "$ici/modeles.py" $m; } || { ko="$ko $m"; rm -rf "/tmp/wd/emb/$m"; }
+  # première évaluation dès la première brique : une erreur d'évaluation se voit tôt
+  if [ "$MESURE_LIMIT" = 0 ] && [ $m = yamnet ]; then etape evaluation precoce; $P -W ignore "$ici/evalue.py"; fi
 done
 echo "en échec :$ko"
 if [ "$MESURE_LIMIT" != 0 ]; then

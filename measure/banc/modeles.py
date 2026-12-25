@@ -134,7 +134,7 @@ def charge():
         r = "speechbrain/spkrec-ecapa-voxceleb"; hf_info(r)
         m = EncoderClassifier.from_hparams(source=r, savedir="/tmp/ecapa", run_opts={"device": "cpu"}); taille(m)
         def f(x):
-            w, u = fen(x, 16000, 3, 1.5, 1.0)
+            w, u = fen(x, 16000, 3, 3 if len(x) > 40 * 16000 else 1.5, 1.0)
             e = m.encode_batch(torch.from_numpy(w.astype(np.float32)))[:, 0].numpy()
             return e / (np.linalg.norm(e, axis=1, keepdims=True) + 1e-9), None, u
         return 16, f
@@ -172,8 +172,9 @@ def traite(s, sr, f, gain):
     elif NOM == "ecapa":
         e, _, u = f(seul)
         out["s"] = np.concatenate([e.mean(0), voix(e)])
-        e, _, u = f(norme(x, gain))
-        out["c"] = np.concatenate([e.mean(0), voix(e)])
+        if s["class"] == "parole":  # contexte utile au type d'émission seulement
+            e, _, u = f(norme(x, gain))
+            out["c"] = np.concatenate([e.mean(0), voix(e)])
     else:
         e, p, u = f(seul)
         out["s"] = np.concatenate([moy(e, u)] + ([] if p is None else [moy(p, u)]))
