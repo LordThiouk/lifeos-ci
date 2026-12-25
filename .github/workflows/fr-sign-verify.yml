@@ -112,8 +112,10 @@ jobs:
       - name: Cloner la cible et lifeos
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private clone
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
@@ -132,6 +134,8 @@ jobs:
       - name: Exiger 3 PASS réels au files_hash courant
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private verdicts
           T="$GITHUB_WORKSPACE/tools/opencode"
           hash=$(bash "$T/isa-features.sh" hash "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
             --repo "$GITHUB_WORKSPACE/target")
@@ -145,6 +149,8 @@ jobs:
       - name: Signer l'étape 5 (verify) de la feature et pousser en fast-forward
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private signature
           sb="$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/FullRunSignBuild.ts"
           [ -f "$sb" ] || { echo "::error::FullRunSignBuild.ts absent"; exit 1; }
           if ! grep -q -- '--feature' "$sb" || ! grep -q -- '--agents' "$sb"; then
@@ -170,7 +176,18 @@ jobs:
           git -C target -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" \
             commit --no-verify -q -m "fullrun(sign-verify ${IN_FEATURE}): signature carry verify [skip ci]"
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           git -C target -c core.hooksPath=/dev/null \
             -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
             push origin "HEAD:refs/heads/$IN_BRANCH"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: sign-verify-${{ inputs.feature }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/tools/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE/tools"
+

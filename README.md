@@ -155,6 +155,22 @@ Le verdict est lu par le CLI lifeos `LIFEOS/TOOLS/FullRunVerdict.ts` (source uni
 - opencode ne peut ni `git push`, ni `git merge`, ni `gh`, ni `ssh`/`scp`, ni
   toucher `git remote` ou `http.extraheader`.
 
+## Journaux : public et privé
+
+Ce dépôt est public, les dépôts cibles non. Règle unique, pour toute cible : **privé par défaut**.
+
+- **Public** (journal et résumé du run) : étape, sous-agent, modèle, durée, compteurs, statut, verdict
+  et un motif pris dans une liste fermée. Tout passe par `pub` (`opencode/public-log.sh`) ; une valeur
+  hors liste devient `?`. Les entrées d'un run (dépôt, branche, chemin d'ISA, job) restent affichées
+  par GitHub : n'y mettez rien de sensible.
+- **Privé** : rapport complet, sessions de chaque sous-agent, tests, contrôles et sorties d'étapes vont
+  sur la branche `fullrun-logs/<job>-<run>-internal` du dépôt cible (`-a2` pour une relance), avec un
+  `MANIFESTE.txt`. En clair seulement si l'API confirme un dépôt privé et si gitleaks est vert ; sinon
+  `archive.tar.gz.age` (`age -d -i <clé> archive.tar.gz.age | tar -xz`).
+- Une archive impossible rend le run rouge.
+- Une étape de workflow commence par `pub_private <étape>`, ou figure dans `opencode/public-steps.txt`
+  après relecture (`python3 opencode/public-steps.py update`). `public-output-test.sh` le vérifie.
+
 ## Tests
 
 ```bash

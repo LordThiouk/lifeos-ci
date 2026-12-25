@@ -124,8 +124,10 @@ jobs:
       - name: Cloner la cible et lifeos (CI_TOKEN)
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private clone
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
@@ -140,6 +142,8 @@ jobs:
       - name: CheckCompleteness (déterministe, sans modèle)
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private completude
           set +e
           bun "$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/CheckCompleteness.ts" \
             "$GITHUB_WORKSPACE/target/$IN_ISA"
@@ -160,6 +164,8 @@ jobs:
         id: sign
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private signature
           home="$RUNNER_TEMP/sign"
           mkdir -p "$home/.claude/LIFEOS/MEMORY/STATE"
           ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
@@ -180,7 +186,7 @@ jobs:
           git -C target -c user.name="Papa Diop" -c user.email="76528706+LordThiouk@users.noreply.github.com" \
             commit --no-verify -q -m "fullrun(completeness_pre ${IN_JOB}): signature carry step 1 [skip ci]"
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           git -C target -c core.hooksPath=/dev/null \
             -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
             push --no-verify origin "HEAD:refs/heads/$IN_BRANCH"
@@ -188,3 +194,14 @@ jobs:
           echo "status=ok" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "Push OK : ${TARGET_REPO}@${IN_BRANCH} → ${head_sha:0:7}"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-completeness
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/tools/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE/tools"
+

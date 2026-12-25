@@ -209,6 +209,8 @@ jobs:
         id: build
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private plan
           case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
           printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
           printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
@@ -219,7 +221,7 @@ jobs:
           [ -n "$global_prompt" ] || global_prompt="$IN_PROMPT"
 
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
@@ -240,6 +242,7 @@ jobs:
           count=$(printf '%s' "$matrix" | jq 'length')
           [ "$count" -gt 0 ] || { echo "::error::matrice vide"; exit 1; }
 
+          pub "features=$(printf '%s' "$plan" | jq '.features | length')" "commandes=$count"
           echo "SHA figé=$head_sha PR=#$pr features=$features preflight_feature=$preflight_feature Max/feature=$count max-parallel=$max"
           {
             printf 'matrix=%s\n' "$matrix"
@@ -251,6 +254,16 @@ jobs:
             printf 'product_repo=%s\n' "$product_repo"
             printf 'global_prompt=%s\n' "$global_prompt"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-plan
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/tools/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE/tools"
 
   max_feature:
     needs: plan
@@ -320,9 +333,11 @@ jobs:
         id: summary
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private recapitulatif
           T=tools/opencode
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
@@ -331,6 +346,7 @@ jobs:
             echo "::warning::HEAD a bougé pendant la grille ($HEAD_SHA → $cur) ; hash ISC décide encore du PASS"
           fi
 
+          target_private=$(bash "$T/repo-private.sh" "$TARGET_REPO")
           cache="$RUNNER_TEMP/verdict-cache"
           mkdir -p "$cache/verdicts"
           slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
@@ -363,6 +379,9 @@ jobs:
             cell_model=$(sed -n 's/^model=//p' "$fields" | head -1)
             blocking=""
             [ "$cell_verdict" = PASS ] || blocking="${cell_reason:-BLOCK}"
+            if [ "$cell_verdict" != PASS ] && [ "$target_private" != true ]; then
+              blocking="BLOCK (détail dans l'archive chiffrée du run)"
+            fi
             if [ "$cell_sha" = "_" ] || [ -z "$cell_sha" ]; then
               cell_sha="$HEAD_SHA"
             fi
@@ -425,19 +444,31 @@ jobs:
             printf 'all_pass=%s\n' "$all_pass"
             printf 'global_hint=%s\n' "$global_hint"
           } >> "$GITHUB_OUTPUT"
-          echo "Récap Max :"
-          cat "$RUNNER_TEMP/recap.md"
+          # Le récapitulatif porte les motifs de refus : il part sur la PR de la cible et dans
+          # l'archive privée. Public (journal et artefact) : compteurs et noms de features.
+          cp "$RUNNER_TEMP/recap.md" "$PUB_DIR/recapitulatif.md"
+          pub "pass=${#pass_arr[@]}" "fail=${#blocked_arr[@]}"
           mkdir -p artifacts
-          cp "$RUNNER_TEMP/recap.md" artifacts/max-parallel-recap.md
           printf '%s\n' "$blocked" > artifacts/blocked-features.txt
           printf '%s\n' "$pass" > artifacts/pass-features.txt
           printf '%s\n' "$all_pass" > artifacts/all-pass.txt
+
 
       - uses: actions/upload-artifact@v4
         with:
           name: max-parallel-recap
           path: artifacts/
           if-no-files-found: ignore
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-collect
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/tools/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE/tools"
 
   max_global:
     needs:

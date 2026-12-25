@@ -45,7 +45,7 @@ if [ "$require_verdict" -eq 1 ]; then
   case "$first" in
     '{"status":"pass"}') echo "PASS"; exit 0 ;;
     '{"status":"block"}'|'{"status":"fail"}') echo "BLOCK verdict déclaré ${first}"; exit 1 ;;
-    *) echo "BLOCK 1re ligne non conforme : ${first:0:80}"; exit 1 ;;
+    *) echo "BLOCK 1re ligne non conforme"; exit 1 ;;
   esac
 fi
 

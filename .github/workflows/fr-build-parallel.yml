@@ -184,6 +184,8 @@ jobs:
         id: build
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private plan
           case "$IN_BRANCH" in main|master|'') echo "::error::branche interdite"; exit 1 ;; esac
           printf '%s' "$IN_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::branche invalide"; exit 1; }
           printf '%s' "$IN_ISA" | grep -Eq '^[A-Za-z0-9._/-]+\.md$' || { echo "::error::isa_path invalide"; exit 1; }
@@ -197,7 +199,7 @@ jobs:
           fi
 
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
@@ -270,6 +272,16 @@ jobs:
           done
 
           echo "SHA parent=$parent_sha PR=#$pr max-parallel=$max waves=$n_waves order=$merge_order"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-plan
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/tools/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE/tools"
 
   # Vagues 0..5 : features disjointes // ; overlap → vague suivante.
   wave0:
@@ -438,9 +450,11 @@ jobs:
         id: merge
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private fusion
           case "$IN_BRANCH" in main|master) echo "::error::refus merge-back vers trunk"; exit 1 ;; esac
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
@@ -477,6 +491,16 @@ jobs:
           g -C target push --no-verify origin "HEAD:refs/heads/$IN_BRANCH"
           echo "final_sha=$final" >> "$GITHUB_OUTPUT"
           echo "status=ok" >> "$GITHUB_OUTPUT"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-merge
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/tools/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE/tools"
 
   sign_post:
     needs: [plan, merge_back]
@@ -518,9 +542,11 @@ jobs:
         id: sign
         run: |
           set -euo pipefail
+          . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
+          pub_private signature
           case "$IN_BRANCH" in main|master) echo "::error::refus sign sur trunk"; exit 1 ;; esac
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone --branch "$IN_BRANCH" "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
@@ -543,3 +569,15 @@ jobs:
           echo "head_sha=$signed" >> "$GITHUB_OUTPUT"
           echo "status=ok" >> "$GITHUB_OUTPUT"
           echo "Signé SHA final PR=$signed (parent vague=${FINAL_SHA:-n/a})"
+
+      - name: Archiver les journaux privés (échec)
+        if: failure()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ARCHIVE_REPO: ${{ inputs.target_repo }}
+          ARCHIVE_JOB: ${{ inputs.job_name }}-sign
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash "$GITHUB_WORKSPACE/tools/opencode/archive-step-logs.sh" "$GITHUB_WORKSPACE/tools"
+
+

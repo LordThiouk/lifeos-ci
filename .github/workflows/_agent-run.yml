@@ -375,15 +375,23 @@ jobs:
           set +x
           bash "$TOOLS_DIR/opencode/hf-corpus.sh" check
 
+      # Décide si l'archive et le journal en direct partent en clair (cible privée confirmée)
+      # ou chiffrés (tout autre cas).
+      - name: Visibilité du dépôt cible
+        id: visibility
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          private=$(bash "$TOOLS_DIR/opencode/repo-private.sh" "$TARGET_REPO")
+          echo "private=$private" >> "$GITHUB_OUTPUT"
+          echo "Journaux privés : $([ "$private" = true ] && echo 'en clair, dépôt cible privé' || echo chiffrés)"
+
+      # Pas d'actions/checkout ici : l'action affiche toutes les branches de la cible.
       - name: Checkout du dépôt cible
-        uses: actions/checkout@v4
-        with:
-          repository: LordThiouk/${{ inputs.target_repo }}
-          ref: ${{ inputs.branch }}
-          path: target
-          fetch-depth: 0
-          persist-credentials: false
-          token: ${{ secrets.CI_TOKEN }}
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: bash "$TOOLS_DIR/opencode/quiet-checkout.sh" "$TARGET_REPO" "$IN_BRANCH" target
 
       - name: Checkout des dépôts supplémentaires
         if: ${{ inputs.extra_repos != '' }}
@@ -392,8 +400,10 @@ jobs:
           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private checkout-extra
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           export GIT_CONFIG_GLOBAL=/dev/null
           export GIT_CONFIG_NOSYSTEM=1
           mkdir -p extra
@@ -428,6 +438,8 @@ jobs:
           CI_TOKEN: ${{ secrets.CI_TOKEN }}
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private clone-lifeos
           url="https://github.com/LordThiouk/lifeos.git"
           rm -rf lifeos
           # Push (lifeos_write=true) exige un historique complet : un clone superficiel
@@ -443,7 +455,7 @@ jobs:
                clone "${depth_args[@]}" --branch "$LIFEOS_REF" "$url" lifeos >/dev/null 2>&1; then
             [ -n "${CI_TOKEN:-}" ] || { echo "::error::clone lifeos impossible"; exit 1; }
             auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-            echo "::add-mask::$auth"
+            pub_mask "$auth"
             GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
             GIT_CONFIG_COUNT=1 \
             GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
@@ -498,6 +510,8 @@ jobs:
           CI_TOKEN: ${{ secrets.CI_TOKEN }}
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private cache-verdicts
           cache="$RUNNER_TEMP/oc/verdict-cache"
           rm -rf "$cache"; mkdir -p "$cache"
           slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
@@ -510,7 +524,7 @@ jobs:
             state_branch="verify/$slug/$fslug/$IN_AGENT"
           fi
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
                -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
@@ -559,6 +573,7 @@ jobs:
               sudo install -o root -g root -m 0644 "$RUNNER_TEMP/oc/cached-result" "$STATE_DIR/oc-result"
               printf 'cached=true\n' >> "$GITHUB_OUTPUT"
               echo "PASS réutilisé depuis le cache pour $IN_FEATURE (hash $hash)"
+              pub verdict=PASS raison=cache
             else
               printf 'cached=false\n' >> "$GITHUB_OUTPUT"
               if [ "$verdict" = PASS ]; then
@@ -574,6 +589,8 @@ jobs:
           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private prompt
           mkdir -p "$RUNNER_TEMP/oc"
           pfile="$RUNNER_TEMP/oc/prompt.md"
           {
@@ -732,7 +749,7 @@ jobs:
       # Chiffrement des instantanés du journal en direct quand gitleaks trouve encore
       # un secret après masquage (leaklog.sh). Facultatif : sans age, livelog ne pousse
       # que les instantanés en clair, jamais un secret.
-      - name: Installer age (journal en direct chiffré)
+      - name: Installer age (journaux chiffrés)
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -1073,6 +1090,15 @@ jobs:
           fi
           HOME="$agent_home" \
             bun "$pf" "${args[@]}" >"$RUNNER_TEMP/preflight.json" 2>"$RUNNER_TEMP/preflight.err" || rc=$?
+          # Codes prévus : compteurs et codes seulement (contrat du CLI). Tout autre code est un
+          # crash, dont la trace part dans l'archive privée.
+          case "$rc" in
+            0|2|3|4|5|64) ;;
+            *)
+              mkdir -p "$RUNNER_TEMP/private-logs"
+              cp "$RUNNER_TEMP/preflight.err" "$RUNNER_TEMP/private-logs/preflight-crash.log" 2>/dev/null || true
+              echo "trace dans l'archive privée du run" > "$RUNNER_TEMP/preflight.err" ;;
+          esac
           { echo "### Préflight du lien (code $rc)"; echo '```'; cat "$RUNNER_TEMP/preflight.err"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
           cat "$RUNNER_TEMP/preflight.err" || true
           case "$rc" in
@@ -1116,6 +1142,8 @@ jobs:
         if: inputs.read_only_target
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private controles-mecaniques
           mkdir -p "$RUNNER_TEMP/oc"
           base=""
           for b in origin/main origin/master; do
@@ -1134,7 +1162,7 @@ jobs:
             r=${r// /}
             [ -n "$r" ] && [ -d "extra/$r/.git" ] && args+=(--extra-repo "extra/$r")
           done
-          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}"
+          bash "$TOOLS_DIR/opencode/verify-mech-checks.sh" "${args[@]}" 8>&-
 
       - name: Injecter les contrôles mécaniques dans le prompt
         if: inputs.read_only_target
@@ -1170,6 +1198,7 @@ jobs:
           ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
           RUN_ID: ${{ github.run_id }}
           OC_LOG: ${{ runner.temp }}/oc/opencode.log
+          TARGET_PRIVATE: ${{ steps.visibility.outputs.private }}
         run: |
           set +x
           T=/opt/fullrun-tools; L=/opt/fullrun-live
@@ -1197,6 +1226,7 @@ jobs:
             LIVE_GITLEAKS="$T/gitleaks" LIVE_GL_CONFIG="$gcfg" LIVE_ISA_KEY_FILE="$L/isa.key" \
             LIVE_READ_UID="$(id -u)" LIVE_READ_GID="$(id -g)" LIVE_TOKEN_STDIN=1 \
             LIVE_FIRST=30 LIVE_INTERVAL=120 \
+            LIVE_ENCRYPT_ONLY="$([ "$TARGET_PRIVATE" = true ] && echo 0 || echo 1)" \
             setsid -f nice -n 0 "$T/livelog.sh" daemon > "$RUNNER_TEMP/live.out" 2>&1 &
           ok=0
           for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -1292,6 +1322,8 @@ jobs:
           OC_SILENCE_SEC: ${{ inputs.silence_seconds }}
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private opencode
           agent_tmp="$RUNNER_TEMP/oc-agent"
           agent_home="$agent_tmp/home"
           mkdir -p "$agent_tmp" "$agent_home"
@@ -1388,9 +1420,10 @@ jobs:
           export OC_LOG="$live_log" TARGET_DIR="$GITHUB_WORKSPACE/target" OC_START
           export OC_PROGRESS_INTERVAL=120
           [ -n "${LIVE_BRANCH:-}" ] && export OC_LIVE_BRANCH="$LIVE_BRANCH"
-          [ -n "${IN_ISA:-}" ] && export OC_ISA_PATH="$GITHUB_WORKSPACE/target/$IN_ISA"
-          /opt/fullrun-tools/progress.sh start || true
-          /opt/fullrun-tools/progress.sh loop & progress_mon=$!
+          [ -n "${IN_ISA:-}" ] && export OC_ISA_PATH="$IN_ISA"
+          # Seul progress.sh (valeurs filtrées) et pub écrivent en public pendant cette étape.
+          GITHUB_STEP_SUMMARY="$PUB_SUMMARY" /opt/fullrun-tools/progress.sh start >&8 2>/dev/null || true
+          GITHUB_STEP_SUMMARY="$PUB_SUMMARY" /opt/fullrun-tools/progress.sh loop >&8 2>/dev/null & progress_mon=$!
           status="erreur"
           used=""
           # Silence sans sortie → bascule (défaut 360 s, au-dessus du timeout HTTP
@@ -1409,19 +1442,17 @@ jobs:
           rc=""
           attempt_idx=0
           internal_root="$agent_tmp/internal-logs"
+          # Public : le modèle et la raison de la bascule. Le contenu reste dans l'archive.
           show_internal() {
-            local label="$1" reason="$2" sum="$internal_root/$1/summary.log"
-            [ -s "$sum" ] || return 0
-            echo "::group::Journaux internes opencode (masqués) — $label ($reason)"
-            head -n 200 "$sum" || true
-            echo "::endgroup::"
-            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              { echo "### Journaux internes opencode ($label, $reason)"
-                echo '```'
-                head -c 4000 "$sum"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY" || true
-            fi
+            local label="$1" reason="$2"
+            echo "Journaux internes archivés : $label ($reason)"
+            case "$reason" in
+              quota|silence) ;;
+              timeout) reason=temps-ecoule ;;
+              porte-sous-agents) reason=agent-non-prouve ;;
+              *) reason=erreur-modele ;;
+            esac
+            pub "tentative=$attempt_idx" "modele=$m" "raison=$reason"
           }
           for m in "${models[@]}"; do
             used="$m"
@@ -1433,6 +1464,7 @@ jobs:
               break
             fi
             attempt_idx=$((attempt_idx + 1))
+            pub "tentative=$attempt_idx" "agent=${TARGET_AGENT:-task}" "modele=$m" statut=en-cours
             attempt_label=$(printf '%02d-%s' "$attempt_idx" "$m" \
               | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
             log="$agent_tmp/run-${m##*/}.log"
@@ -1480,12 +1512,13 @@ jobs:
                 --key-file "$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
                 --since-ms "$since_ms" \
                 --poll "${OC_SUBAGENT_POLL:-20}" \
-                --state-dir "$agent_tmp" &
+                --state-dir "$agent_tmp" >&8 2>/dev/null &
               subagent_pid=$!
             fi
             # oc-wrap.sh (figé dans TOOLS_DIR) enregistre le PID puis exec timeout :
             # évite bash -c '…$1…' (SC2016 actionlint).
-            (cd target && env -i \
+            # 8>&- : la sortie publique n'est pas héritée par l'agent.
+            (exec 8>&-; cd target && env -i \
               PATH="/usr/local/bin:/usr/bin:/bin" \
               HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
               CHAIN_PHASE="$CHAIN_PHASE" \
@@ -1680,7 +1713,7 @@ jobs:
           esac
           kill "$progress_mon" 2>/dev/null || true
           wait "$progress_mon" 2>/dev/null || true
-          /opt/fullrun-tools/progress.sh once fin "$stop_prog" || true
+          GITHUB_STEP_SUMMARY="$PUB_SUMMARY" /opt/fullrun-tools/progress.sh once fin "$stop_prog" >&8 2>/dev/null || true
           if [ -s "$agent_tmp/oc-tail" ]; then
             sudo install -o root -g root -m 0644 "$agent_tmp/oc-tail" "$STATE_DIR/oc-tail"
           else
@@ -1691,12 +1724,15 @@ jobs:
           sudo install -o root -g root -m 0644 "$res" "$STATE_DIR/oc-result"
           rm -f "$res"
           echo "opencode : status=$status model=$used rc=${rc:-}"
+          pub "agent=${TARGET_AGENT:-task}" "modele=$used" "statut=$status" "code=${rc:-0}"
 
       - name: Statut opencode (publié hors de portée de l'agent)
         id: oc
         if: always()
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private statut
           status="erreur"
           model=""
           rc=""
@@ -1728,12 +1764,17 @@ jobs:
               case "$first_line" in
                 '{"status":"pass"}') verdict="pass" ;;
                 '{"status":"fail"}') verdict="fail"; verdict_reason="verdict déclaré fail" ;;
-                *) verdict_reason="1re ligne non conforme : ${first_line:0:80}" ;;
+                *) verdict_reason="1re ligne non conforme" ;;
               esac
             else
               verdict_reason="task_done.md absent (STATE_DIR/task-done introuvable)"
             fi
             if [ "$verdict" != "pass" ]; then
+              case "$verdict_reason" in
+                "verdict déclaré fail") pub_error verdict=BLOCK ;;
+                "1re ligne non conforme") pub_error verdict=absent raison=verdict-non-conforme ;;
+                *) pub_error verdict=absent raison=sans-rapport ;;
+              esac
               status="verdict_fail"
               echo "::error::verdict non PASS (${verdict_reason:-raison inconnue}) — un statut harnais \"ok\" ne vaut pas PASS"
             fi
@@ -1747,25 +1788,9 @@ jobs:
           printf 'rc=%s\n' "$rc" >> "$GITHUB_OUTPUT"
           printf 'verdict=%s\n' "$verdict" >> "$GITHUB_OUTPUT"
           echo "Statut recalculé depuis l'état root : status=$status model=$model rc=${rc:-?}"
-          if [ "$status" = "erreur" ]; then
-            if [ -s "$STATE_DIR/oc-tail" ]; then
-              echo "::group::Dernières lignes opencode (masquées)"
-              sudo cat "$STATE_DIR/oc-tail" || true
-              echo "::endgroup::"
-            else
-              echo "::warning::Aucune sortie opencode conservée pour ce run"
-            fi
-          fi
-          # Rapport task_done.md : toujours surfacé quand la porte verdict s'applique,
-          # PASS compris, pour qu'un reviewer puisse relire le rapport complet même sur
-          # un run vert (il n'est sinon persisté nulle part d'autre). Surfacé aussi pour
-          # l'agent générique "task" (chain_phase vide via task.yml, gate_applies=false) :
-          # sinon le verdict réel n'est jamais visible dans le log, même sur un run vert.
-          if { [ "$gate_applies" = true ] || [ "${IN_AGENT:-}" = task ]; } && [ -s "$STATE_DIR/task-done" ]; then
-            echo "::group::task_done.md (masqué, verdict=${verdict:-absent/invalide})"
-            sudo cat "$STATE_DIR/task-done" | head -c 20000 || true
-            echo "::endgroup::"
-          fi
+          # Le rapport de l'agent et les dernières lignes d'opencode ne sont jamais affichés :
+          # ils sont dans l'archive privée du run (étape « Archiver le run »).
+          [ "$verdict" != pass ] || pub "agent=${TARGET_AGENT:-task}" verdict=PASS
 
       # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
       - name: Porte reject cache hit
@@ -1808,6 +1833,8 @@ jobs:
           OC_STATUS: ${{ steps.oc.outputs.status }}
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private porte-statut
           td="$RUNNER_TEMP/oc/task-done.gate"
           sudo cat "$STATE_DIR/task-done" 2>/dev/null | sudo tee "$td" >/dev/null || : > "$td"
           bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
@@ -1830,18 +1857,21 @@ jobs:
           CORPUS_DIR: ${{ steps.corpus.outputs.dir }}
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private tests-bruts
           raw="$RUNNER_TEMP/oc/raw-tests.log"
           mkdir -p "$RUNNER_TEMP/oc"
           cmds_file="$STATE_DIR/verify-test-cmds.txt"
           [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
           uv_args=()
           [ -z "$IN_UV_PROJECT" ] || uv_args=(--uv-project "$IN_UV_PROJECT")
-          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run "${uv_args[@]}" \
+          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run "${uv_args[@]}" 8>&- \
             --cmds-file "$cmds_file" --dir target --out "$raw" \
             --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
-          echo "::group::Sortie brute des tests"
-          cat "$raw" || true
-          echo "::endgroup::"
+          # Compteurs seulement : la sortie complète est archivée avec le run.
+          total=$(grep -c '^### rc=' "$raw" || true)
+          good=$(grep -c '^### rc=0$' "$raw" || true)
+          pub "commandes=${total:-0}" "pass=${good:-0}" "fail=$(( ${total:-0} - ${good:-0} ))"
 
       - name: Porte sortie brute des tests (verify)
         if: >-
@@ -1852,6 +1882,8 @@ jobs:
           && !cancelled()
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private porte-tests
           raw="$RUNNER_TEMP/oc/raw-tests.log"
           gatef="$RUNNER_TEMP/oc/raw-gate.txt"
           mkdir -p "$RUNNER_TEMP/oc"
@@ -1866,6 +1898,7 @@ jobs:
             echo "- résultat : $out"
           } >> "$GITHUB_STEP_SUMMARY" || true
           if [ "$grc" -ne 0 ] || [ "$out" != "PASS" ]; then
+            pub_error verdict=BLOCK raison=tests-rouges
             echo "::error::$out"
             exit 1
           fi
@@ -1875,8 +1908,12 @@ jobs:
       # filtre, include ou alias du dépôt de l'agent n'est exécuté avec CI_TOKEN.
       - name: Enregistrer le verdict dans le cache (verify)
         if: always() && inputs.read_only_target && inputs.isa_path != ''
+        env:
+          TARGET_PRIVATE: ${{ steps.visibility.outputs.private }}
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private verdict
           [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
           cache="$RUNNER_TEMP/oc/verdict-cache"
           mkdir -p "$cache"
@@ -1888,6 +1925,8 @@ jobs:
             reason=$(sudo tail -n +2 "$STATE_DIR/task-done" 2>/dev/null \
               | tr '\n' ' ' | tr -s ' ' | head -c 240 | sed 's/[[:space:]]*$//' || true)
             [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
+            # Ce motif part sur une branche de la cible : neutre si elle n'est pas privée.
+            [ "$TARGET_PRIVATE" = true ] || reason="BLOCK (détail dans l'archive chiffrée du run)"
           fi
           hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
             "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
@@ -1933,6 +1972,7 @@ jobs:
             --verdict "$verdict" --reason "$reason" --sha "$(git -C target rev-parse HEAD)" \
             --model "$oc_model" >/dev/null
           echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+          pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=$verdict"
 
       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
         id: push
@@ -1949,13 +1989,16 @@ jobs:
           GIT_CONFIG_NOSYSTEM: "1"
         run: |
           set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private push
           pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
           head_sha=""
           [ -f "$STATE_DIR/bases" ] || { echo "head_sha=" >> "$GITHUB_OUTPUT"; exit 0; }
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
+          pub_mask "$auth"
           work=$(mktemp -d "$RUNNER_TEMP/push.XXXXXX")
-          trap 'rm -rf "$work"' EXIT
+          # shellcheck disable=SC2016 # développé à la sortie de l'étape
+          pub_on_exit 'rm -rf "$work"'
 
           fail() { echo "::error::$1"; exit 1; }
           gclean() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
@@ -2030,31 +2073,11 @@ jobs:
                 ${state:+--state-dir "$state"} ${key:+--isa-key-file "$key"} || rc=$?
             case "$rc" in
               0) ;;
-              10) fail "$r : conflit avec des commits étrangers sur $branch ; commits de l'agent conservés sur la branche de secours $backup" ;;
-              11) fail "$r : conflit avec des commits étrangers sur $branch et contrôle en échec : aucun push, branche de secours comprise" ;;
-              *) fail "$r : push de $branch impossible (code $rc), rien n'a été forcé" ;;
+              10) pub_error raison=conflit; fail "$r : conflit avec des commits étrangers sur $branch ; commits de l'agent conservés sur la branche de secours $backup" ;;
+              11) pub_error raison=conflit; fail "$r : conflit avec des commits étrangers sur $branch et contrôle en échec : aucun push, branche de secours comprise" ;;
+              *) pub_error raison=push-impossible; fail "$r : push de $branch impossible (code $rc), rien n'a été forcé" ;;
             esac
           }
-
-          push_internal_logs() {
-            sudo test -d "$STATE_DIR/internal-logs" || return 0
-            local il_dir="$work/internal-logs" glcfg="" ilrc=0
-            sudo cp -a "$STATE_DIR/internal-logs" "$il_dir" || return 0
-            sudo chown -R "$(id -u):$(id -g)" "$il_dir" || return 0
-            [ -s /opt/fullrun-tools/gitleaks.toml ] && glcfg=/opt/fullrun-tools/gitleaks.toml
-            if printf '%s\n' "$CI_TOKEN" | bash "$TOOLS_DIR/opencode/internal-logs.sh" push \
-                 --archive "$il_dir" --repo "$TARGET_REPO" --job "$IN_JOB" --run "$RUN_ID" \
-                 --token-stdin --gitleaks "$TOOLS_DIR/opencode/gitleaks" \
-                 ${glcfg:+--gitleaks-config "$glcfg"}; then
-              echo "- Journaux internes opencode : branche \`fullrun-logs/${IN_JOB}-${RUN_ID}-internal\`" \
-                >> "$GITHUB_STEP_SUMMARY" || true
-            else
-              ilrc=$?
-              echo "::warning::journaux internes opencode non archivés sur fullrun-logs/* (code $ilrc)"
-            fi
-            return 0
-          }
-          push_internal_logs
 
           pr_for() {
             local r="$1" branch="$2" existing base_branch
@@ -2258,6 +2281,7 @@ jobs:
             h=$(gclean -C "$dir" rev-parse HEAD)
             head_sha="$h"
             count=$(gclean -C "$dir" rev-list --count "$base..$h")
+            pub "commits=$count"
             if [ "$count" -eq 0 ]; then
               echo "$r : aucun nouveau commit"
               continue
@@ -2385,6 +2409,59 @@ jobs:
           fi
 
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      # Seule trace complète du run, puisque rien n'est affiché : rapport de l'agent, sessions de
+      # tous les sous-agents, tests, contrôles et journaux privés des étapes. Dépôt cible privé :
+      # en clair ; sinon chiffré. Archive impossible = run rouge, jamais une perte silencieuse.
+      - name: Archiver le run (privé)
+        if: always() && steps.visibility.outcome != 'skipped'
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+          TARGET_PRIVATE: ${{ steps.visibility.outputs.private }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          OC_STATUS: ${{ steps.oc.outputs.status }}
+          OC_VERDICT: ${{ steps.oc.outputs.verdict }}
+          OC_MODEL: ${{ steps.oc.outputs.model }}
+          HEAD_SHA: ${{ steps.push.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private archive
+          w=$(mktemp -d "$RUNNER_TEMP/archive.XXXXXX")
+          # shellcheck disable=SC2016 # développé à la sortie de l'étape
+          pub_on_exit 'rm -rf "$w"'
+          mkdir -p "$w/etat"
+          sudo cp -a "$STATE_DIR/." "$w/etat/"
+          sudo chown -R "$(id -u):$(id -g)" "$w/etat"
+          ( umask 077; printf '%s' "${ISA_STAMP_KEY:-}" > "$w/isa.key" )
+          cp -a "$RUNNER_TEMP/private-logs" "$w/etapes"
+          rm -f "$w/etapes/archive.log"
+          rc=0
+          out=$(printf '%s\n' "$CI_TOKEN" | bash "$TOOLS_DIR/opencode/archive-private.sh" \
+            --repo "$TARGET_REPO" --job "$IN_JOB" --run "$RUN_ID" --attempt "$RUN_ATTEMPT" \
+            --tools "$TOOLS_DIR" --private "${TARGET_PRIVATE:-false}" --key-file "$w/isa.key" \
+            --source "rapport.md=$w/etat/task-done" \
+            --source "sous-agents.json=$w/etat/agents.json" \
+            --source "tentatives=$w/etat/internal-logs" \
+            --source "opencode-direct.log=$RUNNER_TEMP/oc/opencode.log" \
+            --source "tests-bruts.log=$RUNNER_TEMP/oc/raw-tests.log" \
+            --source "controles.md=$RUNNER_TEMP/oc/mech.md" \
+            --source "controles.json=$RUNNER_TEMP/oc/mech.json" \
+            --source "etapes=$w/etapes" \
+            --meta "agent=$IN_AGENT" --meta "sous_agent=${TARGET_AGENT:-}" \
+            --meta "etape=${STOP_AFTER_STEP:-}" --meta "phase=${CHAIN_PHASE:-}" \
+            --meta "feature=${IN_FEATURE:-}" --meta "branche=$IN_BRANCH" --meta "isa=${IN_ISA:-}" \
+            --meta "statut=${OC_STATUS:-}" --meta "verdict=${OC_VERDICT:-}" \
+            --meta "modele=${OC_MODEL:-}" --meta "sha=${HEAD_SHA:-}") || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            pub_error raison=archive-impossible "code=$rc"
+            exit 1
+          fi
+          mode=$(printf '%s\n' "$out" | sed -n 's/^archive=\([a-z]*\) .*/\1/p')
+          pub "statut=$([ "$mode" = chiffre ] && echo chiffre || echo archive)" \
+            "fichiers=$(printf '%s\n' "$out" | sed -n 's/.* fichiers=\([0-9]*\)$/\1/p')"
 
       - name: Statut final
         if: always()

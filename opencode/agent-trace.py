@@ -19,7 +19,9 @@ ensuite passer par redact-log.sh, comme tous les journaux internes) :
       par défaut). Code 0 = ok, 1 = refus. Affiche le tableau étape -> sous-agents.
   delta --home DIR --state FILE [--since-ms N]
       affiche (stdout) uniquement les nouveautés depuis le dernier appel : nouvelles
-      sessions et appels d'outils des sous-agents. À masquer avant tout affichage.
+      sessions et appels d'outils des sous-agents. Texte privé : jamais dans un log public.
+      --counts FILE écrit en plus un tableau neutre par agent (agent, sessions, outils,
+      erreurs), seule partie publiable.
 """
 import argparse
 import json
@@ -31,7 +33,8 @@ import sys
 import tempfile
 
 DB_REL = os.path.join(".local", "share", "opencode", "opencode.db")
-MAX_PART = 4000
+# Journal de session : destiné à la seule archive privée, donc complet (borne anti-emballement).
+MAX_PART = int(os.environ.get("OC_TRACE_MAX_PART") or 400000)
 MAX_INPUT_LIVE = 160
 
 
@@ -247,9 +250,12 @@ def cmd_delta(a):
     if conn is None:
         return 0
     out = []
+    counts = {}
     try:
         sessions = load_sessions(conn, a.since_ms)
         names = {s["id"]: s["agent"] or "?" for s in sessions}
+        for s in sessions:
+            counts.setdefault(names[s["id"]], [0, 0, 0])[0] += 1
         for s in sessions:
             if s["id"] not in seen_s:
                 seen_s.add(s["id"])
@@ -265,6 +271,9 @@ def cmd_delta(a):
                 continue
             st = d.get("state") or {}
             key = str(st.get("status"))
+            row = counts.setdefault(names.get(p["session_id"], "?"), [0, 0, 0])
+            row[1] += 1
+            row[2] += key == "error"
             if seen_p.get(p["id"]) == key:
                 continue
             seen_p[p["id"]] = key
@@ -279,6 +288,10 @@ def cmd_delta(a):
     with open(tmp_state, "w", encoding="utf-8") as fh:
         json.dump({"sessions": sorted(seen_s), "parts": seen_p}, fh)
     os.replace(tmp_state, a.state)
+    if a.counts:
+        with open(a.counts, "w", encoding="utf-8") as fh:
+            for name in sorted(counts):
+                fh.write("%s\t%d\t%d\t%d\n" % (safe(name), *counts[name]))
     for line in out[:200]:
         print(line.replace("\n", " "))
     return 0
@@ -300,6 +313,7 @@ def main():
     d = sub.add_parser("delta")
     d.add_argument("--home", required=True)
     d.add_argument("--state", required=True)
+    d.add_argument("--counts", default="")
     d.add_argument("--since-ms", type=int, default=0)
     a = ap.parse_args()
     return {"export": cmd_export, "gate": cmd_gate, "delta": cmd_delta}[a.cmd](a)
