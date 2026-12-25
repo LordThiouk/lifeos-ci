@@ -166,7 +166,11 @@ Ce dépôt est public, les dépôts cibles non. Règle unique, pour toute cible 
 - **Privé** : rapport complet, sessions de chaque sous-agent, tests, contrôles et sorties d'étapes vont
   sur la branche `fullrun-logs/<job>-<run>-internal` du dépôt cible (`-a2` pour une relance), avec un
   `MANIFESTE.txt`. En clair seulement si l'API confirme un dépôt privé et si gitleaks est vert ; sinon
-  `archive.tar.gz.age` (`age -d -i <clé> archive.tar.gz.age | tar -xz`).
+  `archive.tar.gz.age` (`age -d -i <clé> archive.tar.gz.age | tar -xz`) et sa raison dans `CAUSE.txt`.
+- Une ligne signalée par gitleaks est masquée en entier, citée dans le manifeste (règle, fichier, ligne),
+  puis tout est rescanné : une alerte isolée ne chiffre plus le run entier.
+- Destinataire du chiffrement : `opencode/log-recipient.txt`, clé publique seule. La clé privée reste chez
+  son propriétaire ; la changer ne rouvre pas les archives déjà chiffrées.
 - Une archive impossible rend le run rouge.
 - Un rapport valide clôt le travail : aucun autre modèle n'est lancé, et le modèle affiché est celui qui
   l'a écrit. Chaque tentative repart sans le rapport de la précédente, qui reste dans l'archive.

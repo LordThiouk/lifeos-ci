@@ -228,6 +228,7 @@ public_has "3 compteurs de tests absents" 'pass=0 · fail=1'
 public_has "3 suivi du sous-agent absent" 'agent=Silas · .*outils=1'
 public_has "3 compteur ISC absent" 'ISC 0/1'
 [ "$(rc_of archiver-le-run)" = 0 ] || ko "3 archive en échec"
+public_has "3 état de l'archive absent" 'statut=archive · fichiers=[0-9]+ · masquages=0'
 [ "$(rc_of porte-sortie-brute)" != 0 ] || ko "3 des tests rouges doivent refuser le verdict"
 archive
 must_have 3 FUITE-rapport FUITE-stdout FUITE-stderr FUITE-texte-ses_enfant FUITE-fin-de-texte FUITE-commande \
@@ -278,6 +279,7 @@ git --git-dir="$R" log -5 --format=%s feat | grep -c FUITE-commit >/dev/null || 
 archive; must_have 5 FUITE-rapport
 drop; scenario pass false Silas verify true
 nothing_public "5 cible non privée"
+public_has "5 cause du chiffrement absente" 'statut=chiffre · raison=depot-non-prive · fichiers=[0-9]+'
 archive
 grep -rq FUITE "$S/arc" && ko "5 archive en clair dans un dépôt non privé"
 enc=$(find "$S/arc" -name '*.age' | head -1)
@@ -288,14 +290,53 @@ while read -r ref; do
 done < <(git --git-dir="$R" for-each-ref --format='%(refname)' refs/heads/verify refs/heads/fullrun-logs)
 ok "build poussé ; cible non privée : archive chiffrée seulement"
 
-# --- 5 bis. dépôt privé mais secret détecté par gitleaks : chiffré, jamais en clair ---
-drop; S="$T/s5b"; mkdir -p "$S/src" "$S/ws"; WS="$S/ws"; : > "$S/summary.log"; : > "$S/output.log"
-{ echo FUITE-detail; echo "token = \"$(fake_glpat)\""; } > "$S/src/a.log"
-out=$(printf x | bash "$T/tools/opencode/archive-private.sh" --repo cible --job essai --run 77 --attempt 2 \
-  --tools "$T/tools" --private true --source "src=$S/src" 2>"$S/err") || ko "5 bis archive : $(cat "$S/err")"
-grep -q 'archive=chiffre' <<<"$out" || ko "5 bis un secret détecté doit forcer le chiffrement : $out"
-git --git-dir="$R" show-ref -q --verify refs/heads/fullrun-logs/essai-77-internal-a2 || ko "5 bis branche de relance absente"
-ok "secret détecté : archive chiffrée, une branche par relance"
+# --- 5 bis. dépôt privé, une ligne signalée par gitleaks : elle seule disparaît ---
+S="$T/s5b"; mkdir -p "$S/src" "$S/ws"; WS="$S/ws"; : > "$S/summary.log"; : > "$S/output.log"
+archiver() { # <tentative> <dossier d'outils> [options] : écrit $out, remplit $S/arc
+  local n="$1" tools="$2"; shift 2
+  out=$(printf x | bash "$T/tools/opencode/archive-private.sh" --repo cible --job essai --run 77 \
+    --attempt "$n" --tools "$tools" --private true --source "src=$S/src" "$@" 2>"$S/err") \
+    || ko "5 bis archive : $(cat "$S/err")"
+  rm -rf "$S/arc"; mkdir -p "$S/arc"
+  git --git-dir="$R" archive "fullrun-logs/essai-77-internal-a$n" | tar -x -C "$S/arc" \
+    || ko "5 bis branche de relance absente"
+}
+secret=$(fake_glpat)
+# Le second secret est loin dans un gros fichier : le numéro de ligne doit rester juste.
+{ echo FUITE-avant; echo "token = \"$secret\""; echo FUITE-apres; } > "$S/src/a.log"
+{ seq 40000; echo "token = \"$secret\""; echo FUITE-fin; } > "$S/src/gros.log"
+echo FUITE-intact > "$S/src/b.log"
+archiver 2 "$T/tools"
+[ "$out" = "archive=clair fichiers=3 masquages=2 cause=aucune" ] || ko "5 bis sortie : $out"
+grep -rqF "$secret" "$S/arc" && ko "5 bis secret en clair"
+must_have "5 bis" FUITE-avant FUITE-apres FUITE-fin FUITE-intact 'gitlab-pat src/a.log:2' 'gitlab-pat src/gros.log:40001'
+man=$(find "$S/arc" -name MANIFESTE.txt)
+( cd "$(dirname "$man")" && grep -E '^[0-9a-f]{64} ' MANIFESTE.txt | sha256sum -c --quiet ) || ko "5 bis empreintes fausses après masquage"
+ok "alerte sur une ligne : ligne masquée et citée, le reste lisible"
+
+# --- 5 ter. gitleaks encore rouge, en panne ou absent : chiffré, cause lisible, clé suffisante ---
+n=3
+for cas in "42 secret-probable" "3 gitleaks-panne" "- gitleaks-absent"; do
+  read -r code cause <<<"$cas"
+  o="$T/outils-$n"; cp -a "$T/tools" "$o"; rm -f "$o/opencode/gitleaks"
+  if [ "$code" != - ]; then
+    printf '#!/bin/sh\nexit %s\n' "$code" > "$o/opencode/gitleaks"; chmod 0755 "$o/opencode/gitleaks"
+  fi
+  archiver "$n" "$o"
+  [ "$out" = "archive=chiffre fichiers=3 masquages=0 cause=$cause" ] || ko "5 ter $cause : $out"
+  grep -rq FUITE "$S/arc" && ko "5 ter $cause : contenu en clair"
+  must_have "5 ter" "cause=$cause"
+  age -d -i "$T/age.key" "$(find "$S/arc" -name '*.age')" | tar -xzO | grep -c FUITE-intact >/dev/null \
+    || ko "5 ter $cause : archive indéchiffrable avec la clé du destinataire"
+  n=$((n + 1))
+done
+ok "contrôle rouge, en panne ou absent : chiffré, cause notée, déchiffrable"
+
+# Le destinataire du dépôt est une clé publique valide ; aucune clé privée n'est suivie.
+( unset OC_LOG_RECIPIENT; echo x | age -r "$(tr -d ' \t\r\n' < "$here/log-recipient.txt")" >/dev/null 2>&1 ) \
+  || ko "destinataire age invalide"
+grep -rIqE 'AGE-SECRET-KEY-1[0-9A-Z]{50,}' "$root" --exclude-dir=.git && ko "clé privée age dans le dépôt"
+ok "destinataire age valide, aucune clé privée"
 
 # --- 6. archive impossible : run rouge, toujours muet ---
 drop; mv "$R" "$T/remotes/absent.git"

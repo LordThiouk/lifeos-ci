@@ -8,9 +8,13 @@
 #
 # - tout passe par redact-log.sh, sans exception ;
 # - dépôt privé et gitleaks propre : en clair sur fullrun-logs/<job>-<run>-internal ;
-# - dépôt public, visibilité inconnue ou gitleaks rouge : même branche, mais chiffré (age) ;
+# - dépôt privé, lignes signalées par gitleaks : elles sont masquées et le tout est rescanné ;
+#   une alerte sur une ligne ne rend plus tout le run illisible ;
+# - dépôt public, visibilité inconnue, gitleaks absent, en panne ou encore rouge : même
+#   branche, mais chiffré (age), avec la cause dans CAUSE.txt ;
 # - code non nul si rien n'a pu être conservé. Le jeton arrive sur stdin, jamais en argument.
-# Sortie : une ligne `archive=<clair|chiffre> fichiers=<n>`, sans nom ni contenu.
+# Sortie : une ligne `archive=<clair|chiffre> fichiers=<n> masquages=<n> cause=<mot>`, sans nom
+# ni contenu. Causes : aucune, depot-non-prive, gitleaks-absent, gitleaks-panne, secret-probable.
 set +x
 set -uo pipefail
 die() { printf 'archive-private: %s\n' "$1" >&2; exit "${2:-2}"; }
@@ -73,23 +77,49 @@ for s in "${sources[@]+"${sources[@]}"}"; do
 done
 [ "$count" -gt 0 ] || die "rien à archiver" 4
 
+mode=clair cause=aucune
+notes="$work/masquages.txt"
+: > "$notes"
+gl="$tools/opencode/gitleaks"
+# 0 = propre, 42 = trouvaille, autre = contrôle en panne ou trop long.
+scan() {
+  rm -f "$work/gitleaks.json"
+  timeout -k 5 180 "$gl" dir --no-banner --redact --exit-code 42 \
+    --report-format json --report-path "$work/gitleaks.json" "$arc" >/dev/null 2>&1
+}
+encrypt_for() { mode=chiffre; cause="$1"; }
+if [ "$private" != true ]; then
+  encrypt_for depot-non-prive
+elif [ ! -x "$gl" ]; then
+  encrypt_for gitleaks-absent
+else
+  # Masquer une ligne peut en découvrir une autre : trois passages, puis on chiffre.
+  for _ in 1 2 3; do
+    scan; rc=$?
+    [ "$rc" -eq 42 ] || break
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/mask-findings.py" "$arc" "$work/gitleaks.json" "$notes" \
+      2>/dev/null || break
+  done
+fi
+masked=$(wc -l < "$notes" | tr -d ' ')
+
 {
   printf 'job=%s\nrun=%s\ntentative=%s\nfichiers=%s\nmasquage_impossible=%s\n' \
     "$job" "$run" "$attempt" "$count" "$lost"
   for m in "${metas[@]+"${metas[@]}"}"; do printf '%s\n' "$m" | tr -d '\r' | head -n 1; done
+  if [ "$masked" -gt 0 ]; then printf '\nlignes masquées (règle, fichier:ligne) :\n'; cat "$notes"; fi
   echo
   ( cd "$arc" && find . -type f ! -name MANIFESTE.txt -print0 | sort -z | xargs -0 sha256sum )
 } > "$arc/MANIFESTE.txt"
 
-mode=clair
-[ "$private" = true ] || mode=chiffre
-gl="$tools/opencode/gitleaks"
+# Dernier mot à gitleaks, manifeste compris : jamais en clair sans un passage propre.
 if [ "$mode" = clair ]; then
-  # Contrôle absent ou rouge : jamais en clair, mais jamais perdu non plus.
-  if [ ! -x "$gl" ] || ! timeout -k 5 180 "$gl" dir --no-banner --redact --exit-code 1 \
-       "$arc" >/dev/null 2>&1; then
-    mode=chiffre
-  fi
+  scan; rc=$?
+  case "$rc" in
+    0) ;;
+    42) encrypt_for secret-probable ;;
+    *) encrypt_for gitleaks-panne ;;
+  esac
 fi
 src="$arc"
 if [ "$mode" = chiffre ]; then
@@ -99,6 +129,13 @@ if [ "$mode" = chiffre ]; then
   mkdir -p "$work/enc"
   tar -C "$arc" -czf - . 2>/dev/null | age -r "$rcp" -o "$work/enc/archive.tar.gz.age" \
     || die "chiffrement impossible" 5
+  # Lisible sans clé : pourquoi c'est chiffré. Le détail n'est donné qu'au dépôt privé.
+  {
+    printf 'cause=%s\n' "$cause"
+    if [ "$private" = true ] && [ "$cause" = secret-probable ]; then
+      jq -r '.[] | "\(.RuleID) ligne \(.StartLine)"' "$work/gitleaks.json" 2>/dev/null | sort | uniq -c
+    fi
+  } > "$work/enc/CAUSE.txt"
   src="$work/enc"
 fi
 
@@ -108,4 +145,4 @@ push=("$tools/opencode/internal-logs.sh" push --archive "$src" --repo "$repo" --
       --run "$run" --branch "$branch" --token-stdin)
 [ -z "$remote" ] || push+=(--remote "$remote")
 printf '%s\n' "$TOKEN" | bash "${push[@]}" >&2 || die "envoi impossible" 6
-printf 'archive=%s fichiers=%s\n' "$mode" "$count"
+printf 'archive=%s fichiers=%s masquages=%s cause=%s\n' "$mode" "$count" "$masked" "$cause"
