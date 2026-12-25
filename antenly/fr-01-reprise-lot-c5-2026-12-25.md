@@ -36,8 +36,9 @@ Le texte dit la commande, le nom du test, le résultat réel et finit par `[@<sh
 | ISC-4, 7, 9, 10, 11, 12, 18, 19, 21, 22, A1, A2, A3, A5, A6 | la commande de la Test Strategy de l'ISA ou le test déjà cité par la preuve précédente, rejoués maintenant ; pour A3, montre aussi qu'aucun WAV ne reste après un vrai worker |
 
 Pour les critères déjà cochés, écris quand même la nouvelle preuve. ISC-1, 2, 3 et 20 portent la signature de Papa : n'y touche pas. ISC-5, 6 et 8 restent ouvertes.
-Ajoute dans `Decisions` deux lignes datées : (1) verify 51819880348 : audit PASS, relecture BLOCK pour deux défauts (couverture non alimentée par le worker, ligne d'état perdue si le disque refuse), corrigés et testés ; Silas sans verdict (quotas) ;
+Ajoute dans `Decisions` trois lignes datées : (1) verify 51819880348 : audit PASS, relecture BLOCK pour deux défauts (couverture non alimentée par le worker, ligne d'état perdue si le disque refuse), corrigés et testés ; Silas sans verdict (quotas) ;
 (2) `manifest.jsonl` garde un champ `state` cohérent avec la ligne d'état, car les outils de mesure le lisent : cela remplace la décision contraire ; la source de vérité reste `states.jsonl`.
+(3) relecture à blanc 51826004884 : quatre défauts (adresses IPv6 internes anciennes, arrêt pendant le démarrage, processus restants après `kill -9`, heure absente masquée), corrigés et testés.
 Commite les preuves au fur et à mesure (l'ISA seule). Garde ISC-13 pour la fin.
 
 ## 4. Fin
