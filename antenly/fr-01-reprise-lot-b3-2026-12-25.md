@@ -20,7 +20,8 @@ Les lots précédents sont commités : lis `git log` et `git diff origin/main...
    chacun, journaux séparés) entrent dans `cost_report.py` sans collision, et documente la commande. Ne coche pas ISC-20.
 5. **Relecture du lot B2** (JetStream, bascule par région) : lis le code et les tests en cherchant ce qui casserait en vrai. Points obligatoires : `kill -9` du primaire, retour du primaire sans double
    capture, coupure de la file sans fausse bascule, aucune URL ni mot de passe dans un message ou un journal, PCM à durée de vie courte et en mémoire, 0 perte et 0 doublon, taille de message
-   sous la limite du serveur pour une fenêtre de 30 s, capture jamais bloquée par la file. Corrige ce qui est démontré.
+   sous la limite du serveur pour une fenêtre de 30 s, capture jamais bloquée par la file. Le schéma accepte un sixième état, `online` : l'ISA n'en a que cinq, retire-le.
+   Corrige ce qui est démontré.
 6. **Durée des tests** : la suite dépasse 11 min, dont 5 pour un seul test. Raccourcis l'attente sans perdre la preuve (fenêtres plus courtes), objectif 8 min. Ne supprime aucun test.
 
 Pour finir : `ruff check .` dans `api/`, puis tout `tests/ingest` une fois (les 2 tests `uptime` restent au lot C). Colle la ligne de résultat finale dans ton rapport. Un test rouge = `fail`.
