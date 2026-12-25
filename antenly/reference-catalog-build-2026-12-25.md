@@ -2,7 +2,7 @@
 
 Dépôt antenly, branche produit `isa/reference-catalog-2026-12-25` (PR #103). ISA : `MEMORY/WORK/2026-11-02-reference-catalog/ISA.md`.
 Plan signé : `PLAN-SERENA-2026-12-25.md`, même dossier. Lis d'abord les décisions du 2026-12-25 dans l'ISA : elles priment sur le plan.
-Étape **build seulement**. L'ISA déclare une seule feature, `F0`, qui porte les 14 critères ; les lots F1, F2, F3, F4 du plan se font
+Tête de départ : `2fafba8113f351f0a63fbf952d1a50eee3e5aece`. Étape **build seulement**. L'ISA déclare une seule feature, `F0`, qui porte les 14 critères ; les lots F1, F2, F3, F4 du plan se font
 tous ici, dans cet ordre. N'ajoute pas de feature à l'ISA et ne modifie aucun intitulé de critère : les signatures deviendraient fausses.
 
 ## Qui fait quoi, l'un après l'autre
@@ -14,7 +14,7 @@ Chaque agent lit `git log` et `git diff main...HEAD`, continue ce qui est fait e
 
 ## Décisions de Papa à appliquer
 - **Sources (ISC-12)** : `source_tier` vaut `prod_verified`, `discovery_metadata` ou `pilot_unverified`. Refus testé, en base et dans le code, de toute ingestion en production sans licence vérifiée et datée. MusicBrainz : dump statique CC0 seulement, jamais les données complémentaires sous CC BY-NC-SA, jamais le serveur. radio.sn : `discovery_metadata`. Deezer : `pilot_unverified` tant que sa licence n'est pas qualifiée. FMA : enregistre aussi la licence propre à **chaque titre** et sors le décompte par licence ; ne tranche rien.
-- **Empreintes (ISC-6, ISC-11)** : format `ANTLIDX2`, via le moteur existant. `storage_cost` indexe réellement 1 h d'audio et extrapole à 3 000 000 de références avec une marge expliquée. Sans 1 h d'audio réel, dis-le : une mesure sur son de synthèse se présente comme telle et ne prouve pas ISC-11.
+- **Empreintes (ISC-6, ISC-11)** : format `ANTLIDX2`, via le moteur existant. `storage_cost` indexe réellement 1 h d'audio et extrapole à 3 000 000 de références avec une marge expliquée. L'audio réel est monté en lecture seule dans `CORPUS_DIR` (corpus privé, jamais copié dans le dépôt, aucun nom de fichier affiché). Sans 1 h d'audio réel, dis-le : une mesure sur son de synthèse se présente comme telle et ne prouve pas ISC-11.
 - **Stockage Hugging Face** : export Parquet et `.idx` vers un dépôt privé. Le code refuse un dépôt public et tout fichier audio. Teste-le sans réseau. Ne crée aucun dépôt et n'envoie rien pendant ce build.
 - **Fusions (ISC-7)** : approbation par `admin` ou `catalog_reviewer` seulement, tout autre rôle refusé ; réversible et journalisée à 100 %.
 - **Métadonnées (ISC-10)** : JSON Schema versionné, 2 versions, ISRC, ISWC, DDEX et CWR dans un espace déclaré, clé inconnue en 422. `jsonschema` devient une dépendance d'exécution.
