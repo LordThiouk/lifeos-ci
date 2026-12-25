@@ -73,13 +73,13 @@ def note(S, lab, drap):
     return r
 
 
-def cv(S, Xt, Xv, ajouts):
+def cv(S, Xt, Xv, ajouts, anc=None):
     """Apprend sur les traits Xt des autres plis, prédit sur les traits Xv du pli tenu à l'écart."""
     pli = plis(S); lab, drap = {}, {}
     for k in range(K):
         tr = sorted((s for s in S if pli[s["file"]] != k and (ajouts or not s["extra"])), key=lambda s: cle(s["file"]))
         va = [s for s in S if pli[s["file"]] == k]
-        it = [{"features": Xt[s["id"]], "file": s["file"], "station": s["station"], "class": s["class"], "overlap": s["overlap_music_speech"]} for s in tr]
+        it = [{"features": Xt[s["id"]], "file": s["file"], "station": s["station"], "class": (anc or {}).get(s["id"], s)["class"], "overlap": (anc or {}).get(s["id"], s)["overlap_music_speech"]} for s in tr]
         noms = sorted({s["station"] for s in tr})
         fit = classifier._fit_models(it, station_names=noms, seed=SEED)
         art = classifier._build_artifact(it, seed=SEED, fit=fit)
@@ -122,6 +122,15 @@ def main():
     A, V = D["actuel"], D[VAR]
     out["classifieur"] = {"appris actuel, mesuré actuel": cv(S, A, A, False), "appris actuel + lots, mesuré actuel": cv(S, A, A, True),
                           f"appris actuel, mesuré {VAR}": cv(S, A, V, False), f"appris {VAR}, mesuré {VAR}": cv(S, V, V, False)}
+    anc = os.environ.get("ANCIEN")
+    if anc:
+        import subprocess
+        j = json.loads(subprocess.run(["git", "-C", str(ROOT), "show", anc + ":data/annotation/fr04-lots/manifest-review-750-r2.json"], capture_output=True, text=True, check=True).stdout)["segments"]
+        E = {s["id"]: s for s in j if any(s["id"] == t["id"] for t in S)}
+        SA = [{**s, "class": E.get(s["id"], s)["class"], "overlap_music_speech": E.get(s["id"], s)["overlap_music_speech"]} for s in S]
+        out["etiquettes_changees"] = sum(a["class"] != b["class"] for a, b in zip(S, SA))
+        out["classifieur"]["anciennes étiquettes partout"] = cv(SA, A, A, False)
+        out["classifieur"]["appris anciennes, mesuré nouvelles"] = cv(S, A, A, False, E)
     out["termine"] = True
     (RES / f"audit-{VAR}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
 

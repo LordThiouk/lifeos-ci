@@ -315,5 +315,24 @@ out["debat_contre_journal"] = {"majoritaire": tx(np.array(Y2[m2] == "debat")), *
 # homogénéité : un fichier contient-il un seul type ?
 hom = [Counter(Ye[(fich == f) & em]).most_common(1)[0][1] / ((fich == f) & em).sum() for f in set(fich[em])]
 out["emission_homogeneite_fichier_pct"] = round(100 * float(np.mean(hom)), 1)
+# 5. drapeau voix sur musique : fausses alertes au seuil qui garde le rappel demandé
+Yo = np.array([None if type(s["overlap_music_speech"]) is not bool else ("oui" if s["overlap_music_speech"] else "non") for s in S], object)
+oo = np.array([v is not None for v in Yo]) & ~extra
+if (Yo[oo] == "oui").sum() >= 10:
+    from sklearn.metrics import roc_auc_score
+    O = {"actuel (traits)": ["a", "st"]}
+    for m in MOD:
+        O[m] = [m]; O[m + "+a+st"] = [m, "a", "st"]
+    ro = Parallel(4)(delayed(cv)(b, Yo, True, ["oui", "non"]) for b in O.values())
+    PO = {n: r[0][:, r[1].index("oui")] for n, r in zip(O, ro)}
+    PO["fusion"] = np.mean([PO[n] for n in PO if n.endswith("+a+st")], 0)
+    vrai = Yo[oo] == "oui"; bl = {"vrais": int(vrai.sum()), "faux": int((~vrai).sum())}
+    for n, p in PO.items():
+        q = p[oo]; d = {"aire_sous_courbe": round(float(roc_auc_score(vrai, q)), 3)}
+        for c in (0.85, 0.95):
+            seuil = np.sort(q[vrai])[::-1][math.ceil(c * vrai.sum()) - 1]; lev = q >= seuil
+            d[f"rappel {int(c * 100)}%"] = {"rappel": tx(lev[vrai]), "fausses_alertes": tx(lev[~vrai]), "precision": tx(vrai[lev])}
+        bl[n] = d
+    out["superposition"] = bl
 out["termine"] = True
 save()
