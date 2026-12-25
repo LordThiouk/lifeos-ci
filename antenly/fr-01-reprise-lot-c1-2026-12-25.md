@@ -24,6 +24,7 @@ Tous les lots précédents sont commités. Lis `git diff origin/main...HEAD` en 
 
 Pour finir : `ruff check .` dans `api/`, puis `tests/ingest` par petits groupes de fichiers, tous une fois. Colle les lignes de résultat finales. Un test rouge = `fail`.
 Ne coche aucune ISC : les preuves sont au lot C2.
+`test_worker_v2_cadence.py` est rouge et traité à part après toi : ne touche ni ce fichier de test, ni `ffmpeg_tap.py`, ni les bornes de fenêtre. Signale-le sans le compter comme ton échec.
 
 ## Règles
 - **Journaux publics** : aucun secret, jeton, IP, e-mail, nom de fichier audio ni URL de flux réelle. Chiffres agrégés. Sorties bavardes dans `/tmp/*.log`.
