@@ -5,7 +5,7 @@ Dépôt antenly, branche `isa/fr-01-close-2026-12-25` (PR #104, brouillon). ISA 
 Lis d'abord, dans l'ISA, « Plan de correction (Serena, 2026-12-25) » et les constats du 2026-12-25. Règle du lot : **un comportement ne compte que s'il
 passe par le vrai worker** (`python3 scripts/ingest/run_worker_v2.py` lancé en processus, sur un serveur de flux local). Une classe testée seule ne prouve rien :
 c'est le défaut trouvé par l'audit. Tests d'abord, sans toucher aux seuils de l'ISA, sans affaiblir ni sauter un test existant.
-Les lots A et B sont commités. Lis `git diff origin/main...HEAD` en entier.
+Tous les lots précédents sont commités. Lis `git diff origin/main...HEAD` en entier.
 
 ## À faire, dans cet ordre
 1. **FFmpeg LGPL**. `Dockerfile.ingest-v2` : étage de compilation depuis une archive source officielle épinglée par version et SHA-256, sans `--enable-gpl` ni `--enable-nonfree`, TLS par une
