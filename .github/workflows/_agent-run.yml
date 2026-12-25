@@ -255,7 +255,7 @@ jobs:
             ci/opencode/livelog.sh ci/opencode/leaklog.sh ci/opencode/redact-log.sh \
             ci/opencode/wippush.sh ci/opencode/autosave.sh ci/opencode/progress.sh \
             ci/opencode/checkpoint.sh ci/opencode/done_check.sh ci/opencode/done-check-call.sh \
-            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh \
+            ci/opencode/autostop-watch.sh ci/opencode/silence-watch.sh ci/opencode/kill-agent.sh \
             ci/opencode/internal-logs.sh ci/opencode/role-guard.sh \
             ci/opencode/emu-e2e.sh ci/opencode/merge-signed-carry.sh \
             ci/opencode/bench-capped \
@@ -1442,6 +1442,14 @@ jobs:
           rc=""
           attempt_idx=0
           internal_root="$agent_tmp/internal-logs"
+          # Arrête ce que l'agent a laissé tourner (boucles de fond, serveurs) : rien de lui ne
+          # doit chevaucher la tentative suivante ni les tests finaux.
+          stop_leftovers() {
+            local n krc=0
+            n=$(sudo -n bash "$TOOLS_DIR/opencode/kill-agent.sh" --mark "$agent_tmp") || krc=$?
+            [ "${n:-0}" = 0 ] || pub "tentative=$attempt_idx" "residus=$n"
+            [ "$krc" -eq 0 ] || echo "::warning::processus de l'agent encore vivants"
+          }
           # Public : le modèle et la raison de la bascule. Le contenu reste dans l'archive.
           show_internal() {
             local label="$1" reason="$2"
@@ -1475,6 +1483,8 @@ jobs:
             : > "$agent_tmp/oc-tail"
             : > "$log"
             rm -f "$pid_file" "$silence_flag" "$autostop_flag"
+            # Le rapport lu à la fin doit être celui de CETTE tentative, jamais un reste.
+            sudo -n rm -f /tmp/task_done.md
             touch "$marker"
             since_ms=$(( $(date +%s) * 1000 ))
             trace_dir="$agent_tmp/trace/$attempt_label"
@@ -1522,6 +1532,7 @@ jobs:
               PATH="/usr/local/bin:/usr/bin:/bin" \
               HOME="$agent_home" TMPDIR="$agent_tmp" LANG=C.UTF-8 \
               CHAIN_PHASE="$CHAIN_PHASE" \
+              OC_AGENT_MARK="$agent_tmp" \
               "${agent_env[@]}" \
               "${hf_env[@]}" \
               "${corpus_env[@]}" \
@@ -1541,6 +1552,7 @@ jobs:
               kill "$subagent_pid" 2>/dev/null || true
               wait "$subagent_pid" 2>/dev/null || true
             fi
+            stop_leftovers
             set -e
             # Fin de l'agent : opencode a été coupé après un task_done.md valide.
             # Le statut reste ok (pas timeout) et on ne bascule pas de modèle.
@@ -1549,6 +1561,12 @@ jobs:
               autostop_hit=1
               status="ok"
               echo "Fin de l'agent (task_done.md valide) : opencode arrêté proprement sur $m"
+            elif bash "$TOOLS_DIR/opencode/autostop-watch.sh" --check /tmp/task_done.md; then
+              # L'agent s'est arrêté seul après son rapport (quota, silence, erreur ou fin
+              # normale) : le travail est rendu, un autre modèle n'a rien à refaire.
+              autostop_hit=1
+              status="ok"
+              echo "Rapport valide déjà rendu par $m (rc=$rc) : aucune bascule"
             fi
             # Journaux internes opencode : collectés à CHAQUE fin de tentative
             # (succès, silence, quota, erreur, timeout), masqués, archivés sous
@@ -1563,11 +1581,15 @@ jobs:
             fi
             # Sessions opencode (agent principal ET sous-agents enfants) : exportées à CHAQUE
             # fin de tentative, y compris silence/quota/timeout/erreur ; le brut passe ensuite
-            # par la collecte (masquage redact-log.sh + gitleaks au push).
+            # par la collecte (masquage redact-log.sh + gitleaks au push). Le rapport, même
+            # refusé, suit sa tentative : la suivante repart sans lui.
             python3 -I "$TOOLS_DIR/opencode/agent-trace.py" export \
               --home "$agent_home" --out "$trace_dir" --since-ms "$since_ms" \
               --expect "${TARGET_AGENT:-}" --forbid "${forbid_agents:-}" >/dev/null 2>&1 \
               || echo "::warning::export des sessions opencode impossible sur $m"
+            if [ -f /tmp/task_done.md ] && mkdir -p "$trace_dir"; then
+              cp /tmp/task_done.md "$trace_dir/rapport-tentative.md" 2>/dev/null || true
+            fi
             collect_rc=0
             OC_ISA_KEY_FILE="$agent_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
               bash "$TOOLS_DIR/opencode/internal-logs.sh" collect \
@@ -1706,6 +1728,7 @@ jobs:
           done
           # Filet : opencode encore vivant ne doit plus écrire pendant les contrôles.
           pkill -KILL -f '(^|[ /])opencode run ' 2>/dev/null || true
+          stop_leftovers
           case "$status" in
             ok) stop_prog=ok ;;
             timeout) stop_prog=plafond ;;
@@ -1865,6 +1888,11 @@ jobs:
           [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
           uv_args=()
           [ -z "$IN_UV_PROJECT" ] || uv_args=(--uv-project "$IN_UV_PROJECT")
+          # Dernier contrôle : des tests lancés à côté d'un reste de l'agent ne prouvent rien.
+          if ! sudo -n bash "$TOOLS_DIR/opencode/kill-agent.sh" --mark "$RUNNER_TEMP/oc-agent"; then
+            pub_error raison=processus-residuels
+            exit 1
+          fi
           bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run "${uv_args[@]}" 8>&- \
             --cmds-file "$cmds_file" --dir target --out "$raw" \
             --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true

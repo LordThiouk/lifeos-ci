@@ -168,6 +168,10 @@ Ce dépôt est public, les dépôts cibles non. Règle unique, pour toute cible 
   `MANIFESTE.txt`. En clair seulement si l'API confirme un dépôt privé et si gitleaks est vert ; sinon
   `archive.tar.gz.age` (`age -d -i <clé> archive.tar.gz.age | tar -xz`).
 - Une archive impossible rend le run rouge.
+- Un rapport valide clôt le travail : aucun autre modèle n'est lancé, et le modèle affiché est celui qui
+  l'a écrit. Chaque tentative repart sans le rapport de la précédente, qui reste dans l'archive.
+- Ce que l'agent a laissé tourner est arrêté avant la tentative suivante et avant les tests finaux
+  (`opencode/kill-agent.sh`, `residus=` en public).
 - Une étape de workflow commence par `pub_private <étape>`, ou figure dans `opencode/public-steps.txt`
   après relecture (`python3 opencode/public-steps.py update`). `public-output-test.sh` le vérifie.
 
