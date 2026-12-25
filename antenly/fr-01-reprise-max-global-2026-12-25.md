@@ -17,6 +17,9 @@ Journaux publics : aucun secret, IP, e-mail, nom de fichier audio, titre ni URL 
 - **Premier passage de `verify` (run 51798530250) : BLOCK**, quatre défauts réels, corrigés dans `1441a89` : accès au réseau interne par un nom DNS ou une redirection (`tools/inventory/netguard.py`, relais local pour ffmpeg et ffprobe),
   deux lignes d'état après un redémarrage rapide, coûts perdus à l'arrêt, ffprobe orphelin. Tests : `test_worker_v2_netguard.py` et `test_worker_v2_hls_switch.py`. Contrôle que chaque correction tient, et cherche ce qu'elle aurait cassé.
   Les tests ouvrent la boucle locale par `ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK=1` (posé dans `conftest.py`) ; le défaut du worker reste fermé.
+- **Second passage (run 51819880348)** : audit PASS ; relecture BLOCK pour deux défauts, corrigés : couverture non alimentée par le worker (`coverage --load`, testé avec un vrai ClickHouse), ligne d'état perdue si le disque refuse (`_write_durable`).
+  Silas n'a rendu aucun verdict (quotas). Une relecture à blanc (run 51826004884) a trouvé quatre défauts de plus, corrigés : IPv6 interne ancien, arrêt pendant le démarrage, processus restants après `kill -9`, heure absente masquée.
+- La cadence saisie par l'API est gardée en mémoire dans cette tranche ; le worker lit la sienne dans le CSV, avec la même règle de validation. Le stockage en base n'est pas dans fr-01.
 - Le cas « la source s'arrête pendant que des erreurs de décodage continuent » laisse l'état `alive` : c'est la règle d'ISC-15 (un échec local n'accuse pas la source).
 - La bascule par région et la file sont prouvées avec un vrai serveur NATS lancé en conteneur dans la CI, pas sur les machines de production. Aucun déploiement n'a eu lieu.
 - Les fenêtres courtes (0,5 s) et l'horodatage ont été corrigés le 2026-12-25 : paquets de 20 ms avant le découpage, fin de fenêtre calée sur la durée du son.
