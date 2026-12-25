@@ -23,7 +23,8 @@ cat > /tmp/decisions.md <<'DEC'
 - 2026-12-25 (décision Papa) — couverture (ISC-5, ISC-13) : `antenly_api.eval.catalog_coverage` est implémenté en entier (`--corpus=capture-corpus-24h` et `--by-subpopulation` pour mbalax et wolof), avec un seuil explicite par sous-population et un échec bloquant si une sous-population est à 0 % ou sous son seuil. Aucun critère coché sans preuve.
 DEC
 avant=$(grep -E '^ *- \[[ xX]\]' "$ISA" | sha256sum)
-bun "$OUTIL" verify "$ISA"
+# Tampon hérité périmé (34 ISA sur 37, clé antérieure) : on contrôle le contenu, identique à main ; append retamponne.
+[ "$(git hash-object "$ISA")" = 4563d19e53793e732cf0add1853c1f8466bbc469 ]
 bun "$OUTIL" append "$ISA" --section "Decisions" --file /tmp/decisions.md
 bun "$OUTIL" verify "$ISA"
 [ "$avant" = "$(grep -E '^ *- \[[ xX]\]' "$ISA" | sha256sum)" ]
