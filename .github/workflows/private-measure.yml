@@ -121,6 +121,34 @@ jobs:
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "liste de réécoute [skip ci]"
           git push -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/$REPO" "HEAD:refs/heads/fullrun-logs/$JOB-$GITHUB_RUN_ID" >/dev/null 2>&1 || { echo "::error::envoi impossible"; exit 1; }
           echo "liste envoyée"
+      - name: Modèles entraînés vers le dépôt cible privé (facultatif, jamais dans les artefacts)
+        if: matrix.job.prive == 'modeles'
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          REPO: ${{ matrix.job.repo }}
+          JOB: ${{ matrix.job.name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          files = sorted(Path(os.environ["RUNNER_TEMP"], "prive").iterdir())
+          for p in files:
+              if not p.name.startswith("modele-") or p.suffix != ".json" or p.stat().st_size > 5_000_000:
+                  raise SystemExit("::error::fichier refusé : modèle JSON de 5 Mo au plus attendu")
+              json.loads(p.read_text(encoding="utf-8"))
+          if not files: raise SystemExit("::error::aucun modèle")
+          print(len(files), "modèle(s)")
+          PY
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0); echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          priv=$(curl -fsS -H "Authorization: Bearer $CI_TOKEN" "https://api.github.com/repos/${GITHUB_REPOSITORY_OWNER}/$REPO" | jq -r .private)
+          [ "$priv" = true ] || { echo "::error::dépôt cible non privé : envoi refusé"; exit 1; }
+          w=$(mktemp -d); cp "$RUNNER_TEMP"/prive/modele-*.json "$w/"; cd "$w"; git init -q
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "modèles entraînés [skip ci]"
+          git push -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/$REPO" "HEAD:refs/heads/fullrun-logs/$JOB-$GITHUB_RUN_ID" >/dev/null 2>&1 || { echo "::error::envoi impossible"; exit 1; }
+          echo "modèles envoyés"
       - name: Nettoyage
         if: always()
         run: rm -rf "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/result" "$RUNNER_TEMP/prive" target /tmp/wd /tmp/feats
