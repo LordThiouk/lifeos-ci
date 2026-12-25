@@ -265,6 +265,30 @@ else
 fi
 add "- Goldens : **$goldens_status**${goldens_detail:+ — $goldens_detail}"
 
+# uv_dir_path <chemin> : une commande « uv run --directory <d> … <chemin> » lit ce chemin depuis <d>.
+# Affiche <d>/<chemin> seulement si la feature cite ce couple exact et si le fichier est versionné.
+uv_dir_path() {
+  local p=$1 cmd d i
+  local -a t=()
+  while IFS= read -r cmd; do
+    read -r -a t <<< "$cmd" || true
+    d=""
+    for ((i = 2; i < ${#t[@]}; i++)); do
+      case "${t[i]}" in
+        --directory|-C) d=${t[i+1]:-}; i=$((i + 1)) ;;
+        --directory=*) d=${t[i]#*=} ;;
+        "$p"|"$p"::*)
+          [[ "$d" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || continue
+          case "/$d/$p/" in */../*) continue ;; esac
+          if git -C "$repo" cat-file -e "HEAD:${d%/}/$p" 2>/dev/null; then
+            printf '%s/%s\n' "${d%/}" "$p"; return 0
+          fi ;;
+      esac
+    done
+  done < <(printf '%s\n' "$ev_text" | grep -oE 'uv run [^]·|`]*' || true)
+  return 1
+}
+
 # ── Preuves : existence + ancrage au SHA ─────────────────────────────────────
 ev_status=PASS ev_missing=0 ev_unanchored=0 ev_total=0
 if [ -n "$feature" ]; then
@@ -286,7 +310,9 @@ while IFS= read -r p; do
     */*)
       # Chemin complet fourni : vérification exacte, inchangée.
       if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
-        if ev_hit=$(extra_find_path "$p"); then
+        if ev_hit=$(uv_dir_path "$p"); then
+          ev_notes+=("résolu (uv --directory) : $p -> $ev_hit")
+        elif ev_hit=$(extra_find_path "$p"); then
           ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
         else
           ev_missing=$((ev_missing + 1))
