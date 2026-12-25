@@ -41,6 +41,27 @@ Chaque agent lit `git log` et `git diff 21a037a4...HEAD`, continue ce qui est fa
 - `storage_cost` : ajoute la mesure pour des extraits de 30 s, et publie séparément titres complets et extraits, avec la taille totale pour 106 574 extraits.
 - Ensuite : relecture adverse de tout le lot, corrections, suite complète. Puis, après le dernier commit de code, `ISATool.ts tick --evidence` pour chaque critère réellement prouvé, y compris ceux dont la preuve porte un ancien SHA. Commande et résultat réels. Au moindre doute, ne coche pas. ISC-1, ISC-5 et ISC-13 restent ouvertes sans données réelles.
 
+## Ajout du 2026-12-25 à 04:08 : huit défauts d'audit (OK de Papa)
+Chaque défaut a été reproduit sur `21a037a4`. **Anvil prend les points 3 et 7, Forge les points 1, 2, 4, 5, 6 et 8**, en plus de leur lot. Pour chacun : un test qui échoue avant et passe après. Regarde d'abord si un agent précédent l'a déjà corrigé.
+Les règles de gestion ci-dessous s'inscrivent dans `Decisions` de l'ISA par `ISATool.ts append`, sans changer aucun intitulé de critère.
+
+**Anvil**
+- **Point 3, fusion rejetée.** Aujourd'hui le candidat reste `pending_merge` pour toujours et son redépôt échoue sur l'ISRC. Attendu, selon le cas :
+  - correspondance acoustique (SHA différents) : le rejet rend le candidat `active` comme œuvre distincte, et la même paire n'est plus reproposée ;
+  - audio strictement identique (même SHA) : jamais deux références actives (ISC-8). Le candidat passe dans un état final `rejected`, consultable par le réviseur, et son ISRC est libéré ; un redépôt donne une réponse claire, sans nouveau candidat ni nouvelle proposition.
+  Même contrôle après une fusion approuvée puis un redépôt, et après une annulation de fusion : aucun état sans issue. Tout est journalisé.
+- **Point 7, données perdues.** À l'approbation, ISRC, ISWC, UPC et identifiant de droits absents de la cible sont repris de la source ; une valeur différente déjà présente n'est jamais écrasée : le conflit est montré au réviseur et journalisé. L'annulation remet l'état d'avant. Au redépôt du même audio, une nouvelle provenance vérifiée s'ajoute à la référence du client au lieu d'être ignorée ; un `client_field` différent donne un 409 qui nomme le champ.
+
+**Forge**
+- **Point 1, vrai rôle SQL.** Sous `antenly_tenant`, tout dépôt échoue (`permission denied for table fingerprint`). Donne les droits nécessaires dans `005`, avec sécurité par ligne sur `fingerprint` via le tenant de sa référence ; ne réécris pas `002`. Les tests du service et des routes tournent sous `antenly_tenant` ; le superutilisateur ne sert qu'à préparer la base. Hors développement, le service refuse de démarrer avec un rôle superutilisateur ou `BYPASSRLS`, et le dit clairement.
+- **Point 2, taille.** Un titre de 4 minutes pèse environ 1,86 Mo d'index, soit 2,5 Mo en base64 ; la limite de 1 Mio répond 413. Relève la limite pour la **seule route de dépôt**, pour accepter un titre de 10 minutes, avec un plafond mesuré et justifié. Les autres routes gardent 1 Mio. Teste avec un vrai index du moteur, et un 413 au-delà du plafond.
+- **Point 4, catalogue commun.** Rien ne permet d'écrire une œuvre commune (`tenant_id` nul). Les importeurs écrivent dans le catalogue commun par le rôle `antenly_platform`, en ligne de commande, jamais par une route client. Mêmes contrôles qu'un dépôt : licence, provenance, empreinte, dédup, journal. Preuve : une œuvre importée est lue par deux clients et n'est modifiable par aucun.
+- **Point 5, licences en base.** Le contrôle de source s'applique aussi à `UPDATE` de `reference_provenance`, pas seulement à `INSERT`. Seule la plateforme peut créer ou promouvoir une source `prod_verified`. Tests SQL directs sous `antenly_tenant`.
+- **Point 6, ISRC.** `metadata.identifiers.isrc` suit le même contrôle de format et doit être cohérent avec le champ `isrc`. L'unicité s'applique dans chaque périmètre : un client, ou le catalogue commun. L'ISRC privé d'un client ne bloque plus un autre client et aucun message ne révèle son existence.
+- **Point 8, couverture.** La jointure se fait sur artiste et titre, avec une normalisation qui rapproche les variantes d'accents (« Dëkkoo » et « Dekkoo »). Titre sans artiste dans le corpus : compté couvert seulement s'il est sans ambiguïté dans le catalogue, sinon compté à part comme ambigu, jamais comme couvert. Le rapport publie ce nombre. Aucun rapprochement approximatif.
+
+Si le temps ou le quota manque, committe ce qui est fini et liste précisément les points restants dans `task_done.md` : un point non fait se dit, il ne se coche pas. Avant de cocher ou recocher ISC-3, ISC-5, ISC-7, ISC-8, ISC-9, ISC-12 ou ISC-14, Forge vérifie que le point correspondant est corrigé ; sinon `untick` avec la raison. **Aucun verify, aucun max, aucun complete, aucun merge.**
+
 ## Preuves
 - Tests d'abord. Vrai PostgreSQL et vrai moteur Rust. Un service absent se dit, il ne se remplace pas par un faux.
 - La migration `005` s'applique après 001 à 004 sur base vide et sur base contenant déjà des utilisateurs et des références.
@@ -59,4 +80,4 @@ Chaque agent lit `git log` et `git diff 21a037a4...HEAD`, continue ce qui est fa
 - Aucun audio, secret, cache ni binaire suivi par git.
 
 ## Dernier acte
-`/tmp/task_done.md`, écrit une seule fois. Première ligne exactement `{"status":"pass"}` si ta part est faite, sinon `{"status":"fail"}`. Ensuite : SHA, état de chacun des cinq points, tests passés, échoués et sautés, prouvé et non prouvé séparés, données externes manquantes.
+`/tmp/task_done.md`, écrit une seule fois. Première ligne exactement `{"status":"pass"}` si ta part est faite, sinon `{"status":"fail"}`. Ensuite : SHA, état de chacun des cinq points et de chacun des huit défauts d'audit, tests passés, échoués et sautés, prouvé et non prouvé séparés, données externes manquantes.
