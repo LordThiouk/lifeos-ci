@@ -2,7 +2,7 @@
 # Banc complet : environnement du projet pour le modèle actuel, environnement séparé pour les briques ouvertes.
 set -euo pipefail
 ici=$(cd "$(dirname "$0")" && pwd); export CIBLE=$PWD BANC_TMP=/tmp/wd MESURE_LIMIT=${1:-0}
-sudo mkdir -p /mnt/wd && sudo chown "$USER" /mnt/wd && ln -sfn /mnt/wd /tmp/wd
+sudo mkdir -p /mnt/wd && sudo chown "$(id -un)" /mnt/wd && ln -sfn /mnt/wd /tmp/wd
 (cd api && uv sync -q && OMP_NUM_THREADS=1 PYTHONPATH="$ici" .venv/bin/python "$ici/decoupe.py")
 uv venv -q -p 3.12 /tmp/v; P=/tmp/v/bin/python
 pi() { VIRTUAL_ENV=/tmp/v uv pip install -q "$@"; }

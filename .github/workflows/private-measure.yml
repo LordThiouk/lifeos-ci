@@ -59,7 +59,7 @@ jobs:
         env:
           RUN: ${{ matrix.job.run }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           export CORPUS_DIR="$RUNNER_TEMP/corpus" RESULT_DIR="$RUNNER_TEMP/result"
           mkdir -p "$RESULT_DIR"
           log="$RUNNER_TEMP/private.log"
@@ -70,6 +70,7 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             echo "échec, code $rc ; types d'erreur et lignes seulement :"
             grep -oE '^ *File "[^"]*/[^/"]+\.py", line [0-9]+|^[A-Za-z_.]*(Error|Exception|Interrupt)\b' "$log" | sed -E 's#File ".*/#File "#' | tail -12
+            grep -oE '^(ModuleNotFoundError|ImportError|ERROR|error|mkdir|ln|chown)[:,].{0,160}|unbound variable|No space left on device|Killed|No module named .{0,40}' "$log" | grep -viE 'hf_|https?://|\.opus|\.wav' | tail -6
           fi
           rm -f "$log"; exit "$rc"
       - name: Contrôle de sortie (chiffres seulement)
