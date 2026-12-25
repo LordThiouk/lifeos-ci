@@ -1,4 +1,4 @@
-"""Modèle livré : apprentissage et note sur l'entraînement seul. Chiffres agrégés seulement ; le modèle part vers le dépôt privé."""
+"""Post-traitement comparé en validation croisée, entraînement seul. Chiffres agrégés ; la liste des cas part vers le dépôt privé."""
 import json, os, pickle, sys, time
 from dataclasses import replace
 from collections import Counter, defaultdict
@@ -47,30 +47,40 @@ def item(s, l, neuf, avant):
             "file": s["file"], "station": s["station"], "class": s["class"], "overlap": drap}
 
 
-def pli(job):
-    """Un pli, une variante : apprend ailleurs, juge les fichiers du pli sur les deux chemins."""
-    nom, k, neuf, anciennes = job
-    S, L, P, avant = pickle.loads((W / "donnees.pkl").read_bytes())
+COUPES = {"tranches de 10 s": 10000, "sans tranches": None, "tranches de 30 s": 30000}
+
+
+def pli(k):
+    """Un pli : apprend ailleurs, puis applique chaque post-traitement aux fichiers du pli."""
+    S, L, P = pickle.loads((W / "donnees.pkl").read_bytes())
     tr = [s for s in S if P[s["file"]] != k]; va = [s for s in S if P[s["file"]] == k]
-    it = [item(s, L[v][s["id"]], neuf, avant if anciennes else None) for s in tr for v in VUES]
-    fit = classifier._fit_models(it, station_names=sorted({s["station"] for s in tr}), seed=SEED)
-    art = classifier._build_artifact(it, seed=SEED, fit=fit)
-    if not neuf:  # le modèle d'avant ce lot
-        art["repeat_jingle"] = {}
-    out = {"reglages": {"entrees": art["overlap"]["inputs"], "seuil": art["overlap"]["threshold"], "interne": art["overlap"].get("oof_calibration"), "jingle": art["repeat_jingle"], "garde": art["autre_guard"]}}
+    it = [item(s, L[v][s["id"]], True, None) for s in tr for v in VUES]
+    art = classifier._build_artifact(it, seed=SEED, fit=classifier._fit_models(it, station_names=sorted({s["station"] for s in tr}), seed=SEED))
+    seuil = art["overlap"]["threshold"]
+    out = {"reglages": {"entrees": art["overlap"]["inputs"], "seuil": seuil, "garde": art["autre_guard"]}}
     for v in VUES:
-        R = [L[v][s["id"]] for s in va]; col = lambda n: np.array([x[n] for x in R]); st = [s["station"] for s in va]
-        A = (col("classifier_features"), st, col("yamnet_features"), col("voice_music_features"))
-        ina = col("ina_autre_share").tolist() if neuf else None
-        pr = classifier.predict_artifact_batch(art, *A, ina); sans = classifier.predict_artifact_batch({**art, "autre_guard": {}}, *A, None)
-        out[v] = {s["id"]: (p["predicted_class"], p["overlap_music_speech"], p["overlap_score"], q["predicted_class"]) for s, p, q in zip(va, pr, sans)}
-        out["spans-" + v] = {}
+        R = [L[v][s["id"]] for s in va]; col = lambda n: np.array([x[n] for x in R])
+        A = (col("classifier_features"), [s["station"] for s in va], col("yamnet_features"), col("voice_music_features"))
+        pr = classifier.predict_artifact_batch(art, *A, col("ina_autre_share").tolist()); sans = classifier.predict_artifact_batch({**art, "autre_guard": {}}, *A, None)
+        o = out[v] = {"extraits": {s["id"]: (p["predicted_class"], p["overlap_music_speech"], p["overlap_score"], q["predicted_class"]) for s, p, q in zip(va, pr, sans)},
+                      "spans": {n: {} for n in COUPES}, "scores": {}, "timeline": {}}
         for f in sorted({s["file"] for s in va}):
-            a = pickle.loads((W / f"{v}-{cle(f)}.pkl").read_bytes())
-            a = a if neuf else replace(a, ina_layer=())
-            sp = classifier.classify_spans(a, art, station=next(s["station"] for s in va if s["file"] == f))
-            out["spans-" + v][f] = [(b.start_ms, b.end_ms, b.label.value, b.overlap_music_speech) for b in sp]
-    return nom, k, out
+            a = pickle.loads((W / f"{v}-{cle(f)}.pkl").read_bytes()); st = next(s["station"] for s in va if s["file"] == f)
+            for n, ms in COUPES.items():
+                o["spans"][n][f] = [(b.start_ms, b.end_ms, b.label.value, b.overlap_music_speech) for b in classifier.classify_spans(a, art, station=st, flag_window_ms=ms)]
+            ici = [s for s in va if s["file"] == f]
+            touche = [b for b in a.spans if any(b.start_ms < s["end_ms"] and b.end_ms > s["start_ms"] for s in ici)]
+            # Notes du drapeau autour des extraits : segment entier, puis tranches de 5 s et 10 s.
+            fen = [(b.start_ms, b.end_ms) for b in touche]
+            for b in touche:
+                for ms in (5000, 10000):
+                    fen += [q for q in classifier._slices(b.start_ms, b.end_ms, ms) if any(q[0] < s["end_ms"] and q[1] > s["start_ms"] for s in ici)]
+            fen = sorted(set(fen))
+            o["scores"][f] = [[*q, r["predicted_class"], round(r["overlap_score"], 3)] for q, r in zip(fen, classifier.classify_windows(a, art, fen, station=st))]
+            o["timeline"][f] = {"avant_modele": [[b.start_ms, b.end_ms, b.label.value] for b in touche],
+                                "ina": [[b.start_ms, b.end_ms, b.label.value] for b in a.ina_layer if any(b.start_ms < s["end_ms"] + 5000 and b.end_ms > s["start_ms"] - 5000 for s in ici)],
+                                "repetitions": [[b.start_ms, b.end_ms, b.label.value] for b in a.timeline if b.source == "repeat" and any(b.start_ms < s["end_ms"] + 5000 and b.end_ms > s["start_ms"] - 5000 for s in ici)]}
+    return k, out
 
 
 def aire(v, q):
@@ -108,12 +118,49 @@ def f1(S, sp):
     return {k: b[k] for k in ("predicted", "annotated", "matched", "precision", "recall", "f1", "files_measured") if k in b}
 
 
+def bornes(l):
+    return sorted({l[0][0], l[-1][1]} | {b[0] for a, b in zip(l, l[1:]) if a[2] != b[2]})
+
+
+def detail_f1(S, sp):
+    """Chaque frontière : trouvée (écart), ratée ou inventée, avec les classes autour. Privé."""
+    m = [{**s, "status": "reviewed"} for s in S if not s["extra"]]
+    vrai, zone = boundaries.annotated_boundaries(m), boundaries.annotated_intervals(m); out = []
+    for f in sorted(vrai):
+        if not zone.get(f) or f not in sp:
+            continue
+        p = boundaries._scoped_predicted(bornes(sp[f]), zone[f]); q = boundaries.match_boundaries(p, vrai[f], 2000)["matches"]
+        relu = sorted((s for s in m if s["file"] == f), key=lambda s: s["start_ms"])
+        autour = lambda l, t: [next((b[2] for b in l if b[1] == t), None), next((b[2] for b in l if b[0] == t), None)]
+        R = [(s["start_ms"], s["end_ms"], s["class"]) for s in relu]
+        proche = lambda t, l: min((abs(t - x) for x in l), default=None)
+        out += [{"fichier": f, "etat": "trouvee", "annotee_ms": a["annotated_ms"], "predite_ms": a["predicted_ms"], "ecart_ms": a["distance_ms"], "classes_annotees": autour(R, a["annotated_ms"]), "classes_predites": autour(sp[f], a["predicted_ms"])} for a in q]
+        out += [{"fichier": f, "etat": "ratee", "annotee_ms": t, "classes_annotees": autour(R, t), "predite_la_plus_proche_ms": proche(t, p)} for t in vrai[f] if t not in {a["annotated_ms"] for a in q}]
+        out += [{"fichier": f, "etat": "inventee", "predite_ms": t, "classes_predites": autour(sp[f], t), "relu_autour": [r for r in R if r[0] <= t <= r[1]], "annotee_la_plus_proche_ms": proche(t, vrai[f])} for t in p if t not in {a["predicted_ms"] for a in q}]
+    return out
+
+
+def par_temps(S, sp):
+    """Drapeau majoritaire en durée sur l'extrait, au lieu du seul plus long morceau."""
+    r = {}
+    for s in S:
+        w = [(max(0, min(a[1], s["end_ms"]) - max(a[0], s["start_ms"])), a[3]) for a in sp[s["file"]]]
+        r[s["id"]] = 2 * sum(t for t, d in w if d) >= sum(t for t, _ in w)
+    return r
+
+
+def drapeau(S, d):
+    q = [s for s in S if not s["extra"] and type(s["overlap_music_speech"]) is bool]
+    v = [d[s["id"]] for s in q if s["overlap_music_speech"]]; x = [d[s["id"]] for s in q if not s["overlap_music_speech"]]
+    return {"rappel": audit.tx(sum(v), len(v)), "fausses_alertes": audit.tx(sum(x), len(x))}
+
+
 def par_spans(S, sp):
     """Classe et drapeau lus sur les segments réellement produits (recouvrement le plus long)."""
     r = {}
     for s in S:
         g = max(sp[s["file"]], key=lambda a: min(a[1], s["end_ms"]) - max(a[0], s["start_ms"]))
-        r[s["id"]] = (g[2], g[3], float(g[3]), g[2])
+        r[s["id"]] = (g[2], g[3], float(g[3]), g[2], g[0], g[1])
     return r
 
 
@@ -141,37 +188,36 @@ def main():
            "fois_temps_reel_par_coeur": {v: round(audio / sec[v], 1) for v in VUES}}
     save = lambda: (RES / "livre.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
     RES.mkdir(parents=True, exist_ok=True); save()
-    P = plis(S); (W / "donnees.pkl").write_bytes(pickle.dumps((S, L, P, {i: s["avant"] for i, s in RECOUTE.items()})))
-    # modèles livrables d'abord : entraînement complet, même fonction que la commande du produit
-    lots = ROOT / "data/annotation/fr04-lots"; pay = {"predictions": [L[v][s["id"]] for v in VUES for s in S]}
-    REGS = (classifier.CLASSIFIER_REG,)
-    priv = Path(os.environ["PRIVE_DIR"]); priv.mkdir(parents=True, exist_ok=True); out["modeles"] = {}
-    for reg in REGS:
-        etape(f"modele {reg}")
-        classifier.CLASSIFIER_REG = reg; classifier.fit_softmax.__kwdefaults__["reg"] = reg
-        art = classifier.fit_artifact(pay, lots / "manifest-review-750-r2.json", extra=(pay, lots / "train-extra/manifest-train-extra.json"))
-        split = json.loads((lots / "split.json").read_text())["files"]
-        assert all(split[f] == "train" for f in art["training"]["files"])
-        q = classifier.save_model(art, priv / f"modele-{reg}.json"); classifier.load_model(q)
-        out["modeles"][str(reg)] = {"lignes": art["training"]["segments"], "classes": art["training"]["class_counts"], "axes": art["yamnet"]["axes"], "garde_autre": art["autre_guard"], "drapeau": art["overlap"]["oof_calibration"], "entrees": art["overlap"]["inputs"], "essais": art["overlap"].get("trials"), "jingle_repete": art["repeat_jingle"], "octets": q.stat().st_size}
-    save()
-    V = [("avant : ancien detecteur, anciennes reponses", False, True), ("ancien detecteur, nouvelles reponses", False, False), ("apres : ce lot", True, False)]
-    res = defaultdict(dict)
+    P = plis(S); (W / "donnees.pkl").write_bytes(pickle.dumps((S, L, P)))
+    res = {}
     with ProcessPoolExecutor(COEURS, mp_context=mp.get_context("spawn")) as pool:
-        fu = [pool.submit(pli, (v[0], k, *v[1:])) for v in V for k in range(K)]
-        for i, q in enumerate(fu):
-            nom, k, o = q.result(); res[nom][k] = o; etape(f"plis {i + 1} sur {len(fu)}")
-    brut = {v: {f: [(b.start_ms, b.end_ms, b.label.value, b.overlap_music_speech) for b in pickle.loads((W / f"{v}-{cle(f)}.pkl").read_bytes()).spans] for f in par} for v in VUES}
-    out["sans_modele"] = {v: {"note": note(S, par_spans(S, brut[v])), "frontieres": f1(S, brut[v]), "segments_produits": dict(Counter(a[2] for l in brut[v].values() for a in l))} for v in VUES}
-    out["cv"] = {}
-    for nom, *_ in V:
-        o = {"reglages": [res[nom][k]["reglages"] for k in range(K)]}
-        for v in VUES:
-            o[v] = note(S, {i: t for k in range(K) for i, t in res[nom][k][v].items()}, L[v])
-            if True:
-                sp = {f: l for k in range(K) for f, l in res[nom][k]["spans-" + v].items()}
-                o[v + ", segments produits"] = {"note": note(S, par_spans(S, sp)), "frontieres": f1(S, sp), "produits": dict(Counter(a[2] for l in sp.values() for a in l)), "sous_1s": sum(a[1] - a[0] < 1000 for l in sp.values() for a in l)}
-        out["cv"][nom] = o; save()
+        for i, (k, o) in enumerate(pool.map(pli, range(K))):
+            res[k] = o; etape(f"plis {i + 1} sur {K}")
+    out["reglages"] = [res[k]["reglages"] for k in range(K)]; out["vues"] = {}
+    prive = {"cas": {}, "frontieres": {}, "scores": {}, "timeline": {}, "seuils": {f: res[k]["reglages"]["seuil"] for f, k in P.items()}}
+    for v in VUES:
+        ext = {i: t for k in range(K) for i, t in res[k][v]["extraits"].items()}
+        o = out["vues"][v] = {"extraits": note(S, ext, L[v])}
+        for nom in ("scores", "timeline"):
+            prive[nom][v] = {f: x for k in range(K) for f, x in res[k][v][nom].items()}
+        lus = {}
+        for n in COUPES:
+            sp = {f: l for k in range(K) for f, l in res[k][v]["spans"][n].items()}; lus[n] = par_spans(S, sp); temps = par_temps(S, sp)
+            det = detail_f1(S, sp); prive["frontieres"][f"{v}, {n}"] = det
+            o["segments, " + n] = {"note": note(S, lus[n], L[v]), "drapeau_majoritaire_en_duree": drapeau(S, temps), "frontieres": f1(S, sp), "etats": dict(Counter(d["etat"] for d in det)),
+                                   "produits": dict(Counter(a[2] for l in sp.values() for a in l)), "sous_1s": sum(a[1] - a[0] < 1000 for l in sp.values() for a in l), "drapeau_sur_silence": sum(a[2] == "silence" and a[3] for l in sp.values() for a in l)}
+            # Pour information : et si le modèle relisait aussi les silences ?
+            sc = {(f, q[0], q[1]): q[3] for f, l in prive["scores"][v].items() for q in l}; relu = {}
+            for s in S:
+                t = lus[n][s["id"]]; relu[s["id"]] = t[1] if t[2] or t[0] != "silence" else sc.get((s["file"], t[4], t[5]), 0.0) >= prive["seuils"][s["file"]]
+            o["segments, " + n]["drapeau_si_silence_relu_par_le_modele"] = drapeau(S, relu)
+        prive["cas"][v] = [{"id": s["id"], "fichier": s["file"], "debut_ms": s["start_ms"], "fin_ms": s["end_ms"], "classe": s["class"], "voix_sur_musique": s["overlap_music_speech"], "extrait": [ext[s["id"]][0], ext[s["id"]][1], round(ext[s["id"]][2], 3)],
+                            **{n: [lus[n][s["id"]][0], lus[n][s["id"]][1], lus[n][s["id"]][4], lus[n][s["id"]][5]] for n in COUPES}} for s in S if not s["extra"]]
+        save()
+    # Liste nominative : dépôt privé seulement, jamais dans l'artefact public.
+    priv = Path(os.environ["PRIVE_DIR"]); priv.mkdir(parents=True, exist_ok=True)
+    (priv / "modele-cas.json").write_text(json.dumps(prive, ensure_ascii=False, separators=(",", ":")))
+    out["octets_prives"] = (priv / "modele-cas.json").stat().st_size
     out["termine"] = True; save()
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Entraîne le modèle livré et le note en validation croisée, fichiers d'entraînement seulement.
+# Compare les post-traitements en validation croisée, fichiers d’entraînement seulement. Aucun modèle livré.
 set -euo pipefail
 ici=$(cd "$(dirname "$0")" && pwd)
 export CIBLE=$PWD MESURE_LIMIT=${1:-0} OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TF_NUM_INTRAOP_THREADS=1 TF_NUM_INTEROP_THREADS=1 TF_CPP_MIN_LOG_LEVEL=3
