@@ -11,4 +11,4 @@ from inaSpeechSegmenter import Segmenter; Segmenter(vad_engine='smn', detect_gen
 import sys; sys.path.insert(0, 'api/src')
 from antenly_api.segmentation import yamnet; yamnet.model_directory()"  # poids chargés une fois
 api/.venv/bin/python -W ignore "$ici/livre.py"
-rm -rf /mnt/wd
+sudo rm -rf /mnt/wd || true  # /mnt appartient à root : un nettoyage raté ne doit rien annuler

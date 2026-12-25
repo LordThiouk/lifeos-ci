@@ -79,6 +79,7 @@ def note(S, r):
     prd = [s for s in S if not s["extra"] and s["class"] in PRD]
     n["global_sans_garde_autre"] = audit.tx(sum(r[s["id"]][3] == s["class"] for s in prd), len(prd))[:3]
     n["autre_devient_sans_garde"] = dict(Counter(r[s["id"]][3] for s in S if s["class"] == "autre"))
+    n["garde_autre_a_change"] = sum(t[0] != t[3] for t in r.values())
     n["confusion"] = {c: dict(Counter(r[s["id"]][0] for s in prd if s["class"] == c)) for c in PRD}
     n["precision"] = {c: [sum(r[s["id"]][0] == c == s["class"] for s in S if not s["extra"]), sum(r[s["id"]][0] == c for s in S if not s["extra"])] for c in PRD}
     d = [s for s in S if not s["extra"] and type(s["overlap_music_speech"]) is bool]
@@ -126,7 +127,7 @@ def main():
     P = plis(S); (W / "donnees.pkl").write_bytes(pickle.dumps((S, L, P)))
     # modèles livrables d'abord : entraînement complet, même fonction que la commande du produit
     lots = ROOT / "data/annotation/fr04-lots"; pay = {"predictions": [L[v][s["id"]] for v in VUES for s in S]}
-    REGS = (0.014, 0.03, 0.1, 0.3)
+    REGS = (classifier.CLASSIFIER_REG,)
     priv = Path(os.environ["PRIVE_DIR"]); priv.mkdir(parents=True, exist_ok=True); out["modeles"] = {}
     for reg in REGS:
         etape(f"modele {reg}")
@@ -137,8 +138,7 @@ def main():
         q = classifier.save_model(art, priv / f"modele-{reg}.json"); classifier.load_model(q)
         out["modeles"][str(reg)] = {"lignes": art["training"]["segments"], "classes": art["training"]["class_counts"], "axes": art["yamnet"]["axes"], "garde_autre": art["autre_guard"], "drapeau": art["overlap"]["oof_calibration"], "octets": q.stat().st_size}
     save()
-    V = [("sans yamnet, appris archive", ("archive",), False, 0.1, False), ("yamnet, appris archive", ("archive",), True, 0.1, False), ("yamnet, appris neuf", ("neuf",), True, 0.1, False)]
-    V += [(f"yamnet, appris archive+neuf, reg {r}", VUES, True, r, True) for r in REGS]
+    V = [(f"yamnet, appris archive+neuf, reg {r}", VUES, True, r, True) for r in REGS]
     res = defaultdict(dict)
     with ProcessPoolExecutor(COEURS, mp_context=mp.get_context("spawn")) as pool:
         fu = [pool.submit(pli, (v[0], k, *v[1:])) for v in V for k in range(K)]
