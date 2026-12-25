@@ -20,6 +20,8 @@
 #       d'écriture de task_done.md.
 #   Au premier des deux, tue opencode (et ses enfants) et pose --flag.
 # - Si le processus disparaît avant l'arrêt : exit 0 sans flag.
+#
+#   autostop-watch.sh --check FILE   même lecture, sans surveillance : 0 si le rapport est valide
 set -euo pipefail
 
 task_done=""
@@ -31,9 +33,11 @@ grace=45
 idle=45
 poll=5
 
+check_only=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --task-done) task_done="${2-}"; shift 2 ;;
+    --check) task_done="${2-}"; check_only=1; shift 2 ;;
     --pid-file) pid_file="${2-}"; shift 2 ;;
     --flag) flag="${2-}"; shift 2 ;;
     --log) log="${2-}"; shift 2 ;;
@@ -42,7 +46,7 @@ while [ $# -gt 0 ]; do
     --idle) idle="${2-}"; shift 2 ;;
     --poll) poll="${2-}"; shift 2 ;;
     -h|--help)
-      sed -n '2,28p' "$0"
+      sed -n '2,30p' "$0"
       exit 0
       ;;
     *)
@@ -52,7 +56,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[[ -n "$task_done" && -n "$pid_file" && -n "$flag" ]] \
+[ "$check_only" -eq 1 ] || [[ -n "$task_done" && -n "$pid_file" && -n "$flag" ]] \
   || { echo "autostop-watch: --task-done, --pid-file et --flag requis" >&2; exit 2; }
 [[ "$grace" =~ ^[0-9]+$ && "$grace" -ge 1 ]] \
   || { echo "autostop-watch: --grace invalide (min 1)" >&2; exit 2; }
@@ -61,7 +65,7 @@ done
 [[ "$poll" =~ ^[0-9]+$ && "$poll" -ge 1 ]] \
   || { echo "autostop-watch: --poll invalide" >&2; exit 2; }
 
-rm -f "$flag"
+[ "$check_only" -eq 1 ] || rm -f "$flag"
 
 # 1re ligne = objet JSON avec un status pass/fail. Aucun repli : une ligne
 # incomplète ou non JSON n'est pas un signal de fin.
@@ -80,6 +84,10 @@ except Exception:
 sys.exit(0 if isinstance(data, dict) and data.get("status") in ("pass", "fail") else 1)
 PY
 }
+
+if [ "$check_only" -eq 1 ]; then
+  if task_done_valid; then exit 0; else exit 1; fi
+fi
 
 # Attendre le PID (démarrage opencode), sans dépasser grace + marge.
 wait_deadline=$(( $(date +%s) + grace + 60 ))

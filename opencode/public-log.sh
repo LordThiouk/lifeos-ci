@@ -17,7 +17,7 @@ QATester Rea Serena Silas UIReviewer Vera Code-Reviewer Code-Architect Code-Expl
 Comment-Analyzer Pr-Test-Analyzer Silent-Failure-Hunter Type-Design-Analyzer Task"
 PUB_REASONS="agent-non-prouve archive-impossible branche-modifiee cache commandes-refusees conflit \
 controle-refuse deja-a-jour empreinte-vide erreur-modele garde-role gitleaks aucune-commande \
-modele-suivant plus-de-modele push-impossible quota sans-rapport silence tests-rouges \
+modele-suivant plus-de-modele processus-residuels push-impossible quota sans-rapport silence tests-rouges \
 temps-ecoule verdict-absent verdict-non-conforme"
 
 _pub_pick() { # <valeur> <liste> : forme canonique si présente, sinon « ? »
@@ -43,7 +43,7 @@ _pub_field() {
     verdict) out=$(_pub_pick "$v" "PASS BLOCK absent") ;;
     raison) out=$(_pub_pick "$v" "$PUB_REASONS") ;;
     isc) out=$(_pub_match "$v" '^[0-9]{1,5}/[0-9]{1,5}$') ;;
-    code|commits|commandes|duree_s|erreurs|features|fichiers|outils|pass|fail|sessions|tentative)
+    code|commits|commandes|duree_s|erreurs|features|fichiers|outils|pass|fail|residus|sessions|tentative)
       out=$(_pub_match "$v" '^[0-9]{1,7}$') ;;
     *) return 1 ;;
   esac

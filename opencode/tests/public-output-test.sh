@@ -77,6 +77,20 @@ mkdir -p "$HOME/.local/share/opencode/log"
 echo "level=ERROR error=FUITE-journal-interne" > "$HOME/.local/share/opencode/log/x.log"
 python3 -I "$FAKE/mkdb.py" "$HOME" "$(cat "$FAKE/agent")"
 mode=$(cat "$FAKE/mode")
+essai=$(($(cat "$FAKE/essais" 2>/dev/null || echo 0) + 1)); echo "$essai" > "$FAKE/essais"
+case "$mode" in
+  rapport-puis-quota)
+    # Rapport rendu, quota aussitôt atteint, et des tests encore lancés en fond.
+    { echo '{"status":"pass"}'; echo "FUITE-rapport essai $essai"; } > "$FAKE/task_done.md"
+    nohup bash -c 'while :; do date +%s%N > "$1"; sleep 0.1; done' _ "$FAKE/fond" >/dev/null 2>&1 &
+    echo "Error: 429 quota exceeded"; exit 1 ;;
+  reste)
+    # Premier modèle : rapport non conforme puis panne. Second : fin sans rien rendre.
+    [ "$essai" = 1 ] || exit 0
+    echo "FUITE-brouillon" > "$FAKE/task_done.md"; exit 1 ;;
+  relais)
+    [ "$essai" != 1 ] || { echo "FUITE-brouillon" > "$FAKE/task_done.md"; exit 1; } ;;
+esac
 sleep 3 # laisse passer au moins un relevé du suivi
 [ "$mode" != panne ] || exit 1
 if [ "$mode" = build ]; then
@@ -147,7 +161,7 @@ scenario() {
   local mode="$1" ro="$5"
   n_scenario=$((n_scenario + 1)); S="$T/s$n_scenario"; WS="$S/ws"
   mkdir -p "$WS" "$S/rt/oc" "$S/rt/oc-agent/home/.claude/agents" "$S/etat"
-  : > "$S/summary.log"; : > "$S/output.log"; rm -f "${T:?}/task_done.md"
+  : > "$S/summary.log"; : > "$S/output.log"; rm -f "${T:?}/task_done.md" "${T:?}/essais" "${T:?}/fond"
   echo "$mode" > "$T/mode"; echo "$2" > "$T/private"; echo "$3" > "$T/agent"
   : > "$S/rt/oc-agent/home/.claude/agents/$3.md"
   jq -n --arg a "$3" '{agent:{($a):{mode:"primary"}},default_agent:"Nix"}' > "$S/rt/oc/opencode.json"
@@ -231,6 +245,30 @@ nothing_public "4 panne"
 [ "$(rc_of statut-final)" = 1 ] || ko "4 une panne doit rester rouge"
 archive; must_have 4 FUITE-stderr FUITE-journal-interne
 ok "rapport mal formé et panne : muets en public, archivés"
+
+# --- 4 bis. le rapport retenu est celui du modèle qui l'a écrit, et il clôt le travail ---
+modele() { sed -n "$1p" < <(bash "$T/tools/opencode/quota.sh" list "$T/tools/models.txt"); }
+drop; scenario rapport-puis-quota true Silas verify true
+[ "$(cat "$T/essais")" = 1 ] || ko "4 bis un rapport valide doit clore le travail ($(cat "$T/essais") modèles lancés)"
+public_has "4 bis modèle du rapport" "modele=$(modele 1) · statut=ok"
+grep -q "raison=quota" "$S/public.log" && ko "4 bis aucune bascule après un rapport valide"
+public_has "4 bis reste de l'agent non signalé" 'tentative=1 · residus=[1-9]'
+nothing_public "4 bis"
+a=$(cat "$T/fond"); sleep 0.5; [ "$a" = "$(cat "$T/fond")" ] || ko "4 bis la boucle de l'agent tourne encore"
+[ "$(stat -c %Y "$T/fond")" -le "$(stat -c %Y "$S/rt/private-logs/tests-bruts.log")" ] \
+  || ko "4 bis la boucle de l'agent a chevauché les tests"
+drop; scenario reste true Silas verify true
+[ "$(cat "$T/essais")" = 2 ] || ko "4 bis un rapport non conforme ne clôt pas le travail"
+[ "$(rc_of statut-final)" = 1 ] || ko "4 bis le rapport d'une tentative précédente a été repris"
+grep -q "agent=Silas · modele=$(modele 2) · statut=ok" "$S/public.log" \
+  && ko "4 bis un modèle muet est crédité du rapport d'un autre"
+archive; must_have "4 bis" FUITE-brouillon
+[ ! -e "$(echo "$S"/arc/.fullrun/logs/*/internal)/rapport.md" ] || ko "4 bis rapport périmé archivé comme final"
+drop; scenario relais true Silas verify true
+public_has "4 bis modèle du relais" "agent=Silas · modele=$(modele 2) · statut=ok"
+archive; must_have "4 bis" FUITE-brouillon FUITE-rapport
+grep -q FUITE-brouillon "$S"/arc/.fullrun/logs/*/internal/rapport.md && ko "4 bis rapport d'une autre tentative"
+ok "un rapport valide clôt le travail, chaque rapport reste à son modèle, aucun reste pendant les tests"
 
 # --- 5. build avec commits, puis cible non privée ---
 drop; scenario build true Engineer build false

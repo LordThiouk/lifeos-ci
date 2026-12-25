@@ -28,6 +28,7 @@ TESTS=(
   critical-git-isolation-test.sh
   internals-test.sh
   internal-logs-test.sh
+  kill-agent-test.sh
   public-output-test.sh
   role-guards-test.sh
   agent-trace-test.sh
