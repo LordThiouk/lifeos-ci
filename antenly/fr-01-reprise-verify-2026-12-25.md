@@ -13,9 +13,14 @@ Journaux publics : aucun secret, IP, e-mail, nom de fichier audio, titre ni URL 
 - L'audit du 2026-12-25 (run 51706196576) avait trouvé que plusieurs classes n'étaient pas branchées au vrai worker. Un critère ne compte que si le comportement
   passe par `scripts/ingest/run_worker_v2.py`. Cherche en priorité ce qui serait resté débranché.
 - **ISC-1, 2, 3 et 20** portent la signature HUMAIN de Papa. L'endurance de 24 h d'ISC-1, 2 et 3 a été mesurée sur une version antérieure du worker ; les données brutes sont sur une machine
-  hors de portée ici. Pour ISC-20, l'ancienne mesure de coût utilisait un compteur corrigé depuis : une mesure réelle de 24 h avec le nouveau compteur reste à faire. Dis clairement si, selon toi,
-  ces limites interdisent la clôture ; ne fais pas comme si la mesure existait.
+  hors de portée ici. Pour ISC-20, l'ancienne mesure de coût utilisait un compteur corrigé depuis : une mesure réelle de 24 h avec le nouveau compteur reste à faire. Ces limites sont déjà connues
+  et remontées à Papa, qui tranche avant la clôture (`complete`). `verify` juge le code et les preuves automatiques : rappelle ces limites en tête des remarques, avec ton avis, mais ne rends pas `fail` pour elles seules.
+  Ne fais jamais comme si la mesure existait.
 - **ISC-5, 6 et 8** sont `[scope:phase-2]`, ouvertes par décision de Papa. ISC-6 et 8 sont reprises par `MEMORY/WORK/2026-12-25-fr-01-exploitation-pilote/ISA.md`. Leur absence n'est pas un blocage.
+- **Premier passage de `verify` (run 51798530250) : BLOCK**, quatre défauts réels, corrigés dans `1441a89` : accès au réseau interne par un nom DNS ou une redirection (`tools/inventory/netguard.py`, relais local pour ffmpeg et ffprobe),
+  deux lignes d'état après un redémarrage rapide, coûts perdus à l'arrêt, ffprobe orphelin. Tests : `test_worker_v2_netguard.py` et `test_worker_v2_hls_switch.py`. Contrôle que chaque correction tient, et cherche ce qu'elle aurait cassé.
+  Les tests ouvrent la boucle locale par `ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK=1` (posé dans `conftest.py`) ; le défaut du worker reste fermé.
+- Le cas « la source s'arrête pendant que des erreurs de décodage continuent » laisse l'état `alive` : c'est la règle d'ISC-15 (un échec local n'accuse pas la source).
 - La bascule par région et la file sont prouvées avec un vrai serveur NATS lancé en conteneur dans la CI, pas sur les machines de production. Aucun déploiement n'a eu lieu.
 - Les fenêtres courtes (0,5 s) et l'horodatage ont été corrigés le 2026-12-25 : paquets de 20 ms avant le découpage, fin de fenêtre calée sur la durée du son.
 
