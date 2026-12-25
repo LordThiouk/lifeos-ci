@@ -9,6 +9,10 @@ N'ouvre pas `models.txt`, `tools/annotation-clips`, `tools/engine-bench`.
 Un critère ne compte que si le comportement passe par `scripts/ingest/run_worker_v2.py`. Prouve chaque défaut par un essai réel court (le worker refuse la boucle locale par défaut ;
 pour un flux local : `ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK=1`). Une commande muette 360 s est coupée. Ne lance pas toute la suite (16 min) : seulement les tests utiles.
 
+Déjà corrigé, à ne pas signaler de nouveau sauf si c'est encore faux : les défauts des runs 51798530250, 51819880348, 51826004884 et 51840920626 (`git log`). Commence par le dernier commit, que personne n'a relu :
+absence du worker écrite `offline` / `worker_absent` (`_fill_absence`), fusion entre serveurs (`merge_servers`), `--load` avec plusieurs journaux. Fais tourner une vraie bascule (`test_worker_v2_jetstream.py`, Docker) et charge ses journaux.
+Choix de conception assumé et documenté (`docs/ingestion-v2.md`) : si un seul serveur perd la file, primaire et secours écoutent tous deux un moment. Ce n'est pas un défaut, sauf si le doublon est compté deux fois ou si la doc dit autre chose.
+
 Cherche, dans cet ordre, en 35 minutes au plus :
 1. **Garde réseau** (`tools/inventory/netguard.py`, `probe.py`, `channel_loop.py`) : contournement par DNS, redirection, segment HLS, `EXT-X-KEY`, IPv6, `CONNECT` vers un port étrange, connexion sans relais, fuite de connexions ou de fils.
 2. **Arrêt et reprise** (`runtime.py`, `channel_loop.py`) : `SIGTERM`, `kill -9`, redémarrage rapide, processus orphelins, coûts, états en double ou perdus, `_write_durable` sur disque plein.
