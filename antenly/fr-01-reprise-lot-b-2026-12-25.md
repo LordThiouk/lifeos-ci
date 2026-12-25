@@ -7,6 +7,15 @@ passe par le vrai worker** (`python3 scripts/ingest/run_worker_v2.py` lancé en 
 c'est le défaut trouvé par l'audit. Tests d'abord, sans toucher aux seuils de l'ISA, sans affaiblir ni sauter un test existant.
 Le lot A est commité : lis `git log` et `git diff origin/main...HEAD`, continue sans le refaire. S'il est incomplet, finis-le d'abord.
 
+## D'abord : corriger le lot A (relecture du 2026-12-25)
+a. `runtime.py`, `_emit_state_window` range un segment dans une fenêtre d'après l'instant de sa fermeture. Un segment de 10 s non aligné sur l'heure UTC, ou en retard de quelques dixièmes,
+   laisse des fenêtres vides, donc de faux `timeout` sur un flux sain. Utilise l'intervalle réel du son (début, fin) et un court délai de grâce avant publication. Test : 5 min de flux continu
+   décalé et irrégulier, 0 fenêtre `timeout`.
+b. `channel_loop.py`, `connect` coupe la capture dès 10 s de silence. Une chaîne à une seule source perd alors du son à chaque silence. Essaie l'URL suivante seulement s'il y en a une, et ne crée
+   aucun trou de plus de 300 s. Test avec une seule source : silence de 60 s puis son, aucune reconnexion.
+c. La liste de télémétrie du superviseur (`_telemetry`) grandit sans fin sur une longue durée : borne-la ou vide-la après lecture, avec un test.
+d. Le superviseur ne doit jamais télécharger un manifeste dans sa boucle de surveillance (`_owner_of`) : une source lente y bloquerait toutes les chaînes.
+
 ## À faire
 1. **Cadence par chaîne (ISC-14)**. Le worker lit longueur de fenêtre, intervalle entre débuts de fenêtre et délai d'attente audio pour chaque chaîne, avec la même validation que
    l'API (même fonction, pas une copie), et prend un changement en compte **sans redémarrage**. Mesure sur le vrai worker : 100 fenêtres consécutives, longueur et intervalle à
