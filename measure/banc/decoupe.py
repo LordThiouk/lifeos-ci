@@ -53,7 +53,7 @@ def main():
     for s in S:
         par[s["file"]].append(s)
     t = time.time()
-    with ProcessPoolExecutor(4) as pool:
+    with ProcessPoolExecutor(4, mp_context=__import__("multiprocessing").get_context("fork")) as pool:
         r = list(pool.map(un, sorted(par.items())))
     print("extraction", round(time.time() - t))
     # référence : modèle actuel, mêmes plis
@@ -91,4 +91,5 @@ def main():
     (W / "rms.json").write_text(json.dumps({f: v for f, _, v, _ in r}))
 
 
-main()
+if __name__ == "__main__":
+    main()
