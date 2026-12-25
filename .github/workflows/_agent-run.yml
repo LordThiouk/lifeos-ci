@@ -2487,9 +2487,12 @@ jobs:
             pub_error raison=archive-impossible "code=$rc"
             exit 1
           fi
-          mode=$(printf '%s\n' "$out" | sed -n 's/^archive=\([a-z]*\) .*/\1/p')
-          pub "statut=$([ "$mode" = chiffre ] && echo chiffre || echo archive)" \
-            "fichiers=$(printf '%s\n' "$out" | sed -n 's/.* fichiers=\([0-9]*\)$/\1/p')"
+          champ() { printf '%s\n' "$out" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+          if [ "$(champ archive)" = chiffre ]; then
+            pub statut=chiffre "raison=$(champ cause)" "fichiers=$(champ fichiers)"
+          else
+            pub statut=archive "fichiers=$(champ fichiers)" "masquages=$(champ masquages)"
+          fi
 
       - name: Statut final
         if: always()
