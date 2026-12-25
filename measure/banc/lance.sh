@@ -2,6 +2,7 @@
 # Banc complet : environnement du projet pour le modèle actuel, environnement séparé pour les briques ouvertes.
 set -euo pipefail
 ici=$(cd "$(dirname "$0")" && pwd); export CIBLE=$PWD BANC_TMP=/tmp/wd MESURE_LIMIT=${1:-0}
+[ "${3:-}" = liste ] && export LISTE=1
 sudo mkdir -p /mnt/wd && sudo chown "$(id -un)" /mnt/wd && ln -sfn /mnt/wd /tmp/wd
 echo decoupe > /tmp/etape
 (cd api && uv sync -q && OMP_NUM_THREADS=1 PYTHONPATH="$ici" .venv/bin/python "$ici/decoupe.py")
@@ -23,7 +24,7 @@ for m in ${briques//,/ }; do
   etape chrono $m
   { timeout $lim $P -W ignore "$ici/modeles.py" $m chrono && etape calcul $m && timeout $lim $P -W ignore "$ici/modeles.py" $m; } || { ko="$ko $m"; rm -rf "/tmp/wd/emb/$m"; }
   # première évaluation dès la première brique : une erreur d'évaluation se voit tôt
-  if [ "$MESURE_LIMIT" = 0 ] && [ $m = yamnet ]; then etape evaluation precoce; $P -W ignore "$ici/evalue.py"; fi
+  if [ -z "${LISTE:-}" ] && [ "$MESURE_LIMIT" = 0 ] && [ $m = yamnet ]; then etape evaluation precoce; $P -W ignore "$ici/evalue.py"; fi
 done
 echo "en échec :$ko"
 if [ "$MESURE_LIMIT" != 0 ]; then
@@ -36,7 +37,9 @@ PY
   exit 0
 fi
 etape evaluation
+if [ -n "${LISTE:-}" ]; then [ -z "$ko" ] || { echo "brique manquante"; exit 1; }; fi
 $P -W ignore "$ici/evalue.py"
+[ -z "${LISTE:-}" ] || exit 0
 KO="$ko" $P - <<'PY'
 import json, os
 p = os.environ["RESULT_DIR"] + "/banc.json"; d = json.load(open(p)); d["briques_en_echec"] = os.environ["KO"].split(); json.dump(d, open(p, "w"), ensure_ascii=False, indent=1)

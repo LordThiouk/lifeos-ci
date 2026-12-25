@@ -174,6 +174,8 @@ for m in MOD:
 for m in ("yamnet",):
     if m in MOD:
         V[m + "+contexte60+x"] = [m, m + "_c", "x"]
+if os.environ.get("LISTE"):  # liste seule : votes des briques isolées
+    V = {m: [m] for m in MOD}
 t = time.time()
 res = Parallel(4)(delayed(cv)(b, Yc) for b in V.values())
 print("classe", round(time.time() - t))
@@ -184,6 +186,24 @@ def pred(p, cl=CL):
     q = np.empty(N, object); b = ~np.isnan(p[:, 0])
     q[b] = [cl[i] for i in p[b].argmax(1)]
     return q
+
+
+if os.environ.get("LISTE"):
+    votes = np.stack([pred(P[m]) for m in MOD], 1)
+    un = np.array([len(set(v)) == 1 for v in votes])
+    fx = np.where(un & (votes[:, 0] != Yc) & off)[0]
+    rng = np.random.default_rng(SEED)
+    ok = np.where(un & (votes[:, 0] == Yc) & off & np.isin(list(Yc), ("parole", "musique")))[0]
+    tem = []  # témoins non contestés, même répartition par station
+    for q, n in Counter(S[i]["station"] for i in fx).items():
+        c = [i for i in ok if S[i]["station"] == q]
+        tem += list(rng.permutation(c)[: math.ceil(n / 2)])
+    ids = lambda L: sorted(S[i]["id"] for i in L)
+    from pathlib import Path
+    Path(os.environ["PRIVE_DIR"], "liste.json").write_text(json.dumps({"contestes": ids(fx), "temoins": ids(tem)}))
+    (RES / "liste-chiffres.json").write_text(json.dumps({"briques": MOD, "contestes": len(fx), "temoins": len(tem), "termine": True,
+        "detail": {f"{a} -> {b}": n for (a, b), n in Counter(zip(Yc[fx], votes[fx, 0])).most_common(12)}}, ensure_ascii=False))
+    sys.exit(0)
 
 
 def ajoute(nom, p, bloc="classe"):

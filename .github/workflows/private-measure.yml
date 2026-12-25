@@ -60,8 +60,8 @@ jobs:
           RUN: ${{ matrix.job.run }}
         run: |
           set +e -uo pipefail
-          export CORPUS_DIR="$RUNNER_TEMP/corpus" RESULT_DIR="$RUNNER_TEMP/result"
-          mkdir -p "$RESULT_DIR"
+          export CORPUS_DIR="$RUNNER_TEMP/corpus" RESULT_DIR="$RUNNER_TEMP/result" PRIVE_DIR="$RUNNER_TEMP/prive"
+          mkdir -p "$RESULT_DIR" "$PRIVE_DIR"
           log="$RUNNER_TEMP/private.log"
           rm -f /tmp/etape; ( while sleep 120; do echo "en cours : $(( SECONDS / 60 )) min $(tr -cd 'a-z0-9 .-' < /tmp/etape 2>/dev/null | head -c 60)"; done ) & beat=$!
           read -ra cmd <<< "$RUN"
@@ -97,6 +97,30 @@ jobs:
           path: ${{ runner.temp }}/result/*.json
           retention-days: 7
           if-no-files-found: ignore
+      - name: Liste d'identifiants vers le dépôt cible privé (facultatif, jamais dans les artefacts)
+        if: matrix.job.prive == true
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          REPO: ${{ matrix.job.repo }}
+          JOB: ${{ matrix.job.name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, sys
+          d = json.load(open(os.environ["RUNNER_TEMP"] + "/prive/liste.json"))
+          if not all(isinstance(v, list) and all(re.fullmatch(r"[A-Za-z0-9._-]{1,40}", str(i)) for i in v) for v in d.values()):
+              sys.exit("::error::liste refusée : autre chose que des identifiants")
+          print({k: len(v) for k, v in d.items()})
+          PY
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0); echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          priv=$(curl -fsS -H "Authorization: Bearer $CI_TOKEN" "https://api.github.com/repos/${GITHUB_REPOSITORY_OWNER}/$REPO" | jq -r .private)
+          [ "$priv" = true ] || { echo "::error::dépôt cible non privé : envoi refusé"; exit 1; }
+          w=$(mktemp -d); cp "$RUNNER_TEMP/prive/liste.json" "$w/"; cd "$w"; git init -q
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add liste.json
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "liste de réécoute [skip ci]"
+          git push -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/$REPO" "HEAD:refs/heads/fullrun-logs/$JOB-$GITHUB_RUN_ID" >/dev/null 2>&1 || { echo "::error::envoi impossible"; exit 1; }
+          echo "liste envoyée"
       - name: Nettoyage
         if: always()
-        run: rm -rf "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/result" target /tmp/wd /tmp/feats
+        run: rm -rf "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/result" "$RUNNER_TEMP/prive" target /tmp/wd /tmp/feats

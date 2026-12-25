@@ -252,7 +252,7 @@ def main():
     t = time.time()
     with ProcessPoolExecutor(4, mp_context=mp.get_context("spawn")) as pool:
         list(pool.map(ouvrier, [S[i::64] for i in range(64)]))
-        if NOM == "yamnet":
+        if NOM == "yamnet" and not os.environ.get("LISTE"):
             F = fichiers()
             list(pool.map(decalage, [F[i::32] for i in range(32)]))
     print(NOM, round(time.time() - t))
