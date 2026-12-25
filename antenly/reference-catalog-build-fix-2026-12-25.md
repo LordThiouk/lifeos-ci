@@ -41,8 +41,8 @@ Chaque agent lit `git log` et `git diff 21a037a4...HEAD`, continue ce qui est fa
 - `storage_cost` : ajoute la mesure pour des extraits de 30 s, et publie séparément titres complets et extraits, avec la taille totale pour 106 574 extraits.
 - Ensuite : relecture adverse de tout le lot, corrections, suite complète. Puis, après le dernier commit de code, `ISATool.ts tick --evidence` pour chaque critère réellement prouvé, y compris ceux dont la preuve porte un ancien SHA. Commande et résultat réels. Au moindre doute, ne coche pas. ISC-1, ISC-5 et ISC-13 restent ouvertes sans données réelles.
 
-## Ajout du 2026-12-25 à 04:08 : huit défauts d'audit (OK de Papa)
-Chaque défaut a été reproduit sur `21a037a4`. **Anvil prend les points 3 et 7, Forge les points 1, 2, 4, 5, 6 et 8**, en plus de leur lot. Pour chacun : un test qui échoue avant et passe après. Regarde d'abord si un agent précédent l'a déjà corrigé.
+## Ajout du 2026-12-25 à 04:08 : neuf défauts d'audit (OK de Papa, règles de gestion validées à 04:11)
+Chaque défaut a été reproduit sur `21a037a4`. **Anvil prend les points 3 et 7, Forge les points 1, 2, 4, 5, 6, 8 et 9**, en plus de leur lot. Pour chacun : un test qui échoue avant et passe après. Regarde d'abord si un agent précédent l'a déjà corrigé.
 Les règles de gestion ci-dessous s'inscrivent dans `Decisions` de l'ISA par `ISATool.ts append`, sans changer aucun intitulé de critère.
 
 **Anvil**
@@ -59,6 +59,7 @@ Les règles de gestion ci-dessous s'inscrivent dans `Decisions` de l'ISA par `IS
 - **Point 5, licences en base.** Le contrôle de source s'applique aussi à `UPDATE` de `reference_provenance`, pas seulement à `INSERT`. Seule la plateforme peut créer ou promouvoir une source `prod_verified`. Tests SQL directs sous `antenly_tenant`.
 - **Point 6, ISRC.** `metadata.identifiers.isrc` suit le même contrôle de format et doit être cohérent avec le champ `isrc`. L'unicité s'applique dans chaque périmètre : un client, ou le catalogue commun. L'ISRC privé d'un client ne bloque plus un autre client et aucun message ne révèle son existence.
 - **Point 8, couverture.** La jointure se fait sur artiste et titre, avec une normalisation qui rapproche les variantes d'accents (« Dëkkoo » et « Dekkoo »). Titre sans artiste dans le corpus : compté couvert seulement s'il est sans ambiguïté dans le catalogue, sinon compté à part comme ambigu, jamais comme couvert. Le rapport publie ce nombre. Aucun rapprochement approximatif.
+- **Point 9, fusion sans réviseur en base (ISC-7).** Sous `antenly_tenant`, un simple `UPDATE reference SET status = 'merged'` passe aujourd'hui. La base refuse tout passage à `merged`, tout changement de `merged_into` et tout retour arrière qui ne correspond pas, dans la même transaction, à une ligne `reference_merge` (ou à son annulation) liée à une proposition approuvée et à une entrée de `catalog_journal`. Même refus à l'`INSERT` d'une référence déjà `merged`, et pour `pending_merge` ou `rejected` rendus `active` sans décision journalisée. La base vérifie aussi que `approved_by` porte un compte `admin` ou `catalog_reviewer` du même client si `app_user` permet de l'établir ; sinon, écris clairement dans `task_done.md` ce que la base ne peut pas prouver. Le parcours normal (proposition, approbation, rejet, annulation) d'Anvil continue de passer. Tests SQL directs sous `antenly_tenant`, contournements compris.
 
 Si le temps ou le quota manque, committe ce qui est fini et liste précisément les points restants dans `task_done.md` : un point non fait se dit, il ne se coche pas. Avant de cocher ou recocher ISC-3, ISC-5, ISC-7, ISC-8, ISC-9, ISC-12 ou ISC-14, Forge vérifie que le point correspondant est corrigé ; sinon `untick` avec la raison. **Aucun verify, aucun max, aucun complete, aucun merge.**
 
@@ -80,4 +81,4 @@ Si le temps ou le quota manque, committe ce qui est fini et liste précisément 
 - Aucun audio, secret, cache ni binaire suivi par git.
 
 ## Dernier acte
-`/tmp/task_done.md`, écrit une seule fois. Première ligne exactement `{"status":"pass"}` si ta part est faite, sinon `{"status":"fail"}`. Ensuite : SHA, état de chacun des cinq points et de chacun des huit défauts d'audit, tests passés, échoués et sautés, prouvé et non prouvé séparés, données externes manquantes.
+`/tmp/task_done.md`, écrit une seule fois. Première ligne exactement `{"status":"pass"}` si ta part est faite, sinon `{"status":"fail"}`. Ensuite : SHA, état de chacun des cinq points et de chacun des neuf défauts d'audit, tests passés, échoués et sautés, prouvé et non prouvé séparés, données externes manquantes.
