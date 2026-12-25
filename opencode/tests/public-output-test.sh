@@ -166,6 +166,7 @@ scenario() {
   run_step preparer-le-prompt
   if [ "$ro" = true ]; then
     run_step controles-mecaniques
+    chmod u+w "$S/etat" "$S/etat/verify-test-cmds.txt" # scellé par l'étape précédente
     echo 'pytest tests' > "$S/etat/verify-test-cmds.txt"
   fi
   run_step executer-opencode
