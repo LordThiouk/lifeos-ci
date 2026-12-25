@@ -3,7 +3,9 @@
 set -euo pipefail
 ici=$(cd "$(dirname "$0")" && pwd); export CIBLE=$PWD BANC_TMP=/tmp/wd MESURE_LIMIT=${1:-0}
 sudo mkdir -p /mnt/wd && sudo chown "$(id -un)" /mnt/wd && ln -sfn /mnt/wd /tmp/wd
+echo decoupe > /tmp/etape
 (cd api && uv sync -q && OMP_NUM_THREADS=1 PYTHONPATH="$ici" .venv/bin/python "$ici/decoupe.py")
+echo installation > /tmp/etape
 uv venv -q -p 3.12 /tmp/v; P=/tmp/v/bin/python
 pi() { VIRTUAL_ENV=/tmp/v uv pip install -q "$@"; }
 pi "numpy<2.2" "scikit-learn<1.8" joblib tensorflow-cpu==2.18.0 tensorflow-hub "setuptools<81"
@@ -11,10 +13,14 @@ pi torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://downlo
 pi "transformers<5" speechbrain panns_inference librosa pandas av huggingface_hub
 git clone -q --depth 1 https://github.com/fschmid56/EfficientAT /tmp/EfficientAT
 export PANNS=/tmp/cnn14.pth OMP_NUM_THREADS=1 PYTHONPATH="$ici" HF_HUB_DISABLE_TELEMETRY=1
-curl -sSfL --retry 3 -o "$PANNS" "https://zenodo.org/records/3987831/files/Cnn14_mAP%3D0.431.pth?download=1" || echo "PANNs indisponible"
+( curl -sSfL --retry 3 --max-time 5400 -o "$PANNS.part" "https://zenodo.org/records/3987831/files/Cnn14_mAP%3D0.431.pth?download=1" && mv "$PANNS.part" "$PANNS" ) & dl=$!
+etape() { echo "$*" > /tmp/etape; }
 ko=""
-for m in yamnet panns mn10 ast clap ecapa whisper; do
-  { $P -W ignore "$ici/modeles.py" $m chrono && $P -W ignore "$ici/modeles.py" $m; } || { ko="$ko $m"; rm -rf "/tmp/wd/emb/$m"; }
+lim=$([ "$MESURE_LIMIT" = 0 ] && echo 100m || echo 8m)
+for m in yamnet mn10 ast clap ecapa whisper panns; do
+  if [ $m = panns ]; then etape attente poids panns; [ "$MESURE_LIMIT" = 0 ] || kill $dl 2>/dev/null || true; wait $dl || true; fi
+  etape chrono $m
+  { timeout $lim $P -W ignore "$ici/modeles.py" $m chrono && etape calcul $m && timeout $lim $P -W ignore "$ici/modeles.py" $m; } || { ko="$ko $m"; rm -rf "/tmp/wd/emb/$m"; }
 done
 echo "en échec :$ko"
 if [ "$MESURE_LIMIT" != 0 ]; then
@@ -26,6 +32,7 @@ json.dump({"essai": True, "briques_en_echec": os.environ["KO"].split(), "calage"
 PY
   exit 0
 fi
+etape evaluation
 $P -W ignore "$ici/evalue.py"
 KO="$ko" $P - <<'PY'
 import json, os
