@@ -39,3 +39,12 @@ Pour finir : `ruff check .` dans `api/`, puis tout `tests/ingest` une fois (les 
 ## /tmp/task_done.md (dernier acte, une seule écriture)
 Première ligne exactement `{"status":"pass"}` si ta part est finie et verte, sinon `{"status":"fail"}`. Puis : SHA, ce qui est branché (fichier et ligne),
 tests passés, échoués, sautés avec raison, PROUVÉ séparé de PAS VÉRIFIÉ.
+
+## Ajouts après la fin du lot B2
+
+- Le lot B2 s'est arrêté au plafond de temps ; son code est commité et `test_worker_v2_jetstream.py` est passé contre un vrai
+  NATS (3 tests verts). La relance des autres tests `worker_v2` après ce changement n'a PAS abouti : fais-la en premier.
+- `docker-compose.ingest-v2.yml` contient un mot de passe NATS par défaut écrit en clair : rends `NATS_PASSWORD` obligatoire
+  (`${NATS_PASSWORD:?...}`), sans valeur par défaut, et mets à jour `docs/ingestion-v2.md`.
+- Gère ton temps : commite après chaque point terminé, lance les fichiers de tests par petits groupes et ne laisse jamais une
+  commande dépasser 5 minutes. Priorité : points 1, 2, 3, puis relecture JetStream/bascule, puis le reste.
