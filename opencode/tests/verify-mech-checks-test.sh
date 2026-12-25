@@ -457,5 +457,25 @@ jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/isa-dir-absent-oth
 grep -q 'ambigu : other.dart' "$T/isa-dir-absent-other-ambiguous-report.md" \
   && ok "21c ambiguïté notée dans le rapport" || ko "21c note d'ambiguïté absente"
 
+# --- 22. « uv run --directory <d> pytest <chemin> » : le chemin se lit depuis <d>, et seulement ainsi ---
+repo22="$T/uv-dir"; mkdir -p "$repo22/svc/tests" "$repo22/autre/tests"
+mkrepo "$repo22"
+printf 'def test_ok(): pass\n' > "$repo22/svc/tests/test_a.py"
+printf 'def test_ok(): pass\n' > "$repo22/autre/tests/test_b.py"
+git -C "$repo22" add -A && git -C "$repo22" commit -qm init
+uv_case() { # $1=texte de preuve $2=code attendu $3=libellé
+  mkisa "$T/uv.md" "$1"
+  GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo22" --isa "$T/uv.md" --feature F0 \
+    --base main --out "$T/uv-report.md" >/dev/null 2>&1; eq "$?" "$2" "$3"
+}
+uv_case "uv run --directory svc pytest tests/test_a.py" 0 "22a fichier présent sous --directory"
+grep -q 'résolu (uv --directory) : tests/test_a.py -> svc/tests/test_a.py' "$T/uv-report.md" \
+  && ok "22b résolution notée" || ko "22b note absente"
+uv_case "uv run --directory=svc pytest tests/test_a.py" 0 "22c forme --directory="
+uv_case "uv run --directory svc pytest tests/test_absent.py" 1 "22d fichier absent : toujours refusé"
+uv_case "uv run --directory svc pytest tests/test_b.py" 1 "22e présent dans un autre dossier : refusé"
+uv_case "uv run pytest tests/test_a.py" 1 "22f sans --directory : refusé"
+uv_case "uv run --directory autre/../svc pytest tests/test_a.py" 1 "22g dossier avec .. : refusé"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
