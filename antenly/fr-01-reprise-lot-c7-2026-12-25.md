@@ -4,7 +4,7 @@ Dépôt antenly, branche `isa/fr-01-close-2026-12-25` (PR #104, brouillon). ISA 
 Le code est fini. **Ne modifie aucun code ni test** : si quelque chose est rouge, arrête-toi, laisse décoché et rends `fail` avec la sortie.
 
 ## Pourquoi ce lot
-Le quatrième `verify` (run 51861503233) a rendu PASS pour l'audit et BLOCK pour la sécurité : une playlist HLS pouvait contourner la garde réseau par `httpproxy://`. C'est corrigé. Toutes les preuves sont à refaire sur le HEAD actuel.
+Le quatrième `verify` (run 51861503233) a rendu PASS pour l'audit et BLOCK pour la sécurité : une playlist HLS pouvait contourner la garde réseau par `httpproxy://`. Une relecture à blanc (51868557507) a trouvé la même faille par une playlist variante. Les deux sont corrigées. Toutes les preuves sont à refaire sur le HEAD actuel.
 Une preuve ne compte que si elle nomme un test qui lance le vrai worker, là où le tableau l'exige.
 
 ## 1. Tout de suite, dans la première minute : l'heure complète (ISC-13)
@@ -20,7 +20,8 @@ Aucune commande au premier plan de plus de 5 minutes ; les longues vont en arri�
   avec `-af aresample=8000,asetnsamples=n=160:p=0 -ac 1 -ar 8000 -c:a pcm_s16le -f segment`. Colle ces sorties dans ton rapport.
   Toujours dans l'image, vérifie que `httpproxy` est présent et qu'une lecture **HTTPS** passe par le relais : petit serveur HTTPS local à certificat de test, `netguard.GuardProxy(is_public=lambda _ip: True)` et `http_proxy` dans l'environnement
   de ffmpeg ; puis le même essai avec `GuardProxy()` normal, qui doit refuser.
-  Dans l'image aussi, le piège de Silas : une playlist locale dont le segment est `httpproxy://127.0.0.1:<port>/x.ts` ne doit **pas** joindre l'écouteur local, même sans Landlock.
+  Dans l'image aussi, **sans Landlock** (ffmpeg lancé directement, `http_proxy` posé vers un `GuardProxy`), rejoue les 25 playlists de `_traps()` de `test_worker_v2_netguard.py` (segment, variante, `EXT-X-MEDIA`, clé, map)
+  avec ffmpeg et ffprobe : 0 connexion à l'écouteur local, et un HLS normal passe. Lance aussi `check_ffmpeg_relay.sh` dans l'image.
 - Dans `api/` : `uv run ruff check .`, puis tout `tests/ingest` avec `-q -rs`, par groupes de fichiers. Les tests JetStream et ClickHouse doivent **passer**, pas être sautés (Docker est là).
 
 ## 3. Preuves, une par une, avec `ISATool.ts tick --isc … --evidence "…"`
@@ -37,7 +38,7 @@ Le texte dit la commande, le nom du test, le résultat réel et finit par `[@<sh
 | ISC-4, 7, 9, 10, 11, 12, 18, 19, 21, 22, A1, A2, A3, A5, A6 | la commande de la Test Strategy de l'ISA ou le test déjà cité par la preuve précédente, rejoués maintenant ; pour A3, montre aussi qu'aucun WAV ne reste après un vrai worker |
 
 Pour les critères déjà cochés, écris quand même la nouvelle preuve. ISC-1, 2, 3 et 20 portent la signature de Papa : n'y touche pas. ISC-5, 6 et 8 restent ouvertes.
-Ajoute dans `Decisions` une ligne datée : verify 51861503233 : audit PASS, sécurité BLOCK (une playlist pouvait joindre le réseau interne par `httpproxy://`) ; corrigé par Landlock et par un ffmpeg modifié dans l'image, le worker refuse de démarrer sans l'un des deux ; testé avec un témoin.
+Ajoute dans `Decisions` une ligne datée : verify 51861503233 : audit PASS, sécurité BLOCK (une playlist pouvait joindre le réseau interne par `httpproxy://`) ; puis relecture à blanc 51868557507 : la première correction de l'image laissait passer une playlist variante ; désormais Landlock, et un ffmpeg modifié dans l'image qui refuse toute connexion TCP hors du relais (`scripts/ingest/ffmpeg-relay-only.patch`) ; le worker refuse de démarrer sans l'un des deux ; testé avec un témoin.
 Commite les preuves au fur et à mesure (l'ISA seule). Garde ISC-13 pour la fin.
 
 ## 4. Fin
