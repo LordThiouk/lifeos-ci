@@ -39,6 +39,7 @@ def idx(needle):
 
 i_pre = idx("Préflight du lien")
 i_mech = idx("Contrôles mécaniques")
+i_merged = idx("Commits cités appartenant à une PR fusionnée")
 i_ffmpeg = idx("Installer ffmpeg")
 i_live = idx("Journal en direct")
 i_oc = idx("Exécuter opencode")
@@ -111,6 +112,9 @@ mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
     assert needle in mech, "mécanique incomplet : %r" % needle
 inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
+assert i_merged < i_mech and "--merged-commits" in mech
+assert "GH_TOKEN" in steps[i_merged]["env"]
+assert "TOKEN" not in str(steps[i_mech].get("env", {})), "le contrôle exécute les tests de la cible : pas de jeton"
 assert "mech.md" in inject and "prompt.md" in inject
 
 # uv générique : détection cible/commandes avant installation épinglée, visible

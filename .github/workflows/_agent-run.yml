@@ -1138,6 +1138,21 @@ jobs:
           channel: stable
           cache: true
 
+      # Fusion squash : un commit cité peut n'être que dans sa PR. Étape à part, car les contrôles
+      # mécaniques exécutent les tests de la cible et ne doivent pas voir le jeton.
+      - name: Commits cités appartenant à une PR fusionnée
+        if: inputs.read_only_target
+        env:
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private commits-pr
+          mkdir -p "$RUNNER_TEMP/oc"
+          bash "$TOOLS_DIR/opencode/merged-pr-commits.sh" --repo target \
+            --slug "$GITHUB_REPOSITORY_OWNER/$TARGET_REPO" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+            --out "$RUNNER_TEMP/oc/merged-commits.txt"
+
       - name: Contrôles mécaniques (sans modèle)
         if: inputs.read_only_target
         run: |
@@ -1153,6 +1168,7 @@ jobs:
           done
           [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
           args=(--repo target --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --base "$base"
+                --merged-commits "$RUNNER_TEMP/oc/merged-commits.txt"
                 --out "$RUNNER_TEMP/oc/mech.md" --json "$RUNNER_TEMP/oc/mech.json")
           if [ -n "$IN_FEATURE" ]; then
             args+=(--feature "$IN_FEATURE")
