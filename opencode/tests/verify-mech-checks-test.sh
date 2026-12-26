@@ -477,5 +477,91 @@ uv_case "uv run --directory svc pytest tests/test_b.py" 1 "22e présent dans un 
 uv_case "uv run pytest tests/test_a.py" 1 "22f sans --directory : refusé"
 uv_case "uv run --directory autre/../svc pytest tests/test_a.py" 1 "22g dossier avec .. : refusé"
 
+# --- 23. « cd <d> && … <chemin> » : lu depuis <d>, quel que soit son nom, racine en repli ---
+mkdir -p "$repo22/un/deux/tests"
+printf 'def test_ok(): pass\n' > "$repo22/un/deux/tests/test_c.py"
+printf 'def test_ok(): pass\n' > "$repo22/racine.py"
+mkdir -p "$repo22/outils"; printf 'x = 1\n' > "$repo22/outils/r.py"
+git -C "$repo22" add -A && git -C "$repo22" commit -qm plus
+uv_case "cd svc && uv run pytest tests/test_a.py -q -> 1 passed" 0 "23a fichier présent sous le dossier du cd"
+grep -q 'résolu (cd) : tests/test_a.py -> svc/tests/test_a.py' "$T/uv-report.md" \
+  && ok "23b résolution notée" || ko "23b note absente"
+uv_case "cd un/deux && pytest tests/test_c.py::test_ok" 0 "23c autre nom, dossier imbriqué, test nommé"
+uv_case "cd svc && pytest -q ; pytest tests/test_a.py, puis fin" 0 "23d seconde commande, même dossier"
+uv_case "cd svc && pytest outils/r.py" 0 "23e repli sur la racine"
+uv_case "cd svc && pytest tests/test_absent.py" 1 "23f fichier absent : toujours refusé"
+uv_case "cd svc && pytest tests/test_b.py" 1 "23g présent dans un autre dossier : refusé"
+uv_case "cd svc && pytest ; cd autre && pytest tests/test_a.py" 1 "23h le cd suivant remplace le premier : refusé"
+uv_case "pytest tests/test_a.py ; cd svc && pytest" 1 "23i chemin avant le cd : refusé"
+uv_case "cd autre/../svc && pytest tests/test_a.py" 1 "23j dossier avec .. : refusé"
+uv_case "abcd svc && pytest tests/test_a.py" 1 "23k « cd » en fin de mot : refusé"
+
+# --- 24. Chemin sous /tmp/ : signalé hors dépôt, sans bloquer ; un tmp/ relatif reste vérifié ---
+uv_case "worker lancé par /tmp/essai/heure.py, code 0" 0 "24a script sous /tmp : non bloquant"
+grep -q 'hors dépôt, à juger : /tmp/essai/heure.py' "$T/uv-report.md" \
+  && grep -q '0 absent(s), 0 SHA non ancré(s), 1 hors dépôt' "$T/uv-report.md" \
+  && ok "24b signalé et compté" || ko "24b signalement absent"
+uv_case "script tmp/essai/heure.py du dépôt" 1 "24c tmp/ relatif absent : refusé"
+uv_case "script /tmp/essai/heure.py puis tmp/essai/heure.py" 1 "24d cité aussi en relatif : refusé"
+uv_case "script /tmp/../lib/fantome.py" 1 "24e /tmp avec .. : refusé"
+uv_case "script /opt/essai/heure.py" 1 "24f autre dossier absolu : refusé"
+uv_case "script svc/tmp/heure.py" 1 "24g dossier tmp du dépôt, fichier absent : refusé"
+
+mkisa "$T/grande.md" "script /tmp/essai/heure.py ; cd svc && pytest tests/test_a.py"
+for _ in $(seq 6000); do printf 'Ligne de remplissage qui dépasse la taille d un tube, sans preuve citée.\n'; done >> "$T/grande.md"
+for i in 1 2 3; do
+  GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo22" --isa "$T/grande.md" --base main --out "$T/grande-report.md" >/dev/null 2>&1
+  eq "$?" "0" "24h grande ISA entière, essai $i"
+done
+
+# --- 25. Commit hors historique : accepté seulement s'il est dans une PR fusionnée du même dépôt ---
+P="$HERE/../merged-pr-commits.sh"
+git -C "$repo22" checkout -q -b travail
+printf 'y = 1\n' > "$repo22/y.py"; git -C "$repo22" add -A; git -C "$repo22" commit -qm squashe
+squashed=$(git -C "$repo22" rev-parse HEAD)
+printf 'y = 2\n' > "$repo22/y.py"; git -C "$repo22" commit -qam "jamais fusionné"
+open_pr=$(git -C "$repo22" rev-parse HEAD)
+printf 'y = 3\n' > "$repo22/y.py"; git -C "$repo22" commit -qam "autre dépôt"
+foreign=$(git -C "$repo22" rev-parse HEAD)
+git -C "$repo22" checkout -q main
+invented=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+cat > "$T/gh" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = api ] || exit 1
+[ -z "\${GH_PANNE:-}" ] || exit 1
+pr() { printf '[{"number":%s,"merged_at":%s,"base":{"repo":{"full_name":"%s"}}}]' "\$1" "\$2" "\$3"; }
+case "\$2" in
+  repos/moi/depot/commits/$squashed/pulls) pr 7 '"2026-01-01T00:00:00Z"' Moi/Depot ;;
+  repos/moi/depot/commits/$open_pr/pulls) pr 8 null moi/depot ;;
+  repos/moi/depot/commits/$foreign/pulls) pr 9 '"2026-01-01T00:00:00Z"' moi/autre ;;
+  repos/moi/depot/commits/*)
+    c=\${2##*/}
+    for s in $squashed $open_pr $foreign; do case "\$s" in "\$c"*) echo "\$s"; exit 0 ;; esac; done
+    exit 1 ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$T/gh"
+sha_case() { # $1=sha cité $2=code attendu $3=libellé [$4=panne]
+  mkisa "$T/sha.md" "README du commit $1"
+  GH_PANNE=${4-} GH_BIN="$T/gh" bash "$P" --repo "$repo22" --slug moi/depot --isa "$T/sha.md" --out "$T/merged.txt" >/dev/null \
+    || ko "$3 (recherche en erreur)"
+  GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo22" --isa "$T/sha.md" --base main \
+    --merged-commits "$T/merged.txt" --out "$T/sha-report.md" >/dev/null 2>&1; eq "$?" "$2" "$3"
+}
+sha_case "$squashed" 0 "25a commit d'une PR fusionnée"
+grep -q "SHA $squashed dans la PR fusionnée #7" "$T/sha-report.md" && ok "25b PR notée" || ko "25b note absente"
+sha_case "${squashed:0:8}" 0 "25c même commit, SHA court"
+sha_case "$(git -C "$repo22" rev-parse HEAD)" 0 "25d commit de l'historique"
+[ ! -s "$T/merged.txt" ] && ok "25e commit de l'historique : aucune recherche" || ko "25e recherche inutile"
+sha_case "$open_pr" 1 "25f PR non fusionnée : refusé"
+sha_case "$foreign" 1 "25g PR d'un autre dépôt : refusé"
+sha_case "$invented" 1 "25h commit inventé : refusé"
+grep -q "SHA non ancré : $invented" "$T/sha-report.md" && ok "25i refus nommé dans le rapport" || ko "25i refus muet"
+sha_case "$squashed" 1 "25j API en panne : refusé" oui
+mkisa "$T/sha.md" "README du commit $squashed"
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo22" --isa "$T/sha.md" --base main --out "$T/sha-report.md" >/dev/null 2>&1
+eq "$?" "1" "25k sans liste de PR fusionnées : refusé"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

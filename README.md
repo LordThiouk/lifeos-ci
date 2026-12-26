@@ -55,6 +55,10 @@ Outils (bash, sans modèle) :
 - `opencode/verify-mech-checks.sh` : tests (Flutter 3.44.8 / PHP), analyse
   statique, goldens relancés sans `--update-goldens`, preuves au SHA, gitleaks.
   Exécuté sur une copie, avant opencode ; le rapport est injecté dans le prompt.
+  Une preuve citée après `cd <dossier> &&` se lit depuis ce dossier ; un chemin sous `/tmp/` est
+  signalé « hors dépôt » sans bloquer ; un fichier du dépôt absent ou un commit inconnu reste refusé.
+- `opencode/merged-pr-commits.sh` : commits cités hors de l'historique mais présents dans une PR
+  fusionnée du même dépôt (squash). Étape à part, seule à recevoir le jeton.
 - `opencode/verify-verdict.sh` : cache `(ISA, feature, rôle, hash)` et
   assemblage par ISA (`assemble`). Seul un PASS au même hash est réutilisé.
 - `opencode/verify-status-gate.sh` : quota/timeout/vide/erreur = rouge ; un run

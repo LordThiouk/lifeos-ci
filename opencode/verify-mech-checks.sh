@@ -4,6 +4,7 @@
 #   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
 #       [--base main] --out <rapport.md> [--json <rapport.json>]
 #       [--work-dir <dir>] [--allow-fail] [--no-copy] [--extra-repo <dir>]...
+#       [--merged-commits <liste>] | --list-unanchored
 #
 # Lance, sur une copie du dépôt (jamais dans la cible) :
 #   - les tests (Flutter 3.44.8 ou PHPUnit/php -l selon le dépôt) ;
@@ -13,6 +14,9 @@
 #   - le scan de secrets (gitleaks).
 # --extra-repo (répétable) : dépôt annexe (extra_repos du run) où chercher une
 # preuve introuvable dans la cible (fichier absent, SHA absent ou non ancré).
+# --merged-commits : commits de PR fusionnées du même dépôt (merged-pr-commits.sh),
+# seuls commits acceptés hors de l'historique. Absente ou vide : aucun.
+# --list-unanchored : affiche les commits cités hors de l'historique, puis s'arrête.
 # Le rapport est injecté dans le prompt comme fait établi. Code 1 si un
 # contrôle critique échoue (sauf --allow-fail), pour ne pas dépenser de quota.
 set -euo pipefail
@@ -20,11 +24,11 @@ set -euo pipefail
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
-repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1
+repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1 merged_commits="" list_unanchored=0
 declare -a extra_repos=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -37,6 +41,8 @@ while [ "$#" -gt 0 ]; do
     --work-dir) work=${2-}; shift 2 ;;
     --allow-fail) allow_fail=1; shift ;;
     --no-copy) copy=0; shift ;;
+    --merged-commits) merged_commits=${2-}; shift 2 ;;
+    --list-unanchored) list_unanchored=1; shift ;;
     --extra-repo) extra_repos+=("${2-}"); shift 2 ;;
     -h|--help) usage ;;
     *) die "option inconnue : $1" ;;
@@ -44,7 +50,27 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
 [ -n "$isa" ] && [ -f "$isa" ] || die "--isa requis"
-[ -n "$out" ] || die "--out requis"
+[ -n "$out" ] || [ "$list_unanchored" -eq 1 ] || die "--out requis"
+
+# cited_shas : commits cités dans le texte lu sur stdin, backtickés (7–40 hex) ou précédés de SHA/commit.
+cited_shas() {
+  # shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+  grep -oE '`[0-9a-f]{7,40}`|(SHA|sha|commit|Commit)[ :]+[0-9a-f]{7,40}' 2>/dev/null \
+    | grep -oE '[0-9a-f]{7,40}`?$' | tr -d '`' || true
+}
+
+# in_history <sha> : le commit existe et est un ancêtre de HEAD.
+in_history() {
+  git -C "$repo" cat-file -e "$1^{commit}" 2>/dev/null \
+    && git -C "$repo" merge-base --is-ancestor "$1" HEAD 2>/dev/null
+}
+
+if [ "$list_unanchored" -eq 1 ]; then
+  while IFS= read -r sha; do
+    [ -z "$sha" ] || in_history "$sha" || printf '%s\n' "$sha"
+  done < <(cited_shas < "$isa" | sort -u)
+  exit 0
+fi
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -289,8 +315,52 @@ uv_dir_path() {
   return 1
 }
 
+# cd_dir_path <chemin> : une commande « cd <d> && … <chemin> » lit ce chemin depuis <d>, jusqu'au
+# « cd » suivant ou à la fin de la preuve. Affiche <d>/<chemin> si ce fichier est versionné.
+cd_dir_path() {
+  local p=$1 seg d w
+  local -a t=()
+  while IFS= read -r seg; do
+    seg=${seg#cd }
+    d=${seg%%[ ;&]*}
+    [[ "$d" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || continue
+    case "/$d/$p/" in */../*) continue ;; esac
+    read -r -a t <<< "$seg" || true
+    for w in "${t[@]}"; do
+      w=${w#[\"\'(]}; w=${w%%::*}; w=${w%[],;:.\"\')]}
+      [ "$w" = "$p" ] || [ "$w" = "./$p" ] || continue
+      if git -C "$repo" cat-file -e "HEAD:${d%/}/$p" 2>/dev/null; then
+        printf '%s/%s\n' "${d%/}" "$p"; return 0
+      fi
+      break
+    done
+  done < <(printf '%s\n' "$ev_text" \
+    | sed -E 's/(^|[^A-Za-z0-9_.\/-])cd +/\1\ncd /g' \
+    | sed -E 's/[]`].*$//' \
+    | grep -E '^cd [^ ;&]+ *(&&|;)' || true)
+  return 1
+}
+
+# outside_repo <chemin> : le texte ne cite ce chemin que sous la racine /tmp/, jamais en relatif.
+# Un tel fichier n'a jamais été dans le dépôt : signalé, à juger par le relecteur, sans bloquer.
+outside_repo() {
+  local p=$1 re
+  case "$p" in tmp/*) ;; *) return 1 ;; esac
+  case "/$p/" in */../*) return 1 ;; esac
+  re=$(printf '%s' "$p" | sed 's/[.]/[.]/g')
+  # Pas de tube vers grep -q : sur une grande ISA, il couperait printf et fausserait le code.
+  grep -qE "(^|[^A-Za-z0-9_.@/}~-])/$re([^A-Za-z0-9_]|\$)" <<< "$ev_text" || return 1
+  ! grep -qE "(^|[^A-Za-z0-9_.@/-])$re([^A-Za-z0-9_]|\$)" <<< "$ev_text"
+}
+
+# merged_pr_of <sha> : numéro de la PR fusionnée du même dépôt qui contient ce commit.
+merged_pr_of() {
+  [ -n "$merged_commits" ] && [ -f "$merged_commits" ] || return 1
+  awk -v s="$1" 'length($1)==40 && index($1,s)==1 && $2 ~ /^[0-9]+$/ {print $2; f=1; exit} END {exit !f}' "$merged_commits"
+}
+
 # ── Preuves : existence + ancrage au SHA ─────────────────────────────────────
-ev_status=PASS ev_missing=0 ev_unanchored=0 ev_total=0
+ev_status=PASS ev_missing=0 ev_unanchored=0 ev_total=0 ev_outside=0
 if [ -n "$feature" ]; then
   ev_paths=$("$script_dir/isa-features.sh" evidence "$isa" --feature "$feature" 2>/dev/null || true)
   ev_text=$("$script_dir/isa-features.sh" extract "$isa" --feature "$feature" 2>/dev/null || true)
@@ -312,8 +382,13 @@ while IFS= read -r p; do
       if ! git -C "$repo" cat-file -e "HEAD:$p" 2>/dev/null; then
         if ev_hit=$(uv_dir_path "$p"); then
           ev_notes+=("résolu (uv --directory) : $p -> $ev_hit")
+        elif ev_hit=$(cd_dir_path "$p"); then
+          ev_notes+=("résolu (cd) : $p -> $ev_hit")
         elif ev_hit=$(extra_find_path "$p"); then
           ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
+        elif outside_repo "$p"; then
+          ev_outside=$((ev_outside + 1))
+          ev_notes+=("hors dépôt, à juger : /$p")
         else
           ev_missing=$((ev_missing + 1))
           critical=1
@@ -368,30 +443,27 @@ while IFS= read -r p; do
   esac
 done <<< "$ev_paths"
 
-# SHA cités : backtickés (7–40 hex) ou précédés de SHA/commit.
-# shellcheck disable=SC2016 # regex en quotes simples : aucun backtick à évaluer
+# SHA cités : dans l'historique, ou dans une PR fusionnée du même dépôt (squash), ou dans un dépôt annexe.
 while IFS= read -r sha; do
   [ -n "$sha" ] || continue
-  sha=${sha//\`/}
-  sha=${sha#SHA}; sha=${sha#sha}; sha=${sha#commit}; sha=${sha#Commit}
-  sha=${sha#:}; sha=${sha# }
-  [ -n "$sha" ] || continue
-  if git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null \
-     && git -C "$repo" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+  if in_history "$sha"; then
     :
+  elif ev_hit=$(merged_pr_of "$sha"); then
+    ev_notes+=("SHA $sha dans la PR fusionnée #$ev_hit")
   elif ev_hit=$(extra_anchor_sha "$sha"); then
     ev_notes+=("SHA $sha ancré dans le dépôt annexe $ev_hit")
   else
     ev_unanchored=$((ev_unanchored + 1))
     critical=1
+    ev_notes+=("SHA non ancré : $sha")
   fi
-done < <(printf '%s\n' "$ev_text" | grep -oE '`[0-9a-f]{7,40}`|(SHA|sha|commit|Commit)[ :]+[0-9a-f]{7,40}' 2>/dev/null || true)
+done < <(printf '%s\n' "$ev_text" | cited_shas)
 
 if [ "$ev_missing" -gt 0 ] || [ "$ev_unanchored" -gt 0 ]; then
   ev_status=FAIL
   critical=1
 fi
-add "- Preuves : **$ev_status** — $ev_total fichier(s), $ev_missing absent(s), $ev_unanchored SHA non ancré(s)"
+add "- Preuves : **$ev_status** — $ev_total fichier(s), $ev_missing absent(s), $ev_unanchored SHA non ancré(s), $ev_outside hors dépôt"
 if [ "${#ev_notes[@]}" -gt 0 ]; then
   for ev_note in "${ev_notes[@]}"; do
     add "  - $ev_note"
@@ -443,12 +515,13 @@ if [ -n "$json_out" ]; then
     --arg goldens "$goldens_status" --arg goldens_detail "$goldens_detail" \
     --arg evidence "$ev_status" --argjson evidence_total "$ev_total" \
     --argjson evidence_missing "$ev_missing" --argjson evidence_unanchored "$ev_unanchored" \
+    --argjson evidence_outside "$ev_outside" \
     --arg secrets "$secrets_status" --arg secrets_detail "$secrets_detail" \
     '{project:$repo,feature:$feature,
       tests:{status:$tests,detail:$tests_detail},
       static:{status:$static,detail:$static_detail},
       goldens:{status:$goldens,detail:$goldens_detail},
-      evidence:{status:$evidence,total:$evidence_total,missing:$evidence_missing,unanchored:$evidence_unanchored},
+      evidence:{status:$evidence,total:$evidence_total,missing:$evidence_missing,unanchored:$evidence_unanchored,outside:$evidence_outside},
       secrets:{status:$secrets,detail:$secrets_detail}}' > "$json_out"
 fi
 
