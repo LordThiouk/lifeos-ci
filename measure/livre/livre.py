@@ -47,7 +47,8 @@ def item(s, l, neuf, avant):
             "file": s["file"], "station": s["station"], "class": s["class"], "overlap": drap}
 
 
-COUPES = {"tranches de 10 s": 10000, "sans tranches": None, "tranches de 30 s": 30000}
+COUPES = {"avant": False, "apres": True}  # sans ou avec le correctif des répétitions refusées
+RETIRE = classifier._drop_refused_repeats
 
 
 def pli(k):
@@ -63,13 +64,17 @@ def pli(k):
         A = (col("classifier_features"), [s["station"] for s in va], col("yamnet_features"), col("voice_music_features"))
         pr = classifier.predict_artifact_batch(art, *A, col("ina_autre_share").tolist()); sans = classifier.predict_artifact_batch({**art, "autre_guard": {}}, *A, None)
         o = out[v] = {"extraits": {s["id"]: (p["predicted_class"], p["overlap_music_speech"], p["overlap_score"], q["predicted_class"]) for s, p, q in zip(va, pr, sans)},
-                      "spans": {n: {} for n in COUPES}, "scores": {}, "timeline": {}}
+                      "spans": {n: {} for n in COUPES}, "scores": {}, "timeline": {}, "repetitions": {}}
         for f in sorted({s["file"] for s in va}):
             a = pickle.loads((W / f"{v}-{cle(f)}.pkl").read_bytes()); st = next(s["station"] for s in va if s["file"] == f)
-            for n, ms in COUPES.items():
-                o["spans"][n][f] = [(b.start_ms, b.end_ms, b.label.value, b.overlap_music_speech) for b in classifier.classify_spans(a, art, station=st, flag_window_ms=ms)]
+            for n, corrige in COUPES.items():
+                classifier._drop_refused_repeats = RETIRE if corrige else (lambda x, *_: x)
+                o["spans"][n][f] = [(b.start_ms, b.end_ms, b.label.value, b.overlap_music_speech) for b in classifier.classify_spans(a, art, station=st)]
+            classifier._drop_refused_repeats = RETIRE
+            apres = RETIRE(a, art, st); rep = lambda x: [b for b in x.timeline if b.source == "repeat"]
+            o["repetitions"][f] = {"posees": dict(Counter(b.label.value for b in rep(a))), "gardees": dict(Counter(b.label.value for b in rep(apres)))}
             ici = [s for s in va if s["file"] == f]
-            touche = [b for b in a.spans if any(b.start_ms < s["end_ms"] and b.end_ms > s["start_ms"] for s in ici)]
+            touche = [b for x in ((a,) if apres is a else (a, apres)) for b in x.spans if any(b.start_ms < s["end_ms"] and b.end_ms > s["start_ms"] for s in ici)]
             # Notes du drapeau autour des extraits : segment entier, puis tranches de 5 s et 10 s.
             fen = [(b.start_ms, b.end_ms) for b in touche]
             for b in touche:
@@ -77,7 +82,7 @@ def pli(k):
                     fen += [q for q in classifier._slices(b.start_ms, b.end_ms, ms) if any(q[0] < s["end_ms"] and q[1] > s["start_ms"] for s in ici)]
             fen = sorted(set(fen))
             o["scores"][f] = [[*q, r["predicted_class"], round(r["overlap_score"], 3)] for q, r in zip(fen, classifier.classify_windows(a, art, fen, station=st))]
-            o["timeline"][f] = {"avant_modele": [[b.start_ms, b.end_ms, b.label.value] for b in touche],
+            o["timeline"][f] = {"avant_modele": [[b.start_ms, b.end_ms, b.label.value] for b in touche if b in set(a.spans)], "avant_modele_corrige": [[b.start_ms, b.end_ms, b.label.value] for b in apres.spans if any(b.start_ms < s["end_ms"] and b.end_ms > s["start_ms"] for s in ici)], "repetitions_gardees": [[b.start_ms, b.end_ms, b.label.value] for b in rep(apres) if any(b.start_ms < s["end_ms"] and b.end_ms > s["start_ms"] for s in ici)],
                                 "ina": [[b.start_ms, b.end_ms, b.label.value] for b in a.ina_layer if any(b.start_ms < s["end_ms"] + 5000 and b.end_ms > s["start_ms"] - 5000 for s in ici)],
                                 "repetitions": [[b.start_ms, b.end_ms, b.label.value] for b in a.timeline if b.source == "repeat" and any(b.start_ms < s["end_ms"] + 5000 and b.end_ms > s["start_ms"] - 5000 for s in ici)]}
     return k, out
@@ -200,6 +205,7 @@ def main():
         o = out["vues"][v] = {"extraits": note(S, ext, L[v])}
         for nom in ("scores", "timeline"):
             prive[nom][v] = {f: x for k in range(K) for f, x in res[k][v][nom].items()}
+        o["repetitions"] = {q: dict(sum((Counter(x[q]) for k in range(K) for x in res[k][v]["repetitions"].values()), Counter())) for q in ("posees", "gardees")}
         lus = {}
         for n in COUPES:
             sp = {f: l for k in range(K) for f, l in res[k][v]["spans"][n].items()}; lus[n] = par_spans(S, sp); temps = par_temps(S, sp)
