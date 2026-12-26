@@ -16,8 +16,8 @@ Le lot précédent (51911411428) a échoué parce qu'un `sleep 450` a dépassé 
 
 ## 1. Tout de suite, dans la première minute : l'heure complète (ISC-13)
 Le script est prêt et testé : recopie-le **tel quel** dans `/tmp/lotc7_hour/heure.py`, puis lance-le en arrière-plan depuis `api/` :
-`mkdir -p /tmp/lotc7_hour && nohup uv run python /tmp/lotc7_hour/heure.py "$(cd .. && pwd)" /tmp/lotc7_hour 09:30:00 10:02:00 > /tmp/lotc7_hour/script.log 2>&1 &`
-Il lance le vrai worker (fenêtres et segments de 10 s) sur deux flux locaux jusqu'à **10:02:00 UTC**, coupe le second flux à 09:30 (`timeout` puis `unavailable` attendus) et écrit un point toutes les 2 minutes dans `/tmp/lotc7_hour/progress.log`. Il faut l'heure UTC 09:00 à 10:00 en entier.
+`mkdir -p /tmp/lotc7_hour && nohup uv run python /tmp/lotc7_hour/heure.py "$(cd .. && pwd)" /tmp/lotc7_hour 09:30:00 10:00:45 > /tmp/lotc7_hour/script.log 2>&1 &`
+Il lance le vrai worker (fenêtres et segments de 10 s) sur deux flux locaux jusqu'à **10:00:45 UTC**, coupe le second flux à 09:30 (`timeout` puis `unavailable` attendus) et écrit un point toutes les 2 minutes dans `/tmp/lotc7_hour/progress.log`. Il faut l'heure UTC 09:00 à 10:00 en entier.
 **Le pipeline mesure ton silence à toi, pas celui du script** : tant que l'écoute tourne, affiche ce point toi-même toutes les 2 à 3 minutes, entre deux tests ou en attendant : `sleep 110; tail -1 /tmp/lotc7_hour/progress.log`.
 
 ```python
@@ -69,7 +69,7 @@ stop_a()
 point("FINI")
 ```
 
-Quand `progress.log` dit `FINI` (vers 10:02), **sans filtrer ni retoucher le journal** : lance le ClickHouse de `docker-compose.yml` (image et port du dépôt), applique `migrations/clickhouse/003_ingestion.sql` puis `005_coverage_sampled.sql`, et depuis `api/` :
+Quand `progress.log` dit `FINI` (vers 10:01), **sans filtrer ni retoucher le journal** : lance le ClickHouse de `docker-compose.yml` (image et port du dépôt), applique `migrations/clickhouse/003_ingestion.sql` puis `005_coverage_sampled.sql`, et depuis `api/` :
 `uv run python -m antenly_api.eval.coverage --window=10s --hourly --load /tmp/lotc7_hour/data/states.jsonl`, puis la commande exacte de l'ISA `uv run python -m antenly_api.eval.coverage --window=10s --hourly`.
 Attendu : l'heure 09:00 publiée pour les deux chaînes (360 fenêtres, 0 trou), les heures entamées annoncées `PARTIELLE`, 0 fenêtre ajoutée si on rejoue. Vérifie `coverage_hour` par une requête. Arrête le conteneur ensuite. Si tu démarres après 09:00 UTC ou si l'heure est incomplète, laisse ISC-13 décochée et dis-le.
 
