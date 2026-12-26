@@ -6,6 +6,9 @@ Les preuves de l'ISA seront refaites après toi : ne juge pas leur fraîcheur. T
 Lecture seule : aucune modification, aucun commit, push ou merge, aucun workflow lancé, aucune machine distante. Tes essais vont dans `/tmp`. Sortie : aucun secret, IP, e-mail ni URL réelle.
 N'ouvre pas `models.txt`, `tools/annotation-clips`, `tools/engine-bench`.
 
+**Ne tue pas ta propre machine** (deux relectures ont été coupées à 11 minutes) : jamais `pkill`, `killall`, `kill -1`, `kill 0`, ni un motif de nom de processus ; arrête seulement le PID exact que tu as lancé. Ne remplis ni le disque ni la mémoire :
+pour un disque plein, seulement un lien vers `/dev/full`. Un seul test lourd à la fois, toujours sous `timeout`, sortie dans un fichier. N'arrête aucun conteneur ni service que tu n'as pas lancé.
+
 Un critère ne compte que si le comportement passe par `scripts/ingest/run_worker_v2.py`. Prouve chaque défaut par un essai réel court (le worker refuse la boucle locale par défaut ;
 pour un flux local : `ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK=1`). Une commande muette 360 s est coupée. Ne lance pas toute la suite (16 min) : seulement les tests utiles.
 
