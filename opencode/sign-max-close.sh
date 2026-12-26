@@ -64,8 +64,13 @@ ISA="$dir/$isa"
 CARRY="$(dirname "$isa")/fullrun-carry.json"
 [ -z "$(git -C "$dir" status --porcelain)" ] || refuse "copie de travail modifiée"
 head=$(git -C "$dir" rev-parse HEAD)
+# LifeOS ne contrôle une case cochée par un humain qu'avec la clé dans l'environnement : sans elle,
+# toute ISA qui en contient serait refusée. Même clé que sous $HOME, donnée au seul LifeOS.
+lifeos_bun() {
+  ISA_STAMP_KEY=$(cat "$HOME/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" 2>/dev/null || true) bun "$@"
+}
 # </dev/null : appelé dans des boucles qui lisent leur entrée standard.
-proof() { bun "$HERE/sign-max-close.mjs" "$1" --isa "$ISA" "${@:2}" </dev/null; }
+proof() { lifeos_bun "$HERE/sign-max-close.mjs" "$1" --isa "$ISA" "${@:2}" </dev/null; }
 
 bun "$LIFEOS_TOOLS/ISATool.ts" verify "$ISA" >&2 || refuse "empreinte de l'ISA invalide"
 
@@ -144,7 +149,7 @@ else
 fi
 
 undo() { git -C "$dir" checkout -q -- "$CARRY"; }
-bun "$LIFEOS_TOOLS/FullRunSignBuild.ts" --isa "$ISA" --step "$step" >&2 || { undo; refuse "signature impossible"; }
+lifeos_bun "$LIFEOS_TOOLS/FullRunSignBuild.ts" --isa "$ISA" --step "$step" >&2 || { undo; refuse "signature impossible"; }
 # Relecture : la signature écrite ouvre bien la suite, et rien d'autre n'a bougé.
 proof signed --step "$step" || { undo; refuse "signature non relue"; }
 proof prove --target 7 || { undo; refuse "la signature n'ouvre pas la clôture"; }

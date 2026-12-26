@@ -46,7 +46,7 @@ cat > "$isa" <<'ISA'
 ---
 task: demo
 phase: climbing
-progress: 0/3
+progress: 0/4
 ---
 # Démo
 ## Problem
@@ -76,6 +76,7 @@ Rendre le calcul juste.
 
 ### F2 · Rendu
 - [ ] ISC-2: src/b.txt contient le bon rendu
+- [ ] ISC-3: le rendu est accepté [scope:human — accord du propriétaire]
 
 ## Not yet specified
 
@@ -94,6 +95,9 @@ code=$(git rev-parse --short HEAD)
 isatool tick "$isa" --isc ISC-1 --evidence "lecture de src/a.txt : v1, code 0 [@$code]"
 isatool tick "$isa" --isc ISC-2 --evidence "lecture de src/b.txt : v1, code 0 [@$code]"
 isatool tick "$isa" --isc ANTI-1 --evidence "aucune porte modifiée, relu dans le diff [@$code]"
+# Une case cochée par un humain : LifeOS ne la contrôle qu'avec la clé dans l'environnement.
+cle() { ISA_STAMP_KEY=$(cat "$HOME/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key") "$@"; }
+cle isatool human-tick "$isa" --isc ISC-3 --evidence "rendu relu et accepté par le propriétaire" --by Proprio
 git commit -qam isa
 cat > "$tmp/plan.mjs" <<'JS'
 const c = await import(process.env.LIFEOS_TOOLS + "/FullRunCarry.ts");
@@ -101,10 +105,11 @@ const isa = process.argv[2], fp = c.fingerprintOfIsaFile(isa), sha = c.repoHead(
 const s = { status: "pass", at: new Date().toISOString(), fp, sha };
 if (!c.exportCarry(isa, { 1: s, 2: s, 3: s })) process.exit(1);
 JS
-bun "$tmp/plan.mjs" "$PWD/$isa"
-signer --step 4
-signer --step 5 --feature F1 --agents code-reviewer,forge,silas
-signer --step 5 --feature F2 --agents code-reviewer,forge,silas
+cle bun "$tmp/plan.mjs" "$PWD/$isa"
+cle signer --step 4
+cle signer --step 5 --feature F1 --agents code-reviewer,forge,silas
+cle signer --step 5 --feature F2 --agents code-reviewer,forge,silas
+unset ISA_STAMP_KEY # la porte doit fournir la clé elle-même, comme en production
 git add -A
 git commit -qm carry
 carry=plans/demo/fullrun-carry.json
@@ -235,6 +240,9 @@ new; isatool untick "$isa" --isc ISC-2 --reason "relecture : le résultat ne cor
 refused "case rouverte" 6 "cases ouvertes"
 new; jq '.payload.steps["5"].at="2030-01-01T00:00:00Z"' "$carry" > x && mv x "$carry"; git commit -qam forge
 refused "signature falsifiée" 6 "signature invalide"
+new; sed -i 's/accepté par le propriétaire (par Proprio/accepté par un agent (par Proprio/' "$isa"; isatool adopt "$isa"; git commit -qam fausse-coche
+grep -q 'accepté par un agent' "$isa" || fail "fausse coche non posée"
+refused "coche humaine falsifiée" 6 "étapes 1 à 5 non prouvées"
 new; printf 'cd%.0s' $(seq 32) > "$HOME/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key"
 refused "mauvaise clé" 6 "empreinte de l'ISA invalide"
 printf 'ab%.0s' $(seq 32) > "$HOME/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key"
@@ -258,7 +266,7 @@ for (const [id, r] of Object.entries(c.readAllSignedSteps(isa))) {
 }
 if (!c.exportCarry(isa, steps)) process.exit(1);
 JS
-six; bun "$tmp/sans5.mjs" "$PWD/$isa"; git commit -qam sans-5
+six; cle bun "$tmp/sans5.mjs" "$PWD/$isa"; git commit -qam sans-5
 refused "étape 7, étape 5 jamais signée" 7 "étapes 1 à 6 non prouvées"
 
 # --- Un outil de signature défaillant ne laisse rien derrière lui ---
