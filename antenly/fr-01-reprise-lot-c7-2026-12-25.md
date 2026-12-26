@@ -15,10 +15,62 @@ Le lot précédent (51911411428) a échoué parce qu'un `sleep 450` a dépassé 
 - Si tu reprends après un autre modèle : lis `git log -8` et les preuves déjà commitées sur le HEAD de code `97eeefcc`, ne les refais pas. Regarde `/tmp/lotc7_hour` : si le worker de l'heure n'a pas tourné sans interruption de 09:00 à 10:00, laisse ISC-13 non prouvée, finis tout le reste et dis-le.
 
 ## 1. Tout de suite, dans la première minute : l'heure complète (ISC-13)
-Lance en arrière-plan, sortie dans `/tmp`, le vrai worker sur deux flux locaux en temps réel (réutilise `start_realtime_stream` de `api/tests/ingest/worker_v2_helpers.py`, `hold_s` de 5400 s, un petit script dans `/tmp`) :
-mets `ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK=1` dans son environnement (le worker refuse la boucle locale par défaut) ; fenêtres d'état de 10 s, segments de 10 s, durée allant jusqu'à **10:02:00 UTC**. Il faut l'heure UTC 09:00 à 10:00 en entier. Coupe le second flux vers 09:30 pour voir `timeout` puis `unavailable`.
-Vers 10:01, **sans filtrer ni retoucher le journal** : lance le ClickHouse de `docker-compose.yml` (image et port du dépôt), applique `migrations/clickhouse/003_ingestion.sql` puis `005_coverage_sampled.sql`, et depuis `api/` :
-`uv run python -m antenly_api.eval.coverage --window=10s --hourly --load <data-dir>/states.jsonl`, puis la commande exacte de l'ISA `uv run python -m antenly_api.eval.coverage --window=10s --hourly`.
+Le script est prêt et testé : recopie-le **tel quel** dans `/tmp/lotc7_hour/heure.py`, puis lance-le en arrière-plan depuis `api/` :
+`mkdir -p /tmp/lotc7_hour && nohup uv run python /tmp/lotc7_hour/heure.py "$(cd .. && pwd)" /tmp/lotc7_hour 09:30:00 10:02:00 > /tmp/lotc7_hour/script.log 2>&1 &`
+Il lance le vrai worker (fenêtres et segments de 10 s) sur deux flux locaux jusqu'à **10:02:00 UTC**, coupe le second flux à 09:30 (`timeout` puis `unavailable` attendus) et écrit un point toutes les 2 minutes dans `/tmp/lotc7_hour/progress.log`. Il faut l'heure UTC 09:00 à 10:00 en entier.
+**Le pipeline mesure ton silence à toi, pas celui du script** : tant que l'écoute tourne, affiche ce point toi-même toutes les 2 à 3 minutes, entre deux tests ou en attendant : `sleep 110; tail -1 /tmp/lotc7_hour/progress.log`.
+
+```python
+"""Heure d'écoute ISC-13 : vrai worker, deux flux locaux, un point toutes les 2 min."""
+import datetime as dt, json, os, subprocess, sys, time
+from pathlib import Path
+ROOT, OUT, CUT, END = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+STEP = float(os.environ.get("POINT_S", "120"))
+sys.path.insert(0, str(ROOT / "api/tests/ingest"))
+from worker_v2_helpers import start_realtime_stream
+
+def at(hms):
+    h, m, s = map(int, hms.split(":"))
+    return dt.datetime.now(dt.UTC).replace(hour=h, minute=m, second=s, microsecond=0).timestamp()
+
+cut, end = at(CUT), at(END)
+data = OUT / "data"
+data.mkdir(parents=True)
+a, stop_a, _ = start_realtime_stream(hold_s=5400)
+b, stop_b, _ = start_realtime_stream(hold_s=5400)
+(OUT / "channels.csv").write_text(f"channel_id,source,url\nch-hour-a,http,{a}\nch-hour-b,http,{b}\n")
+worker = subprocess.Popen(
+    [sys.executable, str(ROOT / "scripts/ingest/run_worker_v2.py"), "--channels", str(OUT / "channels.csv"),
+     "--data-dir", str(data), "--duration", str(int(end - time.time())), "--segment-s", "10", "--state-window-s", "10"],
+    env={**os.environ, "ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK": "1"},
+    stdout=(OUT / "worker.log").open("w"), stderr=subprocess.STDOUT)
+
+def point(note=""):
+    seen = {}
+    path = data / "states.jsonl"
+    for line in path.read_text().splitlines() if path.exists() else []:
+        row = json.loads(line)
+        c = seen.setdefault(row["channel_id"][-1], {})
+        c[row["state"]] = c.get(row["state"], 0) + 1
+    text = f"{dt.datetime.now(dt.UTC):%H:%M:%S} worker={'en marche' if worker.poll() is None else worker.returncode} {seen} {note}"
+    with (OUT / "progress.log").open("a") as log:
+        log.write(text + "\n")
+    print(text, flush=True)
+
+(OUT / "pids").write_text(f"script={os.getpid()} worker={worker.pid}\n")
+next_point, done = 0.0, False
+while worker.poll() is None:
+    if not done and time.time() >= cut:
+        stop_b(); done = True; point("second flux coupe")
+    if time.time() >= next_point:
+        point(); next_point = time.time() + STEP
+    time.sleep(1)
+stop_a()
+point("FINI")
+```
+
+Quand `progress.log` dit `FINI` (vers 10:02), **sans filtrer ni retoucher le journal** : lance le ClickHouse de `docker-compose.yml` (image et port du dépôt), applique `migrations/clickhouse/003_ingestion.sql` puis `005_coverage_sampled.sql`, et depuis `api/` :
+`uv run python -m antenly_api.eval.coverage --window=10s --hourly --load /tmp/lotc7_hour/data/states.jsonl`, puis la commande exacte de l'ISA `uv run python -m antenly_api.eval.coverage --window=10s --hourly`.
 Attendu : l'heure 09:00 publiée pour les deux chaînes (360 fenêtres, 0 trou), les heures entamées annoncées `PARTIELLE`, 0 fenêtre ajoutée si on rejoue. Vérifie `coverage_hour` par une requête. Arrête le conteneur ensuite. Si tu démarres après 09:00 UTC ou si l'heure est incomplète, laisse ISC-13 décochée et dis-le.
 
 ## 2. Pendant ce temps : image et tests
