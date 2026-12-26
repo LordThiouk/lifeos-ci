@@ -284,6 +284,11 @@ archive
 grep -rq FUITE "$S/arc" && ko "5 archive en clair dans un dépôt non privé"
 enc=$(find "$S/arc" -name '*.age' | head -1)
 [ -n "$enc" ] || ko "5 archive chiffrée absente"
+# En-tête lisible sans clé (relu par sign-max-close.sh) : champs du verdict, rien d'autre.
+tete=$(find "$S/arc" -name RUN.txt | head -1)
+[ -n "$tete" ] || ko "5 en-tête du run absent"
+grep -vqE '^(run|agent|etape|feature|branche|isa|statut|verdict|sha)=' "$tete" && ko "5 champ inattendu dans l'en-tête du run"
+grep -qxiE 'verdict=pass' "$tete" || ko "5 verdict absent de l'en-tête du run"
 age -d -i "$T/age.key" "$enc" | tar -xzO 2>/dev/null | grep -c FUITE-rapport >/dev/null || ko "5 archive chiffrée illisible"
 while read -r ref; do
   git --git-dir="$R" grep -qE 'FUITE-(rapport|tests|std)' "$ref" 2>/dev/null && ko "5 contenu en clair sur $ref"
