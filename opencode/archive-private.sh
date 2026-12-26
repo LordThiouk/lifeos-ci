@@ -136,6 +136,17 @@ if [ "$mode" = chiffre ]; then
       jq -r '.[] | "\(.RuleID) ligne \(.StartLine)"' "$work/gitleaks.json" 2>/dev/null | sort | uniq -c
     fi
   } > "$work/enc/CAUSE.txt"
+  # Lisible sans clé aussi : quel verdict porte ce run. Mêmes champs que la branche de verdict de
+  # la cible, sans texte d'agent ; une signature peut ainsi le relire (sign-max-close.sh).
+  {
+    printf 'run=%s\n' "$run"
+    for m in "${metas[@]+"${metas[@]}"}"; do
+      case "$m" in
+        agent=*|etape=*|feature=*|branche=*|isa=*|statut=*|verdict=*|sha=*)
+          printf '%s\n' "$m" | tr -d '\r' | head -n 1 | tr -cd 'A-Za-z0-9._/+=\n-' ;;
+      esac
+    done
+  } > "$work/enc/RUN.txt"
   src="$work/enc"
 fi
 

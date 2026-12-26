@@ -108,6 +108,19 @@ Les diffs et les blocs de code sont ignorés. Une seule bascule par run : si le
 modèle de secours est aussi épuisé, le run finit avec le statut `quota`, sans
 lien suivant.
 
+## Signer les étapes 6 (max) et 7 (close)
+
+`fr-sign-close.yml`, à la main et par le propriétaire seulement. Aucun modèle : la porte est
+`opencode/sign-max-close.sh`, la signature celle de LifeOS (`FullRunSignBuild.ts`). Un doute = aucune signature.
+
+- **Étape 6** (`step=6`, `max_run_id=<run de Max global>`) : étapes 1 à 5 signées, aucune case ouverte, un PASS de
+  Max à jour pour **chaque** feature de l'ISA (même contenu, aucun code changé depuis), et un Max global réussi sur
+  le commit **exact** de la branche. Un commit de plus, même de documentation, et il faut rejouer Max global.
+- **Étape 7** (`step=7`) : étape 6 signée pour l'état actuel, aucune case ouverte, complétude LifeOS jugée comme si
+  la phase était déjà `complete`.
+
+Le workflow ne pousse que le fichier de signatures. Il ne change ni l'ISA, ni sa phase, et ne fusionne rien.
+
 ## Clé de porte : `start_step`
 
 Input facultatif du workflow (vide par défaut). `start_step=verify` (ou `build`, `max`, `close`, `0` à `7` ; jamais `deploy`) demande au run de démarrer à cette étape. C'est une **demande**, pas un forçage : LifeOS (`FullRunCarry.proveStart`) n'ouvre la porte que si chaque étape avant a un verdict signé (HMAC `isa_stamp`) ancré sur le commit actuel ; sinon le run redescend à la première étape non prouvée et la raison est écrite dans le log et dans le mandat de l'agent. Si l'étape demandée échoue, retour au build. La valeur passe par l'environnement d'opencode (`FULLRUN_START_STEP`, posé par `run-fullrun.sh`), que l'agent ne peut pas modifier. Aucune garde n'est affaiblie : Max PASS reste obligatoire à la fin. Nécessite la version de LifeOS qui contient `start_step` (`lifeos_ref`) ; une version plus ancienne ignore simplement la variable.

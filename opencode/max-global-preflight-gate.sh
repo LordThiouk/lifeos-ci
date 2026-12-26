@@ -8,6 +8,8 @@
 #
 #   max-global-preflight-gate.sh check --isa I --preflight-feature F1+F2
 #     → exit 0 OK ; 1 refus fail-closed (stderr explicite) ; 2 usage
+#   max-global-preflight-gate.sh features --isa I
+#     → features atomiques de l'ISA, une par ligne (aucun regroupement)
 #
 # Règles (toutes obligatoires) :
 #   1. Chaque feature atomique de ## Features apparaît dans preflight_feature.
@@ -222,5 +224,9 @@ cmd=${1-}
 shift || true
 case "$cmd" in
   check) cmd_check "$@" ;;
+  features)
+    if [ "${1-}" != --isa ] || [ ! -f "${2-}" ]; then die "features : --isa fichier requis"; fi
+    list_atomic_features "$2" | while IFS= read -r f; do normalize_feat "$f"; echo; done | sort -uV
+    ;;
   *) die "commande inconnue : $cmd" ;;
 esac
