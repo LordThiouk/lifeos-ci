@@ -9,8 +9,9 @@ N'ouvre pas `models.txt`, `tools/annotation-clips`, `tools/engine-bench`.
 Un critère ne compte que si le comportement passe par `scripts/ingest/run_worker_v2.py`. Prouve chaque défaut par un essai réel court (le worker refuse la boucle locale par défaut ;
 pour un flux local : `ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK=1`). Une commande muette 360 s est coupée. Ne lance pas toute la suite (16 min) : seulement les tests utiles.
 
-Déjà corrigé, à ne pas signaler de nouveau sauf si c'est encore faux : les défauts des runs 51798530250, 51819880348, 51826004884 et 51840920626 (`git log`). Commence par le dernier commit, que personne n'a relu :
-absence du worker écrite `offline` / `worker_absent` (`_fill_absence`), fusion entre serveurs (`merge_servers`), `--load` avec plusieurs journaux. Fais tourner une vraie bascule (`test_worker_v2_jetstream.py`, Docker) et charge ses journaux.
+Déjà corrigé, à ne pas signaler de nouveau sauf si c'est encore faux : les défauts des runs 51798530250, 51819880348, 51826004884, 51840920626, 51848105345 et 51861503233 (`git log`). Commence par le dernier commit, que personne n'a relu :
+la garde réseau du noyau (`netguard.restrict_connect`, `require_child_guard`, `ffmpeg_tap._ffmpeg_preexec`) et le ffmpeg modifié de `Dockerfile.ingest-v2` (construis l'image). Attaque-la comme un pirate : `httpproxy://127.0.0.1:<port>/x.ts`, playlist
+imbriquée, `EXT-X-KEY`, `EXT-X-MAP`, redirection, UDP, fichier local, ffprobe, environnement hérité, noyau sans Landlock (mets `ANTENLY_FFMPEG_HLS_GUARD=1` pour l'image). Vérifie aussi que HTTP, HTTPS, HLS et HLS chiffré passent toujours.
 Choix de conception assumé et documenté (`docs/ingestion-v2.md`) : si un seul serveur perd la file, primaire et secours écoutent tous deux un moment. Ce n'est pas un défaut, sauf si le doublon est compté deux fois ou si la doc dit autre chose.
 
 Cherche, dans cet ordre, en 35 minutes au plus :

@@ -9,10 +9,10 @@ Une preuve ne compte que si elle nomme un test qui lance le vrai worker, là où
 
 ## 1. Tout de suite, dans la première minute : l'heure complète (ISC-13)
 Lance en arrière-plan, sortie dans `/tmp`, le vrai worker sur deux flux locaux en temps réel (réutilise `start_realtime_stream` de `api/tests/ingest/worker_v2_helpers.py`, `hold_s` de 5400 s, un petit script dans `/tmp`) :
-mets `ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK=1` dans son environnement (le worker refuse la boucle locale par défaut) ; fenêtres d'état de 10 s, segments de 10 s, durée allant jusqu'à **01:01:00 UTC du 2026-12-26** (l'heure visée commence à minuit UTC, tu démarres juste avant). Il faut l'heure UTC 00:00 à 01:00 en entier. Coupe le second flux vers 00:30 pour voir `timeout` puis `unavailable`.
-Vers 01:01, **sans filtrer ni retoucher le journal** : lance le ClickHouse de `docker-compose.yml` (image et port du dépôt), applique `migrations/clickhouse/003_ingestion.sql` puis `005_coverage_sampled.sql`, et depuis `api/` :
+mets `ANTENLY_INGEST_ALLOW_PRIVATE_NETWORK=1` dans son environnement (le worker refuse la boucle locale par défaut) ; fenêtres d'état de 10 s, segments de 10 s, durée allant jusqu'à **02:02:00 UTC**. Il faut l'heure UTC 01:00 à 02:00 en entier. Coupe le second flux vers 01:30 pour voir `timeout` puis `unavailable`.
+Vers 02:01, **sans filtrer ni retoucher le journal** : lance le ClickHouse de `docker-compose.yml` (image et port du dépôt), applique `migrations/clickhouse/003_ingestion.sql` puis `005_coverage_sampled.sql`, et depuis `api/` :
 `uv run python -m antenly_api.eval.coverage --window=10s --hourly --load <data-dir>/states.jsonl`, puis la commande exacte de l'ISA `uv run python -m antenly_api.eval.coverage --window=10s --hourly`.
-Attendu : l'heure 00:00 publiée pour les deux chaînes (360 fenêtres, 0 trou), les heures entamées annoncées `PARTIELLE`, 0 fenêtre ajoutée si on rejoue. Vérifie `coverage_hour` par une requête. Arrête le conteneur ensuite. Si tu démarres après 00:00 UTC ou si l'heure est incomplète, laisse ISC-13 décochée et dis-le.
+Attendu : l'heure 01:00 publiée pour les deux chaînes (360 fenêtres, 0 trou), les heures entamées annoncées `PARTIELLE`, 0 fenêtre ajoutée si on rejoue. Vérifie `coverage_hour` par une requête. Arrête le conteneur ensuite. Si tu démarres après 01:00 UTC ou si l'heure est incomplète, laisse ISC-13 décochée et dis-le.
 
 ## 2. Pendant ce temps : image et tests
 Aucune commande au premier plan de plus de 5 minutes ; les longues vont en arrière-plan vers un fichier, une ligne d'avancement par minute.
