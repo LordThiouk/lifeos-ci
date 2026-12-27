@@ -48,9 +48,10 @@ jobs:
           PRE: ${{ matrix.job.prelist }}
         run: CIBLE="$PWD/target" python3 "ci/measure/$PRE"
       - name: Écriture sur le jeu de données privé, prouvée avant de capturer (facultatif)
+        id: ecriture
         if: matrix.job.depot != ''
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_WRITE_TOKEN }}
           CORPUS_REPO: ${{ matrix.job.corpus }}
           PREFIXE: ${{ matrix.job.depot }}
         run: |
@@ -161,9 +162,9 @@ jobs:
           git push -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/$REPO" "HEAD:refs/heads/fullrun-logs/$JOB-$GITHUB_RUN_ID" >/dev/null 2>&1 || { echo "::error::envoi impossible"; exit 1; }
           echo "modèles envoyés"
       - name: Audio capturé vers le jeu de données privé (facultatif, jamais dans les artefacts)
-        if: always() && matrix.job.depot != ''
+        if: always() && matrix.job.depot != '' && steps.ecriture.outcome == 'success'
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_WRITE_TOKEN }}
           CORPUS_REPO: ${{ matrix.job.corpus }}
           PREFIXE: ${{ matrix.job.depot }}
         run: DOSSIER="$RUNNER_TEMP/prive/depot" "$RUNNER_TEMP/hf/bin/python" ci/measure/capture/depot.py envoi
