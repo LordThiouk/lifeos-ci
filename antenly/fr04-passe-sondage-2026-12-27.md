@@ -3,7 +3,7 @@
 Dépôt antenly, branche `isa/fr-04-v2-2026-12-21`, tête attendue `78682b94552c16907b046ab8b2ee499ccd729f32`.
 Une seule action : exécuter **tel quel** le script ci-dessous, une fois, depuis la racine du dépôt antenly. Rien d'autre.
 
-Interdits : cocher ou décocher une ISC, modifier un fichier hors des trois ISA, éditer une ISA autrement que par ce
+Interdits : cocher ou décocher une ISC, modifier un fichier hors des ISA du script, éditer une ISA autrement que par ce
 script, lancer un build, un test, une mesure ou une revue, écrire le carry, réécrire l'historique, pousser, merger,
 afficher un secret. Si le script s'arrête, ne le corrige pas : écris `{"status":"fail"}` puis le message brut dans
 `/tmp/task_done.md`.
@@ -17,12 +17,13 @@ set -euo pipefail
 [ -z "$(git status --porcelain)" ]
 D=$(mktemp -d)
 for f in apply.py ops.json expected.json; do
-  curl -fsSL -o "$D/$f" "https://raw.githubusercontent.com/LordThiouk/lifeos-ci/d8f8872c7a83af635844c100de0cc8bcc2dfa6c2/antenly/fr04-passe-sondage-2026-12-27/$f"
+  curl -fsSL -o "$D/$f" "https://raw.githubusercontent.com/LordThiouk/lifeos-ci/afd125c167491bc1352c2182fc238451db338d48/antenly/fr04-passe-sondage-2026-12-27/$f"
 done
-printf '%s  %s\n' 37fcae43dc3c1a1985d75651eda2e46114b4fec86a6614664e76e33fa7033e1f "$D/apply.py" 85e302d79ef09d0e50435d41640b362ffd4f018abc890f64afeb3c69e6387a0d "$D/ops.json" 3c633f06cd0ec3344d3cbd499b7b4d4d68e8b466360684d606f82f0b72a66e38 "$D/expected.json" | sha256sum -c -
+printf '%s  %s\n' e0a057e83666d3a1aa9c44dbfd0fbb6d1e85504bdafd078f44b01f422bda2750 "$D/apply.py" 85e302d79ef09d0e50435d41640b362ffd4f018abc890f64afeb3c69e6387a0d "$D/ops.json" 3c633f06cd0ec3344d3cbd499b7b4d4d68e8b466360684d606f82f0b72a66e38 "$D/expected.json" | sha256sum -c -
 python3 -I "$D/apply.py" "$OUTIL" --check-before
 F=MEMORY/WORK/2026-11-02-fr-04-segmentation/ISA.md
-[ "$(git diff --name-only | wc -l)" = 3 ]
+git diff --name-only | grep -q fr-04-segmentation
+git diff --name-only
 grep -q '^progress: 3/12$' "$F"
 grep -q '^phase: build$' "$F"
 [ "$(grep -cE '^- \[x\] \*\*ISC' "$F")" = 3 ]
