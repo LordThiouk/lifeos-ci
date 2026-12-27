@@ -7,7 +7,10 @@ ISA : `MEMORY/WORK/2026-12-25-fr-01-live-social-streams/ISA.md`. Le code est dé
 Tête égale à la tête attendue ; `git status --short` vide ; dans `fullrun-carry.json`, les étapes 1, 2 et 3 sont `pass` avec la même `scope_fp`.
 
 ## 2. Contrôle mécanique (sorties brutes dans le compte rendu)
-- Dans `api/` : `uv run pytest -q -rfs tests/ingest/test_social_*.py tests/ingest/test_ffmpeg_lgpl.py` puis `uv run ruff check .`.
+- **Ne reste jamais plus de 60 s sans sortie** : le harnais coupe un agent silencieux. Les tests durent environ 17 min, lance-les donc en arrière-plan, dans `api/` :
+  `nohup uv run pytest -v -rfs tests/ingest/test_social_*.py tests/ingest/test_ffmpeg_lgpl.py > /tmp/social.log 2>&1 &`
+- Puis répète, un appel à la fois, avec une phrase d'avancement entre deux appels : `sleep 45; tail -n 3 /tmp/social.log`, jusqu'à la ligne finale `passed` ou `failed`.
+- Ensuite `uv run ruff check .`.
 - Un test qui ne peut pas tourner parce qu'un outil système est absent (ffmpeg, docker, gitleaks) est listé avec la raison ; tout autre échec donne `fail`.
 - `Dockerfile.ingest-v2` : `asetpts` et le démultiplexeur `dash` sont bien dans les listes `--enable-*`.
 
