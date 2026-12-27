@@ -65,7 +65,7 @@ opt_allowed() {
       case "$name" in
         --all|--workspace|--release|--lib|--bins|--tests|--doc|--no-fail-fast)
           printf 'none'; return 0 ;;
-        --package) printf 'value'; return 0 ;;
+        --package|--manifest-path) printf 'value'; return 0 ;;
       esac ;;
     js)
       case "$name" in
@@ -263,6 +263,10 @@ validate_test_cmd() {
             fi
           fi
           if ! check_value "$val"; then
+            return 1
+          fi
+          # Un manifeste cargo ne peut être qu'un fichier Cargo.toml du dépôt.
+          if [ "$name" = "--manifest-path" ] && [ "${val##*/}" != "Cargo.toml" ]; then
             return 1
           fi
         fi

@@ -152,7 +152,7 @@ extract_iscs() {
 # Chemins candidats : backticks et chemins nus avec une extension connue.
 extract_paths() {
   local file=$1
-  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|jsonl|json|xml|plist|gradle|properties|sh|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
+  grep -oE '([A-Za-z0-9_.@-]+/)+[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|toml|jsonl|json|xml|plist|gradle|properties|sh|rs|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)|[A-Za-z0-9_.@-]+\.(dart|php|md|ya?ml|toml|jsonl|json|xml|plist|gradle|properties|sh|rs|ts|tsx|js|jsx|kt|swift|java|py|png|jpe?g|golden)' "$file" 2>/dev/null \
     | tr -d '`' \
     | sed -E 's/^[<]+//; s/[),;:<>]+$//' \
     | grep -vE '^[A-Za-z][A-Za-z0-9+.-]*://' \
