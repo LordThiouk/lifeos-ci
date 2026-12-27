@@ -110,12 +110,12 @@ def injection(job):
         rows = par_variante[nom_v]
         blocs, evenements = blocs_de(rows, residuel)
         vus = list(evenements) + [b for b in blocs if b.label is ClassLabel.AUTRE]
-        res["variantes"][nom_v] = {
-            "vu_autre": P.couverture(rows, debut, fin, "autre") > 0 and P.couverture(vus, debut, fin, "autre") >= 0.5,
-            "dit_musique": P.couverture(rows, debut, fin, "musique") > 0.5,
-            "segment": P.couverture([b for b in blocs if b.label.value in P.RESIDUS], debut, fin, "autre") >= 0.5,
-            "classe": max(("parole", "musique", "pub", "jingle", "silence", "autre"),
-                          key=lambda c: P.couverture(rows, debut, fin, c))}
+        res["variantes"][nom_v] = [  # ordre : voir `champs_variante` (compact : sortie plafonnée)
+            int(P.couverture(rows, debut, fin, "autre") > 0 and P.couverture(vus, debut, fin, "autre") >= 0.5),
+            int(P.couverture(rows, debut, fin, "musique") > 0.5),
+            int(P.couverture([b for b in blocs if b.label.value in P.RESIDUS], debut, fin, "autre") >= 0.5),
+            max(("parole", "musique", "pub", "jingle", "silence", "autre"),
+                key=lambda c: P.couverture(rows, debut, fin, c))]
     return res
 
 
@@ -169,10 +169,11 @@ def main():
             if hote is not None:
                 jobs += [("meme_station", n, hote, a, "autre_reel", d) for d in (10, 30)]
     out = {"essais": len(jobs), "variantes": [v[0] for v in VARIANTES],
+           "champs_variante": ["vu_autre", "dit_musique", "segment", "classe"],
            "garde_actuelle": {k: v for k, v in json.loads((ROOT / "api/src/antenly_api/segmentation/models/fr04-classifier.json").read_text())["autre_guard"].items()},
            "extraits": [{"numero": n, "ms_annotees": a["end_ms"] - a["start_ms"], "dbfs": round(niveaux[a["id"]], 1)} for n, a in enumerate(autres)]}
     RES.mkdir(parents=True, exist_ok=True)
-    save = lambda: (RES / "isc8.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
+    save = lambda: (RES / "isc8.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
     ctx = mp.get_context("spawn")
     essais = []
     with ProcessPoolExecutor(P.COEURS, mp_context=ctx) as pool:
