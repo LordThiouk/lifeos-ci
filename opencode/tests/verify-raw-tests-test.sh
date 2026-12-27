@@ -948,5 +948,31 @@ for bad in ../dehors /tmp absent engine evade 'a b' -x; do
   fi
 done
 
+
+# cargo : une ligne « test result: ok » par binaire ; les binaires filtrés affichent
+# « 0 passed » sans que ce soit un échec, mais chaque commande doit exécuter un test.
+cargo_block() { # <commande> <ligne de résultat…>
+  local cmd=$1; shift
+  printf '### verify-test-cmd: %s\n' "$cmd"
+  printf '%s\n' "$@"
+  printf '### rc=0\n'
+}
+cargo_gate() { bash "$S" gate --log "$T/cargo.log" 2>&1; }
+ran='test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.27s'
+none='test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s'
+red='test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s'
+
+cargo_block 'cargo test -p demo roundtrip' 'running 3 tests' "$ran" > "$T/cargo.log"
+eq "$(cargo_gate)" "PASS" "cargo : tests passés"
+cargo_block 'cargo test --manifest-path sub/Cargo.toml -p demo x' "$ran" "$none" > "$T/cargo.log"
+eq "$(cargo_gate)" "PASS" "cargo : binaire filtré à 0 à côté d'un test passé"
+cargo_block 'cargo test -p demo absent' "$none" > "$T/cargo.log"
+cargo_gate >/dev/null; eq "$?" "1" "cargo : aucune exécution = BLOCK"
+{ cargo_block 'cargo test -p demo a' "$ran"; cargo_block 'cargo test -p demo absent' "$none"; } > "$T/cargo.log"
+cargo_gate >/dev/null; eq "$?" "1" "cargo : une commande vide n'est pas couverte par une autre"
+cargo_block 'cargo test -p demo a' "$red" > "$T/cargo.log"
+cargo_gate >/dev/null; eq "$?" "1" "cargo : FAILED = BLOCK"
+{ cargo_block 'cargo test -p demo a' "$ran"; cargo_block 'pytest -q' 'test session starts' "$none"; } > "$T/cargo.log"
+cargo_gate >/dev/null; eq "$?" "1" "cargo : la ligne à 0 n'est ignorée que dans un bloc cargo"
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
