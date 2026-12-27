@@ -320,5 +320,43 @@ bash "$S" changed "$DRIVER" --feature F2 --repo "$repo2" --base main >/dev/null 
 after=$(git -C "$repo2" status --porcelain)
 eq "$after" "$before" "11 aucune écriture dans le dépôt cible"
 
+# --- 12. code et manifestes Rust : fichiers de la feature, hash et commandes ---
+rs="$T/rs-repo"; mkdir -p "$rs/core/src"; git -C "$rs" init -q
+printf 'fn a() {}\n' > "$rs/core/src/lib.rs"; printf '[package]\n' > "$rs/core/Cargo.toml"
+cat > "$T/rs-isa.md" <<'RS'
+## Test Strategy
+
+| isc | type | check | threshold | tool | anchors_to |
+|-----|------|-------|-----------|------|------------|
+| ISC-1 | test | a | ok | cargo test --manifest-path core/Cargo.toml -p demo roundtrip | literal |
+
+## Features
+
+### F1 · rust
+
+Fichiers : `core/src/lib.rs`.
+
+- [ ] ISC-1: a
+- [ ] ISC-2: b
+- [ ] ISC-3: c
+RS
+files=$(bash "$S" files "$T/rs-isa.md" --feature F1)
+printf '%s\n' "$files" | grep -qx 'core/src/lib.rs' && ok "12a .rs extrait" || ko "12a [$files]"
+printf '%s\n' "$files" | grep -qx 'core/Cargo.toml' && ok "12b .toml extrait" || ko "12b [$files]"
+h1=$(bash "$S" hash "$T/rs-isa.md" --feature F1 --repo "$rs")
+printf 'fn b() {}\n' >> "$rs/core/src/lib.rs"
+h2=$(bash "$S" hash "$T/rs-isa.md" --feature F1 --repo "$rs")
+[ "$h1" != "$h2" ] && ok "12c un .rs modifié change le hash" || ko "12c hash inchangé"
+cmds=$(bash "$S" test-cmds "$T/rs-isa.md" --feature F1 --repo "$rs")
+eq "$cmds" "cargo test --manifest-path core/Cargo.toml -p demo roundtrip" "12d --manifest-path accepté"
+. "$HERE/../test-cmd-validate.sh"
+validate_test_cmd 'cargo test --manifest-path=core/Cargo.toml' \
+  && ok "12e forme --manifest-path= acceptée" || ko "12e refusée"
+for c in 'cargo test --manifest-path /etc/Cargo.toml' 'cargo test --manifest-path ../x/Cargo.toml' \
+  'cargo test --manifest-path core/evil.sh' 'cargo test --manifest-path' \
+  'cargo test --config core/x.toml'; do
+  validate_test_cmd "$c" && ko "12f acceptée à tort [$c]" || ok "12f refusée [$c]"
+done
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
