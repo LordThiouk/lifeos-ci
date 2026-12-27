@@ -597,13 +597,37 @@ cmd_gate() {
     esac
   done < "$patterns"
 
+  # cargo imprime un résultat par binaire de test : « 0 passed » y désigne un binaire
+  # filtré, pas un échec. Chaque commande cargo doit en revanche exécuter un test ;
+  # ses lignes à zéro sont ensuite ignorées par les signatures d'échec.
+  local scanned
+  scanned=$(mktemp) || gate_block "fichier temporaire impossible"
+  if ! awk '
+    function close_block() { if (cargo && !ran) empty = 1; cargo = 0 }
+    /^### verify-test-cmd: / {
+      close_block()
+      cargo = ($0 ~ /^### verify-test-cmd: cargo ([^ ]+ )*test( |\r?$)/); ran = 0
+    }
+    cargo && /^test result: ok\. [1-9][0-9]* passed;/ { ran = 1 }
+    /^### rc=/ { close_block() }
+    cargo && /^test result: ok\. 0 passed; 0 failed;/ { next }
+    { print }
+    END { close_block(); exit empty }
+  ' "$log" > "$scanned"; then
+    rm -f "$scanned"
+    gate_block "commande cargo sans aucun test exécuté"
+  fi
+
   local re
   for re in "${fail_re[@]:-}"; do
     [ -n "$re" ] || continue
-    if grep -Eq -- "$re" "$log" 2>/dev/null; then
+    if grep -Eq -- "$re" "$scanned" 2>/dev/null; then
+      rm -f "$scanned"
       gate_block "signature d'échec détectée ($re)"
     fi
   done
+
+  rm -f "$scanned"
 
   local -a tools=()
   local i t u seen found_tool
