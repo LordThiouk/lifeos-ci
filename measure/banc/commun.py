@@ -8,6 +8,7 @@ LOTS = ROOT / "data/annotation/fr04-lots"
 CORPUS = Path(os.environ.get("CORPUS_DIR", "/nul"))
 W = Path(os.environ.get("BANC_TMP", "/tmp/wd"))
 RES = Path(os.environ.get("RESULT_DIR", "/tmp/res"))
+PRIVE = Path(os.environ.get("PRIVE_DIR", "/tmp/prive"))
 PRD = ("parole", "musique", "pub", "jingle")
 CLASSES = PRD + ("silence", "autre")
 SEED, K, CIBLE_DB = 20261102, 5, -20.0
