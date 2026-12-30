@@ -392,6 +392,10 @@ cmd_run() {
   for cmd in "${cmds[@]}"; do
     [ -n "$cmd" ] || continue
     printf '### verify-test-cmd: %s\n' "$cmd" | tee -a "$out"
+    # Version de ffmpeg vue par les tests (même PATH qu'eux), écrite dans la preuve.
+    local ffv
+    ffv=$(PATH="$run_path" bash -c 'command -v ffmpeg >/dev/null 2>&1 && ffmpeg -version 2>/dev/null | head -1' || true)
+    [ -z "$ffv" ] || printf '### ffmpeg: %s\n' "$ffv" | tee -a "$out"
     if ! validate_test_cmd "$cmd"; then
       printf '%s\n' 'BLOCK commande de test refusée (liste blanche)' | tee -a "$out"
       printf '%s\n' '### rc=1' | tee -a "$out"
