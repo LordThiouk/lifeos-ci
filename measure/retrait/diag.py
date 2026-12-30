@@ -28,7 +28,7 @@ def un(job):
             return [[s.start_ms - a, s.end_ms - a, s.label.value] for s in spans if s.start_ms < b and s.end_ms > a]
         lus = [(s.start_ms, s.end_ms) for s in relu.spans if s.start_ms < b and s.end_ms > a]
         cas.append({
-            "fenetre_ms": b - a, "premiere_lecture": v["predicted_class"],
+            "debut_ms": a, "fin_ms": b, "fenetre_ms": b - a, "premiere_lecture": v["predicted_class"],
             "avant_relissage": autour(brut.spans), "apres_relissage": autour(relu.spans),
             "sortie": autour(final),
             "bornes_inchangees": (a, b) in lus,
@@ -49,7 +49,13 @@ if __name__ == "__main__":
     noms = sorted(stations)[part::parts]
     out = []
     with ProcessPoolExecutor(4, mp_context=get_context("spawn")) as pool:
-        for c in pool.map(un, [(corpus, f, stations[f]) for f in noms]):
+        prive = []
+        for f, c in zip(noms, pool.map(un, [(corpus, f, stations[f]) for f in noms])):
             out += c
+            stem = f.split("/")[-1].rsplit(".", 1)[0]
+            prive += [(stem, f"{x.pop('debut_ms')}-{x.pop('fin_ms')}") for x in c]
+    if os.environ.get("PRIVE_DIR"):
+        Path(os.environ["PRIVE_DIR"], "liste.json").write_text(json.dumps(
+            {"fichiers": [p[0] for p in prive], "temps_ms": [p[1] for p in prive]}))
     res.mkdir(parents=True, exist_ok=True)
     (res / f"diag-{part}.json").write_text(json.dumps({"fichiers": len(noms), "cas": out}))
