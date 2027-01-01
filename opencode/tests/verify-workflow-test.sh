@@ -106,9 +106,10 @@ for key, default in (("raw_test_timeout_minutes", "45"),
     assert str(inputs[key]["default"]) == default, "défaut %s != %s" % (key, default)
 assert "IN_RAW_TEST_TIMEOUT_MIN" in raw
 # Valeur vide tolérée : silence_seconds et raw_test_timeout_minutes retombent
-# sur leurs défauts (360 / 45) dans l'étape de validation, sans casser le job.
-for needle in ("IN_SILENCE_SEC:-360", "IN_RAW_TEST_TIMEOUT_MIN:-45", "GITHUB_ENV"):
+# sur leurs défauts (360 / 45), sans GITHUB_ENV (état hors de portée de l'agent).
+for needle in ("IN_SILENCE_SEC:-360", "IN_RAW_TEST_TIMEOUT_MIN:-45"):
     assert needle in val, "validation sans repli par défaut : %r" % needle
+assert '>> "$GITHUB_ENV"' not in val, "la validation ne doit plus écrire dans GITHUB_ENV"
 oc_env = steps[i_oc].get("env", {}) or {}
 assert "OC_SILENCE_SEC" in oc_env, "silence watchdog non configurable"
 oc_run = steps[i_oc].get("run", "")
@@ -117,6 +118,8 @@ mech = steps[i_mech].get("run", "")
 for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main",
                "--raw-test-timeout-min", "IN_RAW_TEST_TIMEOUT_MIN"):
     assert needle in mech, "mécanique incomplet : %r" % needle
+assert "IN_VERIFY_RAW_TIMEOUT_MIN:-${IN_RAW_TEST_TIMEOUT_MIN:-45}" in raw
+assert "IN_VERIFY_RAW_TIMEOUT_MIN:-${IN_RAW_TEST_TIMEOUT_MIN:-45}" in mech
 inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
 assert i_merged < i_mech and "--merged-commits" in mech
 assert "GH_TOKEN" in steps[i_merged]["env"]
