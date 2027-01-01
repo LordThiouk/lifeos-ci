@@ -130,8 +130,11 @@ if grep -E '^\s+model:' "$vp" | grep -v 'description' | grep -q .; then
   fail "model ne doit pas être passé aux runs verify-parallel"
 fi
 grep -q 'workflow_call:' "$wf/fr-sign-verify.yml" || fail "fr-sign-verify sans workflow_call"
-grep -q 'sign-.*inputs.feature' "$wf/fr-sign-verify.yml" \
-  || fail "fr-sign-verify concurrency sans feature"
+grep -Fq 'group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}' "$wf/fr-sign-verify.yml" \
+  || fail "fr-sign-verify concurrency doit sérialiser par dépôt+branche"
+if grep -Eq 'group:.*sign-.*inputs\.feature' "$wf/fr-sign-verify.yml"; then
+  fail "fr-sign-verify concurrency ne doit pas séparer les features"
+fi
 grep -q 'feature:' "$wf/fr-fullrun.yml" || fail "fr-fullrun sans entrée feature"
 grep -q 'verify_parallel:' "$wf/fr-fullrun.yml" || fail "fr-fullrun sans verify_parallel"
 grep -q 'feature="$IN_FEATURE"' "$wf/fr-fullrun.yml" || fail "loop sans feature"

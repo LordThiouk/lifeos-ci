@@ -235,6 +235,26 @@ for j in ff_verify_jobs:
     assert j["with"]["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}", \
         "fr-fullrun ne transmet pas raw_test_timeout_minutes à %s" % j.get("uses")
 
+# fr-sign-verify : signatures sérialisées par dépôt+branche (sans annuler
+# l'attente) et push fast-forward réessayé après fetch+rebase, borné à 3.
+fsy = yaml.safe_load(open(wf + "/fr-sign-verify.yml"))
+conc = fsy["concurrency"]
+assert conc["group"] == "agent-${{ inputs.target_repo }}-${{ inputs.branch }}", \
+    "fr-sign-verify : concurrency doit sérialiser par dépôt+branche (sans feature)"
+assert conc["cancel-in-progress"] is False, \
+    "fr-sign-verify : ne doit pas annuler les signatures en attente"
+sign_steps = fsy["jobs"]["sign"]["steps"]
+sign_step = next((st for st in sign_steps
+                  if "Signer l'étape 5" in (st.get("name") or "")), None)
+assert sign_step is not None, "fr-sign-verify : step de signature absent"
+sign_run = sign_step.get("run", "")
+for needle in ("max_attempts=3", "attempt=1", "fetch --no-tags origin",
+               "rebase FETCH_HEAD", "push --no-verify", "refs/heads/$IN_BRANCH",
+               "HEAD:refs/heads/$IN_BRANCH"):
+    assert needle in sign_run, "fr-sign-verify : push fast-forward incomplet : %r" % needle
+for banned in ("--force", "--force-with-lease", "push -f ", "+HEAD:refs/heads/"):
+    assert banned not in sign_run, "fr-sign-verify : force-push interdit : %r" % banned
+
 # Max / close-max : chain_phase=verify mais agent=max — hors filtre raw-tests.
 # Prouve que les étapes max/close-max ne matchent pas le filtre de rôles.
 raw_cond = str(steps[i_raw].get("if", ""))
