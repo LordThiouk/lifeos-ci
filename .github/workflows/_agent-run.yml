@@ -206,6 +206,7 @@ jobs:
       uv_used: ${{ steps.detect_uv.outputs.used }}
       target_private: ${{ steps.visibility.outputs.private }}
       state_branch: ${{ steps.verdictcache.outputs.state_branch }}
+      reviewer_counts: ${{ steps.reviewer_counts.outputs.counts }}
     env:
       IN_AGENT: ${{ inputs.agent }}
       TARGET_REPO: ${{ inputs.target_repo }}
@@ -831,20 +832,7 @@ jobs:
         if: steps.detect_uv.outputs.used == 'true'
         run: |
           set -euo pipefail
-          f="$RUNNER_TEMP/uv.tgz"
-          curl -sSfL -o "$f" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
-          echo "${UV_SHA256}  ${f}" | sha256sum -c - >/dev/null
-          d="$RUNNER_TEMP/uv"
-          rm -rf "$d"; mkdir -p "$d"
-          tar -xzf "$f" -C "$d" --strip-components=1
-          # /usr/local/bin figure dans le PATH minimal de verify-raw-tests.sh et opencode.
-          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
-          if [ -f "$d/uvx" ]; then
-            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
-          fi
-          v=$(/usr/local/bin/uv --version | awk '{print $2}')
-          [ "$v" = "$UV_VERSION" ] || { echo "::error::uv $v au lieu de $UV_VERSION"; exit 1; }
-          /usr/local/bin/uv --version
+          bash "$TOOLS_DIR/opencode/test-env.sh" uv-install
 
       # Même principe que uv : Rust vit dans le HOME du runner, invisible du PATH minimal
       # des agents et de verify-raw-tests.sh. Copie root-owned, hors de portée de l'agent.
@@ -880,12 +868,7 @@ jobs:
         if: ${{ inputs.agent != 'task' }}
         run: |
           set -euo pipefail
-          command -v bun >/dev/null || { echo "::error::bun absent après installation"; exit 1; }
-          # L'étape opencode tourne avec `env -i PATH=/usr/local/bin:/usr/bin:/bin` :
-          # le bun du tool cache n'y est pas visible, on l'installe dans /usr/local/bin.
-          bun_bin=$(readlink -f "$(command -v bun)")
-          sudo install -o root -g root -m 0755 "$bun_bin" /usr/local/bin/bun
-          /usr/local/bin/bun --version
+          bash "$TOOLS_DIR/opencode/test-env.sh" bun-expose
           agent_home="$RUNNER_TEMP/oc-agent/home"
           rm -rf "$agent_home/.claude/LIFEOS" "$agent_home/.claude/hooks"
           mkdir -p "$agent_home/.claude"
@@ -1262,14 +1245,9 @@ jobs:
           FFMPEG_CACHE_HIT: ${{ steps.ffmpegc.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          apt_opts=(-o Acquire::http::Timeout=30 -o Acquire::Retries=2)
-          sudo apt-get "${apt_opts[@]}" update
-          sudo apt-get "${apt_opts[@]}" install -y nasm pkg-config libgnutls28-dev zlib1g-dev \
-            libxml2-dev libmp3lame-dev libopus-dev libvorbis-dev
-          [ "$FFMPEG_CACHE_HIT" != true ] || exit 0
-          bash "$TOOLS_DIR/opencode/ffmpeg-produit.sh" build "$FFMPEG_VERSION" "$FFMPEG_SHA256" \
-            "$RUNNER_TEMP/ffmpeg-produit" > "$RUNNER_TEMP/ffmpeg-build.log" 2>&1 \
-            || { tail -40 "$RUNNER_TEMP/ffmpeg-build.log"; exit 1; }
+          bash "$TOOLS_DIR/opencode/test-env.sh" ffmpeg-build \
+            "$FFMPEG_VERSION" "$FFMPEG_SHA256" \
+            "$RUNNER_TEMP/ffmpeg-produit" "$RUNNER_TEMP/ffmpeg-build.log"
 
       - name: Cache du ffmpeg déclaré (écriture)
         if: steps.ffmpegv.outputs.version != '' && steps.ffmpegc.outputs.cache-hit != 'true'
@@ -1287,18 +1265,8 @@ jobs:
           FFMPEG_VERSION: ${{ steps.ffmpegv.outputs.version }}
         run: |
           set -euo pipefail
-          apt_opts=(-o Acquire::http::Timeout=30 -o Acquire::Retries=2)
-          if [ -z "$FFMPEG_VERSION" ]; then
-            sudo apt-get "${apt_opts[@]}" update && sudo apt-get "${apt_opts[@]}" install -y ffmpeg
-          else
-            # /usr/local/bin : en tête du PATH de l'agent et des tests bruts.
-            sudo install -o root -g root -m 0755 "$RUNNER_TEMP/ffmpeg-produit/bin/ffmpeg" \
-              "$RUNNER_TEMP/ffmpeg-produit/bin/ffprobe" /usr/local/bin/
-            hash -r
-            got=$(ffmpeg -version | head -1)
-            [[ "$got" == "ffmpeg version $FFMPEG_VERSION "* ]] || { echo "::error::version installée inattendue : $got"; exit 1; }
-          fi
-          ffmpeg -version | head -1
+          bash "$TOOLS_DIR/opencode/test-env.sh" ffmpeg-install \
+            "$FFMPEG_VERSION" "$RUNNER_TEMP/ffmpeg-produit"
 
       # Journal en direct : démon root ; mini FullRun = intervalle 2 min (fullrun reste 10).
       - name: Journal en direct (démon root, jeton hors d'opencode)
@@ -1927,6 +1895,29 @@ jobs:
           # ils sont dans l'archive privée du run (étape « Archiver le run »).
           [ "$verdict" != pass ] || pub "agent=${TARGET_AGENT:-task}" verdict=PASS
 
+      # Compteurs de tests du relecteur (privés) : seulement des empreintes de
+      # commandes et des nombres, transmis au job raw-tests pour détecter les
+      # tests sautés qui passaient côté relecteur.
+      - name: Compteurs de tests du relecteur (privé)
+        id: reviewer_counts
+        if: always()
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private compteurs-relecteur
+          counts=""
+          if [ -d "$RUNNER_TEMP/oc-agent/trace" ]; then
+            counts=$(python3 -I "$TOOLS_DIR/opencode/raw-test-counts.py" trace \
+              --dir "$RUNNER_TEMP/oc-agent/trace" 2>/dev/null || true)
+          fi
+          [[ "$counts" =~ ^[0-9a-f:;,]*$ ]] || counts=""
+          printf 'counts=%s\n' "$counts" >> "$GITHUB_OUTPUT"
+          if [ -n "$counts" ]; then
+            echo "Compteurs de tests du relecteur collectés"
+          else
+            echo "Aucun compteur de tests du relecteur collecté"
+          fi
+
       # Porte cache (lot A′) : model=cache / vide / inconnu = BLOCK pour vera/verify/max.
       - name: Porte reject cache hit
         if: always() && inputs.reject_cache_hit && !cancelled()
@@ -2408,6 +2399,7 @@ jobs:
       IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
       RAW_TESTS_TARGET_SHA: ${{ needs.run.outputs.target_sha }}
       RAW_TESTS_CMDS_HASH: ${{ needs.run.outputs.cmds_hash }}
+      RAW_TESTS_REVIEWER_COUNTS: ${{ needs.run.outputs.reviewer_counts }}
     steps:
       - name: Checkout lifeos-ci (outils)
         uses: actions/checkout@v4
@@ -2511,17 +2503,7 @@ jobs:
         if: needs.run.outputs.uv_used == 'true'
         run: |
           set -euo pipefail
-          f="$RUNNER_TEMP/uv.tgz"
-          curl -sSfL -o "$f" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
-          echo "${UV_SHA256}  ${f}" | sha256sum -c - >/dev/null
-          d="$RUNNER_TEMP/uv"
-          rm -rf "$d"; mkdir -p "$d"
-          tar -xzf "$f" -C "$d" --strip-components=1
-          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
-          if [ -f "$d/uvx" ]; then
-            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
-          fi
-          /usr/local/bin/uv --version
+          bash "$TOOLS_DIR/opencode/test-env.sh" uv-install
 
       - name: Exposer Rust (job tests bruts)
         run: |
@@ -2544,6 +2526,83 @@ jobs:
           . "$TOOLS_DIR/opencode/public-log.sh"
           pub_private corpus-raw
           bash "$TOOLS_DIR/opencode/hf-corpus.sh" fetch "$GITHUB_WORKSPACE/target" "$HF_CORPUS_LIST" "$RUNNER_TEMP/corpus"
+
+      # Même environnement que le relecteur (job run) : détection des types de
+      # dépôt, Flutter, ffmpeg version produit (cache/compilation/installation)
+      # et bun visible dans le PATH minimal de verify-raw-tests.sh.
+      - name: Détecter le type de dépôt (job tests bruts)
+        id: detect_raw
+        run: |
+          set -euo pipefail
+          if [ -f target/pubspec.yaml ]; then
+            printf 'flutter=true\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'flutter=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Installer Flutter 3.44.9 (job tests bruts)
+        if: steps.detect_raw.outputs.flutter == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.9'
+          channel: stable
+          cache: true
+
+      - name: Version de ffmpeg déclarée par le produit (job tests bruts)
+        id: ffmpegv_raw
+        run: |
+          set -euo pipefail
+          line=$(bash "$TOOLS_DIR/opencode/ffmpeg-produit.sh" declared target)
+          read -r version sha <<<"$line" || true
+          printf 'version=%s\nsha=%s\n' "${version:-}" "${sha:-}" >> "$GITHUB_OUTPUT"
+          echo "ffmpeg déclaré : ${version:-aucun}"
+
+      - name: Cache du ffmpeg déclaré (lecture, job tests bruts)
+        if: steps.ffmpegv_raw.outputs.version != ''
+        id: ffmpegc_raw
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-produit
+          key: ffmpeg-produit-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ffmpegv_raw.outputs.version }}-${{ steps.ffmpegv_raw.outputs.sha }}
+
+      - name: Compiler le ffmpeg déclaré (job tests bruts)
+        if: steps.ffmpegv_raw.outputs.version != ''
+        timeout-minutes: 25
+        env:
+          FFMPEG_VERSION: ${{ steps.ffmpegv_raw.outputs.version }}
+          FFMPEG_SHA256: ${{ steps.ffmpegv_raw.outputs.sha }}
+          FFMPEG_CACHE_HIT: ${{ steps.ffmpegc_raw.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          bash "$TOOLS_DIR/opencode/test-env.sh" ffmpeg-build \
+            "$FFMPEG_VERSION" "$FFMPEG_SHA256" \
+            "$RUNNER_TEMP/ffmpeg-produit" "$RUNNER_TEMP/ffmpeg-build.log"
+
+      - name: Cache du ffmpeg déclaré (écriture, job tests bruts)
+        if: steps.ffmpegv_raw.outputs.version != '' && steps.ffmpegc_raw.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-produit
+          key: ${{ steps.ffmpegc_raw.outputs.cache-primary-key }}
+
+      - name: Installer ffmpeg (job tests bruts)
+        timeout-minutes: 10
+        env:
+          FFMPEG_VERSION: ${{ steps.ffmpegv_raw.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash "$TOOLS_DIR/opencode/test-env.sh" ffmpeg-install \
+            "$FFMPEG_VERSION" "$RUNNER_TEMP/ffmpeg-produit"
+
+      - name: Installer bun (job tests bruts)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Exposer bun dans /usr/local/bin (job tests bruts)
+        run: |
+          set -euo pipefail
+          bash "$TOOLS_DIR/opencode/test-env.sh" bun-expose
 
       # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
       # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
@@ -2575,7 +2634,20 @@ jobs:
           # Compteurs seulement : la sortie complète est archivée avec le run.
           total=$(grep -c '^### rc=' "$raw" || true)
           good=$(grep -c '^### rc=0$' "$raw" || true)
-          pub "commandes=${total:-0}" "pass=${good:-0}" "fail=$(( ${total:-0} - ${good:-0} ))"
+          counts=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" counts --log "$raw" 2>/dev/null || true)
+          tp=0; tf=0; ts=0
+          if [ -n "$counts" ]; then
+            read -r tp tf ts < <(printf '%s\n' "$counts" | awk '
+              { for (i = 1; i <= NF; i++) {
+                  if ($i ~ /^passed=/) { sub(/^passed=/, "", $i); p = $i }
+                  if ($i ~ /^failed=/) { sub(/^failed=/, "", $i); f = $i }
+                  if ($i ~ /^skipped=/) { sub(/^skipped=/, "", $i); s = $i }
+                } }
+              END { print p + 0, f + 0, s + 0 }
+            ')
+          fi
+          pub "commandes=${total:-0}" "pass=${good:-0}" "fail=$(( ${total:-0} - ${good:-0} ))" \
+            "passed=$tp" "failed=$tf" "skipped=$ts"
 
       - name: Porte sortie brute des tests (verify)
         id: gate
@@ -2587,9 +2659,14 @@ jobs:
           raw="$RUNNER_TEMP/oc/raw-tests.log"
           gatef="$RUNNER_TEMP/oc/raw-gate.txt"
           mkdir -p "$RUNNER_TEMP/oc"
+          ref_args=()
+          if [ -n "${RAW_TESTS_REVIEWER_COUNTS:-}" ]; then
+            ref_args=(--reference-counts "$RAW_TESTS_REVIEWER_COUNTS")
+          fi
           set +e
           out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" \
-            --human-only-file "$STATE_DIR/verify-human-only.txt" 2>&1)
+            --human-only-file "$STATE_DIR/verify-human-only.txt" \
+            "${ref_args[@]}" 2>&1)
           grc=$?
           set -e
           printf '%s\n' "$out" > "$gatef"

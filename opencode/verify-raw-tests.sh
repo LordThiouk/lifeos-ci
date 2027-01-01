@@ -6,7 +6,8 @@
 #   opencode/verify-raw-tests.sh extract-cmds --cmds-file <fichier>
 #   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D] [--human-only-file F]
 #   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D] [--human-only-file F]
-#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>] [--human-only-file F]
+#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>] [--human-only-file F] [--reference <fichier>] [--reference-counts <chaine>]
+#   opencode/verify-raw-tests.sh counts --log <fichier> [--format totals|ref|json]
 #   opencode/verify-raw-tests.sh empty-hash <hash>
 #
 # validate-cmd : liste blanche stricte (lanceurs connus, options autorisées
@@ -30,13 +31,17 @@
 # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
 #                Avec --human-only-file PASS et le marqueur humain seul : PASS explicite
 #                « 0 commande — feature à preuves humaines seulement » (0 commande).
+#                --reference/--reference-counts : compteurs du relecteur (fichier log/JSON
+#                ou compact) ; BLOCK « tests sautés (environnement incomplet) » si une
+#                commande n'a que des skips ou dépasse les skips du relecteur.
+# counts       : compteurs agrégés passed/failed/skipped du log de tests bruts.
 # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
 set -euo pipefail
 
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -565,11 +570,14 @@ gate_match_ok() {
 
 cmd_gate() {
   local log="" patterns="$script_dir/raw-test-patterns.txt" human_only_file=""
+  local reference="" reference_counts=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --log) [ "$#" -ge 2 ] || die "--log sans valeur"; log=$2; shift 2 ;;
       --patterns) [ "$#" -ge 2 ] || die "--patterns sans valeur"; patterns=$2; shift 2 ;;
       --human-only-file) [ "$#" -ge 2 ] || die "--human-only-file sans valeur"; human_only_file=$2; shift 2 ;;
+      --reference) [ "$#" -ge 2 ] || die "--reference sans valeur"; reference=$2; shift 2 ;;
+      --reference-counts) [ "$#" -ge 2 ] || die "--reference-counts sans valeur"; reference_counts=$2; shift 2 ;;
       -h|--help) usage ;;
       *) die "gate : option inconnue : $1" ;;
     esac
@@ -578,6 +586,27 @@ cmd_gate() {
   [ -f "$log" ] || gate_block "aucune commande de test comptée (cause: sortie absente)"
   [ -s "$log" ] || gate_block "aucune commande de test comptée (cause: sortie vide)"
   [ -f "$patterns" ] || gate_block "fichier de motifs absent"
+
+  # Tests sautés : une commande sans aucun test passé (uniquement des skips) ou
+  # qui saute plus de tests que le relecteur pour la même commande trahit un
+  # environnement incomplet dans le job des tests bruts.
+  if [ -n "$reference" ] && [ ! -f "$reference" ]; then
+    gate_block "référence de compteurs du relecteur absente"
+  fi
+  if [ -n "$reference" ] || [ -n "$reference_counts" ]; then
+    local skip_args=(check-skips --log "$log")
+    [ -z "$reference" ] || skip_args+=(--reference "$reference")
+    [ -z "$reference_counts" ] || skip_args+=(--reference-counts "$reference_counts")
+    if ! python3 -I "$script_dir/raw-test-counts.py" "${skip_args[@]}" >/dev/null 2>&1; then
+      gate_block "tests sautés (environnement incomplet)"
+    fi
+  else
+    local only_skip
+    only_skip=$(python3 -I "$script_dir/raw-test-counts.py" check-skips --log "$log" 2>/dev/null) || true
+    if [ -n "$only_skip" ]; then
+      gate_block "tests sautés (environnement incomplet)"
+    fi
+  fi
 
   # Sans commande déclarée (verify-test-cmd), jamais PASS — même si le log
   # opencode (prompt / texte modèle) contient un faux « N passed ».
@@ -731,6 +760,25 @@ cmd_gate() {
   printf 'PASS\n'
 }
 
+cmd_counts() {
+  local log="" format="totals"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --log) [ "$#" -ge 2 ] || die "--log sans valeur"; log=$2; shift 2 ;;
+      --format) [ "$#" -ge 2 ] || die "--format sans valeur"; format=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "counts : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$log" ] || die "counts : --log requis"
+  [ -f "$log" ] || die "counts : log introuvable"
+  case "$format" in
+    totals|ref) python3 -I "$script_dir/raw-test-counts.py" "$format" --log "$log" ;;
+    json) python3 -I "$script_dir/raw-test-counts.py" ref --log "$log" ;;
+    *) die "counts : format inconnu : $format" ;;
+  esac
+}
+
 cmd_empty_hash() {
   local hash=${1-}
   local empty_hash
@@ -751,6 +799,7 @@ main() {
     extract-cmds) cmd_extract_cmds "$@" ;;
     run) cmd_run "$@" ;;
     gate) cmd_gate "$@" ;;
+    counts) cmd_counts "$@" ;;
     empty-hash) cmd_empty_hash "$@" ;;
     -h|--help|help) usage ;;
     *) die "commande inconnue : $cmd" ;;

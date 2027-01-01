@@ -20,7 +20,7 @@ if grep -q -- '--repo target' "$fs"; then
 fi
 
 python3 - "$run" "$next" "$wf" <<'PY'
-import sys, yaml
+import os, sys, yaml
 
 run_path, next_path, wf = sys.argv[1:4]
 y = yaml.safe_load(open(run_path))
@@ -69,7 +69,8 @@ assert "always()" in str(fin_job.get("if", ""))
 # outputs nécessaires au job séparé (pas de GITHUB_ENV partagé)
 run_out = run_job.get("outputs", {})
 for k in ("raw_tests_applies", "raw_test_job_timeout", "target_sha", "cmds_hash",
-          "target_private", "uv_used", "oc_status", "model", "verdict", "head_sha", "state_branch"):
+          "target_private", "uv_used", "oc_status", "model", "verdict", "head_sha", "state_branch",
+          "reviewer_counts"):
     assert k in run_out, "output run manquant: %s" % k
 
 raw_steps = raw_job["steps"]
@@ -92,7 +93,7 @@ for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds
     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
 rawgate = raw_steps[i_rawgate].get("run", "")
 for needle in ("verify-raw-tests.sh", "gate", "--log", "GITHUB_STEP_SUMMARY",
-               "raw-gate.txt", "exit 1"):
+               "raw-gate.txt", "exit 1", "--reference-counts", "RAW_TESTS_REVIEWER_COUNTS"):
     assert needle in rawgate, "porte sortie brute incomplète : %r" % needle
 # Scellé régénéré au SHA figé + hash vérifié (pas d'artefact public)
 seal = raw_steps[ridx("Sceller le fichier de commandes")].get("run", "")
@@ -178,9 +179,11 @@ for needle in ("uv.lock", "pyproject.toml", "verify-test-cmds.txt", "used="):
     assert needle in detect_uv
 assert str(steps[i_install_uv].get("if", "")) == "steps.detect_uv.outputs.used == 'true'"
 install_uv = steps[i_install_uv].get("run", "")
+assert "test-env.sh" in install_uv and "uv-install" in install_uv
+test_env = open(os.path.join(os.path.dirname(run_path), "../../opencode/test-env.sh"), encoding="utf-8").read()
 for needle in ("UV_VERSION", "UV_SHA256", "sha256sum -c",
                "astral-sh/uv/releases/download", "/usr/local/bin/uv"):
-    assert needle in install_uv
+    assert needle in test_env
 for key in ("UV_VERSION", "UV_SHA256"):
     assert key in y["env"]
 

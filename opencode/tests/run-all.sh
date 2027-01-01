@@ -56,6 +56,7 @@ TESTS=(
   verify-verdict-test.sh
   verify-status-gate-test.sh
   verify-raw-tests-test.sh
+  raw-tests-env-test.sh
   ffmpeg-produit-test.sh
   expose-rust-test.sh
   verify-mech-checks-test.sh

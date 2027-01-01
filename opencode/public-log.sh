@@ -44,7 +44,7 @@ _pub_field() {
     verdict) out=$(_pub_pick "$v" "PASS BLOCK absent") ;;
     raison) out=$(_pub_pick "$v" "$PUB_REASONS") ;;
     isc) out=$(_pub_match "$v" '^[0-9]{1,5}/[0-9]{1,5}$') ;;
-    code|commits|commandes|duree_s|erreurs|features|fichiers|masquages|outils|pass|fail|residus|sessions|tentative)
+    code|commits|commandes|duree_s|erreurs|features|fichiers|masquages|outils|pass|fail|passed|failed|skipped|residus|sessions|tentative)
       out=$(_pub_match "$v" '^[0-9]{1,7}$') ;;
     *) return 1 ;;
   esac
