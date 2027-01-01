@@ -2752,11 +2752,13 @@ jobs:
             --repo "$GITHUB_WORKSPACE/target")
           oc_status="${FINAL_OC_STATUS:-inconnu}"
           oc_model="${FINAL_OC_MODEL:-}"
-          # Échec sans verdict (quota, modèle muet, timeout) : ne jamais effacer
-          # l'ancien verdict PASS ; noter l'échec à côté (<role>.failure.json) et
-          # ne surtout pas relancer de build.
-          if [ "${FINAL_OC_VERDICT:-}" != pass ] || [ "$oc_status" != ok ] \
-             || [ "${FINAL_RUN_RESULT:-}" != success ]; then
+          oc_verdict="${FINAL_OC_VERDICT:-}"
+          # Échec sans verdict (quota, modèle muet, timeout, absence de rapport) :
+          # ne jamais effacer l'ancien verdict PASS ; noter l'échec à côté
+          # (<role>.failure.json) et ne surtout pas relancer de build. Un verdict
+          # déclaré "fail" reste un BLOCK explicite (pas un échec sans verdict).
+          if { [ "$oc_verdict" != pass ] && [ "$oc_verdict" != fail ]; } \
+             || { [ "$oc_verdict" = pass ] && { [ "$oc_status" != ok ] || [ "${FINAL_RUN_RESULT:-}" != success ]; }; }; then
             reason="échec sans verdict (status=$oc_status)"
             bash "$TOOLS_DIR/opencode/verify-verdict.sh" put-failure \
               --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
@@ -2770,6 +2772,11 @@ jobs:
           verdict=PASS
           reason=""
           gate_reason=""
+          raw_not_finished=false
+          if [ "$oc_verdict" = fail ]; then
+            verdict=BLOCK
+            reason="verdict déclaré fail"
+          fi
           # empty-hash + porte des tests bruts : réservés aux rôles verify
           # (code-review / Forge / Silas), pas à Max (chain_phase=verify).
           raw_tests_role=0
@@ -2781,6 +2788,7 @@ jobs:
             fi
             if [ "${FINAL_RAW_APPLIES:-false}" = true ]; then
               if [ "${FINAL_RAW_COMPLETED:-}" != true ]; then
+                raw_not_finished=true
                 [ -n "$gate_reason" ] || gate_reason="BLOCK tests bruts non terminés (limite)"
               elif [ "${FINAL_RAW_GATE:-}" != PASS ]; then
                 [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests en échec (détail dans l'archive du job tests bruts)"
@@ -2794,13 +2802,28 @@ jobs:
             reason=$gate_reason
             echo "::error::$gate_reason"
           fi
-          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+          # Un ancien PASS n'est jamais effacé par une coupure de limite des tests
+          # bruts : on garde le verdict et on note l'échec à côté (aucun rebuild).
+          old_verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" get \
             --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
-            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
-            --verdict "$verdict" --reason "$reason" --sha "$FINAL_TARGET_SHA" \
-            --model "$oc_model" >/dev/null
-          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
-          pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=$verdict"
+            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" 2>/dev/null || true)
+          if [ "$raw_not_finished" = true ] && [ "$oc_verdict" = pass ] && [ "$old_verdict" = PASS ]; then
+            bash "$TOOLS_DIR/opencode/verify-verdict.sh" put-failure \
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+              --status "$oc_status" --reason "$reason" \
+              --sha "$FINAL_TARGET_SHA" --model "$oc_model" >/dev/null
+            echo "BLOCK tests bruts non terminés (limite) : ancien verdict PASS conservé (ne jamais effacer)"
+            pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=BLOCK" "raison=tests-rouges"
+          else
+            bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+              --verdict "$verdict" --reason "$reason" --sha "$FINAL_TARGET_SHA" \
+              --model "$oc_model" >/dev/null
+            echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+            pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=$verdict"
+          fi
 
       - name: Pousser l'état verify (après les tests bruts)
         env:

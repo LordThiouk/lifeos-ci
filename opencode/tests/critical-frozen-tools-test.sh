@@ -42,9 +42,17 @@ for needle in (
     assert needle in freeze, "copie root incomplète : %r absent" % needle
 assert "/opt/lifeos-ci-tools" in open(wf).read(), "répertoire de confiance absent"
 
+def after_freeze(job_name):
+    jsteps = y["jobs"][job_name]["steps"]
+    jnames = [s.get("name", "") for s in jsteps]
+    for i, n in enumerate(jnames):
+        if "Outils de confiance figés" in n:
+            return jsteps[i + 1:]
+    raise AssertionError("copie root figée absente du job %s" % job_name)
+
 post = [s for s in steps[i_oc + 1:]]
-post += [s for s in y["jobs"]["raw-tests"]["steps"]]
-post += [s for s in y["jobs"]["finalize"]["steps"]]
+post += after_freeze("raw-tests")
+post += after_freeze("finalize")
 post_txt = "\n".join(s.get("run", "") for s in post)
 for needle in (
     '"$TOOLS_DIR/opencode/lifeos-guard.sh"',
