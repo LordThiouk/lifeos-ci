@@ -281,6 +281,7 @@ remote_sha_branch() {
   remote_search_ready
   while IFS= read -r line; do
     [ -n "$line" ] || continue
+    case "$line" in *'->'*) continue ;; esac
     ref=$(printf '%s\n' "$line" | awk '{print $1}')
     b=${ref#*/}
     remote_branch_ok "$b" || continue
@@ -523,6 +524,10 @@ while IFS= read -r p; do
           ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
         elif remote_find_path "$p"; then
           ev_notes+=("résolu sur la branche $remote_path_branch : $remote_path")
+        elif [ -n "$remote_path_list" ]; then
+          ev_missing=$((ev_missing + 1))
+          critical=1
+          ev_notes+=("ambigu : $p -> $(printf '%s' "$remote_path_list" | tr '\n' ',' | sed -E 's/,$//;s/,/, /g')")
         elif outside_repo "$p"; then
           ev_outside=$((ev_outside + 1))
           ev_notes+=("hors dépôt, à juger : /$p")
