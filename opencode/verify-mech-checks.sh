@@ -239,10 +239,14 @@ remote_find_path() {
   remote_path_list=""
   local -a paths=()
   if [[ "$p" == */* ]]; then
+    # Chemin cité avec dossier : correspondance exacte ou suffixe de dossier
+    # (.../kaggle-isc78/seq/report.json, jamais xkaggle-isc78/...).
     for ref in $(remote_refs_eligible); do
-      if git -C "$repo" cat-file -e "$ref:$p" 2>/dev/null; then
-        paths+=("$p")
-      fi
+      while IFS= read -r q; do
+        case "$q" in
+          "$p"|*/"$p") paths+=("$q") ;;
+        esac
+      done < <(git -C "$repo" ls-tree -r --name-only "$ref" 2>/dev/null)
     done
   else
     for ref in $(remote_refs_eligible); do
@@ -523,7 +527,7 @@ while IFS= read -r p; do
         elif ev_hit=$(extra_find_path "$p"); then
           ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
         elif remote_find_path "$p"; then
-          ev_notes+=("résolu sur la branche $remote_path_branch : $remote_path")
+          ev_notes+=("résolu sur la branche $remote_path_branch : $p -> $remote_path")
         elif [ -n "$remote_path_list" ]; then
           ev_missing=$((ev_missing + 1))
           critical=1
@@ -572,7 +576,7 @@ while IFS= read -r p; do
         if ev_hit=$(extra_find_path "$p"); then
           ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
         elif remote_find_path "$p"; then
-          ev_notes+=("résolu sur la branche $remote_path_branch : $remote_path")
+          ev_notes+=("résolu sur la branche $remote_path_branch : $p -> $remote_path")
         elif [ -n "$remote_path_list" ]; then
           ev_missing=$((ev_missing + 1))
           critical=1
