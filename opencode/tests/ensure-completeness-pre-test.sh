@@ -175,7 +175,96 @@ echo "$out" | grep -q 'CheckCompleteness' || fail "message CheckCompleteness: $o
 prove 2>/dev/null && fail "préflight ne doit pas passer sans étape 1"
 ok "CheckCompleteness en échec → étape 1 non signée, arrêt propre"
 
-# 5) Wiring : l'étape vera garantit l'étape 1 avant de signer l'étape 2.
+# 5) Carry avec étapes build 4–7 présentes (preuves build périmées/stales) :
+#    sign-completeness-pre ne doit PAS ré-asserter 4–7 (sinon exportCarry refuse
+#    via buildSignGuardError) et ne doit PAS mentir sur "clé d'empreinte ISA absente".
+cat > "$tmp/FullRunCarryGuard.ts" <<'TS'
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const STORE = process.env.MOCK_CARRY_STORE!;
+const FP = process.env.MOCK_FP!;
+const SHA = process.env.MOCK_SHA!;
+
+export function fingerprintOfIsaFile(_isa: string) { return FP; }
+export function repoHead(_isa: string) { return SHA; }
+export function readAllSignedSteps(_isa: string) {
+  if (process.env.MOCK_STALE === "1") return null;
+  if (!existsSync(STORE)) return null;
+  return JSON.parse(readFileSync(STORE, "utf8"));
+}
+export function buildSignGuardError(_isa: string) {
+  return process.env.MOCK_BUILD_GUARD || null;
+}
+export function exportCarry(isa: string, steps: Record<string, unknown>) {
+  if (steps["4"] && process.env.MOCK_BUILD_GUARD) {
+    // Simule le refus FullRunCarry quand l'étape 4 est ré-assertée avec garde build active.
+    return false;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [id, raw] of Object.entries(steps)) {
+    const r = raw as Record<string, unknown>;
+    out[id] = {
+      status: r.status,
+      at: r.at,
+      fp: r.fp,
+      scope_fp: r.fp,
+      ...(r.sha !== undefined ? { sha: r.sha } : {}),
+    };
+  }
+  writeFileSync(STORE, JSON.stringify(out));
+  writeFileSync(join(dirname(isa), "fullrun-carry.json"), JSON.stringify({ payload: { steps: out }, sig: "mock" }));
+  return true;
+}
+TS
+python3 - "$MOCK_CARRY_STORE" "$MOCK_FP" "$MOCK_SHA" <<'PY2'
+import json, sys
+fp, sha = sys.argv[2], sys.argv[3]
+old = {
+  "1": {"status": "pass", "at": "2020-01-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+  "2": {"status": "pass", "at": "2020-01-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+  "3": {"status": "pass", "at": "2020-01-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+  "4": {"status": "pass", "at": "2020-01-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+  "5": {"status": "pass", "at": "2020-01-01T00:00:00Z", "fp": "old", "scope_fp": "old", "sha": "oldsha"},
+}
+open(sys.argv[1], "w").write(json.dumps(old))
+PY2
+out=$(MOCK_BUILD_GUARD="preuves de build périmées (exit 144)" LIFEOS_CARRY_TS="$tmp/FullRunCarryGuard.ts" HOME="$tmp/home" bash "$ensure" --isa "$ISA" --check-ts "$tmp/CheckCompleteness.ts" --carry-ts "$tmp/FullRunCarryGuard.ts")
+echo "$out" | grep -q '"ok":true' || fail "stale build guard: $out"
+echo "$out" | grep -q '"wrote":true' || fail "stale build guard wrote: $out"
+python3 - "$MOCK_CARRY_STORE" "$MOCK_FP" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert "4" not in d and "5" not in d, d
+assert d["1"]["scope_fp"] == sys.argv[2], d
+assert "2" in d and "3" in d, d
+PY2
+ok "carry avec étapes 4–7 périmées → étape 1 re-signée sans ré-asserter build"
+
+# 6) Refus d'écriture réel : message exact (pas "clé absente" mensonger).
+rm -f "$MOCK_CARRY_STORE" "$tmp/work/fullrun-carry.json"
+cat > "$tmp/FullRunCarryRefuse.ts" <<'TS'
+import { existsSync, readFileSync } from "node:fs";
+const STORE = process.env.MOCK_CARRY_STORE!;
+const FP = process.env.MOCK_FP!;
+const SHA = process.env.MOCK_SHA!;
+export function fingerprintOfIsaFile(_isa: string) { return FP; }
+export function repoHead(_isa: string) { return SHA; }
+export function readAllSignedSteps(_isa: string) {
+  if (!existsSync(STORE)) return null;
+  return JSON.parse(readFileSync(STORE, "utf8"));
+}
+export function buildSignGuardError(_isa: string) { return "preuves de build périmées (exit 144)"; }
+export function exportCarry(_isa: string, _steps: Record<string, unknown>) { return false; }
+TS
+rc=0
+out=$(LIFEOS_CARRY_TS="$tmp/FullRunCarryRefuse.ts" HOME="$tmp/home" bun "$root/opencode/sign-completeness-pre.mjs" --isa "$ISA" 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || fail "refus devrait échouer"
+echo "$out" | grep -q 'preuves de build périmées' || fail "message exact refus: $out"
+if echo "$out" | grep -q "clé d'empreinte ISA absente"; then fail "message mensonger clé absente: $out"; fi
+ok "refus exportCarry → message garde build exact"
+
+# 7) Wiring : l'étape vera garantit l'étape 1 avant de signer l'étape 2.
 wf="$root/.github/workflows/_agent-run.yml"
 grep -F -q 'ensure-completeness-pre.sh' "$wf" || fail "_agent-run sans ensure-completeness-pre.sh"
 grep -F -q 'CheckCompleteness.ts' "$wf" || fail "_agent-run sans CheckCompleteness.ts"
@@ -183,6 +272,8 @@ grep -F -q 'sign-completeness-pre.mjs' "$root/opencode/ensure-completeness-pre.s
   || fail "ensure-completeness-pre sans sign-completeness-pre.mjs"
 grep -F -q 'déjà ancrée' "$root/opencode/sign-completeness-pre.mjs" \
   || fail "sign-completeness-pre sans garde d'idempotence"
+grep -F -q 'PLAN_IDS' "$root/opencode/sign-completeness-pre.mjs" \
+  || fail "sign-completeness-pre sans filtre PLAN_IDS (régression défaut 1)"
 ok "wiring _agent-run → ensure-completeness-pre → sign-completeness-pre"
 
 echo "PASS ensure-completeness-pre-test"
