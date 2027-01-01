@@ -552,19 +552,10 @@ jobs:
             printf 'cached=false\n' >> "$GITHUB_OUTPUT"
             if [ "${REJECT_CACHE_HIT:-false}" = true ]; then
               echo "reject_cache_hit=true : cache des verdicts ignoré (vera/verify/max, rejeu réel)"
-              # Invalider le verdict local du rôle : sinon un rejeu raté (sans task-done)
-              # repousse l'ancien PASS et collect le compte encore (lot D revue CODE #2).
-              if [ -n "${IN_FEATURE:-}" ]; then
-                islug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-                [ -n "$islug" ] || islug=isa
-                fslug=$(printf '%s' "$IN_FEATURE" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-                rslug=$(printf '%s' "$IN_AGENT" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-                vf="$cache/verdicts/$islug/$fslug/$rslug.json"
-                if [ -f "$vf" ]; then
-                  rm -f "$vf"
-                  echo "reject_cache_hit : verdict périmé supprimé ($islug/$fslug/$rslug)"
-                fi
-              fi
+              # Ne jamais supprimer un verdict PASS existant : un échec sans verdict
+              # (quota, silence, timeout) est noté à côté (.failure.json) sans toucher
+              # à l'ancien verdict sur la branche verify/*.
+              echo "reject_cache_hit : verdict existant conservé, échec éventuel noté à côté"
             else
               echo "no_cache=true : cache des verdicts ignoré (rejeu réel, verdict réécrit en fin de run)"
             fi
@@ -723,6 +714,8 @@ jobs:
               || { echo "::error::ISA introuvable à la base figée : $base:$IN_ISA"; exit 1; }
             cmds_tmp="$RUNNER_TEMP/oc/verify-test-cmds.$$.tmp"
             : > "$cmds_tmp"
+            human_tmp="$RUNNER_TEMP/oc/verify-human-only.$$.tmp"
+            printf '%s\n' 'BLOCK' > "$human_tmp"
             if [ -n "$IN_FEATURE" ]; then
               test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
                 "$isa_base" --feature "$IN_FEATURE" \
@@ -730,9 +723,14 @@ jobs:
               if [ -n "$test_cmds" ]; then
                 printf '%s\n' "$test_cmds" > "$cmds_tmp"
               fi
+              human_only=$(bash "$TOOLS_DIR/opencode/isa-features.sh" human-only \
+                "$isa_base" --feature "$IN_FEATURE" 2>/dev/null || true)
+              [ -n "$human_only" ] || human_only="BLOCK feature human-only indisponible"
+              printf '%s\n' "$human_only" > "$human_tmp"
             fi
             sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
-            rm -f "$isa_base" "$cmds_tmp"
+            sudo install -o root -g root -m 0444 "$human_tmp" "$STATE_DIR/verify-human-only.txt"
+            rm -f "$isa_base" "$cmds_tmp" "$human_tmp"
           fi
           # Reprise : checkpoint versionné sur la branche (copie figée, comme opencode-fullrun).
           if [ -s "target/.fullrun/${IN_JOB}_checkpoint.json" ] \
@@ -1982,6 +1980,7 @@ jobs:
           fi
           bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run "${uv_args[@]}" 8>&- \
             --cmds-file "$cmds_file" --dir target --out "$raw" \
+            --human-only-file "$STATE_DIR/verify-human-only.txt" \
             --timeout-min "${IN_VERIFY_RAW_TIMEOUT_MIN:-${IN_RAW_TEST_TIMEOUT_MIN:-45}}" || true
           # Compteurs seulement : la sortie complète est archivée avec le run.
           total=$(grep -c '^### rc=' "$raw" || true)
@@ -2003,7 +2002,8 @@ jobs:
           gatef="$RUNNER_TEMP/oc/raw-gate.txt"
           mkdir -p "$RUNNER_TEMP/oc"
           set +e
-          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" 2>&1)
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" \
+            --human-only-file "$STATE_DIR/verify-human-only.txt" 2>&1)
           grc=$?
           set -e
           printf '%s\n' "$out" > "$gatef"
@@ -2012,11 +2012,19 @@ jobs:
             echo "### Porte sortie brute des tests (verify)"
             echo "- résultat : $out"
           } >> "$GITHUB_STEP_SUMMARY" || true
-          if [ "$grc" -ne 0 ] || [ "$out" != "PASS" ]; then
+          if [ "$grc" -ne 0 ]; then
             pub_error verdict=BLOCK raison=tests-rouges
             echo "::error::$out"
             exit 1
           fi
+          case "$out" in
+            PASS|PASS\ *) ;;
+            *)
+              pub_error verdict=BLOCK raison=tests-rouges
+              echo "::error::$out"
+              exit 1
+              ;;
+          esac
 
       # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
       # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
@@ -2025,6 +2033,7 @@ jobs:
         if: always() && inputs.read_only_target && inputs.isa_path != ''
         env:
           TARGET_PRIVATE: ${{ steps.visibility.outputs.private }}
+          OC_STATUS: ${{ steps.oc.outputs.status }}
         run: |
           set -euo pipefail
           . "$TOOLS_DIR/opencode/public-log.sh"
@@ -2032,7 +2041,26 @@ jobs:
           [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
           cache="$RUNNER_TEMP/oc/verdict-cache"
           mkdir -p "$cache"
-          [ -s "$STATE_DIR/task-done" ] || { echo "Pas de task_done : aucun verdict à enregistrer"; exit 0; }
+          if [ ! -s "$STATE_DIR/task-done" ]; then
+            # Échec sans verdict (quota, modèle muet, timeout) : ne jamais effacer
+            # l'ancien verdict PASS ; noter l'échec à côté (<role>.failure.json).
+            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+              --repo "$GITHUB_WORKSPACE/target")
+            oc_model=""
+            if [ -s "$STATE_DIR/oc-result" ]; then
+              oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
+            fi
+            reason="échec sans verdict (status=${OC_STATUS:-inconnu})"
+            bash "$TOOLS_DIR/opencode/verify-verdict.sh" put-failure \
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+              --status "${OC_STATUS:-inconnu}" --reason "$reason" \
+              --sha "$(git -C target rev-parse HEAD)" --model "$oc_model" >/dev/null
+            echo "Échec sans verdict noté pour $IN_FEATURE (verdict existant conservé)"
+            pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=WAITING" "status=${OC_STATUS:-inconnu}"
+            exit 0
+          fi
           verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
           # Motif pour commentaires BLOCK complets (lot D / lot C) : corps task_done hors 1re ligne.
           reason=""
@@ -2062,7 +2090,7 @@ jobs:
             else
               raw_gate_line=$(head -n1 "$raw_gate" | tr -d '\r')
               case "$raw_gate_line" in
-                PASS) ;;
+                PASS|PASS\ *) ;;
                 BLOCK*)
                   [ -n "$gate_reason" ] || gate_reason=$raw_gate_line
                   ;;

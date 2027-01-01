@@ -4,9 +4,9 @@
 #   opencode/verify-raw-tests.sh validate-cmd <commande>
 #   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
 #   opencode/verify-raw-tests.sh extract-cmds --cmds-file <fichier>
-#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D]
-#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D]
-#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D] [--human-only-file F]
+#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D] [--human-only-file F]
+#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>] [--human-only-file F]
 #   opencode/verify-raw-tests.sh empty-hash <hash>
 #
 # validate-cmd : liste blanche stricte (lanceurs connus, options autorisées
@@ -24,14 +24,19 @@
 #                --uv-project : dossier relatif d'un projet uv de --dir, utilisé quand
 #                la commande ne désigne pas elle-même un projet (dépôt à plusieurs
 #                projets). Dossier invalide → échec avant toute commande.
+#                --human-only-file : fichier scellé (root) PASS si tous les ISC de la
+#                feature sont des preuves humaines ; sans commande, le log porte alors
+#                « 0 commande — feature à preuves humaines seulement ».
 # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
+#                Avec --human-only-file PASS et le marqueur humain seul : PASS explicite
+#                « 0 commande — feature à preuves humaines seulement » (0 commande).
 # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
 set -euo pipefail
 
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -319,7 +324,7 @@ uv_declared_project() {
 }
 
 cmd_run() {
-  local prompt="" cmds_file="" dir="" out="" uv_project=""
+  local prompt="" cmds_file="" dir="" out="" uv_project="" human_only_file=""
   local timeout_min=${RAW_TEST_TIMEOUT_MINUTES:-45}
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -329,6 +334,7 @@ cmd_run() {
       --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
       --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
       --uv-project) [ "$#" -ge 2 ] || die "--uv-project sans valeur"; uv_project=$2; shift 2 ;;
+      --human-only-file) [ "$#" -ge 2 ] || die "--human-only-file sans valeur"; human_only_file=$2; shift 2 ;;
       -h|--help) usage ;;
       *) die "run : option inconnue : $1" ;;
     esac
@@ -369,7 +375,12 @@ cmd_run() {
     mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
   fi
   if [ "${#cmds[@]}" -eq 0 ]; then
-    printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
+    if [ -n "$human_only_file" ] && [ -f "$human_only_file" ] \
+      && [ "$(head -n1 "$human_only_file" | tr -d '\r')" = "PASS" ]; then
+      printf '%s\n' '### 0 commande — feature à preuves humaines seulement' | tee -a "$out"
+    else
+      printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
+    fi
     return 0
   fi
 
@@ -553,11 +564,12 @@ gate_match_ok() {
 }
 
 cmd_gate() {
-  local log="" patterns="$script_dir/raw-test-patterns.txt"
+  local log="" patterns="$script_dir/raw-test-patterns.txt" human_only_file=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --log) [ "$#" -ge 2 ] || die "--log sans valeur"; log=$2; shift 2 ;;
       --patterns) [ "$#" -ge 2 ] || die "--patterns sans valeur"; patterns=$2; shift 2 ;;
+      --human-only-file) [ "$#" -ge 2 ] || die "--human-only-file sans valeur"; human_only_file=$2; shift 2 ;;
       -h|--help) usage ;;
       *) die "gate : option inconnue : $1" ;;
     esac
@@ -571,6 +583,17 @@ cmd_gate() {
   # opencode (prompt / texte modèle) contient un faux « N passed ».
   if grep -Eq '^### aucune commande déclarée$' "$log" 2>/dev/null; then
     gate_block "aucune commande de test comptée — cause: commande non extraite (aucune commande de test déclarée (verify-test-cmd absent))"
+  fi
+
+  # Feature à preuves humaines seulement : le marqueur n'est accepté que si le
+  # fichier scellé (root, hors agent) confirme que TOUS les ISC sont humains.
+  if grep -Fxq '### 0 commande — feature à preuves humaines seulement' "$log" 2>/dev/null; then
+    if [ -n "$human_only_file" ] && [ -f "$human_only_file" ] \
+      && [ "$(head -n1 "$human_only_file" | tr -d '\r')" = "PASS" ]; then
+      printf 'PASS 0 commande — feature à preuves humaines seulement\n'
+      return 0
+    fi
+    gate_block "aucune commande de test comptée — cause: feature à preuves humaines seulement non scellée (verify-test-cmd absent)"
   fi
 
   # Test coupé au plafond : BLOCK explicite, jamais PASS (même si une sortie

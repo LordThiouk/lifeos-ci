@@ -16,7 +16,13 @@
 #
 #   opencode/verify-parallel-plan.sh blocked-features \
 #     --cache-dir D --isa I --repo R [--features F1,F2]
-#     → liste des features BLOCK (une par ligne)
+#     → liste des features non PASS (une par ligne)
+#   opencode/verify-parallel-plan.sh waiting-features \
+#     --cache-dir D --isa I --repo R [--features F1,F2]
+#     → features en attente de décision (échec sans verdict / verdict absent)
+#   opencode/verify-parallel-plan.sh retryable-features \
+#     --cache-dir D --isa I --repo R [--features F1,F2]
+#     → features à relancer depuis build (BLOCK explicite seulement)
 #
 # Rôles grille : code-review (code-reviewer), silas (Silas), forge-audit (Forge).
 # Branches d'état : verify/<isa>/<feature>/<agent> (réemploi noms existants).
@@ -158,6 +164,35 @@ role_agents() {
   printf '%s\n' "code-review" "silas" "forge-audit"
 }
 
+cell_paths() {
+  # stdout: verdict_path<TAB>failure_path<TAB>hash
+  local cache=$1 isa=$2 feature=$3 role=$4 repo=$5
+  local hash slug fslug rslug
+  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+  slug=$(basename "$isa" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+  [ -n "$slug" ] || slug=isa
+  fslug=$(printf '%s' "$feature" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+  rslug=$(printf '%s' "$role" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+  printf '%s/verdicts/%s/%s/%s.json\t%s/verdicts/%s/%s/%s.failure.json\t%s\n' \
+    "$cache" "$slug" "$fslug" "$rslug" "$cache" "$slug" "$fslug" "$rslug" "$hash"
+}
+
+role_waiting() {
+  local cache=$1 isa=$2 feature=$3 role=$4 repo=$5
+  local f ff hash
+  IFS=$'\t' read -r f ff hash <<< "$(cell_paths "$cache" "$isa" "$feature" "$role" "$repo")"
+  [ -f "$ff" ] || return 1
+  jq -e --arg h "$hash" '.files_hash == $h' "$ff" >/dev/null 2>&1
+}
+
+role_explicit_block() {
+  local cache=$1 isa=$2 feature=$3 role=$4 repo=$5
+  local f ff hash
+  IFS=$'\t' read -r f ff hash <<< "$(cell_paths "$cache" "$isa" "$feature" "$role" "$repo")"
+  [ -f "$f" ] || return 1
+  jq -e --arg h "$hash" '.files_hash == $h and .verdict != "PASS"' "$f" >/dev/null 2>&1
+}
+
 cmd_feature_verdict() {
   local cache="" isa="" feature="" repo=""
   while [ "$#" -gt 0 ]; do
@@ -172,28 +207,37 @@ cmd_feature_verdict() {
   [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$feature" ] && [ -n "$repo" ] \
     || die "feature-verdict : arguments manquants"
   feature=$(normalize_feature_token "$feature")
-  local hash role v
+  local hash role v waiting=0 blocked=0
   hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
   for role in $(role_agents); do
+    if role_waiting "$cache" "$isa" "$feature" "$role" "$repo"; then
+      waiting=1
+      continue
+    fi
     v=$("$HERE/verify-verdict.sh" get \
       --cache-dir "$cache" --isa "$isa" --feature "$feature" \
       --role "$role" --files-hash "$hash" 2>/dev/null || true)
-    [ "$v" = PASS ] || { printf 'BLOCK\n'; return 0; }
+    [ "$v" = PASS ] || blocked=1
   done
-  printf 'PASS\n'
+  if [ "$waiting" -eq 1 ]; then
+    printf 'WAITING\n'
+  elif [ "$blocked" -eq 1 ]; then
+    printf 'BLOCK\n'
+  else
+    printf 'PASS\n'
+  fi
 }
 
 load_cell() {
   # stdout: verdict|reason|sha|model|files_hash
   local cache=$1 isa=$2 feature=$3 role=$4 repo=$5
-  local hash f slug fslug rslug
-  hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
-  # chemin miroir de verify-verdict.sh verdict_path
-  slug=$(basename "$isa" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-  [ -n "$slug" ] || slug=isa
-  fslug=$(printf '%s' "$feature" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-  rslug=$(printf '%s' "$role" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-  f="$cache/verdicts/$slug/$fslug/$rslug.json"
+  local hash f ff
+  IFS=$'\t' read -r f ff hash <<< "$(cell_paths "$cache" "$isa" "$feature" "$role" "$repo")"
+  if [ -f "$ff" ] && jq -e --arg h "$hash" '.files_hash == $h' "$ff" >/dev/null 2>&1; then
+    jq -r --arg h "$hash" \
+      '[ "BLOCK", ("échec sans verdict (" + (.status // "sans-verdict") + ") : " + (.reason // "sans détail") | gsub("\\|"; "/")), (.sha // "_"), (.model // "_"), $h ] | join("|")' "$ff"
+    return 0
+  fi
   if [ ! -f "$f" ]; then
     printf 'BLOCK|verdict absent|_|_|%s\n' "$hash"
     return 0
@@ -266,6 +310,70 @@ cmd_blocked_features() {
   done < <(resolve_features "$isa" "$features_arg")
 }
 
+cmd_waiting_features() {
+  local cache="" isa="" repo="" features_arg=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      --features) features_arg=$2; shift 2 ;;
+      *) die "waiting-features : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$repo" ] \
+    || die "waiting-features : arguments manquants"
+  local f role wait=0 explicit=0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    wait=0; explicit=0
+    for role in $(role_agents); do
+      if role_waiting "$cache" "$isa" "$f" "$role" "$repo"; then
+        wait=1
+      elif role_explicit_block "$cache" "$isa" "$f" "$role" "$repo"; then
+        explicit=1
+      fi
+    done
+    if [ "$wait" -eq 1 ]; then
+      printf '%s\n' "$f"
+    elif [ "$explicit" -eq 0 ]; then
+      local fv
+      fv=$(cmd_feature_verdict --cache-dir "$cache" --isa "$isa" --feature "$f" --repo "$repo")
+      [ "$fv" = PASS ] || printf '%s\n' "$f"
+    fi
+  done < <(resolve_features "$isa" "$features_arg")
+}
+
+cmd_retryable_features() {
+  local cache="" isa="" repo="" features_arg=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      --features) features_arg=$2; shift 2 ;;
+      *) die "retryable-features : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$cache" ] && [ -n "$isa" ] && [ -n "$repo" ] \
+    || die "retryable-features : arguments manquants"
+  local f role wait=0 explicit=0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    wait=0; explicit=0
+    for role in $(role_agents); do
+      if role_waiting "$cache" "$isa" "$f" "$role" "$repo"; then
+        wait=1
+      elif role_explicit_block "$cache" "$isa" "$f" "$role" "$repo"; then
+        explicit=1
+      fi
+    done
+    if [ "$wait" -eq 0 ] && [ "$explicit" -eq 1 ]; then
+      printf '%s\n' "$f"
+    fi
+  done < <(resolve_features "$isa" "$features_arg")
+}
+
 cmd_cell_fields() {
   # Pour post-cell : charge verdict/reason/sha/model
   local cache="" isa="" feature="" role="" repo=""
@@ -300,6 +408,8 @@ case "$cmd" in
   feature-verdict) cmd_feature_verdict "$@" ;;
   recap-table) cmd_recap_table "$@" ;;
   blocked-features) cmd_blocked_features "$@" ;;
+  waiting-features) cmd_waiting_features "$@" ;;
+  retryable-features) cmd_retryable_features "$@" ;;
   cell-fields) cmd_cell_fields "$@" ;;
   list-atomic)
     [ -n "${1-}" ] || die "list-atomic : chemin ISA requis"

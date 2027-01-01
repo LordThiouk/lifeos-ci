@@ -524,8 +524,28 @@ jobs:
           IN_FEATURE: ${{ inputs.feature }}
           IN_ATTEMPT: ${{ inputs.attempt }}
           IN_MAX: ${{ inputs.max_attempts }}
+          WAITING_VERIFY: ${{ needs.verify_parallel.outputs.waiting_features }}
+          WAITING_MAX: ${{ needs.max_parallel.outputs.waiting_features }}
+          RETRYABLE_VERIFY: ${{ needs.verify_parallel.outputs.retryable_features }}
+          RETRYABLE_MAX: ${{ needs.max_parallel.outputs.retryable_features }}
         run: |
           set -euo pipefail
+          waiting_all=$(printf '%s %s' "${WAITING_VERIFY:-}" "${WAITING_MAX:-}" \
+            | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+          retryable_all=$(printf '%s %s' "${RETRYABLE_VERIFY:-}" "${RETRYABLE_MAX:-}" \
+            | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+          # Échec sans verdict (quota, modèle muet, timeout) : ne jamais relancer build.
+          if [ -n "${IN_FEATURE:-}" ]; then
+            for w in $waiting_all; do
+              if [ "$w" = "$IN_FEATURE" ]; then
+                echo "Échec sans verdict pour ${IN_FEATURE} — attente de décision, pas de relance build"
+                exit 0
+              fi
+            done
+          elif [ -n "$waiting_all" ] && [ -z "$retryable_all" ]; then
+            echo "Échec sans verdict (${waiting_all}) — attente de décision, pas de relance build"
+            exit 0
+          fi
           next=$(( IN_ATTEMPT + 1 ))
           if [ -n "${IN_FEATURE:-}" ]; then
             echo "Échec feature ${IN_FEATURE} — relance build mono-feature (tentative ${next}/${IN_MAX}, jamais vera/serena)"

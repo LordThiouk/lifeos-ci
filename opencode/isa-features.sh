@@ -6,6 +6,7 @@
 #   opencode/isa-features.sh files <isa> --feature <id>
 #   opencode/isa-features.sh evidence <isa> --feature <id>
 #   opencode/isa-features.sh test-cmds <isa> --feature <id> [--repo <dir>]
+#   opencode/isa-features.sh human-only <isa> --feature <id>
 #   opencode/isa-features.sh hash <isa> --feature <id> --repo <dir>
 #   opencode/isa-features.sh changed <isa> --feature <id> --repo <dir> [--base main]
 #   opencode/isa-features.sh filter <isa> --repo <dir> [--base main]
@@ -41,7 +42,7 @@ PROG=${0##*/}
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-cmd-validate.sh"
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -590,6 +591,123 @@ cmd_test_cmds() {
   feature_test_cmds "$isa" "$feature"
 }
 
+# Tous les ISC de la feature sont des preuves humaines / hors CI :
+# marqueur [scope:human — raison] sur la ligne ou le titre ### (même sémantique
+# que human-tick-pr.sh / IsaFeatures.parseScopeTag), ou preuve HUMAIN signée
+# [human-sig:hmac-sha256:…]. Lecture seule : ne coche jamais rien.
+feature_human_only() {
+  local isa=$1 wanted=$2
+  local -a sources=()
+  local s
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  [ "${#sources[@]}" -gt 0 ] || { printf 'BLOCK feature absente\n'; return 1; }
+
+  local tmp
+  tmp=$(new_tmpdir)
+  parse_features "$isa" "$tmp/feat"
+  [ -s "$tmp/feat/index.tsv" ] || parse_claims_fallback "$isa" "$tmp/feat"
+
+  local id name body found=0
+  local -a ids=() names=()
+  while IFS=$'\t' read -r id name; do
+    ids+=("$id"); names+=("$name")
+  done < "$tmp/feat/index.tsv"
+
+  local raw_iscs
+  raw_iscs=$(new_tmpfile)
+  local i
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}
+    for s in "${sources[@]}"; do
+      [ "$id" = "$s" ] || continue
+      found=1
+      body="$tmp/feat/$id.body"
+      [ -f "$body" ] || continue
+      extract_iscs "$body" >> "$raw_iscs"
+    done
+  done
+  [ "$found" -eq 1 ] || { rm -f "$raw_iscs"; printf 'BLOCK feature absente\n'; return 1; }
+
+  # Kind de chaque claim sur l'ISA entière : marqueur sur la ligne ou sur le
+  # titre ### du bloc (aligné human-tick-pr.sh / IsaFeatures.parseScopeTag).
+  local raw_kinds
+  raw_kinds=$(new_tmpfile)
+  awk '
+    function scope_kind(str,   tag, kind, rest, reason) {
+      if (match(str, /\[scope:[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*[—–-][[:space:]]*[^\]]+\]/) == 0)
+        return ""
+      tag = substr(str, RSTART, RLENGTH)
+      sub(/^\[scope:[[:space:]]*/, "", tag)
+      sub(/\]$/, "", tag)
+      if (match(tag, /^[A-Za-z0-9_-]+/) == 0) return ""
+      kind = tolower(substr(tag, RSTART, RLENGTH))
+      rest = substr(tag, RSTART + RLENGTH)
+      sub(/^[[:space:]]+/, "", rest)
+      if (match(rest, /^[—–-]/) == 0) return ""
+      reason = substr(rest, RSTART + RLENGTH)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", reason)
+      if (length(reason) < 3) return ""
+      return kind
+    }
+    BEGIN { fence=0; block_kind="" }
+    /^```|^~~~/ { fence = !fence; next }
+    fence { next }
+    /^###[[:space:]]/ { block_kind = scope_kind($0); next }
+    /^#{1,2}[[:space:]]/ { block_kind = ""; next }
+    {
+      line = $0
+      gsub(/\*\*/, "", line)
+      if (line !~ /^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*(ISC|Bridge)-/) next
+      own = scope_kind($0)
+      kind = (own != "") ? own : block_kind
+      rest = line
+      sub(/^[[:space:]]*-[[:space:]]*\[[ xX]\][[:space:]]*/, "", rest)
+      if (match(rest, /^(ISC|Bridge)-[A-Za-z0-9_.-]+/)) {
+        printf "%s\t%s\n", substr(rest, RSTART, RLENGTH), kind
+      }
+    }
+  ' "$isa" > "$raw_kinds"
+
+  local total=0 human=0 isc kind
+  local -a non_human=()
+  while IFS= read -r isc; do
+    [ -n "$isc" ] || continue
+    total=$((total + 1))
+    kind=$(awk -F'\t' -v id="$isc" '$1 == id { print $2; exit }' "$raw_kinds")
+    if [ "$kind" = "human" ] || grep -Eq -- "^[[:space:]]*-[[:space:]]*(\[[xX]\][[:space:]]*)?(\*\*)?${isc}(\*\*)?[[:space:]]*:?.*\[human-sig:hmac-sha256:[0-9a-fA-F]{8,}\]" "$isa" 2>/dev/null; then
+      human=$((human + 1))
+    else
+      non_human+=("$isc")
+    fi
+  done < <(uniq_lines < "$raw_iscs")
+  rm -f "$raw_iscs" "$raw_kinds"
+
+  if [ "$total" -eq 0 ]; then
+    printf 'BLOCK aucun ISC dans la feature\n'
+    return 1
+  fi
+  if [ "$human" -eq "$total" ]; then
+    printf 'PASS\n'
+    return 0
+  fi
+  printf 'BLOCK ISC hors preuve humaine : %s\n' "$(printf '%s ' "${non_human[@]}" | sed 's/[[:space:]]*$//')"
+  return 1
+}
+
+cmd_human_only() {
+  local isa="" feature=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --feature) [ "$#" -ge 2 ] || die "--feature sans valeur"; feature=$2; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *) [ -z "$isa" ] || die "ISA en double"; isa=$1; shift ;;
+    esac
+  done
+  [ -n "$isa" ] && [ -f "$isa" ] || die "ISA introuvable"
+  [ -n "$feature" ] || die "--feature requis"
+  feature_human_only "$isa" "$feature"
+}
+
 cmd_hash() {
   local isa="" feature="" repo=""
   while [ "$#" -gt 0 ]; do
@@ -760,6 +878,7 @@ main() {
     files) cmd_files "$@" ;;
     evidence) cmd_evidence "$@" ;;
     test-cmds) cmd_test_cmds "$@" ;;
+    human-only) cmd_human_only "$@" ;;
     hash) cmd_hash "$@" ;;
     changed) cmd_changed "$@" ;;
     filter) cmd_filter "$@" ;;

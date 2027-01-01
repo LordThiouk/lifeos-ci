@@ -66,6 +66,8 @@ TESTS=(
   ensure-completeness-pre-test.sh
   verify-parallel-plan-test.sh
   max-parallel-plan-test.sh
+  human-only-raw-test.sh
+  verdict-preserve-waiting-test.sh
   isa-pipeline-router-test.sh
   isa-pipeline-dashboard-test.sh
   isa-pipeline-dash-refresh-test.sh
