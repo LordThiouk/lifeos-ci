@@ -16,7 +16,13 @@
 #
 #   opencode/max-parallel-plan.sh blocked-features \
 #     --cache-dir D --isa I --repo R [--features F1,F2]
-#     → features Max BLOCK (une par ligne)
+#     → features Max non PASS (une par ligne)
+#   opencode/max-parallel-plan.sh waiting-features \
+#     --cache-dir D --isa I --repo R [--features F1,F2]
+#     → features Max en attente de décision (échec sans verdict / verdict absent)
+#   opencode/max-parallel-plan.sh retryable-features \
+#     --cache-dir D --isa I --repo R [--features F1,F2]
+#     → features Max à relancer depuis build (BLOCK explicite seulement)
 #
 #   opencode/max-parallel-plan.sh all-pass \
 #     --cache-dir D --isa I --repo R [--features F1,F2]
@@ -148,15 +154,44 @@ cmd_matrix() {
   done
 }
 
-load_cell() {
-  # stdout: verdict|reason|sha|model|files_hash
+cell_paths() {
+  # stdout: verdict_path<TAB>failure_path<TAB>hash
   local cache=$1 isa=$2 feature=$3 repo=$4
-  local hash f slug fslug
+  local hash slug fslug
   hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
   slug=$(basename "$isa" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
   [ -n "$slug" ] || slug=isa
   fslug=$(printf '%s' "$feature" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-  f="$cache/verdicts/$slug/$fslug/max.json"
+  printf '%s/verdicts/%s/%s/max.json\t%s/verdicts/%s/%s/max.failure.json\t%s\n' \
+    "$cache" "$slug" "$fslug" "$cache" "$slug" "$fslug" "$hash"
+}
+
+role_waiting() {
+  local cache=$1 isa=$2 feature=$3 repo=$4
+  local f ff hash
+  IFS=$'\t' read -r f ff hash <<< "$(cell_paths "$cache" "$isa" "$feature" "$repo")"
+  [ -f "$ff" ] || return 1
+  jq -e --arg h "$hash" '.files_hash == $h' "$ff" >/dev/null 2>&1
+}
+
+role_explicit_block() {
+  local cache=$1 isa=$2 feature=$3 repo=$4
+  local f ff hash
+  IFS=$'\t' read -r f ff hash <<< "$(cell_paths "$cache" "$isa" "$feature" "$repo")"
+  [ -f "$f" ] || return 1
+  jq -e --arg h "$hash" '.files_hash == $h and .verdict != "PASS"' "$f" >/dev/null 2>&1
+}
+
+load_cell() {
+  # stdout: verdict|reason|sha|model|files_hash
+  local cache=$1 isa=$2 feature=$3 repo=$4
+  local hash f ff
+  IFS=$'\t' read -r f ff hash <<< "$(cell_paths "$cache" "$isa" "$feature" "$repo")"
+  if [ -f "$ff" ] && jq -e --arg h "$hash" '.files_hash == $h' "$ff" >/dev/null 2>&1; then
+    jq -r --arg h "$hash" \
+      '[ "BLOCK", ("échec sans verdict (" + (.status // "sans-verdict") + ") : " + (.reason // "sans détail") | gsub("\\|"; "/")), (.sha // "_"), (.model // "_"), $h ] | join("|")' "$ff"
+    return 0
+  fi
   if [ ! -f "$f" ]; then
     printf 'BLOCK|verdict Max absent|_|_|%s\n' "$hash"
     return 0
@@ -188,6 +223,10 @@ cmd_feature_verdict() {
   feature=$(normalize_feature_token "$feature")
   local hash v
   hash=$("$HERE/isa-features.sh" hash "$isa" --feature "$feature" --repo "$repo")
+  if role_waiting "$cache" "$isa" "$feature" "$repo"; then
+    printf 'WAITING\n'
+    return 0
+  fi
   v=$("$HERE/verify-verdict.sh" get \
     --cache-dir "$cache" --isa "$isa" --feature "$feature" \
     --role max --files-hash "$hash" 2>/dev/null || true)
@@ -278,6 +317,60 @@ cmd_blocked_features() {
   done <<< "$feat_list"
 }
 
+cmd_waiting_features() {
+  local cache="" isa="" repo="" features_arg=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      --features) features_arg=$2; shift 2 ;;
+      *) die "waiting-features : option inconnue : $1" ;;
+    esac
+  done
+  if [ -z "$cache" ] || [ -z "$isa" ] || [ -z "$repo" ]; then
+    die "waiting-features : arguments manquants"
+  fi
+  local feat_list f fv
+  feat_list=$(resolve_features "$isa" "$features_arg") \
+    || die "waiting-features : resolve_features a échoué"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if role_waiting "$cache" "$isa" "$f" "$repo"; then
+      printf '%s\n' "$f"
+    elif ! role_explicit_block "$cache" "$isa" "$f" "$repo"; then
+      fv=$(cmd_feature_verdict --cache-dir "$cache" --isa "$isa" --feature "$f" --repo "$repo")
+      [ "$fv" = PASS ] || printf '%s\n' "$f"
+    fi
+  done <<< "$feat_list"
+}
+
+cmd_retryable_features() {
+  local cache="" isa="" repo="" features_arg=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-dir) cache=$2; shift 2 ;;
+      --isa) isa=$2; shift 2 ;;
+      --repo) repo=$2; shift 2 ;;
+      --features) features_arg=$2; shift 2 ;;
+      *) die "retryable-features : option inconnue : $1" ;;
+    esac
+  done
+  if [ -z "$cache" ] || [ -z "$isa" ] || [ -z "$repo" ]; then
+    die "retryable-features : arguments manquants"
+  fi
+  local feat_list f
+  feat_list=$(resolve_features "$isa" "$features_arg") \
+    || die "retryable-features : resolve_features a échoué"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if ! role_waiting "$cache" "$isa" "$f" "$repo" \
+      && role_explicit_block "$cache" "$isa" "$f" "$repo"; then
+      printf '%s\n' "$f"
+    fi
+  done <<< "$feat_list"
+}
+
 cmd_all_pass() {
   local cache="" isa="" repo="" features_arg=""
   while [ "$#" -gt 0 ]; do
@@ -337,6 +430,8 @@ case "$cmd" in
   feature-verdict) cmd_feature_verdict "$@" ;;
   recap-table) cmd_recap_table "$@" ;;
   blocked-features) cmd_blocked_features "$@" ;;
+  waiting-features) cmd_waiting_features "$@" ;;
+  retryable-features) cmd_retryable_features "$@" ;;
   all-pass) cmd_all_pass "$@" ;;
   cell-fields) cmd_cell_fields "$@" ;;
   -h|--help) usage ;;

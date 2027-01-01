@@ -162,8 +162,14 @@ on:
         description: "Numéro de la PR produit"
         value: ${{ jobs.plan.outputs.pr_number }}
       blocked_features:
-        description: "Features Max BLOCK (espace-séparées)"
+        description: "Features Max non PASS (espace-séparées)"
         value: ${{ jobs.collect.outputs.blocked_features }}
+      waiting_features:
+        description: "Features Max en attente de décision — échec sans verdict, jamais rebuild (espace-séparées)"
+        value: ${{ jobs.collect.outputs.waiting_features }}
+      retryable_features:
+        description: "Features Max à relancer depuis build — BLOCK explicite seulement (espace-séparées)"
+        value: ${{ jobs.collect.outputs.retryable_features }}
       all_pass:
         description: "true si tous Max feature PASS"
         value: ${{ jobs.collect.outputs.all_pass }}
@@ -307,6 +313,8 @@ jobs:
     outputs:
       status: ${{ steps.summary.outputs.status }}
       blocked_features: ${{ steps.summary.outputs.blocked_features }}
+      waiting_features: ${{ steps.summary.outputs.waiting_features }}
+      retryable_features: ${{ steps.summary.outputs.retryable_features }}
       pass_features: ${{ steps.summary.outputs.pass_features }}
       all_pass: ${{ steps.summary.outputs.all_pass }}
       global_hint: ${{ steps.summary.outputs.global_hint }}
@@ -426,6 +434,12 @@ jobs:
           mapfile -t blocked_arr < <(bash "$T/max-parallel-plan.sh" blocked-features \
             --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
             --features "$IN_FEATURES")
+          mapfile -t waiting_arr < <(bash "$T/max-parallel-plan.sh" waiting-features \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+            --features "$IN_FEATURES")
+          mapfile -t retryable_arr < <(bash "$T/max-parallel-plan.sh" retryable-features \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo target \
+            --features "$IN_FEATURES")
           pass_arr=()
           for feat in "${feats[@]}"; do
             [ -n "$feat" ] || continue
@@ -436,10 +450,14 @@ jobs:
             fi
           done
           blocked=$(printf '%s ' "${blocked_arr[@]+"${blocked_arr[@]}"}" | sed 's/[[:space:]]*$//')
+          waiting=$(printf '%s ' "${waiting_arr[@]+"${waiting_arr[@]}"}" | sed 's/[[:space:]]*$//')
+          retryable=$(printf '%s ' "${retryable_arr[@]+"${retryable_arr[@]}"}" | sed 's/[[:space:]]*$//')
           pass=$(printf '%s ' "${pass_arr[@]+"${pass_arr[@]}"}" | sed 's/[[:space:]]*$//')
           {
             printf 'status=ok\n'
             printf 'blocked_features=%s\n' "$blocked"
+            printf 'waiting_features=%s\n' "$waiting"
+            printf 'retryable_features=%s\n' "$retryable"
             printf 'pass_features=%s\n' "$pass"
             printf 'all_pass=%s\n' "$all_pass"
             printf 'global_hint=%s\n' "$global_hint"
@@ -447,9 +465,14 @@ jobs:
           # Le récapitulatif porte les motifs de refus : il part sur la PR de la cible et dans
           # l'archive privée. Public (journal et artefact) : compteurs et noms de features.
           cp "$RUNNER_TEMP/recap.md" "$PUB_DIR/recapitulatif.md"
-          pub "pass=${#pass_arr[@]}" "fail=${#blocked_arr[@]}"
+          pub "pass=${#pass_arr[@]}" "fail=${#blocked_arr[@]}" "waiting=${#waiting_arr[@]}"
+          if [ -n "$waiting" ]; then
+            echo "En attente de décision (échec sans verdict, aucun rebuild) : $waiting"
+          fi
           mkdir -p artifacts
           printf '%s\n' "$blocked" > artifacts/blocked-features.txt
+          printf '%s\n' "$waiting" > artifacts/waiting-features.txt
+          printf '%s\n' "$retryable" > artifacts/retryable-features.txt
           printf '%s\n' "$pass" > artifacts/pass-features.txt
           printf '%s\n' "$all_pass" > artifacts/all-pass.txt
 
@@ -566,7 +589,7 @@ jobs:
       && needs.plan.result == 'success'
       && needs.collect.result == 'success'
       && inputs.retry_blocked
-      && needs.collect.outputs.blocked_features != ''
+      && needs.collect.outputs.retryable_features != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -583,11 +606,15 @@ jobs:
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT: ${{ inputs.timeout_minutes }}
-      BLOCKED: ${{ needs.collect.outputs.blocked_features }}
+      BLOCKED: ${{ needs.collect.outputs.retryable_features }}
+      WAITING: ${{ needs.collect.outputs.waiting_features }}
     steps:
       - name: Relancer build mono-feature (jamais vera/serena)
         run: |
           set -euo pipefail
+          if [ -n "${WAITING:-}" ]; then
+            echo "En attente de décision (échec sans verdict, pas de rebuild) : $WAITING"
+          fi
           for feat in $BLOCKED; do
             [ -n "$feat" ] || continue
             echo "Max BLOCK $feat → fr-fullrun start_phase=build feature=$feat"
