@@ -119,9 +119,12 @@ assert i_persist < i_vpush < i_final < i_notify
 persist = fin_steps[i_persist].get("run", "")
 for needle in ("verify-verdict.sh", "put", "files-hash", "empty-hash",
                "FINAL_RAW_APPLIES", "FINAL_RAW_RESULT", "FINAL_RAW_COMPLETED",
-               "tests bruts non terminés (limite)", "raw_tests_role", "code-review", "Forge", "Silas"):
+               "tests bruts non terminés (limite)", "raw_tests_role", "code-review", "Forge", "Silas",
+               "raw_not_finished", "old_verdict", "verdict déclaré fail", "get",
+               "ne jamais effacer"):
     assert needle in persist, "persistance finale incomplète : %r" % needle
-assert "put-failure" in persist and "ne jamais effacer" in persist.lower() or "verdict existant conservé" in persist
+assert "put-failure" in persist and "verdict existant conservé" in persist
+assert 'oc_verdict" != fail' in persist
 vpush = fin_steps[i_vpush].get("run", "")
 assert "READ_ONLY_TARGET" in vpush
 assert 'HEAD:refs/heads/$state_branch' in vpush

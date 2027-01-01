@@ -68,6 +68,7 @@ TESTS=(
   max-parallel-plan-test.sh
   human-only-raw-test.sh
   verdict-preserve-waiting-test.sh
+  finalize-verdict-test.sh
   isa-pipeline-router-test.sh
   isa-pipeline-dashboard-test.sh
   isa-pipeline-dash-refresh-test.sh
