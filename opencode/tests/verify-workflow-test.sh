@@ -66,7 +66,7 @@ for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_
         assert role in cond, "%s sans filtre rôle %r" % (label, role)
 raw = steps[i_raw].get("run", "")
 for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
-               "--dir target", "--out", "--timeout-min", "IN_VERIFY_RAW_TIMEOUT_MIN"):
+               "--dir target", "--out", "--timeout-min", "IN_RAW_TEST_TIMEOUT_MIN"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
 assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
 # Jamais de validation via le log opencode (prompt / texte modèle).
@@ -99,17 +99,23 @@ assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt, \
 assert "0444" in prompt, "fichier de commandes scellé en 0444 root"
 
 # Entrées configurables (défauts rétrocompatibles)
-for key, default in (("verify_raw_timeout_minutes", "15"),
+for key, default in (("raw_test_timeout_minutes", "45"),
+                     ("verify_raw_timeout_minutes", ""),
                      ("silence_seconds", "360"),
                      ("timeout_margin_minutes", "5")):
     assert str(inputs[key]["default"]) == default, "défaut %s != %s" % (key, default)
-assert "IN_VERIFY_RAW_TIMEOUT_MIN" in raw
+assert "IN_RAW_TEST_TIMEOUT_MIN" in raw
+# Valeur vide tolérée : silence_seconds et raw_test_timeout_minutes retombent
+# sur leurs défauts (360 / 45) dans l'étape de validation, sans casser le job.
+for needle in ("IN_SILENCE_SEC:-360", "IN_RAW_TEST_TIMEOUT_MIN:-45", "GITHUB_ENV"):
+    assert needle in val, "validation sans repli par défaut : %r" % needle
 oc_env = steps[i_oc].get("env", {}) or {}
 assert "OC_SILENCE_SEC" in oc_env, "silence watchdog non configurable"
 oc_run = steps[i_oc].get("run", "")
 assert "IN_TIMEOUT_MARGIN_MIN" in oc_run, "budget interne non configurable"
 mech = steps[i_mech].get("run", "")
-for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
+for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main",
+               "--raw-test-timeout-min", "IN_RAW_TEST_TIMEOUT_MIN"):
     assert needle in mech, "mécanique incomplet : %r" % needle
 inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
 assert i_merged < i_mech and "--merged-commits" in mech
@@ -176,10 +182,14 @@ for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code
         ins = on[section]["inputs"]
         assert "feature" in ins, "%s/%s sans feature" % (name, section)
         assert ins["timeout_minutes"]["default"] == "15", "%s/%s timeout != 15" % (name, section)
+        assert str(ins["raw_test_timeout_minutes"]["default"]) == "45", \
+            "%s/%s raw_test_timeout_minutes != 45" % (name, section)
         assert ins["model"]["default"] == "opencode/deepseek-v4.1-flash-free", "%s/%s modèle != deepseek" % (name, section)
     with_run = w["jobs"]["run"]["with"]
     assert with_run["read_only_target"] is True
     assert with_run["feature"] == "${{ inputs.feature }}"
+    assert with_run["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}", \
+        "%s ne transmet pas raw_test_timeout_minutes à _agent-run" % name
     with_next = w["jobs"]["next"]["with"]
     assert with_next["feature"] == "${{ inputs.feature }}"
     assert with_next["read_only_target"] is True
@@ -189,11 +199,13 @@ vp = yaml.safe_load(open(wf + "/fr-verify-parallel.yml"))
 von = vp[True]
 for section in ("workflow_dispatch", "workflow_call"):
     ins = von[section]["inputs"]
-    assert str(ins["verify_raw_timeout_minutes"]["default"]) == "15"
+    assert str(ins["raw_test_timeout_minutes"]["default"]) == "45"
+    assert str(ins["verify_raw_timeout_minutes"]["default"]) == ""
     assert str(ins["silence_seconds"]["default"]) == "360"
     assert ins["uv_project"]["default"] == "" and ins["uv_project"]["required"] is False
     assert str(ins["timeout_margin_minutes"]["default"]) == "5"
 vwith = vp["jobs"]["verify"]["with"]
+assert vwith["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}"
 assert vwith["verify_raw_timeout_minutes"] == "${{ inputs.verify_raw_timeout_minutes }}"
 # Projet Python déclaré : facultatif, transmis de bout en bout, générique.
 assert vwith["uv_project"] == "${{ inputs.uv_project }}"
@@ -204,9 +216,21 @@ for section in ip[True].values():
     if isinstance(section, dict) and "inputs" in section:
         assert section["inputs"]["uv_project"]["default"] == ""
 assert ip["jobs"]["isa-verify"]["with"]["uv_project"] == "${{ inputs.uv_project }}"
+assert str(ip[True]["workflow_call"]["inputs"]["raw_test_timeout_minutes"]["default"]) == "45"
+assert ip["jobs"]["isa-verify"]["with"]["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}"
 assert '--uv-project "$IN_UV_PROJECT"' in open(wf + "/isa-pipeline.yml").read()
 assert vwith["silence_seconds"] == "${{ inputs.silence_seconds }}"
 assert vwith["timeout_margin_minutes"] == "${{ inputs.timeout_margin_minutes }}"
+# fr-fullrun : le plafond remonte du dispatch jusqu'aux quatre jobs verify.
+ff = yaml.safe_load(open(wf + "/fr-fullrun.yml"))
+assert str(ff[True]["workflow_dispatch"]["inputs"]["raw_test_timeout_minutes"]["default"]) == "45"
+ff_verify_jobs = [j for j in ff["jobs"].values()
+                  if str(j.get("uses", "")).endswith(("-parallel.yml", "-silas.yml", "-code-review.yml", "-forge-audit.yml"))
+                  and "verify" in str(j.get("uses", ""))]
+assert len(ff_verify_jobs) == 4, "fr-fullrun : %d job(s) verify attendu(s) 4" % len(ff_verify_jobs)
+for j in ff_verify_jobs:
+    assert j["with"]["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}", \
+        "fr-fullrun ne transmet pas raw_test_timeout_minutes à %s" % j.get("uses")
 
 # Max / close-max : chain_phase=verify mais agent=max — hors filtre raw-tests.
 # Prouve que les étapes max/close-max ne matchent pas le filtre de rôles.

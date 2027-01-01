@@ -15,6 +15,10 @@
 #                dans --cmds-file (# et lignes vides ignorés).
 # run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
 #                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+#                --timeout-min N : plafond par commande en minutes (défaut 45,
+#                RAW_TEST_TIMEOUT_MINUTES sinon), borné au timeout du job (110).
+#                Coupée au plafond (rc 124/137) : ligne « BLOCK test coupé au
+#                plafond de N min » dans --out ; la porte refuse toujours.
 #                validate-cmd s'applique à chaque commande, quel que soit le mode
 #                (--cmds-file ou --prompt) : fail-closed sur les deux.
 #                --uv-project : dossier relatif d'un projet uv de --dir, utilisé quand
@@ -27,7 +31,7 @@ set -euo pipefail
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -315,7 +319,8 @@ uv_declared_project() {
 }
 
 cmd_run() {
-  local prompt="" cmds_file="" dir="" out="" timeout_min=15 uv_project=""
+  local prompt="" cmds_file="" dir="" out="" uv_project=""
+  local timeout_min=${RAW_TEST_TIMEOUT_MINUTES:-45}
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
@@ -339,7 +344,16 @@ cmd_run() {
   fi
   [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
   [ -n "$out" ] || die "run : --out requis"
-  [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
+  # Plafond par commande : positif, borné au timeout du job (110 min dans _agent-run).
+  [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] && [ "$timeout_min" -le 110 ] \
+    || die "run : --timeout-min invalide (entier 1 à 110, timeout du job) : $timeout_min"
+  # Crochet de test : durée réelle en secondes (les tests n'attendent pas des minutes).
+  local timeout_dur=$((timeout_min * 60))
+  if [ -n "${VERIFY_RAW_TEST_TIMEOUT_SECONDS:-}" ]; then
+    [[ "$VERIFY_RAW_TEST_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] && [ "$VERIFY_RAW_TEST_TIMEOUT_SECONDS" -le 6600 ] \
+      || die "run : VERIFY_RAW_TEST_TIMEOUT_SECONDS invalide"
+    timeout_dur=$VERIFY_RAW_TEST_TIMEOUT_SECONDS
+  fi
   local uv_project_real=""
   if [ -n "$uv_project" ]; then
     uv_project_real=$(uv_declared_project "$dir" "$uv_project") \
@@ -482,12 +496,16 @@ cmd_run() {
       fi
     fi
     set +e
-    ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
+    ( cd "$dir" && timeout --kill-after=10s "${timeout_dur}s" \
         env -i \
           "${env_args[@]}" \
           bash -c "$cmd" ) 2>&1 | tee -a "$out"
     rc=${PIPESTATUS[0]}
     set -e
+    # 124 = délai timeout expiré ; 137 = --kill-after a dû tuer après le délai.
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+      printf 'BLOCK test coupé au plafond de %s min (rc=%s)\n' "$timeout_min" "$rc" | tee -a "$out"
+    fi
     printf '### rc=%s\n' "$rc" | tee -a "$out"
     if [ "$rc" -ne 0 ]; then
       rc_all=1
@@ -555,6 +573,15 @@ cmd_gate() {
     gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
   fi
 
+  # Test coupé au plafond : BLOCK explicite, jamais PASS (même si une sortie
+  # de succès traîne dans le log).
+  local cut_line cut_min
+  cut_line=$(grep -E '^BLOCK test coupé au plafond de [0-9]+ min' "$log" 2>/dev/null | head -n 1 || true)
+  if [ -n "$cut_line" ]; then
+    cut_min=$(printf '%s' "$cut_line" | sed -E 's/^BLOCK test coupé au plafond de ([0-9]+) min.*/\1/')
+    gate_block "test coupé au plafond de ${cut_min} min"
+  fi
+
   local line rcval
   local saw_cmd=0
   while IFS= read -r line; do
@@ -569,6 +596,10 @@ cmd_gate() {
         case "$rcval" in
           ''|*[!0-9]*) gate_block "ligne rc non numérique : ${line:0:80}" ;;
         esac
+        # rc 124/137 sans ligne BLOCK (log ancien/artisanal) : coupure quand même.
+        if [ "$rcval" -eq 124 ] || [ "$rcval" -eq 137 ]; then
+          gate_block "test coupé au plafond (rc=$rcval)"
+        fi
         [ "$rcval" -eq 0 ] || gate_block "commande en échec (rc=$rcval)"
         ;;
     esac

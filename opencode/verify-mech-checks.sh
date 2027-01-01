@@ -3,6 +3,7 @@
 #
 #   opencode/verify-mech-checks.sh --repo <dir> --isa <isa.md> [--feature F2]
 #       [--base main] --out <rapport.md> [--json <rapport.json>]
+#       [--raw-test-timeout-min N]
 #       [--work-dir <dir>] [--allow-fail] [--no-copy] [--extra-repo <dir>]...
 #       [--merged-commits <liste>] | --list-unanchored
 #
@@ -19,16 +20,21 @@
 # --list-unanchored : affiche les commits cités hors de l'historique, puis s'arrête.
 # Le rapport est injecté dans le prompt comme fait établi. Code 1 si un
 # contrôle critique échoue (sauf --allow-fail), pour ne pas dépenser de quota.
+# --raw-test-timeout-min N : plafond par commande lancée (tests compris), en
+# minutes, défaut 45 (RAW_TEST_TIMEOUT_MINUTES sinon), borné au timeout du job
+# (110 min). Un contrôle coupé par ce plafond (code 124) est un FAIL explicite
+# « test coupé au plafond de N min », jamais un PASS.
 set -euo pipefail
 
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 repo="" isa="" feature="" base=main out="" json_out="" work="" allow_fail=0 copy=1 merged_commits="" list_unanchored=0
+raw_test_timeout_min=${RAW_TEST_TIMEOUT_MINUTES:-45}
 declare -a extra_repos=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -42,6 +48,7 @@ while [ "$#" -gt 0 ]; do
     --allow-fail) allow_fail=1; shift ;;
     --no-copy) copy=0; shift ;;
     --merged-commits) merged_commits=${2-}; shift 2 ;;
+    --raw-test-timeout-min|--timeout-min) raw_test_timeout_min=${2-}; shift 2 ;;
     --list-unanchored) list_unanchored=1; shift ;;
     --extra-repo) extra_repos+=("${2-}"); shift 2 ;;
     -h|--help) usage ;;
@@ -51,6 +58,9 @@ done
 [ -n "$repo" ] && [ -d "$repo" ] || die "--repo requis"
 [ -n "$isa" ] && [ -f "$isa" ] || die "--isa requis"
 [ -n "$out" ] || [ "$list_unanchored" -eq 1 ] || die "--out requis"
+# Plafond par commande : positif, borné au timeout du job (110 min dans _agent-run).
+[[ "$raw_test_timeout_min" =~ ^[1-9][0-9]*$ ]] && [ "$raw_test_timeout_min" -le 110 ] \
+  || die "--raw-test-timeout-min invalide (entier 1 à 110, timeout du job) : $raw_test_timeout_min"
 
 # cited_shas : commits cités dans le texte lu sur stdin, backtickés (7–40 hex) ou précédés de SHA/commit.
 cited_shas() {
@@ -110,10 +120,15 @@ run_check() {
   shift 2
   local log="$tmp/${name}.log" start end rc=0
   start=$(date +%s)
-  ( cd "$dir" && timeout 900 "$@" ) >"$log" 2>&1 || rc=$?
+  ( cd "$dir" && timeout "$((raw_test_timeout_min * 60))" "$@" ) >"$log" 2>&1 || rc=$?
   end=$(date +%s)
   printf '%s|%s|%s|%s\n' "$name" "$rc" "$((end - start))" "$log"
   return 0
+}
+
+# Libellé d'un test coupé par le plafond (code 124 de timeout) : BLOCK explicite.
+cut_detail() { # $1=libellé $2=secondes
+  printf '%s : test coupé au plafond de %s min (code 124, %ss)' "$1" "$raw_test_timeout_min" "$2"
 }
 
 # ── Dépôts annexes : recherche d'une preuve absente de la cible ─────────────
@@ -177,7 +192,11 @@ case "$kind" in
       IFS='|' read -r _ prc _ _ <<< "$pub"
       if [ "$prc" -ne 0 ]; then
         tests_status=FAIL
-        tests_detail="flutter pub get a échoué (voir journal)"
+        if [ "$prc" -eq 124 ]; then
+          tests_detail="flutter pub get coupé au plafond de ${raw_test_timeout_min} min (code 124, voir journal)"
+        else
+          tests_detail="flutter pub get a échoué (voir journal)"
+        fi
         critical=1
       else
         res=$(run_check flutter-test "$work" "$flutter_bin" test)
@@ -185,6 +204,10 @@ case "$kind" in
         if [ "$trc" -eq 0 ]; then
           tests_status=PASS
           tests_detail="flutter test (${tsec}s)"
+        elif [ "$trc" -eq 124 ]; then
+          tests_status=FAIL
+          tests_detail=$(cut_detail "flutter test" "$tsec")
+          critical=1
         else
           tests_status=FAIL
           tests_detail="flutter test code $trc (${tsec}s)"
@@ -214,6 +237,10 @@ case "$kind" in
     if [ "$trc" -eq 0 ]; then
       tests_status=PASS
       tests_detail="tests PHP (${tsec}s)"
+    elif [ "$trc" -eq 124 ]; then
+      tests_status=FAIL
+      tests_detail=$(cut_detail "tests PHP" "$tsec")
+      critical=1
     else
       tests_status=FAIL
       tests_detail="tests PHP code $trc (${tsec}s)"
@@ -240,6 +267,8 @@ case "$kind" in
       if [ "$arc" -eq 0 ]; then
         static_status=PASS; static_detail="flutter analyze --no-pub (${asec}s)"
         [ "$static_noise" -gt 0 ] && static_detail="$static_detail, $static_noise info/warning non bloquant(s)"
+      elif [ "$arc" -eq 124 ]; then
+        static_status=FAIL; static_detail="flutter analyze coupé au plafond de ${raw_test_timeout_min} min (code 124, ${asec}s)"; critical=1
       else
         static_status=FAIL; static_detail="flutter analyze code $arc (${asec}s)"; critical=1
       fi
@@ -280,6 +309,8 @@ if [ "$kind" = flutter ]; then
     IFS='|' read -r _ grc gsec _ <<< "$res"
     if [ "$grc" -eq 0 ]; then
       goldens_status=PASS; goldens_detail="goldens relancés sans --update-goldens (${gsec}s)"
+    elif [ "$grc" -eq 124 ]; then
+      goldens_status=FAIL; goldens_detail=$(cut_detail "goldens" "$gsec"); critical=1
     else
       goldens_status=FAIL; goldens_detail="goldens code $grc (${gsec}s)"; critical=1
     fi
@@ -500,7 +531,8 @@ add "- Secrets : **$secrets_status**${secrets_detail:+ — $secrets_detail}"
 mkdir -p "$(dirname "$out")"
 {
   printf '# Contrôles mécaniques — %s\n\n' "${feature:-ISA entière}"
-  printf 'Dépôt : %s\n\n' "$kind"
+  printf 'Dépôt : %s\n' "$kind"
+  printf 'Plafond par commande de test : %s min\n\n' "$raw_test_timeout_min"
   for l in "${lines[@]}"; do printf '%s\n' "$l"; done
   # shellcheck disable=SC2016 # backticks affichés, pas exécutés
   printf '\nAucun golden n'\''a été régénéré (`--update-goldens` interdit).\n'

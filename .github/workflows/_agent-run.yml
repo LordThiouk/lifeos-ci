@@ -95,11 +95,16 @@ on:
         required: false
         type: string
         default: ""
-      verify_raw_timeout_minutes:
-        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+      raw_test_timeout_minutes:
+        description: "Plafond par commande de test verify (brut + contrôles mécaniques) en minutes (défaut 45, borné à 110 = timeout du job)"
         required: false
         type: string
-        default: "15"
+        default: "45"
+      verify_raw_timeout_minutes:
+        description: "Compatibilité : ancien nom de raw_test_timeout_minutes. Non vide, il prime sur raw_test_timeout_minutes (1 à 110)."
+        required: false
+        type: string
+        default: ""
       silence_seconds:
         description: "Seuil de silence watchdog opencode en secondes (défaut 360)"
         required: false
@@ -209,6 +214,7 @@ jobs:
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+      IN_RAW_TEST_TIMEOUT_MIN: ${{ inputs.raw_test_timeout_minutes }}
       IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
       IN_UV_PROJECT: ${{ inputs.uv_project }}
       IN_SILENCE_SEC: ${{ inputs.silence_seconds }}
@@ -317,12 +323,22 @@ jobs:
           esac
           [[ "$IN_TIMEOUT_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MIN" -ge 10 ] && [ "$IN_TIMEOUT_MIN" -le 90 ] \
             || fail "timeout_minutes doit être entre 10 et 90"
-          [[ "$IN_VERIFY_RAW_TIMEOUT_MIN" =~ ^[1-9][0-9]*$ ]] && [ "$IN_VERIFY_RAW_TIMEOUT_MIN" -le 110 ] \
-            || fail "verify_raw_timeout_minutes doit être entre 1 et 110 (timeout du job)"
+          # Plafond tests verify : l'ancien verify_raw_timeout_minutes prime s'il
+          # est fourni ; sinon raw_test_timeout_minutes ; vide (task.yml) = 45.
+          raw_test_timeout_min="${IN_VERIFY_RAW_TIMEOUT_MIN:-${IN_RAW_TEST_TIMEOUT_MIN:-45}}"
+          [[ "$raw_test_timeout_min" =~ ^[1-9][0-9]*$ ]] && [ "$raw_test_timeout_min" -le 110 ] \
+            || fail "raw_test_timeout_minutes doit être entre 1 et 110 (timeout du job)"
+          IN_RAW_TEST_TIMEOUT_MIN="$raw_test_timeout_min"
+          IN_VERIFY_RAW_TIMEOUT_MIN="$raw_test_timeout_min"
+          echo "IN_RAW_TEST_TIMEOUT_MIN=$raw_test_timeout_min" >> "$GITHUB_ENV"
+          echo "IN_VERIFY_RAW_TIMEOUT_MIN=$raw_test_timeout_min" >> "$GITHUB_ENV"
           if [ -n "$IN_UV_PROJECT" ]; then
             [[ "$IN_UV_PROJECT" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && "$IN_UV_PROJECT" != *..* ]] \
               || fail "uv_project invalide (dossier relatif attendu)"
           fi
+          # Vide (task.yml le transmet par défaut) = seuil par défaut 360.
+          IN_SILENCE_SEC="${IN_SILENCE_SEC:-360}"
+          echo "IN_SILENCE_SEC=$IN_SILENCE_SEC" >> "$GITHUB_ENV"
           [[ "$IN_SILENCE_SEC" =~ ^[0-9]+$ ]] && [ "$IN_SILENCE_SEC" -ge 30 ] && [ "$IN_SILENCE_SEC" -le 3600 ] \
             || fail "silence_seconds doit être entre 30 et 3600"
           [[ "$IN_TIMEOUT_MARGIN_MIN" =~ ^[0-9]+$ ]] && [ "$IN_TIMEOUT_MARGIN_MIN" -ge 0 ] \
@@ -1169,6 +1185,7 @@ jobs:
           [ -n "$base" ] || base=$(git -C target rev-parse HEAD)
           args=(--repo target --isa "$GITHUB_WORKSPACE/target/$IN_ISA" --base "$base"
                 --merged-commits "$RUNNER_TEMP/oc/merged-commits.txt"
+                --raw-test-timeout-min "$IN_RAW_TEST_TIMEOUT_MIN"
                 --out "$RUNNER_TEMP/oc/mech.md" --json "$RUNNER_TEMP/oc/mech.json")
           if [ -n "$IN_FEATURE" ]; then
             args+=(--feature "$IN_FEATURE")
@@ -1968,7 +1985,7 @@ jobs:
           fi
           bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run "${uv_args[@]}" 8>&- \
             --cmds-file "$cmds_file" --dir target --out "$raw" \
-            --timeout-min "$IN_VERIFY_RAW_TIMEOUT_MIN" || true
+            --timeout-min "$IN_RAW_TEST_TIMEOUT_MIN" || true
           # Compteurs seulement : la sortie complète est archivée avec le run.
           total=$(grep -c '^### rc=' "$raw" || true)
           good=$(grep -c '^### rc=0$' "$raw" || true)
