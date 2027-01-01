@@ -35,8 +35,10 @@ def idx(needle):
 
 i_oc = idx("Exécuter opencode")
 i_push = idx("Porte gitleaks")
-i_final = idx("Statut final")
-assert i_oc < i_push < i_final, "push/verdict/statut final doivent suivre l'arrêt opencode"
+assert i_oc < i_push, "le push doit suivre l'arrêt opencode"
+final_steps = [s.get("name", "") for s in y["jobs"]["finalize"]["steps"]]
+assert any("Statut final" in n for n in final_steps), \
+    "statut final produit après les tests bruts (job finalize)"
 
 oc = steps[i_oc].get("run", "")
 for needle in (

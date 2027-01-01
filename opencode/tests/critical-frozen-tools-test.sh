@@ -42,12 +42,15 @@ for needle in (
     assert needle in freeze, "copie root incomplète : %r absent" % needle
 assert "/opt/lifeos-ci-tools" in open(wf).read(), "répertoire de confiance absent"
 
-post = steps[i_oc + 1:]
+post = [s for s in steps[i_oc + 1:]]
+post += [s for s in y["jobs"]["raw-tests"]["steps"]]
+post += [s for s in y["jobs"]["finalize"]["steps"]]
 post_txt = "\n".join(s.get("run", "") for s in post)
 for needle in (
     '"$TOOLS_DIR/opencode/lifeos-guard.sh"',
     '"$TOOLS_DIR/opencode/gitleaks"',
     '"$TOOLS_DIR/opencode/notify.sh"',
+    '"$TOOLS_DIR/opencode/verify-raw-tests.sh"',
 ):
     assert needle in post_txt, "étape post-opencode sans copie figée : %r" % needle
 for forbidden in ("ci/opencode/", "ci/targets/", "ci/opencode", "ci/targets"):

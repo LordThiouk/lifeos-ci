@@ -177,7 +177,7 @@ assert w1 == w2 == "agent-antenly-feat/x", \
 for bad in ("build-engineer", "task-fix", "F2"):
     assert bad not in w1, "le groupe d'écriture ne doit pas inclure %r" % bad
 
-steps = y["jobs"]["run"]["steps"]
+steps = [s for j in y["jobs"].values() for s in j.get("steps", [])]
 
 def step_run(needle):
     for step in steps:
@@ -187,11 +187,16 @@ def step_run(needle):
 
 for label, text in (
     ("chargement", step_run("Charger le cache des verdicts")),
-    ("push", step_run("Porte gitleaks")),
+    ("push", step_run("Pousser l'état verify")),
 ):
     assert 'fslug=$(printf' in text, "%s : feature absente de la clé verify/*" % label
     assert 'state_branch="verify/$slug/$fslug/$IN_AGENT"' in text, \
         "%s : clé verify/* non unique par ISA+feature+rôle" % label
+
+for jname in ("run", "raw-tests", "finalize"):
+    c = str(y["jobs"][jname]["concurrency"]["group"])
+    assert "inputs.job_name" in c and "inputs.feature" in c, \
+        "%s : concurrence sans job_name/feature" % jname
 
 print("OK   concurrence _agent-run : verify par job_name/feature, écriture par dépôt+branche")
 PY
