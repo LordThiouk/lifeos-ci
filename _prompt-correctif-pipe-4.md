@@ -21,3 +21,8 @@
 ## Preuves à rendre
 - SHA des commits, résumé d'une ligne par changement, nom et timeout du nouveau job.
 - Compteurs de tests.
+
+## REPRISE (run 53153580528 coupé à 90 min)
+- Un travail partiel est déjà sur la branche (commit f9c21e40 « partial work » : jobs `raw-tests` et `finalize` dans `_agent-run.yml`, tests adaptés). NE PAS repartir de zéro : relire ce travail, le vérifier contre les points 1 à 5 ci-dessus, finir ce qui manque, corriger ce qui est faux.
+- Priorité : que ShellCheck, actionlint et la suite run-all passent. Faire des commits intermédiaires dès qu'un morceau est vert.
+- Dernier commit : supprimer ce fichier prompt.
