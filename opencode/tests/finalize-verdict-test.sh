@@ -74,7 +74,7 @@ execute() {
     FINAL_TARGET_SHA="$sha" CI_TOKEN=x \
     FINAL_OC_STATUS=ok FINAL_OC_MODEL=opencode/test FINAL_OC_VERDICT=pass \
     FINAL_RUN_RESULT=success FINAL_RAW_APPLIES=true FINAL_RAW_COMPLETED=true \
-    FINAL_RAW_GATE=PASS FINAL_RAW_RESULT=success \
+    FINAL_RAW_GATE=PASS FINAL_RAW_RESULT=success FINAL_RAW_ARCHIVE=ok \
     "$@" bash "$script" 2>&1)
   RC=$?
   set -e
@@ -136,6 +136,50 @@ eq "$(sha256sum "$vf" | awk '{print $1}')" "$before" "5b ancien PASS non modifi�
 ff=$(ffile)
 eq "$(jq -r '.reason' "$ff")" "échec sans verdict (status=quota)" "5c note sans verdict"
 case "$OUT" in *"verdict=absent"*"statut=quota"*) ok "5d sortie publique absente+quota" ;; *) ko "5d sortie publique absente+quota manquante" ;; esac
+
+# 6. Archivage des tests bruts KO mais tests + porte PASS : verdict relecteur
+# conservé (PASS), mention explicite, jamais « tests bruts en échec ».
+setup_case raw-archive-ko
+execute FINAL_RAW_RESULT=failure FINAL_RAW_ARCHIVE=failed
+vf=$(vfile)
+eq "$RC" "0" "6a archivage KO + tests OK -> step non bloquant"
+eq "$(jq -r '.verdict' "$vf")" "PASS" "6b verdict PASS conservé"
+eq "$(jq -r '.reason' "$vf")" "archive raw-tests impossible" "6c mention archive impossible"
+case "$(jq -r '.reason' "$vf")" in
+  *"tests bruts en échec"*) ko "6d raison tests en échec interdite" ;;
+  *) ok "6d jamais tests bruts en échec" ;;
+esac
+case "$OUT" in
+  *"verdict=PASS"*"raison=archive-impossible"*) ok "6e sortie publique PASS + archive-impossible" ;;
+  *) ko "6e sortie publique PASS + archive-impossible absente : $OUT" ;;
+esac
+
+# 7. Archivage KO + verdict relecteur fail : BLOCK inchangé avec les deux mentions.
+setup_case raw-archive-ko-fail
+execute FINAL_OC_VERDICT=fail FINAL_OC_STATUS=verdict_fail FINAL_RUN_RESULT=failure \
+  FINAL_RAW_RESULT=failure FINAL_RAW_ARCHIVE=failed
+vf=$(vfile)
+eq "$(jq -r '.verdict' "$vf")" "BLOCK" "7a fail relecteur -> BLOCK"
+eq "$(jq -r '.reason' "$vf")" "verdict déclaré fail ; archive raw-tests impossible" "7b raisons fail + archive"
+case "$(jq -r '.reason' "$vf")" in
+  *"tests bruts en échec"*) ko "7c raison tests en échec interdite" ;;
+  *) ok "7c jamais tests bruts en échec" ;;
+esac
+
+# 8. Outils d'archivage présents dans le job raw-tests, mêmes versions/sommes que opencode.
+if python3 - "$wf" <<'PY'
+import sys, yaml
+y = yaml.safe_load(open(sys.argv[1]))
+raw = y["jobs"]["raw-tests"]["steps"]
+run_txt = "\n".join(s.get("run", "") for s in raw)
+for needle in ("GITLEAKS_VERSION", "GITLEAKS_SHA256", "$TOOLS_DIR/opencode/gitleaks",
+               "AGE_VERSION", "AGE_SHA256", "/usr/local/bin/age"):
+    assert needle in run_txt, "outil d'archivage raw-tests absent : %r" % needle
+assert y["jobs"]["raw-tests"]["outputs"]["archive"], "output archive manquant"
+PY
+then ok "8 outils d'archivage raw-tests + output archive"
+else ko "8 outils d'archivage raw-tests"
+fi
 
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

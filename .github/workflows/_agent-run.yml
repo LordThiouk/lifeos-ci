@@ -2392,6 +2392,7 @@ jobs:
     outputs:
       gate: ${{ steps.gate.outputs.gate }}
       completed: ${{ steps.gate.outputs.completed }}
+      archive: ${{ steps.archive_status.outputs.archive }}
     env:
       TOOLS_DIR: /opt/lifeos-ci-tools
       STATE_DIR: /opt/lifeos-ci-state
@@ -2434,6 +2435,29 @@ jobs:
           [ -z "$(find "$T" -user "$(id -u)" -print -quit)" ] \
             || { echo "::error::des outils figés appartiennent encore au runner"; exit 1; }
           echo "Outils figés dans $T (root, non modifiables par l'agent)"
+
+      - name: Installer gitleaks (archive tests bruts)
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/gitleaks.tgz"
+          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${f}" | sha256sum -c - >/dev/null
+          mkdir -p "$RUNNER_TEMP/gl" && tar -xzf "$f" -C "$RUNNER_TEMP/gl" gitleaks
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" /usr/local/bin/gitleaks
+          # Copie figée utilisée par archive-private.sh (jamais le PATH de l'agent).
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/gl/gitleaks" "$TOOLS_DIR/opencode/gitleaks"
+          gitleaks version
+
+      - name: Installer age (archive tests bruts)
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/age.tgz"
+          curl -sSfL -o "$f" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "${AGE_SHA256}  $f" | sha256sum -c --quiet
+          tar -xzf "$f" -C "$RUNNER_TEMP" age/age age/age-keygen
+          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+          age --version
 
       - name: Cible figée pour les tests bruts
         env:
@@ -2589,6 +2613,7 @@ jobs:
           fi
 
       - name: Archiver les tests bruts (privé)
+        id: archive
         if: always()
         env:
           CI_TOKEN: ${{ secrets.CI_TOKEN }}
@@ -2633,6 +2658,18 @@ jobs:
             pub statut=archive "fichiers=$(champ fichiers)" "masquages=$(champ masquages)"
           fi
 
+      - name: État archivage tests bruts
+        id: archive_status
+        if: always()
+        env:
+          ARCHIVE_OUTCOME: ${{ steps.archive.outcome }}
+        run: |
+          if [ "$ARCHIVE_OUTCOME" = success ]; then
+            echo "archive=ok" >> "$GITHUB_OUTPUT"
+          else
+            echo "archive=failed" >> "$GITHUB_OUTPUT"
+          fi
+
   # Verdict final : combiné APRÈS le job des tests bruts, écrit sur
   # verify/*/max/* puis poussé ; une seule notification de fin pour tout le run.
   finalize:
@@ -2670,6 +2707,7 @@ jobs:
       FINAL_RAW_RESULT: ${{ needs.raw-tests.result }}
       FINAL_RAW_GATE: ${{ needs.raw-tests.outputs.gate }}
       FINAL_RAW_COMPLETED: ${{ needs.raw-tests.outputs.completed }}
+      FINAL_RAW_ARCHIVE: ${{ needs.raw-tests.outputs.archive }}
       FINAL_RUN_RESULT: ${{ needs.run.result }}
     steps:
       - name: Checkout lifeos-ci (outils)
@@ -2774,6 +2812,7 @@ jobs:
           reason=""
           gate_reason=""
           raw_not_finished=false
+          raw_archive_failed=false
           if [ "$oc_verdict" = fail ]; then
             verdict=BLOCK
             reason="verdict déclaré fail"
@@ -2794,7 +2833,11 @@ jobs:
               elif [ "${FINAL_RAW_GATE:-}" != PASS ]; then
                 [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests en échec (détail dans l'archive du job tests bruts)"
               elif [ "${FINAL_RAW_RESULT:-}" != success ]; then
-                [ -n "$gate_reason" ] || gate_reason="BLOCK tests bruts en échec"
+                if [ "${FINAL_RAW_ARCHIVE:-}" = failed ]; then
+                  raw_archive_failed=true
+                else
+                  [ -n "$gate_reason" ] || gate_reason="BLOCK tests bruts en échec"
+                fi
               fi
             fi
           fi
@@ -2802,6 +2845,15 @@ jobs:
             verdict=BLOCK
             reason=$gate_reason
             echo "::error::$gate_reason"
+          fi
+          if [ "$raw_archive_failed" = true ]; then
+            archive_note="archive raw-tests impossible"
+            if [ -n "$reason" ]; then
+              reason="$reason ; $archive_note"
+            else
+              reason="$archive_note"
+            fi
+            echo "::warning::$archive_note (tests bruts et porte PASS : verdict conservé)"
           fi
           # Un ancien PASS n'est jamais effacé par une coupure de limite des tests
           # bruts : on garde le verdict et on note l'échec à côté (aucun rebuild).
@@ -2823,7 +2875,11 @@ jobs:
               --verdict "$verdict" --reason "$reason" --sha "$FINAL_TARGET_SHA" \
               --model "$oc_model" >/dev/null
             echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
-            pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=$verdict"
+            if [ "$raw_archive_failed" = true ]; then
+              pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=$verdict" "raison=archive-impossible"
+            else
+              pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=$verdict"
+            fi
           fi
 
       - name: Pousser l'état verify (après les tests bruts)
@@ -2935,18 +2991,28 @@ jobs:
           RAW_RESULT: ${{ needs.raw-tests.result }}
           RAW_GATE: ${{ needs.raw-tests.outputs.gate }}
           RAW_COMPLETED: ${{ needs.raw-tests.outputs.completed }}
+          RAW_ARCHIVE: ${{ needs.raw-tests.outputs.archive }}
         run: |
           set -euo pipefail
           status="${OC_STATUS:-erreur}"
-          if [ "${RAW_APPLIES:-false}" = true ] \
-             && { [ "${RAW_COMPLETED:-}" != true ] || [ "${RAW_RESULT:-}" != success ] \
-                  || [ "${RAW_GATE:-}" != PASS ]; }; then
+          raw_ko=false
+          if [ "${RAW_APPLIES:-false}" = true ]; then
+            if [ "${RAW_COMPLETED:-}" != true ] || [ "${RAW_GATE:-}" != PASS ]; then
+              raw_ko=true
+            elif [ "${RAW_RESULT:-}" != success ] && [ "${RAW_ARCHIVE:-}" != failed ]; then
+              raw_ko=true
+            fi
+          fi
+          if [ "$raw_ko" = true ]; then
             if [ "${RAW_COMPLETED:-}" != true ]; then
               echo "::error::tests bruts non terminés (limite) : verdict BLOCK, jamais PASS"
             else
               echo "::error::tests bruts : porte en BLOCK, verdict non PASS"
             fi
             status=verdict_fail
+          elif [ "${RAW_APPLIES:-false}" = true ] && [ "${RAW_ARCHIVE:-}" = failed ] \
+               && [ "${RAW_RESULT:-}" != success ]; then
+            echo "::warning::archive raw-tests impossible (tests bruts et porte PASS)"
           elif [ "${RUN_RESULT:-}" != success ] && [ "$status" = ok ]; then
             status=erreur
           fi
