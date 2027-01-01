@@ -596,10 +596,10 @@ cmd_test_cmds() {
 # que human-tick-pr.sh / IsaFeatures.parseScopeTag), ou preuve HUMAIN signée
 # [human-sig:hmac-sha256:…]. Lecture seule : ne coche jamais rien.
 feature_human_only() {
-  local isa=$1 wanted=$2
+  local isa=$1 feature=$2
   local -a sources=()
   local s
-  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$wanted")
+  while IFS= read -r s; do [ -n "$s" ] && sources+=("$s"); done < <(feature_set "$feature")
   [ "${#sources[@]}" -gt 0 ] || { printf 'BLOCK feature absente\n'; return 1; }
 
   local tmp
