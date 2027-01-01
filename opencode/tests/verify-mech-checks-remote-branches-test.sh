@@ -36,15 +36,24 @@ mkfixture() {
   git -C "$d/seed" add -A
   git -C "$d/seed" commit -qm benchfiles
   git -C "$d/seed" push -q origin bench/measure
+  git -C "$d/seed" checkout -q -b bench/part main
+  mkdir -p "$d/seed/bench-results/pr109/kaggle-isc78/seq" "$d/seed/xunique"
+  echo p > "$d/seed/bench-results/pr109/kaggle-isc78/seq/partial-part.json"
+  echo n > "$d/seed/xunique/nobound.json"
+  git -C "$d/seed" add -A
+  git -C "$d/seed" commit -qm partial
+  git -C "$d/seed" push -q origin bench/part
   git -C "$d/seed" checkout -q -b bench/amb1 main
-  mkdir -p "$d/seed/x"
+  mkdir -p "$d/seed/x" "$d/seed/a/dup"
   echo u1 > "$d/seed/x/util.dart"
+  echo p1 > "$d/seed/a/dup/ambpart.json"
   git -C "$d/seed" add -A
   git -C "$d/seed" commit -qm amb1
   git -C "$d/seed" push -q origin bench/amb1
   git -C "$d/seed" checkout -q -b bench/amb2 main
-  mkdir -p "$d/seed/y"
+  mkdir -p "$d/seed/y" "$d/seed/b/dup"
   echo u2 > "$d/seed/y/util.dart"
+  echo p2 > "$d/seed/b/dup/ambpart.json"
   git -C "$d/seed" add -A
   git -C "$d/seed" commit -qm amb2
   git -C "$d/seed" push -q origin bench/amb2
@@ -54,7 +63,9 @@ mkfixture() {
   git -C "$d/seed" commit -qm evil
   git -C "$d/seed" push -q origin verify/v
   git -C "$d/seed" checkout -q -b max/only main
+  mkdir -p "$d/seed/deep/only"
   echo x > "$d/seed/only_max.md"
+  echo m > "$d/seed/deep/only/maxpart.json"
   git -C "$d/seed" add -A
   git -C "$d/seed" commit -qm maxonly
   git -C "$d/seed" push -q origin max/only
@@ -188,6 +199,106 @@ jq -e '.evidence.status=="FAIL" and .evidence.missing==2' "$T/nofetch.json" >/de
   && ok "5b fetch impossible : 2 absentes" || ko "5b fetch impossible"
 grep -q 'absent : merge_v2_batch.py' "$T/nofetch.md" \
   && ok "5c absence notée" || ko "5c absence notée"
+
+# 6. chemin partiel unique sur une autre branche -> OK
+cat > "$T/isa_partial_ok.md" <<'EOF'
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: kaggle-isc78/seq/partial-part.json]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$d/tgt" --isa "$T/isa_partial_ok.md" --feature F0 --base main \
+  --out "$T/partial_ok.md" --json "$T/partial_ok.json" >/dev/null; rc=$?
+eq "$rc" "0" "6a chemin partiel unique -> code 0"
+jq -e '.evidence.status=="PASS" and .evidence.missing==0' "$T/partial_ok.json" >/dev/null \
+  && ok "6b chemin partiel unique -> PASS" || ko "6b chemin partiel unique"
+grep -q 'résolu sur la branche bench/part : kaggle-isc78/seq/partial-part.json -> bench-results/pr109/kaggle-isc78/seq/partial-part.json' "$T/partial_ok.md" \
+  && ok "6c note chemin partiel" || ko "6c note chemin partiel"
+
+# 7. chemin partiel ambigu entre deux branches -> FAIL
+cat > "$T/isa_partial_amb.md" <<'EOF'
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: dup/ambpart.json]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$d/tgt" --isa "$T/isa_partial_amb.md" --feature F0 --base main \
+  --out "$T/partial_amb.md" --json "$T/partial_amb.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "7a chemin partiel ambigu -> code 0 (--allow-fail)"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/partial_amb.json" >/dev/null \
+  && ok "7b chemin partiel ambigu -> FAIL" || ko "7b chemin partiel ambigu"
+grep -q 'ambigu : dup/ambpart.json -> a/dup/ambpart.json, b/dup/ambpart.json' "$T/partial_amb.md" \
+  && ok "7c note ambiguïté chemin partiel" || ko "7c note ambiguïté chemin partiel"
+
+# 8. faux suffixe sans frontière de dossier -> FAIL
+cat > "$T/isa_partial_boundary.md" <<'EOF'
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: unique/nobound.json]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$d/tgt" --isa "$T/isa_partial_boundary.md" --feature F0 --base main \
+  --out "$T/partial_boundary.md" --json "$T/partial_boundary.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "8a faux suffixe sans frontière -> code 0 (--allow-fail)"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/partial_boundary.json" >/dev/null \
+  && ok "8b faux suffixe sans frontière -> FAIL" || ko "8b faux suffixe sans frontière"
+grep -q 'absent : unique/nobound.json' "$T/partial_boundary.md" \
+  && ok "8c faux suffixe absent" || ko "8c faux suffixe absent"
+
+# 9. chemin partiel seulement sur max/* -> FAIL
+cat > "$T/isa_partial_max.md" <<'EOF'
+---
+task: test
+---
+## Features
+
+### F0 · feature test
+
+Why: test.
+
+- [ ] ISC-1: un. [preuve: only/maxpart.json]
+
+## Anti-claims
+
+- Anti: test.
+EOF
+GITLEAKS_BIN=/bin/true bash "$M" --repo "$d/tgt" --isa "$T/isa_partial_max.md" --feature F0 --base main \
+  --out "$T/partial_max.md" --json "$T/partial_max.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "9a chemin partiel sur max -> code 0 (--allow-fail)"
+jq -e '.evidence.status=="FAIL" and .evidence.missing>=1' "$T/partial_max.json" >/dev/null \
+  && ok "9b chemin partiel sur max -> FAIL" || ko "9b chemin partiel sur max"
+grep -q 'absent : only/maxpart.json' "$T/partial_max.md" \
+  && ok "9c chemin partiel sur max absent" || ko "9c chemin partiel sur max absent"
 
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
