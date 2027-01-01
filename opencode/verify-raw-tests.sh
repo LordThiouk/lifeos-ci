@@ -563,14 +563,14 @@ cmd_gate() {
     esac
   done
   [ -n "$log" ] || die "gate : --log requis"
-  [ -f "$log" ] || gate_block "fichier log absent"
-  [ -s "$log" ] || gate_block "fichier log vide"
+  [ -f "$log" ] || gate_block "aucune commande de test comptée (cause: sortie absente)"
+  [ -s "$log" ] || gate_block "aucune commande de test comptée (cause: sortie vide)"
   [ -f "$patterns" ] || gate_block "fichier de motifs absent"
 
   # Sans commande déclarée (verify-test-cmd), jamais PASS — même si le log
   # opencode (prompt / texte modèle) contient un faux « N passed ».
   if grep -Eq '^### aucune commande déclarée$' "$log" 2>/dev/null; then
-    gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
+    gate_block "aucune commande de test comptée — cause: commande non extraite (aucune commande de test déclarée (verify-test-cmd absent))"
   fi
 
   # Test coupé au plafond : BLOCK explicite, jamais PASS (même si une sortie
@@ -579,11 +579,11 @@ cmd_gate() {
   cut_line=$(grep -E '^BLOCK test coupé au plafond de [0-9]+ min' "$log" 2>/dev/null | head -n 1 || true)
   if [ -n "$cut_line" ]; then
     cut_min=$(printf '%s' "$cut_line" | sed -E 's/^BLOCK test coupé au plafond de ([0-9]+) min.*/\1/')
-    gate_block "test coupé au plafond de ${cut_min} min"
+    gate_block "test coupé au plafond de ${cut_min} min (cause: coupure)"
   fi
 
   local line rcval
-  local saw_cmd=0
+  local saw_cmd=0 counted=0
   while IFS= read -r line; do
     line=${line%$'\r'}
     case "$line" in
@@ -591,6 +591,7 @@ cmd_gate() {
         saw_cmd=1
         ;;
       '### rc='*)
+        counted=$((counted + 1))
         rcval=${line#'### rc='}
         rcval=${rcval%%[[:space:]]*}
         case "$rcval" in
@@ -598,14 +599,21 @@ cmd_gate() {
         esac
         # rc 124/137 sans ligne BLOCK (log ancien/artisanal) : coupure quand même.
         if [ "$rcval" -eq 124 ] || [ "$rcval" -eq 137 ]; then
-          gate_block "test coupé au plafond (rc=$rcval)"
+          gate_block "test coupé au plafond (rc=$rcval, cause: coupure)"
         fi
         [ "$rcval" -eq 0 ] || gate_block "commande en échec (rc=$rcval)"
         ;;
     esac
   done < "$log"
   # La porte ne lit que la sortie brute de la commande lancée dans ce job.
-  [ "$saw_cmd" -eq 1 ] || gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
+  [ "$saw_cmd" -eq 1 ] || gate_block "aucune commande de test comptée — cause: commande non extraite (aucune commande de test déclarée (verify-test-cmd absent))"
+  # Zéro commande terminée (aucun code retour) : jamais PASS, cause explicite.
+  if [ "$counted" -eq 0 ]; then
+    if grep -Eq '^BLOCK test coupé au plafond de [0-9]+ min' "$log" 2>/dev/null; then
+      gate_block "aucune commande de test comptée — cause: coupure avant code retour"
+    fi
+    gate_block "aucune commande de test comptée — cause: sortie vide ou commande interrompue avant son code retour"
+  fi
 
   local -a ok_tool=() ok_re=() fail_re=()
   local kind f2 f3 rest

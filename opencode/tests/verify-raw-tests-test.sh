@@ -1027,5 +1027,34 @@ case "$gate_out" in
   *) ok "10j jamais PASS sur coupure" ;;
 esac
 
+# --- 11. Porte qui ne compte aucune commande : BLOCK explicite (jamais PASS) + cause ---
+printf '### aucune commande déclarée\n' > "$T/zero-none.log"
+out=$(bash "$S" gate --log "$T/zero-none.log" 2>&1); rc=$?
+eq "$rc" "1" "11a aucune commande extraite -> code 1"
+if printf '%s' "$out" | grep -q '^BLOCK aucune commande de test comptée' \
+   && printf '%s' "$out" | grep -q 'cause: commande non extraite'; then
+  ok "11b aucune commande extraite -> BLOCK explicite + cause"
+else
+  ko "11b [$out]"
+fi
+: > "$T/zero-empty.log"
+out=$(bash "$S" gate --log "$T/zero-empty.log" 2>&1); rc=$?
+eq "$rc" "1" "11c sortie vide -> code 1"
+if printf '%s' "$out" | grep -q '^BLOCK aucune commande de test comptée' \
+   && printf '%s' "$out" | grep -q 'cause: sortie vide'; then
+  ok "11d sortie vide -> BLOCK explicite + cause"
+else
+  ko "11d [$out]"
+fi
+printf '### verify-test-cmd: pytest\n5 passed in 0.01s\n' > "$T/zero-norc.log"
+out=$(bash "$S" gate --log "$T/zero-norc.log" 2>&1); rc=$?
+eq "$rc" "1" "11e commande sans code retour -> code 1"
+if printf '%s' "$out" | grep -q '^BLOCK aucune commande de test comptée' \
+   && printf '%s' "$out" | grep -q 'cause: sortie vide ou commande interrompue'; then
+  ok "11f commande sans code retour -> BLOCK explicite + cause (jamais PASS)"
+else
+  ko "11f [$out]"
+fi
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]
