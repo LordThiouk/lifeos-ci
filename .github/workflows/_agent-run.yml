@@ -155,8 +155,8 @@ on:
         required: false
     outputs:
       status:
-        description: "ok, quota, timeout, vide ou erreur"
-        value: ${{ jobs.run.outputs.status }}
+        description: "ok, quota, timeout, verdict_fail, vide ou erreur (verdict final, tests bruts inclus)"
+        value: ${{ jobs.finalize.outputs.status }}
       model:
         description: "Modèle opencode utilisé"
         value: ${{ jobs.run.outputs.model }}
@@ -185,6 +185,8 @@ jobs:
   run:
     if: github.actor == 'LordThiouk'
     runs-on: ubuntu-latest
+    # Limite du relecteur opencode seul : les tests bruts ont leur job et leur
+    # limite dédiés (raw-tests), ce qui évite l'annulation pendant les probes.
     timeout-minutes: 110
     permissions:
       contents: read
@@ -195,6 +197,15 @@ jobs:
       status: ${{ steps.oc.outputs.status }}
       model: ${{ steps.oc.outputs.model }}
       head_sha: ${{ steps.push.outputs.head_sha }}
+      oc_status: ${{ steps.oc.outputs.status }}
+      verdict: ${{ steps.oc.outputs.verdict }}
+      target_sha: ${{ steps.bases.outputs.target_sha }}
+      cmds_hash: ${{ steps.prompt.outputs.cmds_hash }}
+      raw_tests_applies: ${{ steps.validate.outputs.raw_tests_applies }}
+      raw_test_job_timeout: ${{ steps.validate.outputs.raw_test_job_timeout }}
+      uv_used: ${{ steps.detect_uv.outputs.used }}
+      target_private: ${{ steps.visibility.outputs.private }}
+      state_branch: ${{ steps.verdictcache.outputs.state_branch }}
     env:
       IN_AGENT: ${{ inputs.agent }}
       TARGET_REPO: ${{ inputs.target_repo }}
@@ -330,6 +341,18 @@ jobs:
             || fail "raw_test_timeout_minutes doit être entre 1 et 110 (timeout du job)"
           IN_RAW_TEST_TIMEOUT_MIN="$raw_test_timeout_min"
           IN_VERIFY_RAW_TIMEOUT_MIN="$raw_test_timeout_min"
+          # Job dédié aux tests bruts : propre limite = plafond par commande + marge
+          # de 5 min, bornée à 110. Jamais de dépendance à GITHUB_ENV partagé.
+          raw_job_timeout=$((raw_test_timeout_min + 5))
+          [ "$raw_job_timeout" -le 110 ] || raw_job_timeout=110
+          echo "raw_test_job_timeout=$raw_job_timeout" >> "$GITHUB_OUTPUT"
+          raw_tests_applies=false
+          if [ "$READ_ONLY_TARGET" = true ] && [ "${CHAIN_PHASE:-}" = verify ] \
+             && { [ "$IN_AGENT" = code-review ] \
+                  || [ "${TARGET_AGENT:-}" = Forge ] || [ "${TARGET_AGENT:-}" = Silas ]; }; then
+            raw_tests_applies=true
+          fi
+          echo "raw_tests_applies=$raw_tests_applies" >> "$GITHUB_OUTPUT"
           if [ -n "$IN_UV_PROJECT" ]; then
             [[ "$IN_UV_PROJECT" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && "$IN_UV_PROJECT" != *..* ]] \
               || fail "uv_project invalide (dossier relatif attendu)"
@@ -489,6 +512,7 @@ jobs:
       # L'agent ne peut pas les réécrire ; les étapes suivantes les relisent là,
       # jamais depuis un fichier de $RUNNER_TEMP ni depuis GITHUB_ENV.
       - name: Enregistrer l'état de départ (root, hors portée de l'agent)
+        id: bases
         env:
           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
         run: |
@@ -496,6 +520,7 @@ jobs:
           tmp="$RUNNER_TEMP/bases.$$"
           : > "$tmp"
           base=$(git -C target rev-parse HEAD)
+          printf 'target_sha=%s\n' "$base" >> "$GITHUB_OUTPUT"
           printf '%s\t%s\t%s\n' "$TARGET_REPO" "target" "$base" >> "$tmp"
           IFS=',' read -r -a repos <<< "$EXTRA_NORM"
           for r in "${repos[@]}"; do
@@ -589,6 +614,7 @@ jobs:
           fi
 
       - name: Préparer le prompt (préambule + prompt + ISA)
+        id: prompt
         env:
           EXTRA_NORM: ${{ steps.validate.outputs.extra_norm }}
         run: |
@@ -730,6 +756,7 @@ jobs:
             fi
             sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
             sudo install -o root -g root -m 0444 "$human_tmp" "$STATE_DIR/verify-human-only.txt"
+            printf 'cmds_hash=%s\n' "$(sha256sum "$STATE_DIR/verify-test-cmds.txt" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
             rm -f "$isa_base" "$cmds_tmp" "$human_tmp"
           fi
           # Reprise : checkpoint versionné sur la branche (copie figée, comme opencode-fullrun).
@@ -1948,175 +1975,9 @@ jobs:
           bash "$TOOLS_DIR/opencode/verify-status-gate.sh" \
             --status "${OC_STATUS:-erreur}" --task-done "$td" --require-verdict
 
-      # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
-      # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
-      # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
-      # de verify-raw-tests.sh run compte ; la source est le fichier de commandes
-      # scellé généré avant l'agent depuis l'ISA à la base figée ; sans commande → BLOCK.
-      - name: Tests bruts (verify, mécanique)
-        if: >-
-          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
-          && (env.IN_AGENT == 'code-review'
-              || env.TARGET_AGENT == 'Forge'
-              || env.TARGET_AGENT == 'Silas')
-          && !cancelled()
-        env:
-          # Corpus HF téléchargé avant l'agent : rejoué par les probes réelles de verify.
-          CORPUS_DIR: ${{ steps.corpus.outputs.dir }}
-        run: |
-          set -euo pipefail
-          . "$TOOLS_DIR/opencode/public-log.sh"
-          pub_private tests-bruts
-          raw="$RUNNER_TEMP/oc/raw-tests.log"
-          mkdir -p "$RUNNER_TEMP/oc"
-          cmds_file="$STATE_DIR/verify-test-cmds.txt"
-          [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
-          uv_args=()
-          [ -z "$IN_UV_PROJECT" ] || uv_args=(--uv-project "$IN_UV_PROJECT")
-          # Dernier contrôle : des tests lancés à côté d'un reste de l'agent ne prouvent rien.
-          if ! sudo -n bash "$TOOLS_DIR/opencode/kill-agent.sh" --mark "$RUNNER_TEMP/oc-agent"; then
-            pub_error raison=processus-residuels
-            exit 1
-          fi
-          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run "${uv_args[@]}" 8>&- \
-            --cmds-file "$cmds_file" --dir target --out "$raw" \
-            --human-only-file "$STATE_DIR/verify-human-only.txt" \
-            --timeout-min "${IN_VERIFY_RAW_TIMEOUT_MIN:-${IN_RAW_TEST_TIMEOUT_MIN:-45}}" || true
-          # Compteurs seulement : la sortie complète est archivée avec le run.
-          total=$(grep -c '^### rc=' "$raw" || true)
-          good=$(grep -c '^### rc=0$' "$raw" || true)
-          pub "commandes=${total:-0}" "pass=${good:-0}" "fail=$(( ${total:-0} - ${good:-0} ))"
-
-      - name: Porte sortie brute des tests (verify)
-        if: >-
-          always() && inputs.read_only_target && env.CHAIN_PHASE == 'verify'
-          && (env.IN_AGENT == 'code-review'
-              || env.TARGET_AGENT == 'Forge'
-              || env.TARGET_AGENT == 'Silas')
-          && !cancelled()
-        run: |
-          set -euo pipefail
-          . "$TOOLS_DIR/opencode/public-log.sh"
-          pub_private porte-tests
-          raw="$RUNNER_TEMP/oc/raw-tests.log"
-          gatef="$RUNNER_TEMP/oc/raw-gate.txt"
-          mkdir -p "$RUNNER_TEMP/oc"
-          set +e
-          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" \
-            --human-only-file "$STATE_DIR/verify-human-only.txt" 2>&1)
-          grc=$?
-          set -e
-          printf '%s\n' "$out" > "$gatef"
-          echo "$out"
-          {
-            echo "### Porte sortie brute des tests (verify)"
-            echo "- résultat : $out"
-          } >> "$GITHUB_STEP_SUMMARY" || true
-          if [ "$grc" -ne 0 ]; then
-            pub_error verdict=BLOCK raison=tests-rouges
-            echo "::error::$out"
-            exit 1
-          fi
-          case "$out" in
-            PASS|PASS\ *) ;;
-            *)
-              pub_error verdict=BLOCK raison=tests-rouges
-              echo "::error::$out"
-              exit 1
-              ;;
-          esac
-
       # C1/C2 : garde-fou, quota, gitleaks, push et PR s'appuient sur les copies
       # root-owned (TOOLS_DIR) et poussent depuis une copie nue isolée. Aucun hook,
       # filtre, include ou alias du dépôt de l'agent n'est exécuté avec CI_TOKEN.
-      - name: Enregistrer le verdict dans le cache (verify)
-        if: always() && inputs.read_only_target && inputs.isa_path != ''
-        env:
-          TARGET_PRIVATE: ${{ steps.visibility.outputs.private }}
-          OC_STATUS: ${{ steps.oc.outputs.status }}
-        run: |
-          set -euo pipefail
-          . "$TOOLS_DIR/opencode/public-log.sh"
-          pub_private verdict
-          [ -n "$IN_FEATURE" ] || { echo "Pas de feature : verdict non mis en cache"; exit 0; }
-          cache="$RUNNER_TEMP/oc/verdict-cache"
-          mkdir -p "$cache"
-          if [ ! -s "$STATE_DIR/task-done" ]; then
-            # Échec sans verdict (quota, modèle muet, timeout) : ne jamais effacer
-            # l'ancien verdict PASS ; noter l'échec à côté (<role>.failure.json).
-            hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
-              "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
-              --repo "$GITHUB_WORKSPACE/target")
-            oc_model=""
-            if [ -s "$STATE_DIR/oc-result" ]; then
-              oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
-            fi
-            reason="échec sans verdict (status=${OC_STATUS:-inconnu})"
-            bash "$TOOLS_DIR/opencode/verify-verdict.sh" put-failure \
-              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
-              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
-              --status "${OC_STATUS:-inconnu}" --reason "$reason" \
-              --sha "$(git -C target rev-parse HEAD)" --model "$oc_model" >/dev/null
-            echo "Échec sans verdict noté pour $IN_FEATURE (verdict existant conservé)"
-            pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=WAITING" "status=${OC_STATUS:-inconnu}"
-            exit 0
-          fi
-          verdict=$(bash "$TOOLS_DIR/opencode/verify-verdict.sh" from-task-done "$STATE_DIR/task-done")
-          # Motif pour commentaires BLOCK complets (lot D / lot C) : corps task_done hors 1re ligne.
-          reason=""
-          if [ "$verdict" != PASS ]; then
-            reason=$(sudo tail -n +2 "$STATE_DIR/task-done" 2>/dev/null \
-              | tr '\n' ' ' | tr -s ' ' | head -c 240 | sed 's/[[:space:]]*$//' || true)
-            [ -n "$reason" ] || reason="BLOCK (détail task_done absent)"
-            # Ce motif part sur une branche de la cible : neutre si elle n'est pas privée.
-            [ "$TARGET_PRIVATE" = true ] || reason="BLOCK (détail dans l'archive chiffrée du run)"
-          fi
-          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
-            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
-            --repo "$GITHUB_WORKSPACE/target")
-          gate_reason=""
-          # empty-hash + raw-gate : réservés aux rôles verify (code-review / Forge / Silas),
-          # pas à Max (fr-max-parallel / fr-close-max, chain_phase=verify).
-          raw_tests_role=0
-          case "${IN_AGENT:-}" in code-review) raw_tests_role=1 ;; esac
-          case "${TARGET_AGENT:-}" in Forge|Silas) raw_tests_role=1 ;; esac
-          if [ "${CHAIN_PHASE:-}" = "verify" ] && [ "$raw_tests_role" -eq 1 ]; then
-            if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
-              gate_reason=$empty_res
-            fi
-            raw_gate="$RUNNER_TEMP/oc/raw-gate.txt"
-            if [ ! -f "$raw_gate" ]; then
-              [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests absente"
-            else
-              raw_gate_line=$(head -n1 "$raw_gate" | tr -d '\r')
-              case "$raw_gate_line" in
-                PASS|PASS\ *) ;;
-                BLOCK*)
-                  [ -n "$gate_reason" ] || gate_reason=$raw_gate_line
-                  ;;
-                *)
-                  [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests non conforme : ${raw_gate_line:0:80}"
-                  ;;
-              esac
-            fi
-          fi
-          if [ -n "$gate_reason" ]; then
-            verdict=BLOCK
-            reason=$gate_reason
-            echo "::error::$gate_reason"
-          fi
-          oc_model=""
-          if [ -s "$STATE_DIR/oc-result" ]; then
-            oc_model=$(sed -n 's/^model=//p' "$STATE_DIR/oc-result" | tail -1 | tr -d '[:space:]')
-          fi
-          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
-            --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
-            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
-            --verdict "$verdict" --reason "$reason" --sha "$(git -C target rev-parse HEAD)" \
-            --model "$oc_model" >/dev/null
-          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
-          pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=$verdict"
-
       - name: Porte gitleaks, garde-fou, push fast-forward et PR brouillon
         id: push
         if: always() && !cancelled()
@@ -2437,100 +2298,6 @@ jobs:
             fi
           done < "$STATE_DIR/bases"
 
-          # Verify/Max : état sur verify/<isa>/<feature>/<role> ou max/<isa>/<feature>, jamais
-          # sur la branche de fonctionnalité de la cible.
-          if [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ]; then
-            cache="$RUNNER_TEMP/oc/verdict-cache"
-            if [ -d "$cache/verdicts" ]; then
-              slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-              [ -n "$slug" ] || slug=isa
-              fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
-              [ -n "$fslug" ] || fslug=all
-              if [ "$IN_AGENT" = max ]; then
-                state_branch="max/$slug/$fslug"
-              else
-                state_branch="verify/$slug/$fslug/$IN_AGENT"
-              fi
-              state_repo="$work/state"
-              state_remote="https://github.com/LordThiouk/$TARGET_REPO.git"
-              git init -q "$state_repo"
-              # Le contenu est un instantané complet (pas des commits incrémentaux de
-              # l'agent) : pas de rebase possible. On retente tout le cycle
-              # fetch -> checkout -> copie -> commit -> push une seconde fois si le
-              # push échoue (branche distante bougée entre le fetch et le push),
-              # en refetchant la branche distante à chaque tentative. Jamais de force.
-              #
-              # Le fetch cible le vrai remote GitHub ($state_remote), jamais le clone
-              # local "$GITHUB_WORKSPACE/target" : celui-ci n'a jamais les branches
-              # verify/* (seul GitHub les connaît), donc "fetch origin" y échouait
-              # toujours et retombait en --orphan, écrasant l'historique distant réel
-              # et provoquant le non-fast-forward au push (bug constaté, F0 forge-audit).
-              # On distingue : branche absente côté distant (ls-remote OK, vide → orphan
-              # légitime) d'une vraie erreur de fetch/ls-remote (réseau, auth → fail-closed,
-              # jamais un passage silencieux en orphan).
-              attempt=1
-              max_attempts=2
-              pushed=false
-              while [ "$attempt" -le "$max_attempts" ]; do
-                if ls_out=$(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-                     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-                     GIT_CONFIG_COUNT=1 \
-                     GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-                     GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-                     git -C "$state_repo" ls-remote --heads "$state_remote" "$state_branch" 2>/dev/null); then
-                  ls_rc=0
-                else
-                  ls_rc=1
-                fi
-                if [ "$ls_rc" -ne 0 ]; then
-                  fail "$TARGET_REPO : ls-remote $state_branch impossible (réseau/auth), push annulé"
-                elif [ -z "$ls_out" ]; then
-                  gclean -C "$state_repo" checkout -q --orphan "$state_branch"
-                else
-                  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-                     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-                     GIT_CONFIG_COUNT=1 \
-                     GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-                     GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-                     git -C "$state_repo" fetch --no-tags "$state_remote" "$state_branch" >/dev/null 2>&1 \
-                    || fail "$TARGET_REPO : fetch $state_branch impossible (branche distante existe mais fetch en erreur), push annulé"
-                  gclean -C "$state_repo" checkout -q -B "$state_branch" FETCH_HEAD
-                fi
-                gclean -C "$state_repo" rm -rf . >/dev/null 2>&1 || true
-                mkdir -p "$state_repo"
-                cp -a "$cache/." "$state_repo/"
-                gclean -C "$state_repo" add -A
-                if ! gclean -C "$state_repo" diff --cached --quiet; then
-                  gclean -C "$state_repo" -c user.name="Papa Diop" \
-                    -c user.email="76528706+LordThiouk@users.noreply.github.com" \
-                    commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
-                  if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
-                       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-                       GIT_CONFIG_COUNT=2 \
-                       GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
-                       GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
-                       GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
-                       git -C "$state_repo" push --no-verify --porcelain \
-                       "https://github.com/LordThiouk/$TARGET_REPO.git" \
-                       "HEAD:refs/heads/$state_branch" >/dev/null 2>&1; then
-                    echo "Push état verify OK : $TARGET_REPO@$state_branch"
-                    pushed=true
-                    break
-                  else
-                    echo "Push état verify : échec tentative $attempt/$max_attempts (branche distante bougée), nouvelle tentative"
-                  fi
-                else
-                  echo "État verify inchangé"
-                  pushed=true
-                  break
-                fi
-                attempt=$((attempt + 1))
-              done
-              [ "$pushed" = true ] \
-                || fail "$TARGET_REPO : push $state_branch impossible après $max_attempts tentatives (non-fast-forward persistant), push annulé"
-            fi
-          fi
-
           # Écriture LifeOS : commit sur une branche dédiée, push par le workflow,
           # puis PR brouillon. Jamais main/master comme destination.
           if [ "$LIFEOS_WRITE" = true ] && [ -d lifeos/.git ] && [ -f "$STATE_DIR/lifeos-base" ]; then
@@ -2589,7 +2356,6 @@ jobs:
             --source "sous-agents.json=$w/etat/agents.json" \
             --source "tentatives=$w/etat/internal-logs" \
             --source "opencode-direct.log=$RUNNER_TEMP/oc/opencode.log" \
-            --source "tests-bruts.log=$RUNNER_TEMP/oc/raw-tests.log" \
             --source "controles.md=$RUNNER_TEMP/oc/mech.md" \
             --source "controles.json=$RUNNER_TEMP/oc/mech.json" \
             --source "etapes=$w/etapes" \
@@ -2609,16 +2375,559 @@ jobs:
             pub statut=archive "fichiers=$(champ fichiers)" "masquages=$(champ masquages)"
           fi
 
-      - name: Statut final
-        if: always()
-        env:
-          OC_STATUS: ${{ steps.oc.outputs.status }}
-          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+  # Contrôle mécanique des tests bruts dans un job séparé : sa propre limite
+  # (raw_test_timeout_minutes + marge, plafond 110), jamais sous la limite du
+  # relecteur opencode. Isolation conservée : outils root-owned, PATH minimal,
+  # commandes scellées régénérées depuis l'ISA au SHA figé et vérifiées par hash.
+  raw-tests:
+    needs: run
+    if: ${{ always() && needs.run.outputs.raw_tests_applies == 'true' && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.run.outputs.raw_test_job_timeout) }}
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+    outputs:
+      gate: ${{ steps.gate.outputs.gate }}
+      completed: ${{ steps.gate.outputs.completed }}
+    env:
+      TOOLS_DIR: /opt/lifeos-ci-tools
+      STATE_DIR: /opt/lifeos-ci-state
+      IN_AGENT: ${{ inputs.agent }}
+      TARGET_AGENT: ${{ inputs.target_agent }}
+      IN_JOB: ${{ inputs.job_name }}
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      IN_UV_PROJECT: ${{ inputs.uv_project }}
+      IN_RAW_TEST_TIMEOUT_MIN: ${{ inputs.raw_test_timeout_minutes }}
+      IN_VERIFY_RAW_TIMEOUT_MIN: ${{ inputs.verify_raw_timeout_minutes }}
+      RAW_TESTS_TARGET_SHA: ${{ needs.run.outputs.target_sha }}
+      RAW_TESTS_CMDS_HASH: ${{ needs.run.outputs.cmds_hash }}
+    steps:
+      - name: Checkout lifeos-ci (outils)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Outils de confiance figés (root, job tests bruts)
         run: |
           set -euo pipefail
-          case "${OC_STATUS:-erreur}" in
+          T="$TOOLS_DIR"
+          sudo chmod go-w /opt
+          [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
+            || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          sudo rm -rf "$T" "$STATE_DIR"
+          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          sudo cp -a ci/opencode "$T/opencode"
+          sudo cp -a ci/targets "$T/targets"
+          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+          sudo chown -R root:root "$T" "$STATE_DIR"
+          sudo chmod -R go-w "$T" "$STATE_DIR"
+          sudo find "$T" -type f -exec chmod 0644 {} +
+          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+          [ -z "$(find "$T" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils figés appartiennent encore au runner"; exit 1; }
+          echo "Outils figés dans $T (root, non modifiables par l'agent)"
+
+      - name: Checkout du dépôt cible (SHA figé)
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private checkout-raw
+          [ -n "${RAW_TESTS_TARGET_SHA:-}" ] || { echo "::error::SHA cible figé absent"; exit 1; }
+          bash "$TOOLS_DIR/opencode/quiet-checkout.sh" "$TARGET_REPO" "$IN_BRANCH" target
+          git -C target checkout -q "$RAW_TESTS_TARGET_SHA" \
+            || { echo "::error::SHA cible figé introuvable : $RAW_TESTS_TARGET_SHA"; exit 1; }
+          echo "Cible figée à $RAW_TESTS_TARGET_SHA"
+
+      # Même scellé que l'étape « Préparer le prompt » du job opencode, régénéré
+      # depuis l'ISA au SHA figé : aucun artefact public ne transporte de contenu
+      # de la cible, et l'empreinte transmise par output garantit l'intégrité.
+      - name: Sceller le fichier de commandes (job tests bruts)
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private seal-raw
+          [ -n "${RAW_TESTS_CMDS_HASH:-}" ] || { echo "::error::empreinte des commandes absente"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/oc"
+          isa_base="$RUNNER_TEMP/oc/isa-base.$$.md"
+          cmds_tmp="$RUNNER_TEMP/oc/verify-test-cmds.$$.tmp"
+          human_tmp="$RUNNER_TEMP/oc/verify-human-only.$$.tmp"
+          git -C target show "${RAW_TESTS_TARGET_SHA}:$IN_ISA" > "$isa_base" \
+            || { echo "::error::ISA introuvable à la base figée : $RAW_TESTS_TARGET_SHA:$IN_ISA"; exit 1; }
+          : > "$cmds_tmp"
+          printf '%s\n' 'BLOCK' > "$human_tmp"
+          if [ -n "${IN_FEATURE:-}" ]; then
+            test_cmds=$(bash "$TOOLS_DIR/opencode/isa-features.sh" test-cmds \
+              "$isa_base" --feature "$IN_FEATURE" \
+              --repo "$GITHUB_WORKSPACE/target" 2>/dev/null || true)
+            [ -z "$test_cmds" ] || printf '%s\n' "$test_cmds" > "$cmds_tmp"
+            human_only=$(bash "$TOOLS_DIR/opencode/isa-features.sh" human-only \
+              "$isa_base" --feature "$IN_FEATURE" 2>/dev/null || true)
+            [ -n "$human_only" ] || human_only="BLOCK feature human-only indisponible"
+            printf '%s\n' "$human_only" > "$human_tmp"
+          fi
+          got=$(sha256sum "$cmds_tmp" | awk '{print $1}')
+          [ "$got" = "$RAW_TESTS_CMDS_HASH" ] \
+            || { echo "::error::empreinte du fichier de commandes altérée ($got != $RAW_TESTS_CMDS_HASH)"; exit 1; }
+          sudo install -o root -g root -m 0444 "$cmds_tmp" "$STATE_DIR/verify-test-cmds.txt"
+          sudo install -o root -g root -m 0444 "$human_tmp" "$STATE_DIR/verify-human-only.txt"
+          rm -f "$isa_base" "$cmds_tmp" "$human_tmp"
+          echo "Commandes scellées vérifiées (hash $got)"
+
+      - name: Installer uv (job tests bruts)
+        if: needs.run.outputs.uv_used == 'true'
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/uv.tgz"
+          curl -sSfL -o "$f" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  ${f}" | sha256sum -c - >/dev/null
+          d="$RUNNER_TEMP/uv"
+          rm -rf "$d"; mkdir -p "$d"
+          tar -xzf "$f" -C "$d" --strip-components=1
+          sudo install -o root -g root -m 0755 "$d/uv" /usr/local/bin/uv
+          if [ -f "$d/uvx" ]; then
+            sudo install -o root -g root -m 0755 "$d/uvx" /usr/local/bin/uvx
+          fi
+          /usr/local/bin/uv --version
+
+      - name: Exposer Rust (job tests bruts)
+        run: |
+          set -euo pipefail
+          used=$(bash "$TOOLS_DIR/opencode/expose-rust.sh" needed target)
+          [ "$used" = true ] || exit 0
+          bash "$TOOLS_DIR/opencode/expose-rust.sh" install
+
+      - name: Corpus HF privé (job tests bruts)
+        if: ${{ inputs.hf_corpus != '' }}
+        timeout-minutes: 45
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CORPUS_REPO: ${{ inputs.corpus_repo }}
+          HF_CORPUS_LIST: ${{ inputs.hf_corpus }}
+          HF_HUB_DISABLE_TELEMETRY: "1"
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          set +x
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private corpus-raw
+          bash "$TOOLS_DIR/opencode/hf-corpus.sh" fetch "$GITHUB_WORKSPACE/target" "$HF_CORPUS_LIST" "$RUNNER_TEMP/corpus"
+
+      # Porte sortie brute : uniquement les rôles verify (code-review, Forge, Silas).
+      # Max / close-max partagent chain_phase=verify mais ne doivent pas être bloqués ici.
+      # Jamais de lecture du log opencode (prompt / texte modèle) : seule la sortie
+      # de verify-raw-tests.sh run compte ; la source est le fichier de commandes
+      # scellé régénéré à la base figée ; sans commande → BLOCK.
+      - name: Tests bruts (verify, mécanique)
+        env:
+          CORPUS_DIR: ${{ runner.temp }}/corpus
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private tests-bruts
+          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          mkdir -p "$RUNNER_TEMP/oc"
+          cmds_file="$STATE_DIR/verify-test-cmds.txt"
+          [ -f "$cmds_file" ] || { echo "::error::fichier de commandes scellé absent"; exit 1; }
+          uv_args=()
+          [ -z "$IN_UV_PROJECT" ] || uv_args=(--uv-project "$IN_UV_PROJECT")
+          # Dernier contrôle : des tests lancés à côté d'un reste de l'agent ne prouvent rien.
+          if ! sudo -n bash "$TOOLS_DIR/opencode/kill-agent.sh" --mark "$RUNNER_TEMP/oc-agent"; then
+            pub_error raison=processus-residuels
+            exit 1
+          fi
+          bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" run "${uv_args[@]}" 8>&- \
+            --cmds-file "$cmds_file" --dir target --out "$raw" \
+            --human-only-file "$STATE_DIR/verify-human-only.txt" \
+            --timeout-min "${IN_VERIFY_RAW_TIMEOUT_MIN:-${IN_RAW_TEST_TIMEOUT_MIN:-45}}" || true
+          # Compteurs seulement : la sortie complète est archivée avec le run.
+          total=$(grep -c '^### rc=' "$raw" || true)
+          good=$(grep -c '^### rc=0$' "$raw" || true)
+          pub "commandes=${total:-0}" "pass=${good:-0}" "fail=$(( ${total:-0} - ${good:-0} ))"
+
+      - name: Porte sortie brute des tests (verify)
+        id: gate
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private porte-tests
+          raw="$RUNNER_TEMP/oc/raw-tests.log"
+          gatef="$RUNNER_TEMP/oc/raw-gate.txt"
+          mkdir -p "$RUNNER_TEMP/oc"
+          set +e
+          out=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" gate --log "$raw" \
+            --human-only-file "$STATE_DIR/verify-human-only.txt" 2>&1)
+          grc=$?
+          set -e
+          printf '%s\n' "$out" > "$gatef"
+          echo "$out"
+          {
+            echo "### Porte sortie brute des tests (verify)"
+            echo "- résultat : $out"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          # Sorties publiques fermées : jamais le motif ni la sortie des tests
+          # (contenu potentiellement privé de la cible) ; le détail va dans
+          # l'archive privée du job.
+          case "$out" in
+            PASS|PASS\ *) [ "$grc" -eq 0 ] && g=PASS || g=BLOCK ;;
+            *) g=BLOCK ;;
+          esac
+          printf 'gate=%s\ncompleted=true\n' "$g" >> "$GITHUB_OUTPUT"
+          if [ "$grc" -ne 0 ] || [ "$g" != PASS ]; then
+            pub_error verdict=BLOCK raison=tests-rouges
+            echo "::error::porte des tests bruts en BLOCK (détail dans l'archive privée du job)"
+            exit 1
+          fi
+
+      - name: Archiver les tests bruts (privé)
+        if: always()
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+          TARGET_PRIVATE: ${{ needs.run.outputs.target_private }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          OC_STATUS: ${{ needs.run.outputs.oc_status }}
+          OC_VERDICT: ${{ needs.run.outputs.verdict }}
+          OC_MODEL: ${{ needs.run.outputs.model }}
+          HEAD_SHA: ${{ needs.run.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private archive-raw
+          w=$(mktemp -d "$RUNNER_TEMP/archive-raw.XXXXXX")
+          # shellcheck disable=SC2016 # développé à la sortie de l'étape
+          pub_on_exit 'rm -rf "$w"'
+          ( umask 077; printf '%s' "${ISA_STAMP_KEY:-}" > "$w/isa.key" )
+          ep="$RUNNER_TEMP/private-logs"
+          [ -d "$ep" ] || { mkdir -p "$ep"; }
+          rc=0
+          out=$(printf '%s\n' "$CI_TOKEN" | bash "$TOOLS_DIR/opencode/archive-private.sh" \
+            --repo "$TARGET_REPO" --job "${IN_JOB:0:40}-tests-bruts" --run "$RUN_ID" --attempt "$RUN_ATTEMPT" \
+            --tools "$TOOLS_DIR" --private "${TARGET_PRIVATE:-false}" --key-file "$w/isa.key" \
+            --source "tests-bruts.log=$RUNNER_TEMP/oc/raw-tests.log" \
+            --source "porte-tests.txt=$RUNNER_TEMP/oc/raw-gate.txt" \
+            --source "etapes=$ep" \
+            --meta "agent=$IN_AGENT" --meta "sous_agent=${TARGET_AGENT:-}" \
+            --meta "phase=${CHAIN_PHASE:-}" --meta "feature=${IN_FEATURE:-}" \
+            --meta "branche=$IN_BRANCH" --meta "isa=${IN_ISA:-}" \
+            --meta "statut=${OC_STATUS:-}" --meta "verdict=${OC_VERDICT:-}" \
+            --meta "modele=${OC_MODEL:-}" --meta "sha=${HEAD_SHA:-}") || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            pub_error raison=archive-impossible "code=$rc"
+            exit 1
+          fi
+          champ() { printf '%s\n' "$out" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+          if [ "$(champ archive)" = chiffre ]; then
+            pub statut=chiffre "raison=$(champ cause)" "fichiers=$(champ fichiers)"
+          else
+            pub statut=archive "fichiers=$(champ fichiers)" "masquages=$(champ masquages)"
+          fi
+
+  # Verdict final : combiné APRÈS le job des tests bruts, écrit sur
+  # verify/*/max/* puis poussé ; une seule notification de fin pour tout le run.
+  finalize:
+    needs: [run, raw-tests]
+    if: ${{ always() && needs.run.result != 'skipped' && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ inputs.read_only_target && format('agent-{0}-{1}-{2}-{3}', inputs.target_repo, inputs.branch, inputs.job_name, inputs.feature) || format('agent-{0}-{1}', inputs.target_repo, inputs.branch) }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.final_status.outputs.status }}
+    env:
+      TOOLS_DIR: /opt/lifeos-ci-tools
+      STATE_DIR: /opt/lifeos-ci-state
+      IN_AGENT: ${{ inputs.agent }}
+      TARGET_AGENT: ${{ inputs.target_agent }}
+      IN_JOB: ${{ inputs.job_name }}
+      TARGET_REPO: ${{ inputs.target_repo }}
+      IN_BRANCH: ${{ inputs.branch }}
+      IN_ISA: ${{ inputs.isa_path }}
+      IN_FEATURE: ${{ inputs.feature }}
+      READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+      CHAIN_PHASE: ${{ inputs.chain_phase }}
+      FINAL_OC_STATUS: ${{ needs.run.outputs.oc_status }}
+      FINAL_OC_MODEL: ${{ needs.run.outputs.model }}
+      FINAL_OC_VERDICT: ${{ needs.run.outputs.verdict }}
+      FINAL_HEAD_SHA: ${{ needs.run.outputs.head_sha }}
+      FINAL_TARGET_SHA: ${{ needs.run.outputs.target_sha }}
+      FINAL_STATE_BRANCH: ${{ needs.run.outputs.state_branch }}
+      FINAL_TARGET_PRIVATE: ${{ needs.run.outputs.target_private }}
+      FINAL_RAW_APPLIES: ${{ needs.run.outputs.raw_tests_applies }}
+      FINAL_RAW_RESULT: ${{ needs.raw-tests.result }}
+      FINAL_RAW_GATE: ${{ needs.raw-tests.outputs.gate }}
+      FINAL_RAW_COMPLETED: ${{ needs.raw-tests.outputs.completed }}
+      FINAL_RUN_RESULT: ${{ needs.run.result }}
+    steps:
+      - name: Checkout lifeos-ci (outils)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Outils de confiance figés (root, job final)
+        run: |
+          set -euo pipefail
+          T="$TOOLS_DIR"
+          sudo chmod go-w /opt
+          [ -z "$(find /opt -maxdepth 0 -perm /022)" ] \
+            || { echo "::error::/opt reste inscriptible par le groupe ou les autres"; exit 1; }
+          sudo rm -rf "$T" "$STATE_DIR"
+          sudo install -d -o root -g root -m 0755 "$T" "$STATE_DIR"
+          sudo cp -a ci/opencode "$T/opencode"
+          sudo cp -a ci/targets "$T/targets"
+          sudo install -o root -g root -m 0644 ci/models.txt "$T/models.txt"
+          sudo chown -R root:root "$T" "$STATE_DIR"
+          sudo chmod -R go-w "$T" "$STATE_DIR"
+          sudo find "$T" -type f -exec chmod 0644 {} +
+          sudo find "$T" -type f -name '*.sh' -exec chmod 0755 {} +
+          [ -z "$(find "$T" -user "$(id -u)" -print -quit)" ] \
+            || { echo "::error::des outils figés appartiennent encore au runner"; exit 1; }
+          echo "Outils figés dans $T (root, non modifiables par l'agent)"
+
+      - name: Checkout du dépôt cible (SHA figé)
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private checkout-final
+          [ -n "${FINAL_TARGET_SHA:-}" ] || { echo "::error::SHA cible figé absent"; exit 1; }
+          bash "$TOOLS_DIR/opencode/quiet-checkout.sh" "$TARGET_REPO" "$IN_BRANCH" target
+          git -C target checkout -q "$FINAL_TARGET_SHA" \
+            || { echo "::error::SHA cible figé introuvable : $FINAL_TARGET_SHA"; exit 1; }
+          echo "Cible figée à $FINAL_TARGET_SHA"
+
+      - name: Verdict final (relecteur + tests bruts) et cache verify
+        id: verdict
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private verdict-final
+          if [ "$READ_ONLY_TARGET" != true ] || [ -z "$IN_ISA" ] || [ -z "$IN_FEATURE" ]; then
+            echo "Pas de feature verify : verdict non mis en cache"
+            exit 0
+          fi
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          mkdir -p "$cache"
+          state_branch="${FINAL_STATE_BRANCH:-}"
+          if [ -z "$state_branch" ]; then
+            slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+            [ -n "$slug" ] || slug=isa
+            fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+            [ -n "$fslug" ] || fslug=all
+            if [ "$IN_AGENT" = max ]; then
+              state_branch="max/$slug/$fslug"
+            else
+              state_branch="verify/$slug/$fslug/$IN_AGENT"
+            fi
+          fi
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          pub_mask "$auth"
+          if git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+               -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+               -C target fetch --no-tags origin "$state_branch" >/dev/null 2>&1; then
+            git -C target archive FETCH_HEAD | tar -x -C "$cache"
+            echo "Cache chargé depuis $state_branch"
+          else
+            echo "Pas de branche $state_branch : cache vide"
+          fi
+          hash=$(bash "$TOOLS_DIR/opencode/isa-features.sh" hash \
+            "$GITHUB_WORKSPACE/target/$IN_ISA" --feature "$IN_FEATURE" \
+            --repo "$GITHUB_WORKSPACE/target")
+          oc_status="${FINAL_OC_STATUS:-inconnu}"
+          oc_model="${FINAL_OC_MODEL:-}"
+          # Échec sans verdict (quota, modèle muet, timeout) : ne jamais effacer
+          # l'ancien verdict PASS ; noter l'échec à côté (<role>.failure.json) et
+          # ne surtout pas relancer de build.
+          if [ "${FINAL_OC_VERDICT:-}" != pass ] || [ "$oc_status" != ok ] \
+             || [ "${FINAL_RUN_RESULT:-}" != success ]; then
+            reason="échec sans verdict (status=$oc_status)"
+            bash "$TOOLS_DIR/opencode/verify-verdict.sh" put-failure \
+              --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+              --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+              --status "$oc_status" --reason "$reason" \
+              --sha "$FINAL_TARGET_SHA" --model "$oc_model" >/dev/null
+            echo "Échec sans verdict noté pour $IN_FEATURE (verdict existant conservé)"
+            pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=WAITING" "status=$oc_status"
+            exit 0
+          fi
+          verdict=PASS
+          reason=""
+          gate_reason=""
+          # empty-hash + porte des tests bruts : réservés aux rôles verify
+          # (code-review / Forge / Silas), pas à Max (chain_phase=verify).
+          raw_tests_role=0
+          case "${IN_AGENT:-}" in code-review) raw_tests_role=1 ;; esac
+          case "${TARGET_AGENT:-}" in Forge|Silas) raw_tests_role=1 ;; esac
+          if [ "${CHAIN_PHASE:-}" = verify ] && [ "$raw_tests_role" -eq 1 ]; then
+            if ! empty_res=$(bash "$TOOLS_DIR/opencode/verify-raw-tests.sh" empty-hash "$hash" 2>&1); then
+              gate_reason=$empty_res
+            fi
+            if [ "${FINAL_RAW_APPLIES:-false}" = true ]; then
+              if [ "${FINAL_RAW_COMPLETED:-}" != true ] || [ "${FINAL_RAW_RESULT:-}" != success ]; then
+                [ -n "$gate_reason" ] || gate_reason="BLOCK tests bruts non terminés (limite)"
+              elif [ "${FINAL_RAW_GATE:-}" != PASS ]; then
+                [ -n "$gate_reason" ] || gate_reason="BLOCK porte sortie brute des tests en échec (détail dans l'archive du job tests bruts)"
+              fi
+            fi
+          fi
+          if [ -n "$gate_reason" ]; then
+            verdict=BLOCK
+            reason=$gate_reason
+            echo "::error::$gate_reason"
+          fi
+          bash "$TOOLS_DIR/opencode/verify-verdict.sh" put \
+            --cache-dir "$cache" --isa "$GITHUB_WORKSPACE/target/$IN_ISA" \
+            --feature "$IN_FEATURE" --role "$IN_AGENT" --files-hash "$hash" \
+            --verdict "$verdict" --reason "$reason" --sha "$FINAL_TARGET_SHA" \
+            --model "$oc_model" >/dev/null
+          echo "Verdict $verdict enregistré pour $IN_FEATURE (hash $hash)"
+          pub "agent=${TARGET_AGENT:-$IN_AGENT}" "verdict=$verdict"
+
+      - name: Pousser l'état verify (après les tests bruts)
+        env:
+          CI_TOKEN: ${{ secrets.CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          . "$TOOLS_DIR/opencode/public-log.sh"
+          pub_private push-verdict
+          [ "$READ_ONLY_TARGET" = true ] && [ -n "$IN_ISA" ] && [ -n "$IN_FEATURE" ] \
+            || { echo "Pas d'état verify à pousser"; exit 0; }
+          cache="$RUNNER_TEMP/oc/verdict-cache"
+          [ -d "$cache/verdicts" ] || { echo "Aucun verdict en cache : rien à pousser"; exit 0; }
+          fail() { echo "::error::$1"; exit 1; }
+          gclean() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+          auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
+          pub_mask "$auth"
+          state_branch="${FINAL_STATE_BRANCH:-}"
+          if [ -z "$state_branch" ]; then
+            slug=$(basename "$IN_ISA" .md | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+            [ -n "$slug" ] || slug=isa
+            fslug=$(printf '%s' "${IN_FEATURE:-}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//; s/_*$//')
+            [ -n "$fslug" ] || fslug=all
+            if [ "$IN_AGENT" = max ]; then
+              state_branch="max/$slug/$fslug"
+            else
+              state_branch="verify/$slug/$fslug/$IN_AGENT"
+            fi
+          fi
+          work=$(mktemp -d "$RUNNER_TEMP/push-verdict.XXXXXX")
+          # shellcheck disable=SC2016 # développé à la sortie de l'étape
+          pub_on_exit 'rm -rf "$work"'
+          state_repo="$work/state"
+          state_remote="https://github.com/LordThiouk/$TARGET_REPO.git"
+          git init -q "$state_repo"
+          # Instantané complet : on retente tout le cycle fetch -> checkout -> copie
+          # -> commit -> push une seconde fois si la branche distante a bougé entre
+          # le fetch et le push, en refetchant à chaque tentative. Jamais de force.
+          # Le fetch cible le vrai remote GitHub ($state_remote), jamais le clone
+          # local "$GITHUB_WORKSPACE/target" qui ne connaît pas les branches verify/*.
+          attempt=1
+          max_attempts=2
+          pushed=false
+          while [ "$attempt" -le "$max_attempts" ]; do
+            if ls_out=$(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                 GIT_CONFIG_COUNT=1 \
+                 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+                 GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+                 git -C "$state_repo" ls-remote --heads "$state_remote" "$state_branch" 2>/dev/null); then
+              ls_rc=0
+            else
+              ls_rc=1
+            fi
+            if [ "$ls_rc" -ne 0 ]; then
+              fail "$TARGET_REPO : ls-remote $state_branch impossible (réseau/auth), push annulé"
+            elif [ -z "$ls_out" ]; then
+              gclean -C "$state_repo" checkout -q --orphan "$state_branch"
+            else
+              env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                 GIT_CONFIG_COUNT=1 \
+                 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+                 GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+                 git -C "$state_repo" fetch --no-tags "$state_remote" "$state_branch" >/dev/null 2>&1 \
+                || fail "$TARGET_REPO : fetch $state_branch impossible (branche distante existe mais fetch en erreur), push annulé"
+              gclean -C "$state_repo" checkout -q -B "$state_branch" FETCH_HEAD
+            fi
+            gclean -C "$state_repo" rm -rf . >/dev/null 2>&1 || true
+            mkdir -p "$state_repo"
+            cp -a "$cache/." "$state_repo/"
+            gclean -C "$state_repo" add -A
+            if ! gclean -C "$state_repo" diff --cached --quiet; then
+              gclean -C "$state_repo" -c user.name="Papa Diop" \
+                -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                commit --no-verify -q -m "verify(${IN_JOB}): ${IN_FEATURE} verdict"
+              if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RUNNER_TEMP" \
+                   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                   GIT_CONFIG_COUNT=2 \
+                   GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+                   GIT_CONFIG_KEY_1=http.https://github.com/.extraheader \
+                   GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+                   git -C "$state_repo" push --no-verify --porcelain \
+                   "https://github.com/LordThiouk/$TARGET_REPO.git" \
+                   "HEAD:refs/heads/$state_branch" >/dev/null 2>&1; then
+                echo "Push état verify OK : $TARGET_REPO@$state_branch"
+                pushed=true
+                break
+              else
+                echo "Push état verify : échec tentative $attempt/$max_attempts (branche distante bougée), nouvelle tentative"
+              fi
+            else
+              echo "État verify inchangé"
+              pushed=true
+              break
+            fi
+            attempt=$((attempt + 1))
+          done
+          [ "$pushed" = true ] \
+            || fail "$TARGET_REPO : push $state_branch impossible après $max_attempts tentatives (non-fast-forward persistant), push annulé"
+
+      - name: Statut final
+        id: final_status
+        env:
+          OC_STATUS: ${{ needs.run.outputs.oc_status }}
+          READ_ONLY_TARGET: ${{ inputs.read_only_target }}
+          RUN_RESULT: ${{ needs.run.result }}
+          RAW_APPLIES: ${{ needs.run.outputs.raw_tests_applies }}
+          RAW_RESULT: ${{ needs.raw-tests.result }}
+          RAW_GATE: ${{ needs.raw-tests.outputs.gate }}
+          RAW_COMPLETED: ${{ needs.raw-tests.outputs.completed }}
+        run: |
+          set -euo pipefail
+          status="${OC_STATUS:-erreur}"
+          if [ "${RAW_APPLIES:-false}" = true ] \
+             && { [ "${RAW_COMPLETED:-}" != true ] || [ "${RAW_RESULT:-}" != success ] \
+                  || [ "${RAW_GATE:-}" != PASS ]; }; then
+            if [ "${RAW_COMPLETED:-}" != true ]; then
+              echo "::error::tests bruts non terminés (limite) : verdict BLOCK, jamais PASS"
+            else
+              echo "::error::tests bruts : porte en BLOCK, verdict non PASS"
+            fi
+            status=verdict_fail
+          elif [ "${RUN_RESULT:-}" != success ] && [ "$status" = ok ]; then
+            status=erreur
+          fi
+          printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
+          case "$status" in
             ok)
-              echo "Run opencode terminé : ok"
+              echo "Run terminé : ok"
               ;;
             quota)
               if [ "${READ_ONLY_TARGET:-}" = true ]; then
@@ -2628,7 +2937,7 @@ jobs:
               echo "::notice::quota atteint sur tous les modèles disponibles : fin propre, pas de lien suivant"
               ;;
             *)
-              echo "::error::run opencode non terminé : ${OC_STATUS:-erreur}"
+              echo "::error::run non terminé : $status"
               exit 1
               ;;
           esac
@@ -2645,11 +2954,11 @@ jobs:
           OC_JOB: ${{ inputs.job_name }}
           OC_AGENT: ${{ inputs.agent }}
           OC_STATUS: ${{ job.status }}
-          OC_OPENCODE_STATUS: ${{ steps.oc.outputs.status }}
+          OC_OPENCODE_STATUS: ${{ needs.run.outputs.oc_status }}
           OC_TARGET_REPO: ${{ inputs.target_repo }}
           OC_BRANCH: ${{ inputs.branch }}
-          OC_MODEL: ${{ steps.oc.outputs.model }}
-          OC_SHA: ${{ steps.push.outputs.head_sha }}
+          OC_MODEL: ${{ needs.run.outputs.model }}
+          OC_SHA: ${{ needs.run.outputs.head_sha }}
           OC_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -x "$TOOLS_DIR/opencode/notify.sh" ]; then
