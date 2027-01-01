@@ -688,9 +688,10 @@ run_pass() {
   esac
   # 429 / limite d'usage : uniquement dans la sortie de CETTE passe (pas un 429 périmé). Classé
   # AVANT le vide générique pour que le vrai motif gagne si la passe est aussi jugée « vide ».
+  # Forme explicite seulement : un "429" nu (horodatage, durée, compteur) n'est pas un quota.
   if [ "$A_RC" -ne 0 ] && [ "$A_RC" -ne 124 ] && [ "$A_RC" -ne 125 ]; then
     delta_from "$ATTEMPT_START" "$delta"
-    if grep -qiE '\b429\b|too many requests|rate.?limit|usage limit' "$delta"; then
+    if grep -qiE '(^|[^[:alnum:]_])(status_?code|http|code|error)[^[:alnum:]_]*[:=][[:space:]]*429([^0-9]|$)|(^|[^[:alnum:]_])429[[:space:]]+(too many requests|rate[[:space:]_.-]?limit)|too many requests|rate[[:space:]_.-]?limit|free[[:space:]_-]?usage[[:space:]_-]?limit' "$delta"; then
       log_error 429
     else
       log_error provider
