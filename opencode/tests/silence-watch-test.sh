@@ -51,4 +51,47 @@ fi
 grep -q 'Silence 5s' "$live" || ko "message silence absent du live-log"
 
 ok "silence-watch coupe un processus muet en <40s (elapsed=${elapsed}s)"
+
+# --- 2. descendant actif (test long) : ne pas couper avant la fin du descendant -------------
+T2=$(mktemp -d)
+trap 'rm -rf "$T" "$T2"; kill "$victim" "$victim2" "$child2" "$watch" "$watch2" 2>/dev/null || true' EXIT
+log2="$T2/out.log"
+pidf2="$T2/oc.pid"
+flag2="$T2/silence.flag"
+live2="$T2/live.log"
+: > "$log2"
+
+(
+  echo "$BASHPID" > "$pidf2"
+  printf 'banner\n' >> "$log2"
+  # simule un test long actif (CPU/travail) sans sortie log opencode
+  bash -c 'while true; do :; done' &
+  child=$!
+  echo "$child" > "$T2/child.pid"
+  sleep 120
+) &
+victim2=$!
+
+bash "$SW" \
+  --log "$log2" \
+  --pid-file "$pidf2" \
+  --flag "$flag2" \
+  --live-log "$live2" \
+  --sec 2 \
+  --poll 1 \
+  --grace 1 &
+watch2=$!
+
+sleep 6
+if [ -f "$flag2" ]; then
+  ko "silence-watch a coupé alors qu'un descendant actif tourne encore"
+fi
+# arrêter le descendant actif puis vérifier que le watchdog coupe ensuite
+child2=$(cat "$T2/child.pid" 2>/dev/null || true)
+[ -n "$child2" ] && kill -TERM "$child2" 2>/dev/null || true
+wait "$watch2" 2>/dev/null || true
+[ -f "$flag2" ] || ko "silence-watch n'a pas coupé après fin du descendant actif"
+grep -q 'Silence 2s' "$live2" || ko "message silence absent (cas descendant actif)"
+ok "silence-watch ne coupe pas pendant descendant actif, puis coupe après fin"
+
 echo "PASS silence-watch"

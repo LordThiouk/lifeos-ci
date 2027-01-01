@@ -85,6 +85,19 @@ out=$(run_next "$models" "opencode/deepseek-v4.1-flash-free" --output "$outfile"
 [ -z "$out" ] || bad "diff/bloc de code : sortie inattendue [$out]"
 ok
 
+# 3b. "429" nu (horodatage, durée, port, compteur) : PAS de bascule.
+bare="$tmp/output-bare429.txt"
+cat > "$bare" <<'O'
+2026-12-31T14:29:00Z durée 429ms
+port=1429 pid=429
+processed 429 items in 10s
+O
+rc=0
+out=$(run_next "$models" "opencode/deepseek-v4.1-flash-free" --output "$bare") || rc=$?
+[ "$rc" -eq 0 ] || bad "429 nu a déclenché la bascule (code $rc, sortie [$out])"
+[ -z "$out" ] || bad "429 nu : sortie inattendue [$out]"
+ok
+
 # 4. Deuxième modèle aussi épuisé -> statut quota, aucun lien suivant.
 rc=0
 out=$(run_next "$models" "opencode/iceman-free" --internal-log-dir "$tmp/logs") || rc=$?
