@@ -1193,15 +1193,72 @@ jobs:
             printf '\n```\n'
           } >> "$RUNNER_TEMP/oc/prompt.md"
 
+      # Le produit qui déclare sa version de ffmpeg (ARG FFMPEG_VERSION d'un Dockerfile) est
+      # testé avec elle. Sans déclaration : paquet apt, comme avant.
+      - name: Version de ffmpeg déclarée par le produit
+        id: ffmpegv
+        run: |
+          set -euo pipefail
+          line=$(bash "$TOOLS_DIR/opencode/ffmpeg-produit.sh" declared target)
+          read -r version sha <<<"$line" || true
+          printf 'version=%s\nsha=%s\n' "${version:-}" "${sha:-}" >> "$GITHUB_OUTPUT"
+          echo "ffmpeg déclaré : ${version:-aucun}"
+
+      # restore puis save séparés : le cache est écrit AVANT l'agent, jamais avec un
+      # binaire qu'il aurait pu modifier pendant le job.
+      - name: Cache du ffmpeg déclaré (lecture)
+        if: steps.ffmpegv.outputs.version != ''
+        id: ffmpegc
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-produit
+          key: ffmpeg-produit-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ffmpegv.outputs.version }}-${{ steps.ffmpegv.outputs.sha }}
+
+      - name: Compiler le ffmpeg déclaré
+        if: steps.ffmpegv.outputs.version != ''
+        timeout-minutes: 25
+        env:
+          FFMPEG_VERSION: ${{ steps.ffmpegv.outputs.version }}
+          FFMPEG_SHA256: ${{ steps.ffmpegv.outputs.sha }}
+          FFMPEG_CACHE_HIT: ${{ steps.ffmpegc.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          apt_opts=(-o Acquire::http::Timeout=30 -o Acquire::Retries=2)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y nasm pkg-config libgnutls28-dev zlib1g-dev \
+            libxml2-dev libmp3lame-dev libopus-dev libvorbis-dev
+          [ "$FFMPEG_CACHE_HIT" != true ] || exit 0
+          bash "$TOOLS_DIR/opencode/ffmpeg-produit.sh" build "$FFMPEG_VERSION" "$FFMPEG_SHA256" \
+            "$RUNNER_TEMP/ffmpeg-produit" > "$RUNNER_TEMP/ffmpeg-build.log" 2>&1 \
+            || { tail -40 "$RUNNER_TEMP/ffmpeg-build.log"; exit 1; }
+
+      - name: Cache du ffmpeg déclaré (écriture)
+        if: steps.ffmpegv.outputs.version != '' && steps.ffmpegc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-produit
+          key: ${{ steps.ffmpegc.outputs.cache-primary-key }}
+
       - name: Installer ffmpeg
         # Plafond d'étape : un miroir apt qui se fige ne doit jamais bloquer le job
         # (le timeout de l'agent ne couvre que l'étape opencode). Sortie non muette
         # (pas de -qq) et délais réseau bornés pour garder un diagnostic.
         timeout-minutes: 10
+        env:
+          FFMPEG_VERSION: ${{ steps.ffmpegv.outputs.version }}
         run: |
           set -euo pipefail
           apt_opts=(-o Acquire::http::Timeout=30 -o Acquire::Retries=2)
-          sudo apt-get "${apt_opts[@]}" update && sudo apt-get "${apt_opts[@]}" install -y ffmpeg
+          if [ -z "$FFMPEG_VERSION" ]; then
+            sudo apt-get "${apt_opts[@]}" update && sudo apt-get "${apt_opts[@]}" install -y ffmpeg
+          else
+            # /usr/local/bin : en tête du PATH de l'agent et des tests bruts.
+            sudo install -o root -g root -m 0755 "$RUNNER_TEMP/ffmpeg-produit/bin/ffmpeg" \
+              "$RUNNER_TEMP/ffmpeg-produit/bin/ffprobe" /usr/local/bin/
+            hash -r
+            got=$(ffmpeg -version | head -1)
+            [[ "$got" == "ffmpeg version $FFMPEG_VERSION "* ]] || { echo "::error::version installée inattendue : $got"; exit 1; }
+          fi
           ffmpeg -version | head -1
 
       # Journal en direct : démon root ; mini FullRun = intervalle 2 min (fullrun reste 10).
