@@ -81,6 +81,11 @@ on:
         type: string
         required: false
         default: "vera"
+      stop_after:
+        description: "Arrêt propre après cette étape réussie (vera|serena|build-parallel|verify-parallel|max-parallel|max-global). Vide = chaîne complète."
+        type: string
+        required: false
+        default: ""
       dry_run:
         description: "Si true : pas d'appel brique ni re-dispatch réel"
         type: boolean
@@ -148,6 +153,10 @@ on:
         type: string
         required: false
         default: "vera"
+      stop_after:
+        type: string
+        required: false
+        default: ""
       dry_run:
         type: boolean
         required: false
@@ -208,6 +217,7 @@ jobs:
           IN_BRANCH: ${{ inputs.branch }}
           IN_ISA: ${{ inputs.isa_path }}
           IN_NEXT: ${{ inputs.next_step }}
+          IN_STOP_AFTER: ${{ inputs.stop_after }}
           IN_MAX: ${{ inputs.max_parallel }}
           IN_TIMEOUT: ${{ inputs.timeout_minutes }}
           IN_PROMPT: ${{ inputs.prompt_path }}
@@ -243,6 +253,9 @@ jobs:
             vera|serena|build-parallel|verify-parallel|max-parallel|max-global|pause-human|close-prep|done|error|stop-quota|stop-retry-cap|stop-timeout|stop-oom) ;;
             *) fail "next_step inconnu : $next" ;;
           esac
+          # stop_after : refusé avant toute brique si inconnu ou déjà dépassé (sinon jamais atteint).
+          bash "$ADV" check-stop-after --step "$next" --stop-after "${IN_STOP_AFTER:-}" \
+            || fail "stop_after invalide pour next_step=$next : ${IN_STOP_AFTER:-}"
           prompt="$IN_PROMPT"
           [ -n "$prompt" ] || prompt="prompts:prompts/brick-fullrun.md"
           # brick-fullrun.md = méta-assemblage fr-fullrun.yml — interdit sur ISA produit.
@@ -572,6 +585,7 @@ jobs:
           IN_BRANCH: ${{ inputs.branch }}
           IN_ISA: ${{ inputs.isa_path }}
           IN_FEATURES: ${{ needs.route.outputs.features }}
+          IN_STOP_AFTER: ${{ inputs.stop_after }}
         run: |
           . "$GITHUB_WORKSPACE/opencode/public-log.sh"
           pub_private suite
@@ -667,6 +681,9 @@ jobs:
                 fi
                 ;;
             esac
+            # Arrêt demandé après cette étape : pause-human, jamais de chaînage.
+            succ=$(bash "$ADV" apply-stop-after --step "$NEXT" --successor "$succ" \
+              --stop-after "${IN_STOP_AFTER:-}")
             chain=no
             if [ "$brick" = ok ]; then
               if bash "$ADV" should-advance --status ok --next-step "$succ" >/dev/null; then
@@ -805,6 +822,7 @@ jobs:
           IN_HF_CORPUS: ${{ inputs.hf_corpus }}
           IN_CORPUS_REPO: ${{ inputs.corpus_repo }}
           IN_UV_PROJECT: ${{ inputs.uv_project }}
+          IN_STOP_AFTER: ${{ inputs.stop_after }}
           IN_DRY: ${{ needs.route.outputs.dry_run }}
         run: |
           ADV="$GITHUB_WORKSPACE/opencode/isa-pipeline-advance.sh"
@@ -862,6 +880,10 @@ jobs:
           fi
           if [ -n "${IN_UV_PROJECT:-}" ]; then
             dispatch_args+=(--uv-project "$IN_UV_PROJECT")
+          fi
+          # L'arrêt demandé suit la chaîne jusqu'à l'étape visée.
+          if [ -n "${IN_STOP_AFTER:-}" ]; then
+            dispatch_args+=(--stop-after "$IN_STOP_AFTER")
           fi
           # Propager exactement le périmètre features du run parent (vide = ISA entière).
           if [ -n "${IN_FEATURES:-}" ]; then

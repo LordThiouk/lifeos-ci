@@ -265,4 +265,39 @@ if bash "$ADV" may-auto-escalate --to max-parallel --features "??" >/dev/null 2>
 fi
 ok "cas4 : features invalide → fail-closed"
 
+# --- stop_after : arrêt propre après une étape ---
+[ "$(bash "$ADV" apply-stop-after --step vera --successor serena --stop-after serena)" = serena ] \
+  || ko "stop_after=serena doit laisser passer vera→serena"
+[ "$(bash "$ADV" apply-stop-after --step serena --successor build-parallel --stop-after serena)" = pause-human ] \
+  || ko "stop_after=serena doit arrêter après serena"
+[ "$(bash "$ADV" apply-stop-after --step serena --successor build-parallel --stop-after "")" = build-parallel ] \
+  || ko "stop_after vide doit garder la chaîne complète"
+ok "stop_after : arrêt après l'étape visée seulement, vide = inchangé"
+
+for pair in "vera serena" "serena serena" "vera max-global" "pause-human serena" "vera "; do
+  bash "$ADV" check-stop-after --step "${pair%% *}" --stop-after "${pair#* }" \
+    || ko "stop_after valide refusé : $pair"
+done
+for pair in "build-parallel serena" "close-prep max-global" "vera inconnu" "vera close-prep"; do
+  if bash "$ADV" check-stop-after --step "${pair%% *}" --stop-after "${pair#* }" 2>/dev/null; then
+    ko "stop_after accepté à tort : $pair"
+  fi
+done
+ok "stop_after : inconnu ou déjà dépassé → refus"
+
+out=$(bash "$ADV" dispatch --repo LordThiouk/lifeos-ci --ref r --target-repo demo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j --next-step serena --stop-after serena --dry-run)
+grep -q 'stop_after=serena' <<< "$out" || ko "stop_after non transmis : $out"
+out=$(bash "$ADV" dispatch --repo LordThiouk/lifeos-ci --ref r --target-repo demo --branch feat/x \
+  --isa-path MEMORY/WORK/demo/ISA.md --job-name j --next-step serena --dry-run)
+! grep -q 'stop_after=' <<< "$out" || ko "stop_after présent sans valeur : $out"
+ok "stop_after : transmis au lien suivant, absent sinon"
+
+WF="$root/../.github/workflows/isa-pipeline.yml"
+[ "$(grep -c '^      stop_after:$' "$WF")" -eq 2 ] || ko "entrée stop_after absente d'un des deux déclencheurs"
+grep -q 'check-stop-after --step "$next"' "$WF" || ko "route ne valide pas stop_after"
+grep -q 'apply-stop-after --step "$NEXT"' "$WF" || ko "collect n'applique pas stop_after"
+grep -q -- '--stop-after "$IN_STOP_AFTER"' "$WF" || ko "advance ne propage pas stop_after"
+ok "stop_after : branché dans route, collect et advance"
+
 echo "PASS isa-pipeline-advance-test"

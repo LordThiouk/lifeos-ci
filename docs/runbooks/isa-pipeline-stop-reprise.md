@@ -27,6 +27,15 @@ Quand `close_prep=DONE` dans l’état, le routeur émet `next_step=done` (no-op
 
 `close-prep` lui-même : bash pur (`isa-pipeline-close-prep.sh`), refuse si ISC ouvertes / human / `max_global≠PASS`, upsert dash `DONE`, **0** opencode, **0** merge.
 
+## Arrêt voulu après une étape (`stop_after`)
+
+`stop_after=serena` : la chaîne lancée à `vera` passe à `serena`, puis s'arrête (`advance_next=pause-human`, run vert, aucun dispatch).
+
+- Valeurs : `vera`, `serena`, `build-parallel`, `verify-parallel`, `max-parallel`, `max-global`. Vide (défaut) = chaîne complète, comme avant.
+- Transmis à chaque lien jusqu'à l'étape visée.
+- Inconnu, ou placé avant `next_step` : refus dans `route`, avant toute brique.
+- Reprise : relancer avec le `next_step` suivant, sans `stop_after` ou avec une étape plus loin.
+
 ## Reprise humaine (après stop)
 
 1. Lire le dash PR (marque `<!-- isa-pipeline-dashboard:v1:… -->`) : cellule + raison + SHA.
