@@ -3,6 +3,8 @@
 #
 #   isa-pipeline-advance.sh should-advance --status S --next-step N
 #   isa-pipeline-advance.sh successor --step S
+#   isa-pipeline-advance.sh check-stop-after --step S --stop-after X
+#   isa-pipeline-advance.sh apply-stop-after --step S --successor N --stop-after X
 #   isa-pipeline-advance.sh normalize-features --features CSV
 #   isa-pipeline-advance.sh may-auto-escalate --to STEP [--features CSV] [--isa-features CSV]
 #   isa-pipeline-advance.sh retry-cap --state FILE --feature F [--max N] [--record]
@@ -11,7 +13,7 @@
 #     --target-repo R --branch B --isa-path I --job-name J \
 #     [--pr-number N] [--max-parallel N] [--timeout-minutes N] \
 #     [--next-step N] [--step-status S] [--prompt-path P] [--hf-corpus F] [--corpus-repo R] [--uv-project D] \
-#     [--features CSV] [--dry-run]
+#     [--features CSV] [--stop-after X] [--dry-run]
 #
 # Règles :
 #   - avance seulement si status=ok et next_step ∉ {pause-human,done,error,stop-*}
@@ -20,6 +22,7 @@
 #   - run features limité : jamais d'auto max/close-prep (sauf couverture ISA entière)
 #   - features vide = ISA entière (comportement historique)
 #   - features invalides : fail-closed (exit 2)
+#   - stop_after : étape visée atteinte → pause-human ; inconnue ou dépassée → exit 2
 #   - retry BLOCK / feature : max 2 (défaut) puis pause
 #   - 0 min produit : tout tourne dans lifeos-ci (ce script ne clone pas le produit)
 #   - successor : carte nominale vera→…→close-prep (routeur réel peut surcharger)
@@ -34,7 +37,7 @@ DEFAULT_TIMEOUT_MINUTES=28
 
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -193,6 +196,59 @@ cmd_successor() {
   esac
 }
 
+# Rang d'une étape dans la chaîne nominale (stdout) ; exit 1 si ce n'est pas une étape d'arrêt.
+chain_rank() {
+  case "$1" in
+    vera) printf '1' ;;
+    serena) printf '2' ;;
+    build-parallel) printf '3' ;;
+    verify-parallel) printf '4' ;;
+    max-parallel) printf '5' ;;
+    max-global) printf '6' ;;
+    *) return 1 ;;
+  esac
+}
+
+# stop_after valable pour cette étape ? Vide = oui. Inconnu, ou placé avant l'étape
+# courante (donc jamais atteint) → exit 2. Étapes hors chaîne (pause, done, stop-*) : sans effet.
+cmd_check_stop_after() {
+  local step="" stop="" rs rt
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --step) step=${2-}; shift 2 ;;
+      --stop-after) stop=${2-}; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "check-stop-after : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$step" ] || die "check-stop-after : --step requis"
+  [ -n "$stop" ] || return 0
+  rt=$(chain_rank "$stop") || die "stop_after inconnu : $stop"
+  [ "$step" != close-prep ] || die "stop_after=$stop déjà dépassé par next_step=$step"
+  rs=$(chain_rank "$step") || return 0
+  [ "$rt" -ge "$rs" ] || die "stop_after=$stop déjà dépassé par next_step=$step"
+}
+
+# Successeur effectif : pause-human si l'étape courante est celle de l'arrêt, sinon inchangé.
+cmd_apply_stop_after() {
+  local step="" succ="" stop=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --step) step=${2-}; shift 2 ;;
+      --successor) succ=${2-}; shift 2 ;;
+      --stop-after) stop=${2-}; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "apply-stop-after : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$step" ] && [ -n "$succ" ] || die "apply-stop-after : --step et --successor requis"
+  if [ -n "$stop" ] && [ "$step" = "$stop" ]; then
+    printf 'pause-human\n'
+  else
+    printf '%s\n' "$succ"
+  fi
+}
+
 # Normalise / valide une CSV features (stdout). Vide OK. Invalide → exit 2.
 cmd_normalize_features() {
   local features=""
@@ -274,7 +330,7 @@ cmd_may_auto_escalate() {
 cmd_dispatch() {
   local repo="" ref="" target="" branch="" isa="" job="" pr=""
   local max_parallel=$DEFAULT_MAX_PARALLEL timeout_min=$DEFAULT_TIMEOUT_MINUTES
-  local next_step="" step_status="" prompt_path="" features="" hf_corpus="" corpus_repo="" uv_project=""
+  local next_step="" step_status="" prompt_path="" features="" hf_corpus="" corpus_repo="" uv_project="" stop_after=""
   local dry=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -294,6 +350,7 @@ cmd_dispatch() {
       --corpus-repo) corpus_repo=${2-}; shift 2 ;;
       --uv-project) uv_project=${2-}; shift 2 ;;
       --features) features=${2-}; shift 2 ;;
+      --stop-after) stop_after=${2-}; shift 2 ;;
       --dry-run) dry=1; shift ;;
       -h|--help) usage ;;
       *) die "dispatch : option inconnue : $1" ;;
@@ -359,6 +416,10 @@ cmd_dispatch() {
       || die "dispatch : uv_project invalide"
     args+=(-f "uv_project=$uv_project")
   fi
+  if [ -n "$stop_after" ]; then
+    cmd_check_stop_after --step "${next_step:-vera}" --stop-after "$stop_after"
+    args+=(-f "stop_after=$stop_after")
+  fi
 
   if [ "$dry" -eq 1 ]; then
     printf 'DRY'
@@ -395,10 +456,12 @@ shift
 case "$cmd" in
   should-advance) cmd_should_advance "$@" ;;
   successor) cmd_successor "$@" ;;
+  check-stop-after) cmd_check_stop_after "$@" ;;
+  apply-stop-after) cmd_apply_stop_after "$@" ;;
   normalize-features) cmd_normalize_features "$@" ;;
   may-auto-escalate) cmd_may_auto_escalate "$@" ;;
   retry-cap) cmd_retry_cap "$@" ;;
   dispatch) cmd_dispatch "$@" ;;
   -h|--help) usage ;;
-  *) die "commande inconnue : $cmd (should-advance|successor|normalize-features|may-auto-escalate|retry-cap|dispatch)" ;;
+  *) die "commande inconnue : $cmd (should-advance|successor|check-stop-after|apply-stop-after|normalize-features|may-auto-escalate|retry-cap|dispatch)" ;;
 esac
