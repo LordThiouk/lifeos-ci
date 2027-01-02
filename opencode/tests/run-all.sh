@@ -60,6 +60,7 @@ TESTS=(
   ffmpeg-produit-test.sh
   expose-rust-test.sh
   verify-mech-checks-test.sh
+  verify-mech-checks-remote-branches-test.sh
   verify-workflow-test.sh
   reject-cache-hit-test.sh
   sign-vera-carry-test.sh

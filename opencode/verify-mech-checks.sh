@@ -170,6 +170,146 @@ extra_anchor_sha() {
   return 1
 }
 
+# ── Branches distantes du dépôt cible (preuves hors HEAD) ──────────────────
+# Fetch borné des refs refs/heads/* (si un remote existe), sans identifiants
+# affichés ; aucune modification de la branche de travail ni de HEAD.
+# Garde-fous : main/master et branches de verdict (verify/*, max/*, build/*)
+# ne sont jamais utilisées comme preuve.
+remote_fetch_tried=0
+remote_fetch_ok=0
+remote_search_init=0
+remote_refs_cache=""
+remote_refs_loaded=0
+
+fetch_remote_refs() {
+  local remote
+  remote=$(git -C "$repo" remote 2>/dev/null | sed -n '1p') || return 1
+  [ -n "$remote" ] || return 1
+  if [ "$remote_fetch_tried" -eq 1 ]; then
+    [ "$remote_fetch_ok" -eq 1 ]
+    return
+  fi
+  remote_fetch_tried=1
+  if timeout "${MECH_FETCH_TIMEOUT:-30}" env GIT_TERMINAL_PROMPT=0 \
+      git -C "$repo" fetch --quiet --no-tags "$remote" \
+      "+refs/heads/*:refs/remotes/$remote/*" \
+      >/dev/null 2>&1; then
+    remote_fetch_ok=1
+    return 0
+  fi
+  remote_fetch_ok=0
+  return 1
+}
+
+# remote_search_ready : tente le fetch borné une seule fois, silencieusement.
+remote_search_ready() {
+  if [ "$remote_search_init" -eq 0 ]; then
+    remote_search_init=1
+    fetch_remote_refs || true
+  fi
+  return 0
+}
+
+# remote_branch_ok <nom> : une branche distante éligible (hors main/master
+# et les branches de verdict produites par le pipeline).
+remote_branch_ok() {
+  case "$1" in
+    main|master|verify/*|max/*|build/*) return 1 ;;
+  esac
+  return 0
+}
+
+# remote_branch_display <ref> : nom court de la branche distante.
+remote_branch_display() {
+  local ref=$1
+  local b=${ref#refs/remotes/*/}
+  printf '%s\n' "$b"
+}
+
+# remote_refs_eligible : refnames des branches distantes éligibles.
+remote_refs_eligible() {
+  if [ "$remote_refs_loaded" -eq 0 ]; then
+    remote_search_ready
+    remote_refs_cache=$(git -C "$repo" for-each-ref --format='%(refname)' refs/remotes/ 2>/dev/null \
+      | while IFS= read -r ref; do
+          b=${ref#refs/remotes/*/}
+          remote_branch_ok "$b" || continue
+          printf '%s\n' "$ref"
+        done)
+    remote_refs_loaded=1
+  fi
+  if [ -n "$remote_refs_cache" ]; then
+    printf '%s\n' "$remote_refs_cache"
+  fi
+  return 0
+}
+
+# remote_find_path <chemin|nom> : cherche dans l'arbre des branches distantes
+# éligibles. Renseigne remote_path_branch / remote_path si la correspondance
+# est unique (même règle d'ambiguïté que pour HEAD) ; retourne 1 sinon.
+remote_find_path() {
+  local p=$1 ref q u
+  remote_path_branch=""
+  remote_path=""
+  remote_path_list=""
+  local -a paths=()
+  if [[ "$p" == */* ]]; then
+    # Chemin cité avec dossier : correspondance exacte ou suffixe de dossier
+    # (.../kaggle-isc78/seq/report.json, jamais xkaggle-isc78/...).
+    for ref in $(remote_refs_eligible); do
+      while IFS= read -r q; do
+        case "$q" in
+          "$p"|*/"$p") paths+=("$q") ;;
+        esac
+      done < <(git -C "$repo" ls-tree -r --name-only "$ref" 2>/dev/null)
+    done
+  else
+    for ref in $(remote_refs_eligible); do
+      while IFS= read -r q; do
+        if [ "$(basename "$q")" = "$p" ]; then
+          paths+=("$q")
+        fi
+      done < <(git -C "$repo" ls-tree -r --name-only "$ref" 2>/dev/null)
+    done
+  fi
+  # une seule correspondance distincte, sinon ambiguïté (FAIL comme pour HEAD)
+  local n
+  n=$(printf '%s\n' "${paths[@]}" | sort -u | awk 'NF' | wc -l)
+  if [ "$n" -eq 0 ]; then
+    return 1
+  fi
+  if [ "$n" -gt 1 ]; then
+    remote_path_list=$(printf '%s\n' "${paths[@]}" | sort -u)
+    return 1
+  fi
+  u=$(printf '%s\n' "${paths[@]}" | sort -u | sed -n '1p')
+  for ref in $(remote_refs_eligible); do
+    if git -C "$repo" cat-file -e "$ref:$u" 2>/dev/null; then
+      remote_path="$u"
+      remote_path_branch=$(remote_branch_display "$ref")
+      return 0
+    fi
+  done
+  return 1
+}
+
+# remote_sha_branch <sha> : affiche le nom d'une branche distante éligible
+# contenant <sha> (git branch -r --contains), ou rien.
+remote_sha_branch() {
+  local sha=$1 line ref b
+  remote_search_ready
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in *'->'*) continue ;; esac
+    ref=$(printf '%s\n' "$line" | awk '{print $1}')
+    b=${ref#*/}
+    remote_branch_ok "$b" || continue
+    printf '%s\n' "$b"
+    return 0
+  done < <(git -C "$repo" branch -r --contains "$sha" 2>/dev/null)
+  return 1
+}
+
 # ── Fichiers de la feature (ou du diff) ──────────────────────────────────────
 files=""
 if [ -n "$feature" ]; then
@@ -417,6 +557,12 @@ while IFS= read -r p; do
           ev_notes+=("résolu (cd) : $p -> $ev_hit")
         elif ev_hit=$(extra_find_path "$p"); then
           ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
+        elif remote_find_path "$p"; then
+          ev_notes+=("résolu sur la branche $remote_path_branch : $p -> $remote_path")
+        elif [ -n "$remote_path_list" ]; then
+          ev_missing=$((ev_missing + 1))
+          critical=1
+          ev_notes+=("ambigu : $p -> $(printf '%s' "$remote_path_list" | tr '\n' ',' | sed -E 's/,$//;s/,/, /g')")
         elif outside_repo "$p"; then
           ev_outside=$((ev_outside + 1))
           ev_notes+=("hors dépôt, à juger : /$p")
@@ -460,6 +606,12 @@ while IFS= read -r p; do
       elif [ "$ev_nmatch" -eq 0 ]; then
         if ev_hit=$(extra_find_path "$p"); then
           ev_notes+=("résolu dans dépôt annexe : $p -> $ev_hit")
+        elif remote_find_path "$p"; then
+          ev_notes+=("résolu sur la branche $remote_path_branch : $p -> $remote_path")
+        elif [ -n "$remote_path_list" ]; then
+          ev_missing=$((ev_missing + 1))
+          critical=1
+          ev_notes+=("ambigu : $p -> $(printf '%s' "$remote_path_list" | tr '\n' ',' | sed -E 's/,$//;s/,/, /g')")
         else
           ev_missing=$((ev_missing + 1))
           critical=1
@@ -481,6 +633,8 @@ while IFS= read -r sha; do
     :
   elif ev_hit=$(merged_pr_of "$sha"); then
     ev_notes+=("SHA $sha dans la PR fusionnée #$ev_hit")
+  elif ev_hit=$(remote_sha_branch "$sha"); then
+    ev_notes+=("SHA $sha ancré sur la branche $ev_hit")
   elif ev_hit=$(extra_anchor_sha "$sha"); then
     ev_notes+=("SHA $sha ancré dans le dépôt annexe $ev_hit")
   else
