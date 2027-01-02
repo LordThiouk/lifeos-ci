@@ -44,6 +44,7 @@ TESTS=(
   build-parallel-plan-test.sh
   isa-ui-scope-test.sh
   build-parallel-e2e-harness-test.sh
+  build-merge-back-isa-union-test.sh
   human-tick-pr-test.sh
   isa-pipeline-concurrency-test.sh
   isa-pipeline-advance-test.sh

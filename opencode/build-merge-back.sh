@@ -3,9 +3,12 @@
 #
 #   opencode/build-merge-back.sh merge \
 #     --repo-dir D --pr-branch B --order F1,F2 --run-id R --isa I \
-#     [--dry-run] [--no-push]
+#     [--isatool PATH] [--dry-run] [--no-push]
 #     → merge FF/no-ff des build/<isa>/<feature>-<run_id> dans B, dans l'ordre.
-#       Conflit → code 10 + message CONFLICT ; jamais --force ; jamais main/master.
+#       Conflit ISA.md limité à l'en-tête et à Verification → union des preuves
+#       puis recalcul updated/isa_stamp/progress via ISATool. Autre conflit
+#       (fichier de code compris) → code 10 + message CONFLICT ;
+#       jamais --force ; jamais main/master.
 #
 #   opencode/build-merge-back.sh conflict-body \
 #     --feature F --build-branch BB --pr-branch B --sha S [--detail T]
@@ -26,7 +29,7 @@ PROG=${0##*/}
 HERE=$(cd "$(dirname "$0")" && pwd)
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -131,8 +134,97 @@ cmd_post_conflict() {
     -F body=@- --jq '{id:.id, html_url:.html_url}'
 }
 
+isa_relpath() {
+  local repo_dir=$1 isa=$2
+  python3 -c 'import os,sys; print(os.path.relpath(os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2])))' \
+    "$isa" "$repo_dir"
+}
+
+find_isatool() {
+  if [ -n "${LIFEOS_ISATOOL:-}" ] && [ -f "$LIFEOS_ISATOOL" ]; then
+    printf '%s\n' "$LIFEOS_ISATOOL"
+    return 0
+  fi
+  if [ -n "${1:-}" ] && [ -f "$1" ]; then
+    printf '%s\n' "$1"
+    return 0
+  fi
+  if [ -n "${GITHUB_WORKSPACE:-}" ] && [ -f "$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/ISATool.ts" ]; then
+    printf '%s\n' "$GITHUB_WORKSPACE/lifeos/LIFEOS/TOOLS/ISATool.ts"
+    return 0
+  fi
+  return 1
+}
+
+# Recalcule progress, updated et isa_stamp via ISATool. La clé n'est ni
+# affichée ni passée en argument : fichier 0600 sous un HOME temporaire.
+recalc_isa_header() {
+  local isa_abs=$1 isatool=$2
+  command -v bun >/dev/null 2>&1 || return 1
+  [ -f "$isatool" ] || return 1
+  local key_home phase
+  key_home=$(mktemp -d)
+  mkdir -p "$key_home/.claude/LIFEOS/MEMORY/STATE"
+  if [ -n "${ISA_STAMP_KEY:-}" ]; then
+    ( umask 077; printf '%s' "$ISA_STAMP_KEY" > "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+  elif [ -f "${HOME}/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" ]; then
+    ( umask 077; cp "${HOME}/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" \
+      "$key_home/.claude/LIFEOS/MEMORY/STATE/.isa-stamp-key" )
+  else
+    rm -rf "$key_home"
+    return 1
+  fi
+  phase=$(python3 -c 'import re,sys; t=open(sys.argv[1],encoding="utf-8").read(); m=re.search(r"^phase:\s*(\S+)", t, re.M); sys.exit(1) if not m else print(m.group(1))' "$isa_abs") \
+    || { rm -rf "$key_home"; return 1; }
+  if ! HOME="$key_home" bun "$isatool" set "$isa_abs" --field phase --value "$phase" >/dev/null; then
+    rm -rf "$key_home"
+    return 1
+  fi
+  if ! HOME="$key_home" bun "$isatool" verify "$isa_abs" >/dev/null; then
+    rm -rf "$key_home"
+    return 1
+  fi
+  rm -rf "$key_home"
+}
+
+# Conflit uniquement sur l'ISA : union Verification + en-tête ISATool.
+# Tout autre fichier en conflit (code compris) : refus, l'appelant abort.
+try_isa_union() {
+  local repo_dir=$1 isa_rel=$2 isatool_arg=${3-}
+  local unmerged
+  unmerged=$(git -C "$repo_dir" diff --name-only --diff-filter=U)
+  [ "$unmerged" = "$isa_rel" ] || return 1
+  git -C "$repo_dir" rev-parse -q --verify ":1:$isa_rel" >/dev/null || return 1
+  git -C "$repo_dir" rev-parse -q --verify ":2:$isa_rel" >/dev/null || return 1
+  git -C "$repo_dir" rev-parse -q --verify ":3:$isa_rel" >/dev/null || return 1
+  local isatool=""
+  isatool=$(find_isatool "$isatool_arg") || return 1
+  local work
+  work=$(mktemp -d)
+  git -C "$repo_dir" show ":1:$isa_rel" > "$work/base.md"
+  git -C "$repo_dir" show ":2:$isa_rel" > "$work/ours.md"
+  git -C "$repo_dir" show ":3:$isa_rel" > "$work/theirs.md"
+  if ! python3 "$HERE/isa-merge-union.py" \
+      --base "$work/base.md" --ours "$work/ours.md" --theirs "$work/theirs.md" \
+      --out "$work/union.md"; then
+    rm -rf "$work"
+    return 1
+  fi
+  cp "$work/union.md" "$repo_dir/$isa_rel" || { rm -rf "$work"; return 1; }
+  if ! recalc_isa_header "$repo_dir/$isa_rel" "$isatool"; then
+    rm -rf "$work"
+    return 1
+  fi
+  rm -rf "$work"
+  git -C "$repo_dir" add -- "$isa_rel" || return 1
+  if [ -n "$(git -C "$repo_dir" diff --name-only --diff-filter=U)" ]; then
+    return 1
+  fi
+  git -C "$repo_dir" commit --no-edit --no-verify -q || return 1
+}
+
 cmd_merge() {
-  local repo_dir="" pr_branch="" order="" run_id="" isa="" dry=0 no_push=0
+  local repo_dir="" pr_branch="" order="" run_id="" isa="" dry=0 no_push=0 isatool=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo-dir) repo_dir=$2; shift 2 ;;
@@ -140,6 +232,7 @@ cmd_merge() {
       --order) order=$2; shift 2 ;;
       --run-id) run_id=$2; shift 2 ;;
       --isa) isa=$2; shift 2 ;;
+      --isatool) isatool=$2; shift 2 ;;
       --dry-run) dry=1; shift ;;
       --no-push) no_push=1; shift ;;
       *) die "merge : option inconnue : $1" ;;
@@ -151,8 +244,11 @@ cmd_merge() {
   [ -d "$repo_dir/.git" ] || die "merge : pas un dépôt git : $repo_dir"
 
   local plan="$HERE/build-parallel-plan.sh"
-  local feature build_branch
+  local feature build_branch isa_rel=""
   local order_norm=${order//,/ }
+  if [ "$dry" -eq 0 ]; then
+    isa_rel=$(isa_relpath "$repo_dir" "$isa")
+  fi
   for feature in $order_norm; do
     [ -n "$feature" ] || continue
     feature=$(normalize_feature_token "$feature")
@@ -178,10 +274,14 @@ cmd_merge() {
     if ! git -C "$repo_dir" merge --no-ff --no-edit -m \
       "fullrun(build-parallel): merge-back $feature ($build_branch)" \
       "$src_ref"; then
-      git -C "$repo_dir" merge --abort 2>/dev/null || true
-      printf 'CONFLICT feature=%s build_branch=%s pr_branch=%s\n' \
-        "$feature" "$build_branch" "$pr_branch" >&2
-      exit "$CONFLICT_RC"
+      if try_isa_union "$repo_dir" "$isa_rel" "$isatool"; then
+        printf 'UNION isa=%s feature=%s\n' "$isa_rel" "$feature"
+      else
+        git -C "$repo_dir" merge --abort 2>/dev/null || true
+        printf 'CONFLICT feature=%s build_branch=%s pr_branch=%s\n' \
+          "$feature" "$build_branch" "$pr_branch" >&2
+        exit "$CONFLICT_RC"
+      fi
     fi
     printf 'MERGED %s -> %s (%s)\n' "$build_branch" "$pr_branch" "$feature"
   done
