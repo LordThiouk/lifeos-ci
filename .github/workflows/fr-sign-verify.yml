@@ -76,9 +76,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Inclure la feature : plusieurs signatures parallèles (matrice lot C) ne doivent
-  # pas s'annuler mutuellement sur le même groupe repo+branche.
-  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}-sign-${{ inputs.feature }}
+  # Sérialiser TOUTES les signatures d'un même dépôt+branche : la branche distante
+  # bouge à chaque signature ; sans ce verrou, les push simultanés se rejettent.
+  group: agent-${{ inputs.target_repo }}-${{ inputs.branch }}
   cancel-in-progress: false
 
 jobs:
@@ -177,9 +177,36 @@ jobs:
             commit --no-verify -q -m "fullrun(sign-verify ${IN_FEATURE}): signature carry verify [skip ci]"
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
           pub_mask "$auth"
-          git -C target -c core.hooksPath=/dev/null \
-            -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
-            push origin "HEAD:refs/heads/$IN_BRANCH"
+          # Push fast-forward seulement, avec 3 tentatives bornées : si la branche a
+          # avancé (autre signature ou commit), fetch + rebase puis nouvel essai.
+          # Jamais de force-push ni de refspec forcé.
+          pushed=false
+          attempt=1
+          max_attempts=3
+          while [ "$attempt" -le "$max_attempts" ]; do
+            if git -C target -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                 -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+                 push --no-verify origin "HEAD:refs/heads/$IN_BRANCH"; then
+              pushed=true
+              break
+            fi
+            [ "$attempt" -lt "$max_attempts" ] || break
+            echo "Push signature refusé (tentative $attempt/$max_attempts) : fetch + rebase"
+            git -C target -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+              -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+              fetch --no-tags origin "$IN_BRANCH" >/dev/null
+            if ! git -C target -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+                 -c user.name="Papa Diop" \
+                 -c user.email="76528706+LordThiouk@users.noreply.github.com" \
+                 rebase FETCH_HEAD >/dev/null; then
+              git -C target rebase --abort >/dev/null 2>&1 || true
+              echo "::error::rebase de la signature sur origin/$IN_BRANCH impossible (conflit) : aucun force-push"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            sleep $((attempt * 2))
+          done
+          [ "$pushed" = true ] || { echo "::error::push signature impossible après $max_attempts tentatives (fast-forward seulement, jamais de force-push)"; exit 1; }
 
       - name: Archiver les journaux privés (échec)
         if: failure()

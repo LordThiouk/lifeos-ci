@@ -63,11 +63,16 @@ on:
         type: string
         required: false
         default: ""
-      verify_raw_timeout_minutes:
-        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+      raw_test_timeout_minutes:
+        description: "Plafond par commande de test verify (brut + mécanique) en minutes (défaut 45, borné à 110 = timeout du job)"
         type: string
         required: false
-        default: "15"
+        default: "45"
+      verify_raw_timeout_minutes:
+        description: "Compatibilité : ancien nom de raw_test_timeout_minutes. Non vide, il prime sur raw_test_timeout_minutes (1 à 110)."
+        type: string
+        required: false
+        default: ""
       silence_seconds:
         description: "Seuil de silence watchdog opencode par cellule (défaut 360)"
         type: string
@@ -145,11 +150,16 @@ on:
         type: string
         required: false
         default: ""
-      verify_raw_timeout_minutes:
-        description: "Timeout max par commande de test brute verify (défaut 15, plafonné à 110 = timeout du job)"
+      raw_test_timeout_minutes:
+        description: "Plafond par commande de test verify (brut + mécanique) en minutes (défaut 45, borné à 110 = timeout du job)"
         type: string
         required: false
-        default: "15"
+        default: "45"
+      verify_raw_timeout_minutes:
+        description: "Compatibilité : ancien nom de raw_test_timeout_minutes. Non vide, il prime sur raw_test_timeout_minutes (1 à 110)."
+        type: string
+        required: false
+        default: ""
       silence_seconds:
         description: "Seuil de silence watchdog opencode par cellule (défaut 360)"
         type: string
@@ -181,8 +191,14 @@ on:
         description: "Numéro de la PR produit"
         value: ${{ jobs.plan.outputs.pr_number }}
       blocked_features:
-        description: "Features BLOCK (espace-séparées)"
+        description: "Features non PASS (espace-séparées)"
         value: ${{ jobs.collect.outputs.blocked_features }}
+      waiting_features:
+        description: "Features en attente de décision — échec sans verdict, jamais rebuild (espace-séparées)"
+        value: ${{ jobs.collect.outputs.waiting_features }}
+      retryable_features:
+        description: "Features à relancer depuis build — BLOCK explicite seulement (espace-séparées)"
+        value: ${{ jobs.collect.outputs.retryable_features }}
 
 permissions:
   contents: read
@@ -295,6 +311,7 @@ jobs:
       lifeos_ref: ${{ inputs.lifeos_ref }}
       timeout_minutes: ${{ inputs.timeout_minutes }}
       uv_project: ${{ inputs.uv_project }}
+      raw_test_timeout_minutes: ${{ inputs.raw_test_timeout_minutes }}
       verify_raw_timeout_minutes: ${{ inputs.verify_raw_timeout_minutes }}
       silence_seconds: ${{ inputs.silence_seconds }}
       timeout_margin_minutes: ${{ inputs.timeout_margin_minutes }}
@@ -312,6 +329,8 @@ jobs:
     outputs:
       status: ${{ steps.summary.outputs.status }}
       blocked_features: ${{ steps.summary.outputs.blocked_features }}
+      waiting_features: ${{ steps.summary.outputs.waiting_features }}
+      retryable_features: ${{ steps.summary.outputs.retryable_features }}
       pass_features: ${{ steps.summary.outputs.pass_features }}
       pass_features_json: ${{ steps.summary.outputs.pass_features_json }}
     env:
@@ -416,6 +435,12 @@ jobs:
           mapfile -t blocked_arr < <(bash "$T/verify-parallel-plan.sh" blocked-features \
             --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
             --features "$IN_FEATURES")
+          mapfile -t waiting_arr < <(bash "$T/verify-parallel-plan.sh" waiting-features \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
+            --features "$IN_FEATURES")
+          mapfile -t retryable_arr < <(bash "$T/verify-parallel-plan.sh" retryable-features \
+            --cache-dir "$cache" --isa "target/$IN_ISA" --repo "$GITHUB_WORKSPACE/target" \
+            --features "$IN_FEATURES")
           pass_arr=()
           for feat in "${feats[@]}"; do
             [ -n "$feat" ] || continue
@@ -426,6 +451,8 @@ jobs:
             fi
           done
           blocked=$(printf '%s ' "${blocked_arr[@]+"${blocked_arr[@]}"}" | sed 's/[[:space:]]*$//')
+          waiting=$(printf '%s ' "${waiting_arr[@]+"${waiting_arr[@]}"}" | sed 's/[[:space:]]*$//')
+          retryable=$(printf '%s ' "${retryable_arr[@]+"${retryable_arr[@]}"}" | sed 's/[[:space:]]*$//')
           pass=$(printf '%s ' "${pass_arr[@]+"${pass_arr[@]}"}" | sed 's/[[:space:]]*$//')
           pass_json=$(printf '%s\n' "${pass_arr[@]+"${pass_arr[@]}"}" | jq -R . | jq -sc .)
           [ "$pass_json" = "[]" ] || [ -n "$pass_json" ] || pass_json='[]'
@@ -435,15 +462,22 @@ jobs:
           {
             printf 'status=ok\n'
             printf 'blocked_features=%s\n' "$blocked"
+            printf 'waiting_features=%s\n' "$waiting"
+            printf 'retryable_features=%s\n' "$retryable"
             printf 'pass_features=%s\n' "$pass"
             printf 'pass_features_json=%s\n' "$pass_json"
           } >> "$GITHUB_OUTPUT"
           # Le récapitulatif porte les motifs de refus : il part sur la PR de la cible et dans
           # l'archive privée. Public (journal et artefact) : compteurs et noms de features.
           cp "$RUNNER_TEMP/recap.md" "$PUB_DIR/recapitulatif.md"
-          pub "pass=${#pass_arr[@]}" "fail=${#blocked_arr[@]}"
+          pub "pass=${#pass_arr[@]}" "fail=${#blocked_arr[@]}" "waiting=${#waiting_arr[@]}"
+          if [ -n "$waiting" ]; then
+            echo "En attente de décision (échec sans verdict, aucun rebuild) : $waiting"
+          fi
           mkdir -p artifacts
           printf '%s\n' "$blocked" > artifacts/blocked-features.txt
+          printf '%s\n' "$waiting" > artifacts/waiting-features.txt
+          printf '%s\n' "$retryable" > artifacts/retryable-features.txt
           printf '%s\n' "$pass" > artifacts/pass-features.txt
           printf '%s\n' "$pass_json" > artifacts/pass-features.json
 
@@ -499,7 +533,7 @@ jobs:
       && needs.plan.result == 'success'
       && needs.collect.result == 'success'
       && inputs.retry_blocked
-      && needs.collect.outputs.blocked_features != ''
+      && needs.collect.outputs.retryable_features != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -516,11 +550,15 @@ jobs:
       IN_JOB: ${{ inputs.job_name }}
       LIFEOS_REF: ${{ inputs.lifeos_ref }}
       IN_TIMEOUT: ${{ inputs.timeout_minutes }}
-      BLOCKED: ${{ needs.collect.outputs.blocked_features }}
+      BLOCKED: ${{ needs.collect.outputs.retryable_features }}
+      WAITING: ${{ needs.collect.outputs.waiting_features }}
     steps:
       - name: Relancer build mono-feature (jamais vera/serena)
         run: |
           set -euo pipefail
+          if [ -n "${WAITING:-}" ]; then
+            echo "En attente de décision (échec sans verdict, pas de rebuild) : $WAITING"
+          fi
           for feat in $BLOCKED; do
             [ -n "$feat" ] || continue
             echo "BLOCK $feat → fr-fullrun start_phase=build feature=$feat"

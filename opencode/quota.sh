@@ -61,8 +61,13 @@ q_line_is_error() {
   local line="${1-}" low
   low="${line,,}"
   if [[ "$low" =~ free[[:space:]_-]?usage[[:space:]_-]?limit ]] \
-    || [[ "$low" =~ (^|[^0-9])429([^0-9]|$) ]] \
     || [[ "$low" == *"too many requests"* ]]; then
+    return 0
+  fi
+  # 429 uniquement sous forme d'erreur API explicite (status/code/http), jamais un nombre nu.
+  if [[ "$low" =~ (^|[^[:alnum:]_])(status_?code|http|code|error)[^[:alnum:]_]*[:=][[:space:]]*429([^0-9]|$) ]] \
+    || [[ "$low" =~ (^|[^[:alnum:]_])429[[:space:]]+(too many requests|rate[[:space:]_.-]?limit) ]] \
+    || [[ "$low" =~ (too many requests|rate[[:space:]_.-]?limit).*(^|[^0-9])429([^0-9]|$) ]]; then
     return 0
   fi
   if [[ "$low" =~ (^|[^[:alnum:]_])(error|fatal|ai_apicallerror|apicallerror)([^[:alnum:]_]|$) ]]; then

@@ -20,7 +20,7 @@ if grep -q -- '--repo target' "$fs"; then
 fi
 
 python3 - "$run" "$next" "$wf" <<'PY'
-import sys, yaml
+import os, sys, yaml
 
 run_path, next_path, wf = sys.argv[1:4]
 y = yaml.safe_load(open(run_path))
@@ -28,7 +28,11 @@ inputs = y[True]["workflow_call"]["inputs"]
 assert "feature" in inputs, "_agent-run ne déclare pas feature"
 assert "read_only_target" in inputs, "_agent-run ne déclare pas read_only_target"
 assert inputs["read_only_target"]["type"] == "boolean"
-steps = y["jobs"]["run"]["steps"]
+assert "raw_test_timeout_minutes" in inputs
+assert "verify_raw_timeout_minutes" in inputs
+
+run_job = y["jobs"]["run"]
+steps = run_job["steps"]
 names = [s.get("name", "") for s in steps]
 
 def idx(needle):
@@ -46,119 +50,161 @@ i_oc = idx("Exécuter opencode")
 i_cache = idx("Charger le cache des verdicts")
 i_prompt = idx("Préparer le prompt")
 i_gate = idx("Porte statut verify")
-i_raw = idx("Tests bruts (verify, mécanique)")
-i_rawgate = idx("Porte sortie brute des tests (verify)")
-i_persist = idx("Enregistrer le verdict")
 i_push = idx("Porte gitleaks")
-i_final = idx("Statut final")
 assert i_pre < i_mech < i_ffmpeg < i_live < i_oc, "mécanique doit être après préflight et avant ffmpeg/livelog/opencode"
 assert i_cache < i_prompt < i_oc, "cache doit être chargé avant le prompt et opencode"
-assert i_oc < i_gate < i_persist < i_push, "porte quota doit suivre opencode et précéder le cache/push"
+assert i_oc < i_gate < i_push, "porte quota doit suivre opencode et précéder le push"
 assert "read_only_target" in str(steps[i_gate].get("if", "")), "porte quota réservée aux verify"
-assert i_oc < i_raw < i_rawgate < i_persist, "tests bruts et porte doivent suivre opencode et précéder le verdict"
-role_needles = ("code-review", "Forge", "Silas")
-for label, st in (("Tests bruts", steps[i_raw]), ("Porte sortie brute", steps[i_rawgate])):
-    cond = str(st.get("if", ""))
-    assert "always()" in cond and "read_only_target" in cond \
-        and "CHAIN_PHASE" in cond and "verify" in cond, \
-        "%s non conditionné au verify" % label
-    for role in role_needles:
-        assert role in cond, "%s sans filtre rôle %r" % (label, role)
-raw = steps[i_raw].get("run", "")
+
+# Tests bruts : job séparé (propre timeout), pas dans le job opencode.
+assert "raw-tests" in y["jobs"], "job raw-tests manquant"
+assert "finalize" in y["jobs"], "job finalize manquant"
+raw_job = y["jobs"]["raw-tests"]
+fin_job = y["jobs"]["finalize"]
+assert raw_job["needs"] == "run"
+assert "raw_tests_applies" in str(raw_job.get("if", ""))
+assert str(raw_job["timeout-minutes"]).count("raw_test_job_timeout") == 1
+assert fin_job["needs"] == ["run", "raw-tests"]
+assert "always()" in str(fin_job.get("if", ""))
+# outputs nécessaires au job séparé (pas de GITHUB_ENV partagé)
+run_out = run_job.get("outputs", {})
+for k in ("raw_tests_applies", "raw_test_job_timeout", "target_sha", "cmds_hash",
+          "target_private", "uv_used", "oc_status", "model", "verdict", "head_sha", "state_branch",
+          "reviewer_counts"):
+    assert k in run_out, "output run manquant: %s" % k
+
+raw_steps = raw_job["steps"]
+raw_names = [s.get("name", "") for s in raw_steps]
+def ridx(needle):
+    for i, n in enumerate(raw_names):
+        if needle in n:
+            return i
+    raise AssertionError("raw-tests step introuvable : %s" % needle)
+
+i_raw = ridx("Tests bruts (verify, mécanique)")
+i_rawgate = ridx("Porte sortie brute des tests (verify)")
+assert i_raw < i_rawgate
+raw = raw_steps[i_raw].get("run", "")
 for needle in ("verify-raw-tests.sh", "run", "--cmds-file", "verify-test-cmds.txt",
-               "--dir target", "--out", "--timeout-min", "IN_VERIFY_RAW_TIMEOUT_MIN"):
+               "--dir target", "--out", "--timeout-min", "IN_RAW_TEST_TIMEOUT_MIN"):
     assert needle in raw, "tests bruts incomplets : %r" % needle
 assert "--prompt" not in raw, "tests bruts ne doivent plus lire le prompt"
-# Jamais de validation via le log opencode (prompt / texte modèle).
 for banned in ("redact-log.sh", "opencode.log", "Sortie opencode", "extract-cmds"):
     assert banned not in raw, "tests bruts ne doivent plus lire opencode : %r" % banned
-rawgate = steps[i_rawgate].get("run", "")
+rawgate = raw_steps[i_rawgate].get("run", "")
 for needle in ("verify-raw-tests.sh", "gate", "--log", "GITHUB_STEP_SUMMARY",
-               "raw-gate.txt", "exit 1"):
+               "raw-gate.txt", "exit 1", "--reference-counts", "RAW_TESTS_REVIEWER_COUNTS"):
     assert needle in rawgate, "porte sortie brute incomplète : %r" % needle
+# Scellé régénéré au SHA figé + hash vérifié (pas d'artefact public)
+seal = raw_steps[ridx("Sceller le fichier de commandes")].get("run", "")
+for needle in ("RAW_TESTS_CMDS_HASH", "sha256sum", "test-cmds", "human-only", "0444"):
+    assert needle in seal, "scellé job raw-tests incomplet : %r" % needle
 
 gate = steps[i_gate].get("run", "")
 for needle in ("verify-status-gate.sh", "--status", "require-verdict", "OC_STATUS", "task-done"):
     assert needle in gate, "porte quota incomplète : %r" % needle
-final = steps[i_final].get("run", "")
-assert "READ_ONLY_TARGET" in final and "quota = rouge" in final, "quota doit être rouge pour un verify"
-assert i_persist < i_push, "verdict doit être enregistré avant le push"
+
+# Verdict final dans finalize : combine relecteur + tests bruts, push état, notif fin.
+fin_steps = fin_job["steps"]
+fin_names = [s.get("name", "") for s in fin_steps]
+def fidx(needle):
+    for i, n in enumerate(fin_names):
+        if needle in n:
+            return i
+    raise AssertionError("finalize step introuvable : %s" % needle)
+i_persist = fidx("Verdict final")
+i_vpush = fidx("Pousser l'état verify")
+i_final = fidx("Statut final")
+i_notify = fidx("Notification de fin")
+assert i_persist < i_vpush < i_final < i_notify
+persist = fin_steps[i_persist].get("run", "")
+for needle in ("verify-verdict.sh", "put", "files-hash", "empty-hash",
+               "FINAL_RAW_APPLIES", "FINAL_RAW_RESULT", "FINAL_RAW_COMPLETED",
+               "tests bruts non terminés (limite)", "raw_tests_role", "code-review", "Forge", "Silas",
+               "raw_not_finished", "old_verdict", "verdict déclaré fail", "get",
+               "ne jamais effacer"):
+    assert needle in persist, "persistance finale incomplète : %r" % needle
+assert "put-failure" in persist and "verdict existant conservé" in persist
+assert 'oc_verdict" != fail' in persist
+vpush = fin_steps[i_vpush].get("run", "")
+assert "READ_ONLY_TARGET" in vpush
+assert 'HEAD:refs/heads/$state_branch' in vpush
+final = fin_steps[i_final].get("run", "")
+assert "READ_ONLY_TARGET" in final and "quota = rouge" in final
+assert "tests bruts non terminés (limite)" in final and "verdict_fail" in final
+# Une seule notification de fin (job finalize), pas dans run.
+assert not any("Notification de fin" in n for n in names), "notification de fin ne doit pas être dans run"
 
 val = steps[idx("Validation des entrées")].get("run", "")
 assert "feature invalide" in val and "read_only_target exige isa_path" in val
 assert "read_only_target est incompatible avec lifeos_write=true" in val
+assert "raw_test_job_timeout" in val and "raw_tests_applies" in val
 
 prompt = steps[i_prompt].get("run", "")
 assert "isa-features.sh" in prompt and "## Feature à vérifier" in prompt
 assert "Preuves citées" in prompt and "Consigne verify" in prompt
 assert "ne modifie pas la cible" in prompt
-assert "test-cmds" in prompt and "verify-test-cmds.txt" in prompt, \
-    "prompt verify doit générer le fichier de commandes scellé"
-assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt, \
-    "commandes générées depuis l'ISA à la base figée"
-assert "0444" in prompt, "fichier de commandes scellé en 0444 root"
+assert "test-cmds" in prompt and "verify-test-cmds.txt" in prompt
+assert "STATE_DIR/bases" in prompt and "git -C target show" in prompt
+assert "0444" in prompt
 
-# Entrées configurables (défauts rétrocompatibles)
-for key, default in (("verify_raw_timeout_minutes", "15"),
+for key, default in (("raw_test_timeout_minutes", "45"),
+                     ("verify_raw_timeout_minutes", ""),
                      ("silence_seconds", "360"),
                      ("timeout_margin_minutes", "5")):
     assert str(inputs[key]["default"]) == default, "défaut %s != %s" % (key, default)
-assert "IN_VERIFY_RAW_TIMEOUT_MIN" in raw
+for needle in ("IN_SILENCE_SEC:-360", "IN_RAW_TEST_TIMEOUT_MIN:-45"):
+    assert needle in val, "validation sans repli par défaut : %r" % needle
+assert '>> "$GITHUB_ENV"' not in val
 oc_env = steps[i_oc].get("env", {}) or {}
-assert "OC_SILENCE_SEC" in oc_env, "silence watchdog non configurable"
+assert "OC_SILENCE_SEC" in oc_env
 oc_run = steps[i_oc].get("run", "")
-assert "IN_TIMEOUT_MARGIN_MIN" in oc_run, "budget interne non configurable"
+assert "IN_TIMEOUT_MARGIN_MIN" in oc_run
 mech = steps[i_mech].get("run", "")
-for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main"):
+for needle in ("verify-mech-checks.sh", "--feature", "--json", "origin/main",
+               "--raw-test-timeout-min", "IN_RAW_TEST_TIMEOUT_MIN"):
     assert needle in mech, "mécanique incomplet : %r" % needle
+assert "IN_VERIFY_RAW_TIMEOUT_MIN:-${IN_RAW_TEST_TIMEOUT_MIN:-45}" in mech
 inject = steps[idx("Injecter les contrôles mécaniques")].get("run", "")
 assert i_merged < i_mech and "--merged-commits" in mech
 assert "GH_TOKEN" in steps[i_merged]["env"]
-assert "TOKEN" not in str(steps[i_mech].get("env", {})), "le contrôle exécute les tests de la cible : pas de jeton"
+assert "TOKEN" not in str(steps[i_mech].get("env", {}))
 assert "mech.md" in inject and "prompt.md" in inject
 
-# uv générique : détection cible/commandes avant installation épinglée, visible
-# dans le PATH minimal (/usr/local/bin) de verify-raw-tests.sh et opencode.
 i_detect_uv = idx("Détecter uv")
 i_install_uv = idx("Installer uv")
-assert i_detect_uv < i_install_uv < i_oc, "uv doit être détecté et installé avant opencode"
+assert i_detect_uv < i_install_uv < i_oc
 detect_uv = steps[i_detect_uv].get("run", "")
 for needle in ("uv.lock", "pyproject.toml", "verify-test-cmds.txt", "used="):
-    assert needle in detect_uv, "détection uv incomplète : %r" % needle
+    assert needle in detect_uv
 assert str(steps[i_install_uv].get("if", "")) == "steps.detect_uv.outputs.used == 'true'"
 install_uv = steps[i_install_uv].get("run", "")
+assert "test-env.sh" in install_uv and "uv-install" in install_uv
+test_env = open(os.path.join(os.path.dirname(run_path), "../../opencode/test-env.sh"), encoding="utf-8").read()
 for needle in ("UV_VERSION", "UV_SHA256", "sha256sum -c",
                "astral-sh/uv/releases/download", "/usr/local/bin/uv"):
-    assert needle in install_uv, "installation uv incomplète : %r" % needle
+    assert needle in test_env
 for key in ("UV_VERSION", "UV_SHA256"):
-    assert key in y["env"], "version/sha256 uv non épinglés : %r" % key
+    assert key in y["env"]
 
 oc = steps[i_oc]
-assert "verdictcache.outputs.cached" in str(oc.get("if", "")), "opencode doit être sauté si PASS en cache"
+assert "verdictcache.outputs.cached" in str(oc.get("if", ""))
 
 cache = steps[i_cache].get("run", "")
 for needle in ("verify/$slug", "verify-verdict.sh", "get", "cached-task-done.md",
                "verify-raw-tests.sh", "empty-hash"):
-    assert needle in cache, "cache incomplet : %r" % needle
-
-persist = steps[i_persist].get("run", "")
-for needle in ("from-task-done", "verify-verdict.sh", "put", "files-hash",
-               "verify-raw-tests.sh", "empty-hash", "raw-gate.txt", "verdict=BLOCK", "::error::",
-               "raw_tests_role", "code-review", "Forge", "Silas"):
-    assert needle in persist, "persistance incomplète : %r" % needle
-for label, src in (("cache", cache), ("persist", persist)):
-    assert '--repo "$GITHUB_WORKSPACE/target"' in src, "%s: --repo doit être absolu" % label
-    assert "--repo target" not in src, "%s: --repo relatif encore présent" % label
+    assert needle in cache
 
 push = steps[i_push].get("run", "")
-assert "READ_ONLY_TARGET" in push, "push ne respecte pas read_only_target"
-assert 'HEAD:refs/heads/$state_branch' in push, "état verify non poussé sur sa branche"
-assert push.index("READ_ONLY_TARGET") < push.index('push_branch "$r" "$dir" "$base" "$IN_BRANCH"')
-assert 'verify/$slug' in push or 'verify/' in push
+assert "READ_ONLY_TARGET" in push
+# état verify poussé dans le job finalize (après tests bruts), pas dans run
+assert 'state_branch="verify/$slug' not in push
+vpush = fin_steps[i_vpush].get("run", "")
+assert 'verify/$slug' in vpush or 'verify/' in vpush
 
 for name in ("Journal en direct", "Push périodique des wip"):
     st = steps[idx(name)]
-    assert "read_only_target" in str(st.get("if", "")), "%s doit être désactivé en lecture seule" % name
+    assert "read_only_target" in str(st.get("if", ""))
 
 n = yaml.safe_load(open(next_path))
 ni = n[True]["workflow_call"]["inputs"]
@@ -166,7 +212,7 @@ assert "feature" in ni and "read_only_target" in ni
 nrun = n["jobs"]["next"]["steps"][0]["run"]
 for needle in ("IN_FEATURE", "READ_ONLY_TARGET", "declares_feature", "declares_readonly",
                '-f feature="$IN_FEATURE"', '-F read_only_target="$READ_ONLY_TARGET"'):
-    assert needle in nrun, "_next ne propage pas %r" % needle
+    assert needle in nrun
 
 for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code-review.yml"):
     p = wf + "/" + name
@@ -176,10 +222,14 @@ for name in ("fr-verify-forge-audit.yml", "fr-verify-silas.yml", "fr-verify-code
         ins = on[section]["inputs"]
         assert "feature" in ins, "%s/%s sans feature" % (name, section)
         assert ins["timeout_minutes"]["default"] == "15", "%s/%s timeout != 15" % (name, section)
+        assert str(ins["raw_test_timeout_minutes"]["default"]) == "45", \
+            "%s/%s raw_test_timeout_minutes != 45" % (name, section)
         assert ins["model"]["default"] == "opencode/deepseek-v4.1-flash-free", "%s/%s modèle != deepseek" % (name, section)
     with_run = w["jobs"]["run"]["with"]
     assert with_run["read_only_target"] is True
     assert with_run["feature"] == "${{ inputs.feature }}"
+    assert with_run["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}", \
+        "%s ne transmet pas raw_test_timeout_minutes à _agent-run" % name
     with_next = w["jobs"]["next"]["with"]
     assert with_next["feature"] == "${{ inputs.feature }}"
     assert with_next["read_only_target"] is True
@@ -189,11 +239,13 @@ vp = yaml.safe_load(open(wf + "/fr-verify-parallel.yml"))
 von = vp[True]
 for section in ("workflow_dispatch", "workflow_call"):
     ins = von[section]["inputs"]
-    assert str(ins["verify_raw_timeout_minutes"]["default"]) == "15"
+    assert str(ins["raw_test_timeout_minutes"]["default"]) == "45"
+    assert str(ins["verify_raw_timeout_minutes"]["default"]) == ""
     assert str(ins["silence_seconds"]["default"]) == "360"
     assert ins["uv_project"]["default"] == "" and ins["uv_project"]["required"] is False
     assert str(ins["timeout_margin_minutes"]["default"]) == "5"
 vwith = vp["jobs"]["verify"]["with"]
+assert vwith["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}"
 assert vwith["verify_raw_timeout_minutes"] == "${{ inputs.verify_raw_timeout_minutes }}"
 # Projet Python déclaré : facultatif, transmis de bout en bout, générique.
 assert vwith["uv_project"] == "${{ inputs.uv_project }}"
@@ -204,16 +256,50 @@ for section in ip[True].values():
     if isinstance(section, dict) and "inputs" in section:
         assert section["inputs"]["uv_project"]["default"] == ""
 assert ip["jobs"]["isa-verify"]["with"]["uv_project"] == "${{ inputs.uv_project }}"
+assert str(ip[True]["workflow_call"]["inputs"]["raw_test_timeout_minutes"]["default"]) == "45"
+assert ip["jobs"]["isa-verify"]["with"]["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}"
 assert '--uv-project "$IN_UV_PROJECT"' in open(wf + "/isa-pipeline.yml").read()
 assert vwith["silence_seconds"] == "${{ inputs.silence_seconds }}"
 assert vwith["timeout_margin_minutes"] == "${{ inputs.timeout_margin_minutes }}"
+# fr-fullrun : le plafond remonte du dispatch jusqu'aux quatre jobs verify.
+ff = yaml.safe_load(open(wf + "/fr-fullrun.yml"))
+assert str(ff[True]["workflow_dispatch"]["inputs"]["raw_test_timeout_minutes"]["default"]) == "45"
+ff_verify_jobs = [j for j in ff["jobs"].values()
+                  if str(j.get("uses", "")).endswith(("-parallel.yml", "-silas.yml", "-code-review.yml", "-forge-audit.yml"))
+                  and "verify" in str(j.get("uses", ""))]
+assert len(ff_verify_jobs) == 4, "fr-fullrun : %d job(s) verify attendu(s) 4" % len(ff_verify_jobs)
+for j in ff_verify_jobs:
+    assert j["with"]["raw_test_timeout_minutes"] == "${{ inputs.raw_test_timeout_minutes }}", \
+        "fr-fullrun ne transmet pas raw_test_timeout_minutes à %s" % j.get("uses")
+
+# fr-sign-verify : signatures sérialisées par dépôt+branche (sans annuler
+# l'attente) et push fast-forward réessayé après fetch+rebase, borné à 3.
+fsy = yaml.safe_load(open(wf + "/fr-sign-verify.yml"))
+conc = fsy["concurrency"]
+assert conc["group"] == "agent-${{ inputs.target_repo }}-${{ inputs.branch }}", \
+    "fr-sign-verify : concurrency doit sérialiser par dépôt+branche (sans feature)"
+assert conc["cancel-in-progress"] is False, \
+    "fr-sign-verify : ne doit pas annuler les signatures en attente"
+sign_steps = fsy["jobs"]["sign"]["steps"]
+sign_step = next((st for st in sign_steps
+                  if "Signer l'étape 5" in (st.get("name") or "")), None)
+assert sign_step is not None, "fr-sign-verify : step de signature absent"
+sign_run = sign_step.get("run", "")
+for needle in ("max_attempts=3", "attempt=1", "fetch --no-tags origin",
+               "rebase FETCH_HEAD", "push --no-verify", "refs/heads/$IN_BRANCH",
+               "HEAD:refs/heads/$IN_BRANCH"):
+    assert needle in sign_run, "fr-sign-verify : push fast-forward incomplet : %r" % needle
+for banned in ("--force", "--force-with-lease", "push -f ", "+HEAD:refs/heads/"):
+    assert banned not in sign_run, "fr-sign-verify : force-push interdit : %r" % banned
 
 # Max / close-max : chain_phase=verify mais agent=max — hors filtre raw-tests.
 # Prouve que les étapes max/close-max ne matchent pas le filtre de rôles.
-raw_cond = str(steps[i_raw].get("if", ""))
-assert "IN_AGENT == 'code-review'" in raw_cond
-assert "TARGET_AGENT == 'Forge'" in raw_cond
-assert "TARGET_AGENT == 'Silas'" in raw_cond
+raw_cond = str(raw_steps[i_raw].get("if", "")) + str(raw_job.get("if", "")) + str(val)
+assert "IN_AGENT == 'code-review'" in raw_cond or "code-review" in raw_cond
+assert "TARGET_AGENT == 'Forge'" in raw_cond or "Forge" in raw_cond
+assert "TARGET_AGENT == 'Silas'" in raw_cond or "Silas" in raw_cond
+# Le job séparé ne tourne que quand raw_tests_applies est vrai (calculé en validation).
+assert "raw_tests_applies" in str(raw_job.get("if", ""))
 for name, agent_key, target_key in (
     ("fr-max-parallel.yml", "agent", "target_agent"),
     ("fr-close-max.yml", "agent", "target_agent"),

@@ -305,9 +305,35 @@ child_cpu() {
   for p in $(tree "$a"); do total=$(( total + $(cpu_of "$p") )); done
   echo "$total"
 }
+# Descendants de l'agent (hors opencode lui-même) encore actifs : état R/D, ou dormant non-idle évident.
+# Sert à ne pas couper un agent muet pendant qu'un test long tourne encore.
+has_live_descendant() {
+  local root="$1" a p st cmd cc
+  a=$(agent_pid "$root") || return 1
+  for p in $(tree "$a"); do
+    [ "$p" = "$a" ] && continue
+    [ -d "/proc/$p" ] || continue
+    st=$(awk '{print $3}' "/proc/$p/stat" 2>/dev/null || true)
+    case "$st" in
+      Z|X|x) continue ;;
+      R|D|t) return 0 ;;
+    esac
+    cmd=$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null || true)
+    case "$cmd" in
+      "sleep infinity"|"sleep inf"|"tail -f /dev/null"|*' sleep infinity'*|*' sleep inf'*|*' tail -f /dev/null'*) continue ;;
+      sleep\ *|"bash -c sleep "*|"sh -c sleep "*) continue ;;
+    esac
+    if [ "$st" = "S" ]; then
+      return 0
+    fi
+  done
+  cc=$(child_cpu "$root")
+  [ "$cc" -ge $(( ${LAST_CHILD_CPU:-0} + CHILD_CPU_MIN )) ] && return 0
+  return 1
+}
 # Activité réelle : journal qui grossit, fichier de session modifié depuis le dernier passage
-# (sous-agents compris), ou processus enfants de l'agent qui consomment du CPU. Toute activité
-# rafraîchit $OC_ACT.
+# (sous-agents compris), ou processus enfants de l'agent qui consomment du CPU / sont actifs.
+# Toute activité rafraîchit $OC_ACT.
 active() {
   local pid="$1" cur cur_cpu cc
   cur=$(size); cur_cpu=$(cpu_tree "$pid")
@@ -327,6 +353,11 @@ active() {
     return 0
   fi
   LAST_CHILD_CPU="$cc"
+  # Descendant actif (test long en cours) sans nouvelle sortie opencode : garder vivant.
+  if has_live_descendant "$pid"; then
+    touch "$OC_ACT" 2>/dev/null
+    return 0
+  fi
   return 1
 }
 
@@ -688,9 +719,10 @@ run_pass() {
   esac
   # 429 / limite d'usage : uniquement dans la sortie de CETTE passe (pas un 429 périmé). Classé
   # AVANT le vide générique pour que le vrai motif gagne si la passe est aussi jugée « vide ».
+  # Forme explicite seulement : un "429" nu (horodatage, durée, compteur) n'est pas un quota.
   if [ "$A_RC" -ne 0 ] && [ "$A_RC" -ne 124 ] && [ "$A_RC" -ne 125 ]; then
     delta_from "$ATTEMPT_START" "$delta"
-    if grep -qiE '\b429\b|too many requests|rate.?limit|usage limit' "$delta"; then
+    if grep -qiE '(^|[^[:alnum:]_])(status_?code|http|code|error)[^[:alnum:]_]*[:=][[:space:]]*429([^0-9]|$)|(^|[^[:alnum:]_])429[[:space:]]+(too many requests|rate[[:space:]_.-]?limit)|too many requests|rate[[:space:]_.-]?limit|free[[:space:]_-]?usage[[:space:]_-]?limit' "$delta"; then
       log_error 429
     else
       log_error provider

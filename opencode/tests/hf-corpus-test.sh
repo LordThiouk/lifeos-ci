@@ -109,8 +109,8 @@ awk '/^      expose_hf_token:/{p=1;next} p&&/^      [a-z_]+:/{exit} p&&/default:
 ok "HF_TOKEN gardé par expose_hf_token (défaut false)"
 # Aucune autre forme de passage du secret à l'agent (hors étapes dédiées au téléchargement).
 n=$(grep -c 'secrets\.HF_TOKEN' "$ar")
-[ "$n" -le 3 ] || ko "secrets.HF_TOKEN référencé $n fois (attendu : check, fetch, env agent gardé)"
-ok "secrets.HF_TOKEN référencé $n fois (étapes check, fetch, env gardé)"
+[ "$n" -le 4 ] || ko "secrets.HF_TOKEN référencé $n fois (attendu : check, fetch, fetch tests bruts, env agent gardé)"
+ok "secrets.HF_TOKEN référencé $n fois (étapes check, fetch, tests bruts, env gardé)"
 # Le téléchargement a lieu avant l'agent.
 l_fetch=$(grep -n 'id: corpus' "$ar" | head -1 | cut -d: -f1)
 l_agent=$(grep -n 'Exécuter opencode' "$ar" | head -1 | cut -d: -f1)

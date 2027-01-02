@@ -137,7 +137,8 @@ python3 - "$WF_DIR/_agent-run.yml" "$T" <<'P' || exit 1
 import os, re, sys, unicodedata, yaml
 wf, T = sys.argv[1:3]
 os.makedirs(T + "/steps", exist_ok=True)
-for s in yaml.safe_load(open(wf))["jobs"]["run"]["steps"]:
+for job in yaml.safe_load(open(wf))["jobs"].values():
+  for s in job["steps"]:
     run = s.get("run")
     if not run: continue
     run = (run.replace("/opt/fullrun-tools", T + "/tools/opencode").replace("/tmp/task_done.md", T + "/task_done.md")
@@ -188,15 +189,29 @@ scenario() {
   OC_STATUS=$(sed -n 's/^status=//p' "$S/output.log" | tail -1)
   OC_VERDICT=$(sed -n 's/^verdict=//p' "$S/output.log" | tail -1)
   OC_MODEL=$(sed -n 's/^model=//p' "$S/output.log" | tail -1)
-  export OC_STATUS OC_VERDICT OC_MODEL HEAD_SHA=""
+  target_sha=$(git --git-dir="$R" rev-parse refs/heads/feat)
+  export OC_STATUS OC_VERDICT OC_MODEL HEAD_SHA="" target_sha
+  export FINAL_OC_STATUS="$OC_STATUS" FINAL_OC_VERDICT="$OC_VERDICT" FINAL_OC_MODEL="$OC_MODEL" \
+    FINAL_HEAD_SHA="" FINAL_TARGET_SHA="$target_sha" FINAL_RUN_RESULT=success \
+    FINAL_RAW_APPLIES="$ro" FINAL_RAW_RESULT=success FINAL_RAW_GATE=PASS FINAL_RAW_COMPLETED=true \
+    FINAL_STATE_BRANCH="" FINAL_TARGET_PRIVATE="$2" \
+    RAW_TESTS_TARGET_SHA="$target_sha" RAW_TESTS_CMDS_HASH="" \
+    RUN_RESULT=success RAW_APPLIES="$ro" RAW_RESULT=success RAW_GATE=PASS RAW_COMPLETED=true
   if [ "$ro" = true ]; then
     run_step porte-statut
     run_step tests-bruts
     run_step porte-sortie-brute
-    run_step enregistrer-le-verdict
+    RAW_GATE=$(sed -n 's/^gate=//p' "$S/output.log" | tail -1)
+    RAW_COMPLETED=$(sed -n 's/^completed=//p' "$S/output.log" | tail -1)
+    export FINAL_RAW_GATE="$RAW_GATE" FINAL_RAW_COMPLETED="$RAW_COMPLETED" RAW_GATE RAW_COMPLETED
+    [ "$RAW_GATE" = PASS ] || { export FINAL_RAW_RESULT=failure RAW_RESULT=failure; }
+    run_step verdict-final
   fi
   run_step porte-gitleaks
   run_step archiver-le-run
+  if [ "$ro" = true ]; then
+    run_step archiver-les-tests-bruts
+  fi
   run_step statut-final
 }
 ORIG_PATH="$PATH"
@@ -208,10 +223,11 @@ nothing_public() {
 public_has() { grep -qE -- "$2" "$S/public.log" || { cat "$S/public.log" "$S/rc.log" >&2; ko "$1"; }; }
 rc_of() { sed -n "s/^rc $1=//p" "$S/rc.log"; }
 R="$T/remotes/cible.git"
-archive() { # contenu de l'archive privée dans $S/arc
+archive() { # contenu des archives privées dans $S/arc
   mkdir -p "$S/arc"
   git --git-dir="$R" archive "fullrun-logs/essai-77-internal" 2>/dev/null | tar -x -C "$S/arc" \
     || { cat "$S/public.log" "$S"/rt/private-logs/archive* >&2; ko "archive absente"; }
+  git --git-dir="$R" archive "fullrun-logs/essai-tests-bruts-77-internal" 2>/dev/null | tar -x -C "$S/arc" || true
 }
 must_have() { local m; for m in "${@:2}"; do grep -rqF -- "$m" "$S/arc" || ko "$1 : absent de l'archive : $m"; done; }
 drop() { # efface les branches de journaux du dépôt distant factice

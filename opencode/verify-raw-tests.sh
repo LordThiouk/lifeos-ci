@@ -4,9 +4,10 @@
 #   opencode/verify-raw-tests.sh validate-cmd <commande>
 #   opencode/verify-raw-tests.sh extract-cmds --prompt <fichier>
 #   opencode/verify-raw-tests.sh extract-cmds --cmds-file <fichier>
-#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D]
-#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D]
-#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>]
+#   opencode/verify-raw-tests.sh run --cmds-file <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D] [--human-only-file F]
+#   opencode/verify-raw-tests.sh run --prompt <fichier> --dir <dépôt> --out <log> [--timeout-min N] [--uv-project D] [--human-only-file F]
+#   opencode/verify-raw-tests.sh gate --log <fichier> [--patterns <fichier>] [--human-only-file F] [--reference <fichier>] [--reference-counts <chaine>]
+#   opencode/verify-raw-tests.sh counts --log <fichier> [--format totals|ref|json]
 #   opencode/verify-raw-tests.sh empty-hash <hash>
 #
 # validate-cmd : liste blanche stricte (lanceurs connus, options autorisées
@@ -15,19 +16,32 @@
 #                dans --cmds-file (# et lignes vides ignorés).
 # run          : exécute chaque commande avec bash -c dans --dir, env minimal (env -i),
 #                sortie complète dans --out ET sur stdout, rc=1 si une commande échoue.
+#                --timeout-min N : plafond par commande en minutes (défaut 45,
+#                RAW_TEST_TIMEOUT_MINUTES sinon), borné au timeout du job (110).
+#                Coupée au plafond (rc 124/137) : ligne « BLOCK test coupé au
+#                plafond de N min » dans --out ; la porte refuse toujours.
 #                validate-cmd s'applique à chaque commande, quel que soit le mode
 #                (--cmds-file ou --prompt) : fail-closed sur les deux.
 #                --uv-project : dossier relatif d'un projet uv de --dir, utilisé quand
 #                la commande ne désigne pas elle-même un projet (dépôt à plusieurs
 #                projets). Dossier invalide → échec avant toute commande.
+#                --human-only-file : fichier scellé (root) PASS si tous les ISC de la
+#                feature sont des preuves humaines ; sans commande, le log porte alors
+#                « 0 commande — feature à preuves humaines seulement ».
 # gate         : PASS (code 0) ou BLOCK <raison> (code 1) selon raw-test-patterns.txt.
+#                Avec --human-only-file PASS et le marqueur humain seul : PASS explicite
+#                « 0 commande — feature à preuves humaines seulement » (0 commande).
+#                --reference/--reference-counts : compteurs du relecteur (fichier log/JSON
+#                ou compact) ; BLOCK « tests sautés (environnement incomplet) » si une
+#                commande n'a que des skips ou dépasse les skips du relecteur.
+# counts       : compteurs agrégés passed/failed/skipped du log de tests bruts.
 # empty-hash   : BLOCK (code 1) si le hash vaut le SHA-256 du contenu vide.
 set -euo pipefail
 
 PROG=${0##*/}
 die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 2; }
 usage() {
-  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -315,7 +329,8 @@ uv_declared_project() {
 }
 
 cmd_run() {
-  local prompt="" cmds_file="" dir="" out="" timeout_min=15 uv_project=""
+  local prompt="" cmds_file="" dir="" out="" uv_project="" human_only_file=""
+  local timeout_min=${RAW_TEST_TIMEOUT_MINUTES:-45}
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --prompt) [ "$#" -ge 2 ] || die "--prompt sans valeur"; prompt=$2; shift 2 ;;
@@ -324,6 +339,7 @@ cmd_run() {
       --out) [ "$#" -ge 2 ] || die "--out sans valeur"; out=$2; shift 2 ;;
       --timeout-min) [ "$#" -ge 2 ] || die "--timeout-min sans valeur"; timeout_min=$2; shift 2 ;;
       --uv-project) [ "$#" -ge 2 ] || die "--uv-project sans valeur"; uv_project=$2; shift 2 ;;
+      --human-only-file) [ "$#" -ge 2 ] || die "--human-only-file sans valeur"; human_only_file=$2; shift 2 ;;
       -h|--help) usage ;;
       *) die "run : option inconnue : $1" ;;
     esac
@@ -339,7 +355,16 @@ cmd_run() {
   fi
   [ -n "$dir" ] && [ -d "$dir" ] || die "run : dossier cible introuvable"
   [ -n "$out" ] || die "run : --out requis"
-  [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] || die "run : --timeout-min invalide"
+  # Plafond par commande : positif, borné au timeout du job (110 min dans _agent-run).
+  [[ "$timeout_min" =~ ^[1-9][0-9]*$ ]] && [ "$timeout_min" -le 110 ] \
+    || die "run : --timeout-min invalide (entier 1 à 110, timeout du job) : $timeout_min"
+  # Crochet de test : durée réelle en secondes (les tests n'attendent pas des minutes).
+  local timeout_dur=$((timeout_min * 60))
+  if [ -n "${VERIFY_RAW_TEST_TIMEOUT_SECONDS:-}" ]; then
+    [[ "$VERIFY_RAW_TEST_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] && [ "$VERIFY_RAW_TEST_TIMEOUT_SECONDS" -le 6600 ] \
+      || die "run : VERIFY_RAW_TEST_TIMEOUT_SECONDS invalide"
+    timeout_dur=$VERIFY_RAW_TEST_TIMEOUT_SECONDS
+  fi
   local uv_project_real=""
   if [ -n "$uv_project" ]; then
     uv_project_real=$(uv_declared_project "$dir" "$uv_project") \
@@ -355,7 +380,12 @@ cmd_run() {
     mapfile -t cmds < <(cmd_extract_cmds --prompt "$prompt")
   fi
   if [ "${#cmds[@]}" -eq 0 ]; then
-    printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
+    if [ -n "$human_only_file" ] && [ -f "$human_only_file" ] \
+      && [ "$(head -n1 "$human_only_file" | tr -d '\r')" = "PASS" ]; then
+      printf '%s\n' '### 0 commande — feature à preuves humaines seulement' | tee -a "$out"
+    else
+      printf '%s\n' '### aucune commande déclarée' | tee -a "$out"
+    fi
     return 0
   fi
 
@@ -482,12 +512,16 @@ cmd_run() {
       fi
     fi
     set +e
-    ( cd "$dir" && timeout --kill-after=10s "$((timeout_min * 60))s" \
+    ( cd "$dir" && timeout --kill-after=10s "${timeout_dur}s" \
         env -i \
           "${env_args[@]}" \
           bash -c "$cmd" ) 2>&1 | tee -a "$out"
     rc=${PIPESTATUS[0]}
     set -e
+    # 124 = délai timeout expiré ; 137 = --kill-after a dû tuer après le délai.
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+      printf 'BLOCK test coupé au plafond de %s min (rc=%s)\n' "$timeout_min" "$rc" | tee -a "$out"
+    fi
     printf '### rc=%s\n' "$rc" | tee -a "$out"
     if [ "$rc" -ne 0 ]; then
       rc_all=1
@@ -535,28 +569,73 @@ gate_match_ok() {
 }
 
 cmd_gate() {
-  local log="" patterns="$script_dir/raw-test-patterns.txt"
+  local log="" patterns="$script_dir/raw-test-patterns.txt" human_only_file=""
+  local reference="" reference_counts=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --log) [ "$#" -ge 2 ] || die "--log sans valeur"; log=$2; shift 2 ;;
       --patterns) [ "$#" -ge 2 ] || die "--patterns sans valeur"; patterns=$2; shift 2 ;;
+      --human-only-file) [ "$#" -ge 2 ] || die "--human-only-file sans valeur"; human_only_file=$2; shift 2 ;;
+      --reference) [ "$#" -ge 2 ] || die "--reference sans valeur"; reference=$2; shift 2 ;;
+      --reference-counts) [ "$#" -ge 2 ] || die "--reference-counts sans valeur"; reference_counts=$2; shift 2 ;;
       -h|--help) usage ;;
       *) die "gate : option inconnue : $1" ;;
     esac
   done
   [ -n "$log" ] || die "gate : --log requis"
-  [ -f "$log" ] || gate_block "fichier log absent"
-  [ -s "$log" ] || gate_block "fichier log vide"
+  [ -f "$log" ] || gate_block "aucune commande de test comptée (cause: sortie absente)"
+  [ -s "$log" ] || gate_block "aucune commande de test comptée (cause: sortie vide)"
   [ -f "$patterns" ] || gate_block "fichier de motifs absent"
+
+  # Tests sautés : une commande sans aucun test passé (uniquement des skips) ou
+  # qui saute plus de tests que le relecteur pour la même commande trahit un
+  # environnement incomplet dans le job des tests bruts.
+  if [ -n "$reference" ] && [ ! -f "$reference" ]; then
+    gate_block "référence de compteurs du relecteur absente"
+  fi
+  if [ -n "$reference" ] || [ -n "$reference_counts" ]; then
+    local skip_args=(check-skips --log "$log")
+    [ -z "$reference" ] || skip_args+=(--reference "$reference")
+    [ -z "$reference_counts" ] || skip_args+=(--reference-counts "$reference_counts")
+    if ! python3 -I "$script_dir/raw-test-counts.py" "${skip_args[@]}" >/dev/null 2>&1; then
+      gate_block "tests sautés (environnement incomplet)"
+    fi
+  else
+    local only_skip
+    only_skip=$(python3 -I "$script_dir/raw-test-counts.py" check-skips --log "$log" 2>/dev/null) || true
+    if [ -n "$only_skip" ]; then
+      gate_block "tests sautés (environnement incomplet)"
+    fi
+  fi
 
   # Sans commande déclarée (verify-test-cmd), jamais PASS — même si le log
   # opencode (prompt / texte modèle) contient un faux « N passed ».
   if grep -Eq '^### aucune commande déclarée$' "$log" 2>/dev/null; then
-    gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
+    gate_block "aucune commande de test comptée — cause: commande non extraite (aucune commande de test déclarée (verify-test-cmd absent))"
+  fi
+
+  # Feature à preuves humaines seulement : le marqueur n'est accepté que si le
+  # fichier scellé (root, hors agent) confirme que TOUS les ISC sont humains.
+  if grep -Fxq '### 0 commande — feature à preuves humaines seulement' "$log" 2>/dev/null; then
+    if [ -n "$human_only_file" ] && [ -f "$human_only_file" ] \
+      && [ "$(head -n1 "$human_only_file" | tr -d '\r')" = "PASS" ]; then
+      printf 'PASS 0 commande — feature à preuves humaines seulement\n'
+      return 0
+    fi
+    gate_block "aucune commande de test comptée — cause: feature à preuves humaines seulement non scellée (verify-test-cmd absent)"
+  fi
+
+  # Test coupé au plafond : BLOCK explicite, jamais PASS (même si une sortie
+  # de succès traîne dans le log).
+  local cut_line cut_min
+  cut_line=$(grep -E '^BLOCK test coupé au plafond de [0-9]+ min' "$log" 2>/dev/null | head -n 1 || true)
+  if [ -n "$cut_line" ]; then
+    cut_min=$(printf '%s' "$cut_line" | sed -E 's/^BLOCK test coupé au plafond de ([0-9]+) min.*/\1/')
+    gate_block "test coupé au plafond de ${cut_min} min (cause: coupure)"
   fi
 
   local line rcval
-  local saw_cmd=0
+  local saw_cmd=0 counted=0
   while IFS= read -r line; do
     line=${line%$'\r'}
     case "$line" in
@@ -564,17 +643,29 @@ cmd_gate() {
         saw_cmd=1
         ;;
       '### rc='*)
+        counted=$((counted + 1))
         rcval=${line#'### rc='}
         rcval=${rcval%%[[:space:]]*}
         case "$rcval" in
           ''|*[!0-9]*) gate_block "ligne rc non numérique : ${line:0:80}" ;;
         esac
+        # rc 124/137 sans ligne BLOCK (log ancien/artisanal) : coupure quand même.
+        if [ "$rcval" -eq 124 ] || [ "$rcval" -eq 137 ]; then
+          gate_block "test coupé au plafond (rc=$rcval, cause: coupure)"
+        fi
         [ "$rcval" -eq 0 ] || gate_block "commande en échec (rc=$rcval)"
         ;;
     esac
   done < "$log"
   # La porte ne lit que la sortie brute de la commande lancée dans ce job.
-  [ "$saw_cmd" -eq 1 ] || gate_block "aucune commande de test déclarée (verify-test-cmd absent)"
+  [ "$saw_cmd" -eq 1 ] || gate_block "aucune commande de test comptée — cause: commande non extraite (aucune commande de test déclarée (verify-test-cmd absent))"
+  # Zéro commande terminée (aucun code retour) : jamais PASS, cause explicite.
+  if [ "$counted" -eq 0 ]; then
+    if grep -Eq '^BLOCK test coupé au plafond de [0-9]+ min' "$log" 2>/dev/null; then
+      gate_block "aucune commande de test comptée — cause: coupure avant code retour"
+    fi
+    gate_block "aucune commande de test comptée — cause: sortie vide ou commande interrompue avant son code retour"
+  fi
 
   local -a ok_tool=() ok_re=() fail_re=()
   local kind f2 f3 rest
@@ -669,6 +760,25 @@ cmd_gate() {
   printf 'PASS\n'
 }
 
+cmd_counts() {
+  local log="" format="totals"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --log) [ "$#" -ge 2 ] || die "--log sans valeur"; log=$2; shift 2 ;;
+      --format) [ "$#" -ge 2 ] || die "--format sans valeur"; format=$2; shift 2 ;;
+      -h|--help) usage ;;
+      *) die "counts : option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$log" ] || die "counts : --log requis"
+  [ -f "$log" ] || die "counts : log introuvable"
+  case "$format" in
+    totals|ref) python3 -I "$script_dir/raw-test-counts.py" "$format" --log "$log" ;;
+    json) python3 -I "$script_dir/raw-test-counts.py" ref --log "$log" ;;
+    *) die "counts : format inconnu : $format" ;;
+  esac
+}
+
 cmd_empty_hash() {
   local hash=${1-}
   local empty_hash
@@ -689,6 +799,7 @@ main() {
     extract-cmds) cmd_extract_cmds "$@" ;;
     run) cmd_run "$@" ;;
     gate) cmd_gate "$@" ;;
+    counts) cmd_counts "$@" ;;
     empty-hash) cmd_empty_hash "$@" ;;
     -h|--help|help) usage ;;
     *) die "commande inconnue : $cmd" ;;

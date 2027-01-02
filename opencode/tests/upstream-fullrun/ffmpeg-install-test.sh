@@ -49,8 +49,10 @@ assert len(st) == 1, "étape unique attendue"
 st = st[0]
 assert st.get("timeout-minutes") == 10, "timeout-minutes: 10 requis"
 run = st["run"]
-assert "-qq" not in run, "pas de -qq (sortie à garder)"
-assert "Acquire::http::Timeout=30" in run and "Acquire::Retries=2" in run, "options réseau apt requises"
+assert "test-env.sh" in run and "ffmpeg-install" in run, "script d'environnement partagé attendu"
+env_script = open(sys.argv[1].replace(".github/workflows/_agent-run.yml", "opencode/test-env.sh"), encoding="utf-8").read()
+assert "-qq" not in env_script, "pas de -qq (sortie à garder)"
+assert "Acquire::http::Timeout=30" in env_script and "Acquire::Retries=2" in env_script, "options réseau apt requises"
 PY
 ok "_agent-run.yml : Installer ffmpeg borné (10 min), délais apt, sortie non muette"
 

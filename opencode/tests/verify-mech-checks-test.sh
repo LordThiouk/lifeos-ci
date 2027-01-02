@@ -563,5 +563,49 @@ mkisa "$T/sha.md" "README du commit $squashed"
 GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo22" --isa "$T/sha.md" --base main --out "$T/sha-report.md" >/dev/null 2>&1
 eq "$?" "1" "25k sans liste de PR fusionnées : refusé"
 
+# --- 26. Plafond de test réglable (défaut 45 min, borné 110) et BLOCK explicite si coupé ---
+# Plus de « timeout 900 » codé en dur dans le script.
+if grep -q 'timeout 900' "$M"; then ko "26a timeout 900 codé en dur encore présent"; else ok "26a plus de timeout 900 codé en dur"; fi
+# Borne : 111 min (> timeout du job 110), 0 et non-numérique refusés avant tout contrôle.
+for bad in 111 0 abc; do
+  err=$(GITLEAKS_BIN=/bin/true bash "$M" --repo "$repo6" --isa "$T/flutter-lint.md" --feature F0 \
+    --base main --out "$T/badcap.md" --raw-test-timeout-min "$bad" 2>&1 >/dev/null); rc=$?
+  if [ "$rc" -eq 2 ] && printf '%s' "$err" | grep -q '1 à 110'; then
+    ok "26b plafond invalide refusé (borné au timeout du job) : $bad"
+  else
+    ko "26b plafond invalide accepté ou message muet : $bad (rc=$rc, err=$err)"
+  fi
+done
+# Coupure simulée : flutter test sort avec le code 124 de `timeout`.
+cat > "$T/bin/flutter" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FLUTTER_LOG:?}"
+case "$*" in
+  "pub get") exit 0 ;;
+  "test") exit 124 ;;
+  analyze\ *) exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/flutter"
+FLUTTER_LOG="$T/flutter-cut.log" FLUTTER_BIN="$T/bin/flutter" GITLEAKS_BIN=/bin/true \
+  bash "$M" --repo "$repo6" --isa "$T/flutter-lint.md" --feature F0 --base main \
+  --out "$T/cut-report.md" --json "$T/cut-report.json" --allow-fail >/dev/null; rc=$?
+eq "$rc" "0" "26c --allow-fail -> code 0 malgré la coupure"
+jq -e '.tests.status=="FAIL"' "$T/cut-report.json" >/dev/null \
+  && ok "26d test coupé -> FAIL (jamais PASS)" || ko "26d test coupé devrait être FAIL"
+jq -e '.tests.detail | contains("test coupé au plafond de 45 min")' "$T/cut-report.json" >/dev/null \
+  && ok "26e défaut 45 min nommé dans le détail" || ko "26e détail sans le plafond par défaut (45 min)"
+grep -q 'test coupé au plafond de 45 min' "$T/cut-report.md" \
+  && ok "26f plafond nommé dans le rapport" || ko "26f plafond absent du rapport"
+# Valeur explicite : le détail suit le réglage.
+FLUTTER_LOG="$T/flutter-cut20.log" FLUTTER_BIN="$T/bin/flutter" GITLEAKS_BIN=/bin/true \
+  bash "$M" --repo "$repo6" --isa "$T/flutter-lint.md" --feature F0 --base main \
+  --out "$T/cut20-report.md" --json "$T/cut20-report.json" --allow-fail \
+  --raw-test-timeout-min 20 >/dev/null; rc=$?
+eq "$rc" "0" "26g plafond explicite accepté"
+jq -e '.tests.detail | contains("test coupé au plafond de 20 min")' "$T/cut20-report.json" >/dev/null \
+  && ok "26h le détail suit le plafond réglé (20 min)" || ko "26h détail sans le plafond réglé"
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

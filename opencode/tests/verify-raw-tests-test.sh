@@ -974,5 +974,87 @@ cargo_block 'cargo test -p demo a' "$red" > "$T/cargo.log"
 cargo_gate >/dev/null; eq "$?" "1" "cargo : FAILED = BLOCK"
 { cargo_block 'cargo test -p demo a' "$ran"; cargo_block 'pytest -q' 'test session starts' "$none"; } > "$T/cargo.log"
 cargo_gate >/dev/null; eq "$?" "1" "cargo : la ligne à 0 n'est ignorée que dans un bloc cargo"
+# --- 10. Plafond par commande réglable (défaut 45 min, borné 110) : coupé = BLOCK explicite ---
+mkdir -p "$T/stub-slow"
+cat > "$T/stub-slow/pytest" <<'EOF'
+#!/bin/sh
+sleep 5
+echo "3 passed"
+EOF
+chmod +x "$T/stub-slow/pytest"
+printf 'pytest\n' > "$T/slow-cmds.txt"
+# Durée réelle raccourcie par le crochet de test (secondes) ; le plafond affiché
+# reste celui en minutes (défaut 45 sans --timeout-min).
+out=$(VERIFY_RAW_TESTS_BIN="$T/stub-slow" VERIFY_RAW_TEST_TIMEOUT_SECONDS=1 \
+  bash "$S" run --cmds-file "$T/slow-cmds.txt" --dir "$T/repo" --out "$T/slow.log" 2>&1); rc=$?
+eq "$rc" "1" "10a commande coupée au plafond -> code 1"
+if grep -q '^BLOCK test coupé au plafond de 45 min' "$T/slow.log"; then
+  ok "10b BLOCK plafond (défaut 45 min) écrit dans le log"
+else
+  ko "10b ligne BLOCK plafond absente du log"
+fi
+if grep -q '^### rc=124$' "$T/slow.log"; then
+  ok "10c rc=124 dans le log"
+else
+  ko "10c rc=124 absent du log"
+fi
+gate_out=$(bash "$S" gate --log "$T/slow.log" 2>&1); rc=$?
+eq "$rc" "1" "10d gate refuse un test coupé au plafond"
+case "$gate_out" in
+  *"BLOCK test coupé au plafond de 45 min"*) ok "10e gate nomme le plafond" ;;
+  *) ko "10e gate muet sur le plafond [$gate_out]" ;;
+esac
+# Borne : le plafond ne peut pas dépasser le timeout du job (110 min).
+bash "$S" run --cmds-file "$T/slow-cmds.txt" --dir "$T/repo" --out "$T/badcap.log" \
+  --timeout-min 111 >/dev/null 2>&1; rc=$?
+eq "$rc" "2" "10f --timeout-min 111 refusé (borne timeout du job)"
+bash "$S" run --cmds-file "$T/slow-cmds.txt" --dir "$T/repo" --out "$T/badcap0.log" \
+  --timeout-min 0 >/dev/null 2>&1; rc=$?
+eq "$rc" "2" "10g --timeout-min 0 refusé"
+err=$(RAW_TEST_TIMEOUT_MINUTES=abc bash "$S" run --cmds-file "$T/slow-cmds.txt" --dir "$T/repo" \
+  --out "$T/badenv.log" 2>&1 >/dev/null); rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$err" | grep -q '1 à 110'; then
+  ok "10h RAW_TEST_TIMEOUT_MINUTES invalide refusé"
+else
+  ko "10h RAW_TEST_TIMEOUT_MINUTES invalide accepté (rc=$rc)"
+fi
+# rc=124 artisanal sans ligne BLOCK : la porte bloque quand même (jamais PASS).
+{ printf '### verify-test-cmd: pytest\n3 passed in 0.01s\n### rc=124\n'; } > "$T/cut.log"
+gate_out=$(bash "$S" gate --log "$T/cut.log" 2>&1); rc=$?
+eq "$rc" "1" "10i rc=124 sans ligne BLOCK -> BLOCK quand même"
+case "$gate_out" in
+  PASS) ko "10j un test coupé ne doit jamais passer la porte" ;;
+  *) ok "10j jamais PASS sur coupure" ;;
+esac
+
+# --- 11. Porte qui ne compte aucune commande : BLOCK explicite (jamais PASS) + cause ---
+printf '### aucune commande déclarée\n' > "$T/zero-none.log"
+out=$(bash "$S" gate --log "$T/zero-none.log" 2>&1); rc=$?
+eq "$rc" "1" "11a aucune commande extraite -> code 1"
+if printf '%s' "$out" | grep -q '^BLOCK aucune commande de test comptée' \
+   && printf '%s' "$out" | grep -q 'cause: commande non extraite'; then
+  ok "11b aucune commande extraite -> BLOCK explicite + cause"
+else
+  ko "11b [$out]"
+fi
+: > "$T/zero-empty.log"
+out=$(bash "$S" gate --log "$T/zero-empty.log" 2>&1); rc=$?
+eq "$rc" "1" "11c sortie vide -> code 1"
+if printf '%s' "$out" | grep -q '^BLOCK aucune commande de test comptée' \
+   && printf '%s' "$out" | grep -q 'cause: sortie vide'; then
+  ok "11d sortie vide -> BLOCK explicite + cause"
+else
+  ko "11d [$out]"
+fi
+printf '### verify-test-cmd: pytest\n5 passed in 0.01s\n' > "$T/zero-norc.log"
+out=$(bash "$S" gate --log "$T/zero-norc.log" 2>&1); rc=$?
+eq "$rc" "1" "11e commande sans code retour -> code 1"
+if printf '%s' "$out" | grep -q '^BLOCK aucune commande de test comptée' \
+   && printf '%s' "$out" | grep -q 'cause: sortie vide ou commande interrompue'; then
+  ok "11f commande sans code retour -> BLOCK explicite + cause (jamais PASS)"
+else
+  ko "11f [$out]"
+fi
+
 echo "résumé : $pass ok, $fail ko"
 [ "$fail" -eq 0 ]

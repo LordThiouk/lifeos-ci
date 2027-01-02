@@ -82,8 +82,8 @@ line() {
   [ -f "$OC_LOG" ] && perl -pe 's/\e\[[0-9;?]*[ -\/]*[@-~]//g; s/\r//g' "$OC_LOG" > "$clean" 2>/dev/null
   phase=$(grep -aoE 'LifeOS \| Algorithm \| [^|]{0,40}' "$clean" | tail -n1 | grep -oE '[A-Za-z]+' | tail -n1)
   agent=$(sed -nE 's/^• .* ([A-Za-z][A-Za-z-]{1,40}) Agent[[:space:]]*$/\1/p' "$clean" | tail -n1)
-  # Vraie erreur d'API seulement : un « 429 » isolé matche des numéros et le texte du prompt.
-  if grep -qaiE '"status_?code"[[:space:]]*:[[:space:]]*429|status.?code.?429|rate limit exceeded|free usage limit reached|too many requests' "$clean"; then
+  # Vraie erreur d'API seulement : un « 429 » nu (horodatage/durée/compteur) ne doit pas matcher.
+  if grep -qaiE '(^|[^[:alnum:]_])(status_?code|http|code|error)[^[:alnum:]_]*[:=][[:space:]]*429([^0-9]|$)|(^|[^[:alnum:]_])429[[:space:]]+(too many requests|rate[[:space:]_.-]?limit)|rate limit exceeded|free usage limit reached|too many requests' "$clean"; then
     lim=oui
   elif [ -f "$OC_LOG" ]; then lim=non; fi
   rm -f "$clean"

@@ -76,6 +76,44 @@ size_of() {
   printf '%s\n' "$s"
 }
 
+descendants_of() {
+  local root="$1" q kids=""
+  for q in $(pgrep -P "$root" 2>/dev/null || true); do
+    [ -n "$q" ] || continue
+    kids="$kids $q $(descendants_of "$q")"
+  done
+  printf '%s\n' "$kids"
+}
+
+# Descendant actif hors opencode surveillé et hors dormeurs infinis évidents.
+# Retour 0 si un processus enfant travaille encore (ex: tests longs) -> ne pas couper.
+has_live_descendant() {
+  local root="$1" p st cmd
+  for p in $(descendants_of "$root"); do
+    [ -n "$p" ] || continue
+    [ -d "/proc/$p" ] || continue
+    st=$(awk '{print $3}' "/proc/$p/stat" 2>/dev/null || true)
+    case "$st" in
+      Z|X|x) continue ;;
+      R|D|t) return 0 ;;
+    esac
+    cmd=$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null || true)
+    [ -n "$cmd" ] || continue
+    case "$cmd" in
+      *opencode*" run"*|*"oc-wrap.sh"*|*timeout*" --signal"*|*setsid*|*systemd-run*|*prlimit*) continue ;;
+    esac
+    case "$cmd" in
+      "sleep infinity"|"sleep inf"|"tail -f /dev/null"|"cat /dev/null"|"cat ") continue ;;
+      *" sleep infinity"*|*" sleep inf"*|*" tail -f /dev/null"*) continue ;;
+      sleep\ *|"bash -c sleep "*|"sh -c sleep "*) continue ;;
+    esac
+    if [ "$st" = "S" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 last=$(size_of "$log")
 stagnant_since=$(date +%s)
 
@@ -91,6 +129,11 @@ while kill -0 "$pid" 2>/dev/null; do
   fi
   idle=$(( now - stagnant_since ))
   if [ "$idle" -lt "$sec" ]; then
+    continue
+  fi
+  # Un test/commande enfant tourne encore sans écrire le log opencode : ne pas couper.
+  if has_live_descendant "$pid"; then
+    stagnant_since="$now"
     continue
   fi
 

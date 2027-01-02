@@ -17,6 +17,7 @@ TESTS=(
   agent-run-wippush-test.sh
   agent-run-silence-test.sh
   silence-watch-test.sh
+  task-silence-input-test.sh
   http-timeout-silence-test.sh
   agents-load-test.sh
   allowed-repos-test.sh
@@ -55,6 +56,7 @@ TESTS=(
   verify-verdict-test.sh
   verify-status-gate-test.sh
   verify-raw-tests-test.sh
+  raw-tests-env-test.sh
   ffmpeg-produit-test.sh
   expose-rust-test.sh
   verify-mech-checks-test.sh
@@ -65,6 +67,9 @@ TESTS=(
   ensure-completeness-pre-test.sh
   verify-parallel-plan-test.sh
   max-parallel-plan-test.sh
+  human-only-raw-test.sh
+  verdict-preserve-waiting-test.sh
+  finalize-verdict-test.sh
   isa-pipeline-router-test.sh
   isa-pipeline-dashboard-test.sh
   isa-pipeline-dash-refresh-test.sh
