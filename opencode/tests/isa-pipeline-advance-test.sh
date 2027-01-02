@@ -295,8 +295,11 @@ ok "stop_after : transmis au lien suivant, absent sinon"
 
 WF="$root/../.github/workflows/isa-pipeline.yml"
 [ "$(grep -c '^      stop_after:$' "$WF")" -eq 2 ] || ko "entrée stop_after absente d'un des deux déclencheurs"
+# shellcheck disable=SC2016  # texte littéral cherché dans le workflow
 grep -q 'check-stop-after --step "$next"' "$WF" || ko "route ne valide pas stop_after"
+# shellcheck disable=SC2016  # texte littéral cherché dans le workflow
 grep -q 'apply-stop-after --step "$NEXT"' "$WF" || ko "collect n'applique pas stop_after"
+# shellcheck disable=SC2016  # texte littéral cherché dans le workflow
 grep -q -- '--stop-after "$IN_STOP_AFTER"' "$WF" || ko "advance ne propage pas stop_after"
 ok "stop_after : branché dans route, collect et advance"
 
