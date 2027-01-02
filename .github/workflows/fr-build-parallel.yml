@@ -446,8 +446,23 @@ jobs:
         with:
           path: tools
 
+      - uses: actions/checkout@v4
+        with:
+          repository: LordThiouk/lifeos
+          ref: ${{ inputs.lifeos_ref }}
+          token: ${{ secrets.CI_TOKEN }}
+          path: lifeos
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
       - name: Merge-back ordonné vers branche PR
         id: merge
+        env:
+          ISA_STAMP_KEY: ${{ secrets.ISA_STAMP_KEY }}
+          LIFEOS_ISATOOL: ${{ github.workspace }}/lifeos/LIFEOS/TOOLS/ISATool.ts
         run: |
           set -euo pipefail
           . "$GITHUB_WORKSPACE/tools/opencode/public-log.sh"
@@ -455,6 +470,9 @@ jobs:
           case "$IN_BRANCH" in main|master) echo "::error::refus merge-back vers trunk"; exit 1 ;; esac
           auth=$(printf 'x-access-token:%s' "$CI_TOKEN" | base64 -w0)
           pub_mask "$auth"
+          if [ -n "${ISA_STAMP_KEY:-}" ]; then
+            echo "::add-mask::$ISA_STAMP_KEY"
+          fi
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
                     -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" "$@"; }
           g clone "https://github.com/LordThiouk/${TARGET_REPO}.git" target >/dev/null
@@ -469,7 +487,8 @@ jobs:
           set +e
           out=$(bash tools/opencode/build-merge-back.sh merge \
             --repo-dir target --pr-branch "$IN_BRANCH" --order "$IN_ORDER" \
-            --run-id "$IN_RUN" --isa "target/$IN_ISA" --no-push 2>&1)
+            --run-id "$IN_RUN" --isa "target/$IN_ISA" \
+            --isatool "$LIFEOS_ISATOOL" --no-push 2>&1)
           rc=$?
           set -e
           printf '%s\n' "$out"
